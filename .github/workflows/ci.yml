@@ -13,10 +13,9 @@ permissions:
   contents: read
 
 env:
+  NX_E2E_PORT_POOL: '10000-32767'
   NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
   NX_CLOUD_ENABLE_METRICS_COLLECTION: 'true'
-  NX_CLOUD_TASK_GRAPH_STORAGE_VERSION: '2'
-  PNPM_HOME: ~/.pnpm
   # See the root Cargo.toml: the release profile is incremental for local dev.
   # CI builds cold, so incremental only inflates the cargo cache.
   # Note this does NOT reach Nx Agents - see .nx/workflows/agents.yaml.
@@ -33,6 +32,7 @@ jobs:
     env:
       NX_BATCH_MODE: 'true'
       NX_E2E_CI_CACHE_KEY: e2e-github-linux
+      SELECTED_PM: 'pnpm'
       NX_DAEMON: 'true'
       NX_PERF_LOGGING: 'false'
       NX_VERBOSE_LOGGING: 'false'
@@ -47,6 +47,7 @@ jobs:
       NX_FIX_CI_STABLE_OUTPUT_SCHEMA: 'true'
       NX_CLOUD_VERBOSE_LOGGING: 'true'
       NX_CLOUD_DISABLE_BUFFER_TASK_COMPLETIONS: 'true'
+      NX_CLOUD_TASK_CLUSTERING: 'true'
 
     steps:
       - name: Checkout
@@ -69,10 +70,10 @@ jobs:
           main-branch-name: 'master'
 
       - name: Start CI Run
-        run: npx nx-cloud@next start-ci-run --distribute-on="./.nx/workflows/dynamic-changesets.yaml" --stop-agents-after="e2e"
+        run: npx nx-cloud@next start-workers
 
       - name: Setup dev tools with mise
-        uses: jdx/mise-action@146a28175021df8ca24f8ee1828cc2a60f980bd5 # v3
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
       - name: Enable corepack and install pnpm
         run: |
@@ -94,6 +95,13 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.3
 
+      - name: Restore Maven caches
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/maven-cache
+        with:
+          mode: restore
+
       - name: Install project dependencies
         run: pnpm install --frozen-lockfile
 
@@ -111,16 +119,20 @@ jobs:
           pnpm nx record -- nx format:check &
           pids+=($!)
 
-          pnpm nx record -- nx sync:check
+          pnpm nx record -- nx sync:check &
           pids+=($!)
 
-          pnpm nx build workspace-plugin && pnpm nx record -- pnpm nx-cloud conformance:check
+          pnpm nx build workspace-plugin && pnpm nx record -- pnpm nx-cloud conformance:check &
           pids+=($!)
 
           pnpm nx run-many -t check-imports check-lock-files check-codeowners --parallel=1 --no-dte &
           pids+=($!)
 
           pnpm nx affected --targets=lint,oxlint,test,build,e2e,e2e-ci,format-native,lint-native,check-native-wasm,gradle:build-ci,vale,validate-links,format,run,validate-example &
+          pids+=($!)
+
+          # astro-docs has no graph dependency on packages/, so `affected` would skip this
+          pnpm nx run astro-docs:validate-package-links &
           pids+=($!)
 
           for pid in "${pids[@]}"; do
@@ -185,7 +197,7 @@ jobs:
 
       - name: Setup dev tools with mise
         if: steps.check-changes.outputs.has_changes == 'true'
-        uses: jdx/mise-action@146a28175021df8ca24f8ee1828cc2a60f980bd5 # v3
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
       - name: Enable corepack and install pnpm
         if: steps.check-changes.outputs.has_changes == 'true'
@@ -309,11 +321,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
 
+      - name: Restore Maven caches
+        if: steps.check-changes.outputs.has_changes == 'true'
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/maven-cache
+        with:
+          mode: restore
+
       - name: Install project dependencies
         if: steps.check-changes.outputs.has_changes == 'true'
         run: |
           pnpm install --frozen-lockfile
-          pnpm playwright install --with-deps
 
       - name: Restore .NET packages
         if: steps.check-changes.outputs.has_changes == 'true'

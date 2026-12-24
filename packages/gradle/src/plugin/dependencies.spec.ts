@@ -125,4 +125,25 @@ describe('@nx/gradle/plugin/dependencies', () => {
     ]);
     expect(result[0]).not.toHaveProperty('sourceFile');
   });
+
+  it('records a project with no build file of its own as implicit', async () => {
+    await tempFs.createFiles({ gradlew: '' });
+    // The Gradle plugin reports an empty sourceFile when the project has no build file.
+    reportDependencies = [
+      { source: 'core', target: 'clients', sourceFile: '' },
+    ];
+
+    const result = await createDependencies(
+      {},
+      contextWith({ ':core': 'core', ':clients': 'clients' })
+    );
+
+    expect(result).toEqual([
+      {
+        source: ':core',
+        target: ':clients',
+        type: DependencyType.implicit,
+      },
+    ]);
+  });
 });

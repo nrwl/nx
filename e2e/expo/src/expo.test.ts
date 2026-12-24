@@ -1,3 +1,4 @@
+import type { ExpandedPluginConfiguration } from '@nx/devkit';
 import { ChildProcess } from 'child_process';
 import { renameSync } from 'fs';
 import {
@@ -9,15 +10,16 @@ import {
   runCommandUntil,
   killProcessAndPorts,
   checkFilesExist,
+  configureTargetOptions,
   updateFile,
   runCLIAsync,
-  killPorts,
   createFile,
   exists,
   removeFile,
   runCommand,
   tmpProjPath,
   reservePort,
+  cypressTaskEnv,
   shouldRunCypressTests,
 } from '@nx/e2e-utils';
 import { join } from 'path';
@@ -28,7 +30,7 @@ describe('@nx/expo', () => {
   let libName: string;
   let restoreExpoEnv: () => void;
 
-  beforeAll(() => {
+  beforeAll(async () => {
     restoreExpoEnv = setupExpoEnv();
 
     newProject({
@@ -43,6 +45,7 @@ describe('@nx/expo', () => {
     });
     appName = uniq('app');
     libName = uniq('lib');
+    configureTargetOptions(['serve'], { port: await reservePort() });
     // Uses `--e2eTestRunner=cypress`, whose fresh config @nx/cypress now
     // generates via base-setup templating (no tsquery).
     runCLI(
@@ -61,7 +64,8 @@ describe('@nx/expo', () => {
   it('nx.json should contain plugin configuration', () => {
     const nxJson = readJson('nx.json');
     const expoPlugin = nxJson.plugins.find(
-      (plugin) => plugin.plugin === '@nx/expo/plugin'
+      (plugin: ExpandedPluginConfiguration) =>
+        plugin.plugin === '@nx/expo/plugin'
     );
     expect(expoPlugin).toBeDefined();
     expect(expoPlugin.options).toBeDefined();
@@ -117,7 +121,7 @@ describe('@nx/expo', () => {
   }, 200_000);
 
   it('should start the app', async () => {
-    let process: ChildProcess;
+    let process: ChildProcess | undefined;
     const port = await reservePort();
 
     try {
@@ -136,7 +140,7 @@ describe('@nx/expo', () => {
   });
 
   it('should serve the app', async () => {
-    let process: ChildProcess;
+    let process: ChildProcess | undefined;
     const port = await reservePort();
 
     try {
@@ -177,7 +181,7 @@ console.log(
       const output = runCommand(`node check-metro.js ${appName}`, {
         failOnError: true,
       });
-      return JSON.parse(output.match(/METRO_CHECK (.*)/)[1]);
+      return parseMetroCheck(output);
     };
     const hadAppNodeModules = exists(
       tmpProjPath(join(appName, 'node_modules'))
@@ -256,7 +260,7 @@ console.log(
         const output = runCommand(`node check-metro-direct.js ${appName}`, {
           failOnError: true,
         });
-        config = JSON.parse(output.match(/METRO_CHECK (.*)/)[1]);
+        config = parseMetroCheck(output);
         expect(config.projectRoot).toBe(config.appRoot);
       } finally {
         renameSync(wsExpoHidden, wsExpo);
@@ -313,15 +317,8 @@ console.log(
 
   it('should run e2e for cypress', async () => {
     if (await shouldRunCypressTests()) {
-      const results = runCLI(`e2e ${appName}-e2e`);
+      const results = runCLI(`e2e ${appName}-e2e`, { env: cypressTaskEnv() });
       expect(results).toContain('Successfully ran target e2e');
-
-      // port and process cleanup
-      try {
-        await killPorts(4200);
-      } catch (err) {
-        expect(err).toBeFalsy();
-      }
     }
   });
 
@@ -349,3 +346,11 @@ console.log(
     createFile(appJson, JSON.stringify(appJsonContent));
   });
 });
+
+function parseMetroCheck(output: string) {
+  const match = output.match(/METRO_CHECK (.*)/);
+  if (!match) {
+    throw new Error(`METRO_CHECK line not found in output:\n${output}`);
+  }
+  return JSON.parse(match[1]);
+}

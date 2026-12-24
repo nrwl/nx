@@ -10,7 +10,13 @@ export async function getProjectsFilteredByDependencies(
     .filter(
       ([node, deps]) =>
         !projectGraph.externalNodes?.[node] &&
-        deps.some(({ target }) => dependencies.includes(target))
+        deps.some(({ target }) => {
+          const packageName =
+            projectGraph.externalNodes?.[target]?.data.packageName;
+          return dependencies.includes(
+            packageName ? `npm:${packageName}` : target
+          );
+        })
     )
     .map(([projectName]) => projectGraph.nodes[projectName]);
 }

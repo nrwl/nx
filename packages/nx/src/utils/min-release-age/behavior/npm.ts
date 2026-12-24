@@ -1,4 +1,3 @@
-import { execSync } from 'child_process';
 import { homedir } from 'os';
 import { join } from 'path';
 import { gte, rcompare, satisfies } from 'semver';
@@ -6,6 +5,7 @@ import { MS_PER_DAY } from '../constants';
 import { MinReleaseAgeViolationError } from '../errors';
 import { readNpmrcEntries } from '../../package-manager-config/npmrc';
 import type { RegistryMetadata } from '../packument';
+import { runConfigCommand } from './run-config-command';
 import {
   blockedVersionsFrom,
   classifySpec,
@@ -47,11 +47,7 @@ export async function readNpmPolicy(
 ): Promise<MinReleaseAgePolicyReadResult> {
   let config: NpmEffectiveConfig;
   try {
-    const raw = execSync('npm config list --json', {
-      cwd: root,
-      encoding: 'utf-8',
-      windowsHide: true,
-    });
+    const raw = await runConfigCommand('npm config list --json', root);
     config = JSON.parse(raw) as NpmEffectiveConfig;
   } catch {
     return {

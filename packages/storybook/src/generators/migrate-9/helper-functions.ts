@@ -11,7 +11,7 @@ import {
 } from '@nx/devkit';
 import { readFileSync } from 'fs';
 import { dirname, join } from 'path';
-import { fileExists } from '@nx/devkit/internal';
+import { fileExists, type PackageJson } from '@nx/devkit/internal';
 
 export function onlyShowGuide(storybookProjects: {
   [key: string]: {
@@ -27,17 +27,13 @@ export function onlyShowGuide(storybookProjects: {
       `You can run the following commands manually to upgrade your Storybook projects to Storybook 9:`,
       ``,
       `1. Call the Storybook upgrade script:`,
-      `${pm.exec} ${
-        packageManager === 'yarn' ? 'storybook' : 'storybook@latest'
-      } upgrade`,
+      `${pm.dlx} storybook@9 upgrade`,
       ``,
       `2. Call the Storybook automigrate scripts:`,
       `Run the following commands for each Storybook project:`,
       ...Object.entries(storybookProjects).map(
         ([_projectName, storybookProjectInfo]) => {
-          return `${pm.exec} ${
-            packageManager === 'yarn' ? 'storybook' : 'storybook@latest'
-          } automigrate --config-dir ${storybookProjectInfo.configDir}`;
+          return `${pm.dlx} storybook@9 automigrate --config-dir ${storybookProjectInfo.configDir}`;
         }
       ),
       ``,
@@ -95,15 +91,18 @@ export function getAllStorybookInfo(tree: Tree): {
 
 export function handleMigrationResult(
   migrateResult: {
-    successfulProjects: {};
-    failedProjects: {};
+    successfulProjects: Record<string, string>;
+    failedProjects: Record<string, string>;
   },
   allStorybookProjects: {
     [key: string]: {
       configDir: string;
     };
   }
-): { successfulProjects: {}; failedProjects: {} } {
+): {
+  successfulProjects: Record<string, string>;
+  failedProjects: Record<string, string>;
+} {
   if (
     fileExists(join(workspaceRoot, 'migration-storybook.log')) &&
     Object.keys(migrateResult.successfulProjects)?.length
@@ -174,12 +173,12 @@ export function handleMigrationResult(
   return migrateResult;
 }
 
-export function checkStorybookInstalled(packageJson): boolean {
-  return (
-    (packageJson.dependencies['storybook'] ||
-      packageJson.devDependencies['storybook']) &&
-    (packageJson.dependencies['@nx/storybook'] ||
-      packageJson.devDependencies['@nx/storybook'])
+export function checkStorybookInstalled(packageJson: PackageJson): boolean {
+  return !!(
+    (packageJson.dependencies?.['storybook'] ||
+      packageJson.devDependencies?.['storybook']) &&
+    (packageJson.dependencies?.['@nx/storybook'] ||
+      packageJson.devDependencies?.['@nx/storybook'])
   );
 }
 

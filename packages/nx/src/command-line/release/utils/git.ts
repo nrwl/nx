@@ -3,7 +3,11 @@
  * https://github.com/unjs/changelogen
  */
 import { relative } from 'node:path';
-import { coerce as semverCoerce, gte as semverGte } from 'semver';
+import {
+  coerce as semverCoerce,
+  gte as semverGte,
+  prerelease as semverPrerelease,
+} from 'semver';
 import { interpolateReleaseConfig } from './interpolate-release-config';
 import { assertValidGitRevision } from '../../../utils/git-revision';
 import { redactUrlCredentials } from '../../../utils/redact-url-credentials';
@@ -54,7 +58,7 @@ export interface GetLatestGitTagForPatternOptions {
   strictPreid: boolean;
 }
 
-function escapeRegExp(string) {
+function escapeRegExp(string: string) {
   return string.replace(/[/\-\\^$*+?.()|[\]{}]/g, '\\$&');
 }
 
@@ -115,7 +119,11 @@ export function extractTagAndVersion(
 ): GitTagAndVersion {
   const { requireSemver } = options;
 
-  const [latestMatchingTag, ...rest] = tag.match(tagRegexp);
+  const match = tag.match(tagRegexp);
+  if (!match) {
+    throw new Error(`Tag "${tag}" does not match pattern "${tagRegexp}"`);
+  }
+  const [latestMatchingTag, ...rest] = match;
   let version = requireSemver
     ? rest.filter((r) => {
         return r.match(SEMVER_REGEX);
@@ -174,10 +182,8 @@ export async function getLatestGitTagForPattern(
     const matchingTags = tags.filter((tag) => {
       if (requireSemver) {
         // Match against Semver Regex when using semverVersioning to ensure only valid semver tags are matched
-        return (
-          !!tag.match(tagRegexp) &&
-          tag.match(tagRegexp).some((r) => r.match(SEMVER_REGEX))
-        );
+        const match = tag.match(tagRegexp);
+        return !!match && match.some((r) => r.match(SEMVER_REGEX));
       } else {
         return !!tag.match(tagRegexp);
       }
@@ -207,7 +213,10 @@ export async function getLatestGitTagForPattern(
         if (!match) return false;
 
         const version = match.find((part) => part.match(SEMVER_REGEX));
-        return version && version.includes(`-${preid}.`);
+        return (
+          version &&
+          semverPrerelease(version)?.join('.').startsWith(`${preid}.`)
+        );
       });
 
       // If both preid and stable tags exist, compare them to determine which is truly "latest"
@@ -315,12 +324,16 @@ export async function getGitDiff(
   return commits;
 }
 
-async function getChangedTrackedFiles(cwd: string): Promise<Set<string>> {
-  const result = await execCommand('git', ['status', '--porcelain'], {
-    cwd,
-  });
-  const lines = result.split('\n').filter((l) => l.trim().length > 0);
-  return new Set(lines.map((l) => l.substring(3)));
+async function getUnstagedDeletions(
+  files: string[],
+  cwd: string
+): Promise<string[]> {
+  const result = await execCommand(
+    'git',
+    ['ls-files', '--deleted', '-z', '--', ...files],
+    { cwd }
+  );
+  return result.split('\0').filter(Boolean);
 }
 
 export async function gitAdd({
@@ -337,7 +350,7 @@ export async function gitAdd({
   verbose?: boolean;
   cwd?: string;
   logFn?: (...messages: string[]) => void;
-}): Promise<string> {
+}): Promise<string | undefined> {
   logFn = logFn || console.log;
   // Default to running git add related commands from the workspace root
   cwd = cwd || workspaceRoot;
@@ -353,17 +366,20 @@ export async function gitAdd({
     }
   }
 
-  if (deletedFiles?.length > 0) {
-    const changedTrackedFiles = await getChangedTrackedFiles(cwd);
-    for (const f of deletedFiles ?? []) {
-      const isFileIgnored = await isIgnored(f, cwd);
-      if (isFileIgnored) {
-        ignoredFiles.push(f);
-        // git add will fail if trying to add an untracked file that doesn't exist
-      } else if (changedTrackedFiles.has(f) || dryRun) {
-        filesToAdd.push(f);
-      }
+  const deletedFilesToCheck: string[] = [];
+  for (const f of deletedFiles ?? []) {
+    const isFileIgnored = await isIgnored(f, cwd);
+    if (isFileIgnored) {
+      ignoredFiles.push(f);
+    } else {
+      deletedFilesToCheck.push(f);
     }
+  }
+  if (dryRun) {
+    filesToAdd.push(...deletedFilesToCheck);
+  } else if (deletedFilesToCheck.length > 0) {
+    // git add fails on a missing path the index no longer tracks
+    filesToAdd.push(...(await getUnstagedDeletions(deletedFilesToCheck, cwd)));
   }
 
   if (verbose && ignoredFiles.length) {
@@ -419,7 +435,7 @@ export async function gitCommit({
   dryRun?: boolean;
   verbose?: boolean;
   logFn?: (message: string) => void;
-}): Promise<string> {
+}): Promise<string | undefined> {
   logFn = logFn || console.log;
 
   const commandArgs = ['commit'];
@@ -477,7 +493,7 @@ export async function gitTag({
   dryRun?: boolean;
   verbose?: boolean;
   logFn?: (message: string) => void;
-}): Promise<string> {
+}): Promise<string | undefined> {
   logFn = logFn || console.log;
 
   const commandArgs = [
@@ -565,7 +581,9 @@ export async function gitPush({
 }
 
 export function parseCommits(commits: RawGitCommit[]): GitCommit[] {
-  return commits.map((commit) => parseGitCommit(commit)).filter(Boolean);
+  return commits
+    .map((commit) => parseGitCommit(commit))
+    .filter((commit): commit is GitCommit => commit !== null);
 }
 
 export function parseConventionalCommitsMessage(message: string): {
@@ -585,10 +603,10 @@ export function parseConventionalCommitsMessage(message: string): {
   }
 
   return {
-    type: match.groups.type || '',
-    scope: match.groups.scope || '',
-    description: match.groups.description || '',
-    breaking: Boolean(match.groups.breaking),
+    type: match.groups?.type || '',
+    scope: match.groups?.scope || '',
+    description: match.groups?.description || '',
+    breaking: Boolean(match.groups?.breaking),
   };
 }
 
@@ -663,6 +681,7 @@ function parseCoAuthoredByLine(line: string): GitCommitAuthor | null {
 // https://regex101.com/r/FSfNvA/1
 const ConventionalCommitRegex =
   /^(?<type>[^\s():!]+)(?:\s*\((?<scope>.+)\))?(?<breaking>!)?: (?<description>.+)$/u;
+const BreakingChangeTokenRE = /BREAKING[ -]CHANGE:/;
 const CoAuthoredByRE = /co-authored-by:/i;
 const LineTerminatorRE = /\r\n|[\n\r\u2028\u2029]/;
 // GitHub style PR references
@@ -694,7 +713,7 @@ export function parseGitCommit(commit: RawGitCommit): GitCommit | null {
 
   const scope = parsedMessage.scope;
   const isBreaking =
-    parsedMessage.breaking || commit.body.includes('BREAKING CHANGE:');
+    parsedMessage.breaking || BreakingChangeTokenRE.test(commit.body);
   let description = parsedMessage.description;
 
   // Extract issue and PR references from the commit
@@ -705,10 +724,10 @@ export function parseGitCommit(commit: RawGitCommit): GitCommit | null {
 
   let type = parsedMessage.type;
   // Extract any reverted hashes, if applicable
-  const revertedHashes = [];
+  const revertedHashes: string[] = [];
   const matchedHashes = commit.body.matchAll(RevertHashRE);
   for (const matchedHash of matchedHashes) {
-    revertedHashes.push(matchedHash.groups.hash);
+    revertedHashes.push(matchedHash[1]);
   }
   if (revertedHashes.length) {
     type = 'revert';

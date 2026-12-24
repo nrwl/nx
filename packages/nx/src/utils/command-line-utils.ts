@@ -3,7 +3,8 @@ import type { Arguments } from 'yargs';
 import { TEN_MEGABYTES } from '../project-graph/file-utils';
 import { output } from './output';
 import { NxJsonConfiguration } from '../config/nx-json';
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
+import { promisify } from 'util';
 import { ProjectGraph } from '../config/project-graph';
 import { assertValidGitRevision } from './git-revision';
 import { workspaceRoot } from './workspace-root';
@@ -266,42 +267,74 @@ function normalizeNxArgsRunner(
   }
 }
 
-export function parseFiles(options: NxArgs): { files: string[] } {
+/** How git saw a changed file between the two ends of the diff. */
+export type ChangedFileStatus = 'added' | 'modified' | 'deleted';
+
+export async function parseFiles(options: NxArgs): Promise<{
+  files: string[];
+  /**
+   * Whether each file was added, edited or deleted. Unset for `--files`,
+   * which names files without a diff.
+   */
+  statuses?: Record<string, ChangedFileStatus>;
+}> {
   const { files, uncommitted, untracked, base, head } = options;
 
   if (files) {
     return {
       files,
     };
-  } else if (uncommitted) {
-    return {
-      files: getUncommittedFiles(),
-    };
-  } else if (untracked) {
-    return {
-      files: getUntrackedFiles(),
-    };
-  } else if (base && head) {
-    return {
-      files: getFilesUsingBaseAndHead(base, head),
-    };
-  } else if (base) {
-    return {
-      files: Array.from(
-        new Set([
-          ...getFilesUsingBaseAndHead(base, 'HEAD'),
-          ...getUncommittedFiles(),
-          ...getUntrackedFiles(),
-        ])
-      ),
-    };
   }
+  let changes: Map<string, ChangedFileStatus>;
+  if (uncommitted) {
+    changes = await getUncommittedFiles();
+  } else if (untracked) {
+    changes = await getUntrackedFiles();
+  } else if (base && head) {
+    changes = await getFilesUsingBaseAndHead(base, head);
+  } else if (base) {
+    // Three independent reads of the repository, so git runs them at once.
+    const [committed, uncommittedChanges, untrackedFiles] = await Promise.all([
+      getFilesUsingBaseAndHead(base, 'HEAD'),
+      getUncommittedFiles(),
+      getUntrackedFiles(),
+    ]);
+    changes = new Map(committed);
+    for (const later of [uncommittedChanges, untrackedFiles]) {
+      for (const [file, status] of later) {
+        changes.set(file, combineStatuses(changes.get(file), status));
+      }
+    }
+  } else {
+    throw new Error(
+      'Cannot determine changed files: pass --files, --uncommitted, --untracked or --base.'
+    );
+  }
+  return {
+    files: [...changes.keys()],
+    statuses: Object.fromEntries(changes),
+  };
 }
 
-function getUncommittedFiles(): string[] {
-  return parseGitOutput([
+/**
+ * A file's status across two diffs in a row, base to HEAD then HEAD to the
+ * working tree. A file added and then deleted, or deleted and then added
+ * back, is in both ends, so it counts as edited.
+ */
+function combineStatuses(
+  first: ChangedFileStatus | undefined,
+  then: ChangedFileStatus
+): ChangedFileStatus {
+  if (!first || first === then) return then;
+  if (first === 'added') return then === 'deleted' ? 'modified' : 'added';
+  if (first === 'deleted') return 'modified';
+  return then;
+}
+
+function getUncommittedFiles(): Promise<Map<string, ChangedFileStatus>> {
+  return parseGitNameStatus([
     'diff',
-    '--name-only',
+    '--name-status',
     '--no-renames',
     '--relative',
     '-z',
@@ -310,8 +343,14 @@ function getUncommittedFiles(): string[] {
   ]);
 }
 
-function getUntrackedFiles(): string[] {
-  return parseGitOutput(['ls-files', '--others', '--exclude-standard', '-z']);
+async function getUntrackedFiles(): Promise<Map<string, ChangedFileStatus>> {
+  const files = await parseGitOutput([
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+    '-z',
+  ]);
+  return new Map(files.map((file) => [file, 'added']));
 }
 
 function getMergeBase(base: string, head: string = 'HEAD') {
@@ -330,12 +369,15 @@ function getMergeBase(base: string, head: string = 'HEAD') {
   }
 }
 
-function getFilesUsingBaseAndHead(base: string, head: string): string[] {
+async function getFilesUsingBaseAndHead(
+  base: string,
+  head: string
+): Promise<Map<string, ChangedFileStatus>> {
   assertValidGitRevision(base);
   assertValidGitRevision(head);
-  return parseGitOutput([
+  return parseGitNameStatus([
     'diff',
-    '--name-only',
+    '--name-status',
     '--no-renames',
     '--relative',
     '-z',
@@ -343,6 +385,8 @@ function getFilesUsingBaseAndHead(base: string, head: string): string[] {
     head,
   ]);
 }
+
+const execFileAsync = promisify(execFile);
 
 function runGit(args: string[]): Buffer {
   return execFileSync('git', args, {
@@ -359,11 +403,33 @@ function runGit(args: string[]): Buffer {
  * escapes paths that contain non-ASCII or quoting characters, and honours
  * `core.quotepath`, which is on by default.
  */
-function parseGitOutput(args: string[]): string[] {
-  return runGit(args)
-    .toString('utf-8')
-    .split('\0')
-    .filter((a) => a.length > 0);
+/**
+ * Parses `--name-status -z` output: a status letter, then the path, each
+ * NUL-terminated. With `--no-renames` there are no two-path entries. A type
+ * change or an unmerged file counts as edited.
+ */
+async function parseGitNameStatus(
+  args: string[]
+): Promise<Map<string, ChangedFileStatus>> {
+  const fields = await parseGitOutput(args);
+  const changes = new Map<string, ChangedFileStatus>();
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const letter = fields[i][0];
+    changes.set(
+      fields[i + 1],
+      letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified'
+    );
+  }
+  return changes;
+}
+
+async function parseGitOutput(args: string[]): Promise<string[]> {
+  const { stdout } = await execFileAsync('git', args, {
+    maxBuffer: TEN_MEGABYTES,
+    cwd: workspaceRoot,
+    windowsHide: true,
+  });
+  return stdout.split('\0').filter((a) => a.length > 0);
 }
 
 export function getProjectRoots(

@@ -1,0 +1,785 @@
+//! Port of the continuous-task region of `TaskOrchestrator`. This thread
+//! plans and runs every server; `ReadinessTracker` checks they are ready.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::FutureExt;
+
+use crate::native::tasks::running_tasks_service::TaskReadiness;
+
+use super::host::{TaskResult, TaskStatus, TuiTaskStatus};
+use super::launcher::readiness::ready_when::NormalizedReadyWhen;
+use super::launcher::readiness::{Prepared, ProbeVerdict, ReadyWait};
+use super::launcher::{JsHandle, RunningTask};
+use super::runs::{ContinuousEntry, ExitState, Flag, ReadinessError, StopReason, TaskRuns};
+use crate::native::tasks::graph::{EdgeKind, TaskIdx};
+
+use super::launcher::logged_command;
+use super::{Orchestrator, SharedUnit, logger_warn};
+
+mod readiness;
+
+/// Exit codes of a task ended by SIGHUP, SIGINT, SIGQUIT or SIGTERM
+const EXPECTED_TERMINATION_SIGNALS: [i32; 4] = [129, 130, 131, 143];
+
+/// The continuous tasks this thread runs or shares
+pub(super) struct ContinuousTasks {
+    runs: Rc<TaskRuns>,
+    tasks_started: Cell<usize>,
+    seq: Cell<usize>,
+    /// Shared tasks' watches, and the exits they handle
+    pub(super) shared_watches: RefCell<Vec<tokio::sync::oneshot::Receiver<()>>>,
+}
+
+impl ContinuousTasks {
+    pub(super) fn new(runs: Rc<TaskRuns>) -> Self {
+        Self {
+            runs,
+            tasks_started: Cell::new(0),
+            seq: Cell::new(0),
+            shared_watches: RefCell::default(),
+        }
+    }
+
+    /// The next continuous group: past the discrete ones, so they never share one
+    pub(super) fn next_group_id(&self, parallel: usize) -> usize {
+        let started = self.tasks_started.get();
+        self.tasks_started.set(started + 1);
+        parallel + started
+    }
+
+    pub(super) fn tasks_started(&self) -> usize {
+        self.tasks_started.get()
+    }
+
+    pub(super) fn any_running(&self) -> bool {
+        self.runs.any(|r| r.continuous.is_some())
+    }
+
+    pub(super) fn is_running(&self, task: TaskIdx) -> bool {
+        self.runs.read(task, |r| r.continuous.is_some())
+    }
+
+    fn running_group(&self, task: TaskIdx) -> Option<usize> {
+        self.runs
+            .read(task, |r| r.continuous.as_ref().map(|e| e.group_id))
+    }
+
+    fn stopping_reason(&self, task: TaskIdx) -> Option<StopReason> {
+        self.runs.read(task, |r| {
+            r.continuous.as_ref().and_then(|e| e.stopping_reason)
+        })
+    }
+
+    /// Whether it was still running
+    fn remove_running(&self, task: TaskIdx) -> bool {
+        self.runs.write(task, |r| r.continuous.take().is_some())
+    }
+
+    fn insert_running(&self, task: TaskIdx, group_id: usize, owns: bool) {
+        let seq = self.seq.get();
+        self.seq.set(seq + 1);
+        self.runs.write(task, |r| {
+            r.continuous = Some(ContinuousEntry {
+                seq,
+                group_id,
+                owns_running_tasks_service: owns,
+                stopping_reason: None,
+            });
+            r.continuous_group = Some((group_id, owns));
+            // A new exit to wait for; a waiter on the last one is released
+            r.exit = ExitState {
+                started: r.exit.started + 1,
+                handled: false,
+            };
+        });
+    }
+
+    pub(super) fn drain_running(&self) -> Vec<(TaskIdx, ContinuousEntry)> {
+        let mut continuous = self.runs.each(|_, r| r.continuous.take());
+        continuous.sort_unstable_by_key(|(_, entry)| entry.seq);
+        continuous
+    }
+
+    fn mark_unneeded(&self, needed: &HashSet<TaskIdx>) -> Vec<TaskIdx> {
+        let mut unneeded: Vec<(usize, TaskIdx)> = self
+            .runs
+            .each(|t, r| {
+                let entry = r.continuous.as_mut().filter(|_| !needed.contains(&t))?;
+                // Its exit reads this and completes it as stopped, not failed
+                entry.stopping_reason = Some(StopReason::Fulfilled);
+                Some(entry.seq)
+            })
+            .into_iter()
+            .map(|(t, seq)| (seq, t))
+            .collect();
+        unneeded.sort_unstable();
+        unneeded.into_iter().map(|(_, t)| t).collect()
+    }
+
+    fn group_of(&self, task: TaskIdx) -> Option<(usize, bool)> {
+        self.runs.read(task, |r| r.continuous_group)
+    }
+
+    /// Resolves once the exit of its latest start is handled, or it restarts
+    async fn wait_exit_handled(&self, task: TaskIdx) {
+        let started = self.runs.read(task, |r| r.exit.started);
+        if started == 0 {
+            return;
+        }
+        self.runs
+            .wait_until(task, |r| r.exit.started != started || r.exit.handled)
+            .await;
+    }
+
+    fn exit_was_handled(&self, task: TaskIdx) {
+        self.runs.write(task, |r| {
+            if r.exit.started > 0 {
+                r.exit.handled = true;
+            }
+        });
+    }
+
+    pub(super) async fn exit_and_commands_handled(&self, task: TaskIdx) {
+        self.wait_exit_handled(task).await;
+        self.runs.wait_until(task, |r| r.commands_left == 0).await;
+    }
+
+    /// Held until a starting task's entry exists
+    fn open_start_gate(&self, task: TaskIdx) -> Flag {
+        self.runs.raise(task, |r| &mut r.starting)
+    }
+
+    async fn wait_started(&self, task: TaskIdx) {
+        self.runs.wait_until(task, |r| r.starting == 0).await;
+    }
+
+    fn add_run(&self, task: TaskIdx, run: SharedUnit) {
+        self.runs.write(task, |r| r.run = Some(run));
+    }
+
+    fn has_run(&self, task: TaskIdx) -> bool {
+        self.runs.read(task, |r| r.run.is_some())
+    }
+
+    fn remove_run(&self, task: TaskIdx) {
+        self.runs.write(task, |r| r.run = None);
+    }
+
+    pub(super) fn run_tasks(&self) -> Vec<TaskIdx> {
+        self.runs
+            .each(|_, r| r.run.as_ref().map(|_| ()))
+            .into_iter()
+            .map(|(t, ())| t)
+            .collect()
+    }
+
+    pub(super) fn runs(&self) -> Vec<SharedUnit> {
+        self.runs
+            .each(|_, r| r.run.clone())
+            .into_iter()
+            .map(|(_, run)| run)
+            .collect()
+    }
+
+    pub(super) fn add_js_handle(&self, task: TaskIdx, js_handle: Rc<dyn JsHandle>) {
+        self.runs.write(task, |r| r.js_handle = Some(js_handle));
+    }
+
+    fn take_js_handle(&self, task: TaskIdx) -> Option<Rc<dyn JsHandle>> {
+        self.runs.write(task, |r| r.js_handle.take())
+    }
+
+    /// Held while commands a continuous task's exit left run
+    fn open_commands_left(&self, task: TaskIdx) -> Flag {
+        self.runs.raise(task, |r| &mut r.commands_left)
+    }
+
+    pub(super) fn add_shared(&self, task: TaskIdx, detached: Rc<Cell<bool>>) {
+        self.runs.write(task, |r| r.shared = Some(detached));
+    }
+
+    pub(super) fn remove_shared(&self, task: TaskIdx) -> Option<Rc<Cell<bool>>> {
+        self.runs.write(task, |r| r.shared.take())
+    }
+}
+
+/// How `startContinuousTask` went, which its JS `RunningTask` follows
+pub enum StartOutcome {
+    Started,
+    /// Another Nx process runs it, which this thread watches
+    Shared,
+    /// It did not start, for the reason in this output
+    Noop(String),
+}
+
+pub(super) fn verbose() -> bool {
+    std::env::var("NX_VERBOSE_LOGGING").as_deref() == Ok("true")
+}
+
+impl Orchestrator {
+    // region loop
+
+    pub(super) async fn execute_continuous_task_loop(
+        self: &Rc<Self>,
+        continuous_task_count: usize,
+    ) -> anyhow::Result<()> {
+        loop {
+            if !self.schedule.borrow().has_tasks() || self.bailed.get() || self.stop_requested() {
+                return Ok(());
+            }
+
+            self.schedule_after_readiness().await?;
+            self.process_all_scheduled_tasks();
+
+            let next = {
+                let graph = &self.graph;
+                let continuous = |t: TaskIdx| graph[t].is_continuous();
+                self.schedule.borrow_mut().next_task(Some(&continuous))
+            };
+            if let Some(task) = next {
+                let group_id = self.continuous.next_group_id(self.config.parallel);
+                self.start_continuous_task(task, group_id, None).await?;
+
+                if self
+                    .config
+                    .initiating_task_ids
+                    .contains(self.graph.id(task))
+                {
+                    self.continuous.wait_exit_handled(task).await;
+                }
+                if self.continuous.tasks_started() >= continuous_task_count {
+                    return Ok(());
+                }
+                continue;
+            }
+
+            if self.continuous.tasks_started() >= continuous_task_count {
+                return Ok(());
+            }
+            if self.readiness.settled() {
+                continue;
+            }
+            self.wait_for_tasks().await;
+        }
+    }
+
+    // endregion
+
+    // region start
+
+    /// `js_handle`: the `RunningTask` a caller of `startContinuousTask` keeps
+    pub async fn start_continuous_task(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        group_id: usize,
+        js_handle: Option<Rc<dyn JsHandle>>,
+    ) -> anyhow::Result<StartOutcome> {
+        let id = self.id(task);
+        let elsewhere = self.running_elsewhere(&id);
+        if let Ok(true) = elsewhere {
+            return self.start_shared_task(task, group_id).await;
+        }
+
+        // Claimed before the work below, so a sibling process does not start
+        // a duplicate while this one prepares
+        if let Err(e) = elsewhere.and_then(|_| self.claim_running(&id)) {
+            return self
+                .fail_task_before_start(task, group_id, &format!("{e:#}"), false)
+                .await;
+        }
+
+        let prepared: Result<Prepared, ReadinessError> = async {
+            let other = |e: anyhow::Error| ReadinessError::Other(format!("{e:#}"));
+            self.processor.processed(task).await.map_err(other)?;
+            let launch = self
+                .launcher
+                .prepare_launch(task, self.hash(task).as_deref())
+                .await
+                .map_err(ReadinessError::Other)?;
+            self.readiness.wait_for_producers(task).await?;
+            let url_env = self.readiness.ready_url_env(task);
+            self.launcher
+                .resolve_launch(task, self.hash(task).as_deref(), launch, url_env)
+                .await
+                .map_err(ReadinessError::Other)
+        }
+        .await;
+        let (check, probe, planned) = match prepared {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                self.release_running(&id);
+                if let ReadinessError::ProducerFailed(_) = e {
+                    self.skip_waiter(task, group_id).await?;
+                    return Ok(StartOutcome::Noop(String::new()));
+                }
+                return self
+                    .fail_task_before_start(task, group_id, e.message(), false)
+                    .await;
+            }
+        };
+        // Skipped by a failed dependency's propagation while waiting
+        if self.is_completed(task) {
+            self.release_running(&id);
+            return Ok(StartOutcome::Noop(String::new()));
+        }
+
+        // An exit reported before the entry below exists waits for it
+        let gate = self.continuous.open_start_gate(task);
+        let started: anyhow::Result<()> = async {
+            self.pre_run_steps(&[task], group_id).await?;
+            self.check_task_invocation_loop(task).await?;
+            let is_last_task =
+                !self.schedule.borrow().has_tasks() && !self.continuous.any_running();
+            if check.probe {
+                self.readiness.arm(task);
+            }
+            if let Some(command) = planned.logged_command() {
+                let line = logged_command(command, self.config.color_supported);
+                self.calls().write_task_output(&line, false).await?;
+            }
+            for warning in self.launcher.planned_warnings(&planned) {
+                logger_warn(&warning, self.config.color_supported);
+            }
+            let running = self.launch(task, planned, is_last_task);
+            // From its first header: JS keeps what comes before a caller subscribes
+            if let Some(js_handle) = js_handle {
+                self.watch_continuous_output(task, &running, js_handle);
+            }
+            if let Some(probe) = probe {
+                self.spawn_probe(task, probe.ready_when, &running);
+            }
+            // A stop during the calls above found nothing to kill: it never starts
+            if self.stop_requested() || self.cleanup.borrow().is_some() {
+                running.mark_killed(None);
+            }
+            let this = Rc::clone(self);
+            let warning = check.unchecked_reason.clone();
+            let started = Rc::clone(&running);
+            let run = self.background.shared(async move {
+                this.run_continuous(task, running, warning).await;
+            });
+            self.continuous.add_run(task, run);
+            // As `runTask` is awaited: its command prints before a hold on it
+            started.wait_started().await;
+            self.schedule
+                .borrow_mut()
+                .mark_continuous_task_started(task);
+            if check.unchecked_reason.is_some() {
+                // Its run warns once its pane exists. No probe settles the
+                // row, and a waiter elsewhere polls it
+                self.readiness
+                    .publish(&id, TaskReadiness::Failed, None)
+                    .await;
+            }
+            if check.ready_on_start {
+                self.readiness
+                    .record(task, TaskReadiness::Ready, None)
+                    .await?;
+                self.readiness.arm(task);
+                self.readiness.settle(task, Ok(()));
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(e) = started {
+            drop(gate);
+            let message = format!("{e:#}");
+            if self.continuous.has_run(task) {
+                // Its run releases the claim and reports the exit as it ends
+                tracing::error!("{message}");
+                if let Some(running) = self.runs.running_task(task) {
+                    running.kill(None).await;
+                }
+            } else {
+                // Nothing releases the claim until the entry below exists
+                self.release_running(&id);
+                if !self.is_completed(task) {
+                    self.handle_discrete_worker_failure(false, task, group_id, &message)
+                        .await?;
+                }
+            }
+            return Ok(StartOutcome::Noop(message));
+        }
+        self.continuous.insert_running(task, group_id, true);
+        drop(gate);
+
+        self.schedule_next_tasks_and_release_threads().await?;
+        Ok(StartOutcome::Started)
+    }
+
+    async fn start_shared_task(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        group_id: usize,
+    ) -> anyhow::Result<StartOutcome> {
+        let id = self.id(task);
+        // This branch never reads the hash, so a failure to compute it is dropped
+        if let Some(processed) = self.processor.hashes.processed(task) {
+            self.background.spawn(async move {
+                let _ = processed.await;
+            });
+        }
+        let check = match self.launcher.shared_readiness_check(task).await {
+            Ok(check) => check,
+            Err(e) => {
+                return self
+                    .fail_task_before_start(task, group_id, &format!("{e:#}"), false)
+                    .await;
+            }
+        };
+        self.pre_run_steps(&[task], group_id).await?;
+        if self.config.tui_enabled {
+            self.life_cycles
+                .set_task_status(&id, TaskStatus::Success, Some(TuiTaskStatus::Shared))
+                .await;
+        }
+
+        let gate = self.continuous.open_start_gate(task);
+        self.watch_shared_task(task).await?;
+        if let Some(reason) = &check.unchecked_reason {
+            self.readiness.warn_unchecked(&id, reason).await?;
+        }
+        if let (Some(timeout_ms), Some(timeout_message)) =
+            (check.wait_timeout_ms, check.wait_timeout_message)
+        {
+            let aborted = self.readiness.arm(task);
+            // JS settles an already-ready row before any other task runs
+            if let Ok(Some(TaskReadiness::Ready)) = self.readiness.readiness_elsewhere(&id) {
+                if let Some(url) = self.readiness.ready_url_elsewhere(&id).await {
+                    self.readiness
+                        .ready_urls
+                        .borrow_mut()
+                        .insert(id.clone(), url);
+                }
+                self.readiness.settle(task, Ok(()));
+                self.life_cycles
+                    .set_task_readiness(&id, TaskReadiness::Ready)
+                    .await;
+            } else {
+                let wait = ReadyWait {
+                    timeout: Duration::from_millis(timeout_ms),
+                    timeout_message,
+                };
+                let this = Rc::clone(self);
+                let producer = id.clone();
+                self.background.spawn(async move {
+                    let polled = this
+                        .readiness
+                        .poll_elsewhere(&producer, &wait, Some(&aborted), true, false)
+                        .await;
+                    if aborted.get() {
+                        return;
+                    }
+                    match polled {
+                        Ok(_) => this.readiness.settle(task, Ok(())),
+                        Err(e) => {
+                            let _ = this.fail_readiness(task, e).await;
+                        }
+                    }
+                });
+            }
+        }
+        self.continuous.insert_running(task, group_id, false);
+        drop(gate);
+
+        // Already running in another process, so the next tasks can go
+        self.schedule
+            .borrow_mut()
+            .mark_continuous_task_started(task);
+        self.schedule_next_tasks_and_release_threads().await?;
+        Ok(StartOutcome::Shared)
+    }
+
+    /// Runs a planned continuous task, then hands its exit on as the host's
+    /// exit handlers do. `unchecked`: the reason to warn it has no readiness
+    /// check, once the TUI has its pane, which would drop an earlier warning.
+    async fn run_continuous(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        running: Rc<RunningTask>,
+        unchecked: Option<String>,
+    ) {
+        let id = self.id(task);
+        let warn = async {
+            if let Some(reason) = &unchecked {
+                running.wait_started().await;
+                self.readiness.warn_unchecked(&id, reason).await?;
+            }
+            anyhow::Ok(())
+        };
+        let (ran, warned) = futures::join!(self.results(task, &running), warn);
+        let (code, output) = match ran {
+            Ok(outcome) => (outcome.code, outcome.terminal_output),
+            Err(e) => (1, format!("{e:#}")),
+        };
+        // A `readyWhen` match ends the run with commands still running
+        let commands_left = running.commands_left();
+        // Read before the drain below drops its watch
+        let js_handle = running.has_js_handle();
+        let handled: anyhow::Result<()> = async {
+            // Each failure is logged, so its exit is still handled
+            if let Err(e) = warned {
+                tracing::debug!("Failed to warn about {id}: {e:#}");
+            }
+            // Released first, so a failed output call cannot strand its row
+            self.release_running(&id);
+            // The reason it failed is appended to the output
+            self.readiness.failure_settled(task).await;
+            // A JS handle hears all of its output before the exit
+            if commands_left {
+                running.output_flushed().await;
+                self.outlive_exit(task, &running);
+            } else {
+                running.output_drained().await;
+                // Its commands may have ended since its run did
+                self.runs.forget_running_task(task, &running);
+            }
+            let failure = self.readiness.failure_reason(task);
+            if let Err(e) = self
+                .keep_continuous_output(
+                    task,
+                    code,
+                    &output,
+                    failure,
+                    running.printed_by_host(),
+                    running.writes_own_output(),
+                )
+                .await
+            {
+                tracing::debug!("Failed to keep the output of {id}: {e:#}");
+            }
+            let js_handle = self.continuous.take_js_handle(task).filter(|_| js_handle);
+            if let Some(js_handle) = js_handle {
+                js_handle.exit(code, &output).await;
+            }
+            self.handle_continuous_task_exit(task, code).await
+        }
+        .await;
+        self.continuous.remove_run(task);
+        if let Err(e) = handled {
+            tracing::debug!("Failed to handle the exit of {id}: {e:#}");
+        }
+    }
+
+    /// As `runTask` does when a continuous task exits: prints output that was
+    /// not streamed and leaves it at the terminal output path, with why it
+    /// failed its check
+    async fn keep_continuous_output(
+        &self,
+        task: TaskIdx,
+        code: i32,
+        output: &str,
+        readiness_failure: Option<String>,
+        print: bool,
+        written_by_child: bool,
+    ) -> anyhow::Result<()> {
+        if print && !self.statics[task].stream_output {
+            self.print_planned_output(&self.id(task), code, output)
+                .await?;
+        }
+        let Some(hash) = self.hash(task) else {
+            return Ok(());
+        };
+        let cache = Arc::clone(&self.cache);
+        let output = output.to_string();
+        let kept = super::caching::blocking(move || {
+            // A fork that writes its own output leaves its file
+            if !written_by_child {
+                cache.write_terminal_output(&hash, &output)?;
+            }
+            let kept = || -> std::io::Result<()> {
+                if let Some(reason) = readiness_failure {
+                    cache.append_terminal_output(&hash, &format!("\n{reason}\n"))?;
+                }
+                let size = cache.terminal_output_size(&hash)?;
+                cache
+                    .record_terminal_outputs(vec![(hash, size)])
+                    .map_err(std::io::Error::other)
+            };
+            anyhow::Ok(kept())
+        })
+        .await?;
+        if let Err(e) = kept {
+            tracing::warn!("Could not keep the output of {}\n\n{e}", self.id(task));
+        }
+        if !written_by_child {
+            self.cache_state.persist(task);
+        }
+        Ok(())
+    }
+
+    /// Commands left past the exit, as `ParallelRunningTasks` leaves them: a
+    /// JS handle still hears their output, and a kill still reaches them.
+    /// `waitForContinuousTaskExit` waits for them, so `runContinuousTasks`'
+    /// dispose waits for them too.
+    fn outlive_exit(self: &Rc<Self>, task: TaskIdx, running: &Rc<RunningTask>) {
+        let gone = self.continuous.open_commands_left(task);
+        let (this, running) = (Rc::clone(self), Rc::clone(running));
+        self.background.spawn(async move {
+            running.commands_gone().await;
+            running.output_drained().await;
+            this.runs.forget_running_task(task, &running);
+            drop(gone);
+        });
+    }
+
+    // endregion
+
+    // region exit
+
+    /// `handleContinuousTaskExit`, for a planned run's exit, or a shared
+    /// task's detach or vanished row
+    pub async fn handle_continuous_task_exit(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        code: i32,
+    ) -> anyhow::Result<()> {
+        self.continuous.wait_started(task).await;
+        let result = self.handle_exit(task, code).await;
+        self.continuous.exit_was_handled(task);
+        result
+    }
+
+    async fn handle_exit(self: &Rc<Self>, task: TaskIdx, code: i32) -> anyhow::Result<()> {
+        let Some((group_id, owns)) = self.continuous.group_of(task) else {
+            return Ok(());
+        };
+        self.readiness.failure_settled(task).await;
+        let id = self.id(task);
+        // Completed by cleanup, or failed its readiness check while running
+        if self.is_completed(task) {
+            if self.continuous.remove_running(task) && owns {
+                self.release_running(&id);
+            }
+            return Ok(());
+        }
+
+        let stopping_reason = self.continuous.stopping_reason(task);
+        let reason = if stopping_reason.is_some() || EXPECTED_TERMINATION_SIGNALS.contains(&code) {
+            if stopping_reason == Some(StopReason::Fulfilled) {
+                StopReason::Fulfilled
+            } else {
+                StopReason::Interrupted
+            }
+        } else if !self.is_continuous_task_needed(task)
+            && !self.is_initiating_task_failure(task, code)
+        {
+            // Nothing left depends on it, or an initiating task exited cleanly
+            StopReason::Fulfilled
+        } else {
+            tracing::error!("Task \"{id}\" is continuous but exited with code {code}");
+            StopReason::Crashed
+        };
+        self.complete_continuous_task(task, group_id, owns, reason)
+            .await
+    }
+
+    fn is_continuous_task_needed(&self, task: TaskIdx) -> bool {
+        self.schedule
+            .borrow()
+            .incomplete_tasks()
+            .any(|t| self.graph.deps(t, EdgeKind::Continuous).any(|d| d == task))
+    }
+
+    // Nothing kills a task the user asked for, so a non-zero exit before the
+    // run stops is the task failing on its own
+    fn is_initiating_task_failure(&self, task: TaskIdx, code: i32) -> bool {
+        code != 0
+            && self
+                .config
+                .initiating_task_ids
+                .contains(self.graph.id(task))
+            && !self.stop_requested()
+            && self.cleanup.borrow().is_none()
+    }
+
+    pub(super) async fn complete_continuous_task(
+        self: &Rc<Self>,
+        task: TaskIdx,
+        group_id: usize,
+        owns: bool,
+        reason: StopReason,
+    ) -> anyhow::Result<()> {
+        self.readiness.failure_settled(task).await;
+        let id = self.id(task);
+        self.continuous.remove_running(task);
+        if owns {
+            self.release_running(&id);
+        }
+        // A probe that does not need the child could still pass and release
+        // dependents of an exited producer
+        self.readiness.abort_probe(task);
+        if self.is_completed(task) {
+            return Ok(());
+        }
+
+        self.stamp_stopped_at(task);
+        let (status, display) = match reason {
+            StopReason::Fulfilled => (TaskStatus::Success, Some(TuiTaskStatus::Stopped)),
+            StopReason::Crashed => (TaskStatus::Failure, None),
+            StopReason::Interrupted => (TaskStatus::Stopped, None),
+        };
+        self.complete_with_display(
+            vec![(
+                TaskResult {
+                    task_id: id.clone(),
+                    status,
+                    code: status.code(),
+                    terminal_output: None,
+                },
+                display,
+            )],
+            group_id,
+        )
+        .await?;
+        // After the skip propagation, so a waiter reads as skipped, not failed
+        self.readiness.abort(task, "exited");
+        // Skipped dependents leave nothing in flight to wake the loops
+        self.release_threads();
+        Ok(())
+    }
+
+    /// `cleanUpUnneededContinuousTasks`
+    pub(super) fn clean_up_unneeded_continuous_tasks(self: &Rc<Self>) {
+        if !self.continuous.any_running() {
+            return;
+        }
+        let mut needed: HashSet<TaskIdx> = HashSet::new();
+        for t in self.schedule.borrow().incomplete_tasks() {
+            if self.graph[t].is_continuous()
+                && self.config.initiating_task_ids.contains(self.graph.id(t))
+            {
+                needed.insert(t);
+            }
+            needed.extend(self.graph.deps(t, EdgeKind::Continuous));
+        }
+        let unneeded = self.continuous.mark_unneeded(&needed);
+        for t in unneeded {
+            let this = Rc::clone(self);
+            // Not awaited, as `runningTask.kill()` is not
+            self.background.spawn(async move {
+                this.kill(t, None).await;
+            });
+        }
+    }
+
+    // endregion
+}
+
+/// A future that resolves once the sender sends or drops
+pub(super) fn gate() -> (tokio::sync::oneshot::Sender<()>, SharedUnit) {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    (
+        tx,
+        async move {
+            let _ = rx.await;
+        }
+        .boxed_local()
+        .shared(),
+    )
+}

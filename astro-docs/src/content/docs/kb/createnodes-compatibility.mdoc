@@ -162,12 +162,9 @@ function createNodesInternal(
 }
 ```
 
-## Future deprecation timeline
+## Deprecation status
 
-Nx is standardizing on the v2 API. Here's the planned timeline:
-
-- **Nx 22**: Both `createNodes` and `createNodesV2` can be exported with v2 signature. `createNodes` re-exported as `createNodesV2`.
-- **Nx 23**: The `createNodesV2` export will be marked as deprecated in TypeScript types. Use `createNodes` with v2 signature instead.
+The `createNodesV2` export is marked as deprecated in the TypeScript types. Export `createNodes` with the v2 signature instead. Nx still loads plugins that only export `createNodesV2`.
 
 ## Related documentation
 

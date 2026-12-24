@@ -3,9 +3,12 @@ import {
   calculateHashesForCreateNodes,
   clearRequireCache,
   getReadyCheckReadyWhen,
+  retryOnRequireEsmRace,
+  resolveInstalledPackage,
   loadConfigFile,
   PluginCache,
   hashObject,
+  hashFile,
   workspaceDataDirectory,
 } from '@nx/devkit/internal';
 import {
@@ -16,17 +19,26 @@ import {
   createNodesFromFiles,
   getPackageManagerCommand,
   joinPathFragments,
+  readJsonFile,
   type ProjectConfiguration,
 } from '@nx/devkit';
 
-import { dirname, join } from 'path';
-import { existsSync, readdirSync } from 'fs';
+import { dirname, join, resolve } from 'path';
+import { existsSync, readdirSync, statSync } from 'fs';
+import { pathToFileURL } from 'node:url';
 import { getLockFileName } from '@nx/js';
 import {
   addBuildAndWatchDepsTargets,
   isUsingTsSolutionSetup as _isUsingTsSolutionSetup,
 } from '@nx/js/internal';
-import { canResolve } from './router-plugin-utils';
+import { resolveOptionalModule } from './router-plugin-utils';
+import { createRequire } from 'node:module';
+
+// Node passes a stand-in require, without a cache, require.extensions or
+// Module._load, when an ESM loader hook supplies this module's source, as
+// Yarn PnP does.
+if (!require.cache) require = createRequire(__filename);
+
 export interface ReactRouterPluginOptions {
   buildTargetName?: string;
   devTargetName?: string;
@@ -35,10 +47,22 @@ export interface ReactRouterPluginOptions {
   watchDepsTargetName?: string;
 }
 
+type NormalizedReactRouterPluginOptions = ReactRouterPluginOptions &
+  Required<
+    Pick<
+      ReactRouterPluginOptions,
+      'buildTargetName' | 'devTargetName' | 'startTargetName'
+    >
+  >;
+
 type ReactRouterTargets = Pick<
   ProjectConfiguration,
   'targets' | 'metadata' | 'projectType'
 >;
+
+type CachedReactRouterTargets = ReactRouterTargets & {
+  configDependencyHashes: Record<string, string>;
+};
 
 const reactRouterConfigBlob = '**/react-router.config.{ts,js,cjs,cts,mjs,mts}';
 
@@ -51,7 +75,7 @@ export const createNodes: CreateNodes<ReactRouterPluginOptions> = [
       workspaceDataDirectory,
       `react-router-${optionsHash}.hash`
     );
-    const targetsCache = new PluginCache<ReactRouterTargets>(cachePath);
+    const targetsCache = new PluginCache<CachedReactRouterTargets>(cachePath);
 
     const isUsingTsSolutionSetup = _isUsingTsSolutionSetup();
 
@@ -84,15 +108,57 @@ export const createNodes: CreateNodes<ReactRouterPluginOptions> = [
       projectRoots.map((_) => [lockfile])
     );
 
+    const configFileHashes = new Map<string, string | null>();
+    const getConfigFileHash = (file: string) => {
+      if (!configFileHashes.has(file)) {
+        configFileHashes.set(file, hashFile(file) ?? null);
+      }
+      return configFileHashes.get(file) ?? null;
+    };
+
+    const getConfigDependencyHashes = (
+      dependencies: string[],
+      configLoadStartedAt: number
+    ): Record<string, string> | undefined => {
+      const hashes: Record<string, string> = {};
+      try {
+        for (const file of dependencies) {
+          const hash = getConfigFileHash(file);
+          if (hash === null) return undefined;
+          const { mtimeMs, ctimeMs } = statSync(file);
+          // Do not associate an earlier config result with newer file contents.
+          if (
+            mtimeMs >= configLoadStartedAt ||
+            ctimeMs >= configLoadStartedAt
+          ) {
+            return undefined;
+          }
+          hashes[file] = hash;
+        }
+      } catch {
+        return undefined;
+      }
+      return hashes;
+    };
+
     try {
       return await createNodesFromFiles(
         async (configFile, _, context, idx) => {
           const projectRoot = dirname(configFile);
 
           const hash = hashes[idx] + configFile;
-          if (!targetsCache.has(hash)) {
-            targetsCache.set(
-              hash,
+          const cachedTargets = targetsCache.get(hash);
+          let result: ReactRouterTargets;
+          if (
+            cachedTargets?.configDependencyHashes &&
+            Object.entries(cachedTargets.configDependencyHashes).every(
+              ([file, previousHash]) => getConfigFileHash(file) === previousHash
+            )
+          ) {
+            result = cachedTargets;
+          } else {
+            const configLoadStartedAt = Date.now();
+            const { configDependencies, ...inferredTargets } =
               await buildReactRouterTargets(
                 configFile,
                 projectRoot,
@@ -100,10 +166,19 @@ export const createNodes: CreateNodes<ReactRouterPluginOptions> = [
                 context,
                 isUsingTsSolutionSetup,
                 pmCommand
-              )
-            );
+              );
+            result = inferredTargets;
+            const configDependencyHashes =
+              configDependencies &&
+              getConfigDependencyHashes(
+                configDependencies,
+                configLoadStartedAt
+              );
+            if (configDependencyHashes) {
+              targetsCache.set(hash, { ...result, configDependencyHashes });
+            }
           }
-          const { projectType, metadata, targets } = targetsCache.get(hash);
+          const { projectType, metadata, targets } = result;
 
           const project: ProjectConfiguration = {
             root: projectRoot,
@@ -111,7 +186,7 @@ export const createNodes: CreateNodes<ReactRouterPluginOptions> = [
             metadata,
           };
 
-          if (project.targets[normalizedOptions.buildTargetName]) {
+          if (targets?.[normalizedOptions.buildTargetName]) {
             project.projectType = projectType;
           }
 
@@ -139,11 +214,11 @@ export const createNodesV2 = createNodes;
 async function buildReactRouterTargets(
   configFilePath: string,
   projectRoot: string,
-  options: ReactRouterPluginOptions,
+  options: NormalizedReactRouterPluginOptions,
   context: CreateNodesContext,
   isUsingTsSolutionSetup: boolean,
   pmCommand: ReturnType<typeof getPackageManagerCommand>
-): Promise<ReactRouterTargets> {
+): Promise<ReactRouterTargets & { configDependencies?: string[] }> {
   const namedInputs = getNamedInputs(projectRoot, context);
   const configPath = join(context.workspaceRoot, configFilePath);
 
@@ -168,14 +243,15 @@ async function buildReactRouterTargets(
     isUsingTsSolutionSetup
   );
 
+  const { readyWhen, configDependencies } = await getDevReadyWhen(
+    context.workspaceRoot,
+    join(context.workspaceRoot, projectRoot)
+  );
   targets[options.devTargetName] = await devTarget(
     projectRoot,
     namedInputs,
     isUsingTsSolutionSetup,
-    getDevReadyWhen(
-      context.workspaceRoot,
-      join(context.workspaceRoot, projectRoot)
-    )
+    readyWhen
   );
 
   if (serverBuildPath) {
@@ -200,6 +276,7 @@ async function buildReactRouterTargets(
     targets,
     metadata,
     projectType: isLibMode ? 'library' : 'application',
+    configDependencies,
   };
 }
 
@@ -207,7 +284,7 @@ async function getBuildTargetConfig(
   buildTargetName: string,
   projectRoot: string,
   buildDirectory: string,
-  serverBuildDirectory: string,
+  serverBuildDirectory: string | undefined,
   namedInputs: { [inputName: string]: any[] },
   isUsingTsSolutionSetup: boolean
 ) {
@@ -238,7 +315,10 @@ async function getBuildTargetConfig(
   return buildTarget;
 }
 
-async function getBuildPaths(reactRouterConfig, isLibMode: boolean) {
+async function getBuildPaths(
+  reactRouterConfig: { buildDirectory?: string } | undefined,
+  isLibMode: boolean
+) {
   return {
     buildDirectory: reactRouterConfig?.buildDirectory ?? 'build/client',
     ...(isLibMode
@@ -295,27 +375,107 @@ const viteConfigFiles = [
   'vite.config.cts',
 ];
 
-// The Vite check resolves the config when the task runs, with the task's env
-// and options, and waits for the server's port.
-function getDevReadyWhen(
+async function getDevReadyWhen(
   workspaceRoot: string,
   absoluteProjectRoot: string
-): TargetConfiguration['readyWhen'] {
+): Promise<{
+  readyWhen: TargetConfiguration['readyWhen'];
+  configDependencies?: string[];
+}> {
   // `react-router dev` serves with the default Vite config of its cwd.
   const configFile = viteConfigFiles.find((file) =>
     existsSync(join(absoluteProjectRoot, file))
   );
   if (!configFile) {
-    return undefined;
+    return { readyWhen: undefined, configDependencies: [] };
   }
-  // Nx runs the check from the workspace root, where @nx/vite may be missing
-  if (!canResolve('@nx/vite/ready-check', workspaceRoot)) {
-    return undefined;
+  // The command check runs from the workspace root and must resolve its helper there.
+  const viteReadyCheck = resolveOptionalModule(
+    '@nx/vite/ready-check',
+    workspaceRoot
+  );
+  if (!viteReadyCheck) {
+    return { readyWhen: undefined, configDependencies: [] };
   }
-  return getReadyCheckReadyWhen(
+  const commandReadyWhen = getReadyCheckReadyWhen(
     '@nx/vite/ready-check',
     configFile,
     'react-router-dev'
+  );
+  try {
+    let vitePackageJsonPath: string;
+    try {
+      vitePackageJsonPath = resolveInstalledPackage(
+        'vite/package.json',
+        [absoluteProjectRoot, dirname(viteReadyCheck)],
+        workspaceRoot
+      );
+    } catch {
+      // A linked @nx/vite may keep Vite in its own package directory.
+      const nxVitePackageJsonPath = resolveInstalledPackage(
+        '@nx/vite/package.json',
+        [workspaceRoot],
+        workspaceRoot
+      );
+      vitePackageJsonPath = resolveInstalledPackage(
+        'vite/package.json',
+        [dirname(viteReadyCheck)],
+        dirname(nxVitePackageJsonPath)
+      );
+    }
+    const viteExport = readJsonFile(vitePackageJsonPath).exports['.'];
+    // Vite 5/6 expose a deprecated CJS shim under the require condition.
+    const esmEntry =
+      typeof viteExport === 'string'
+        ? viteExport
+        : (viteExport.import?.default ?? viteExport.import);
+    const { loadConfigFromFile } = await import(
+      pathToFileURL(join(dirname(vitePackageJsonPath), esmEntry)).href
+    );
+    // Resolving serve plugins starts React Router's type generator. Loading only
+    // the config avoids a second generator deleting files the server is writing.
+    const viteConfig = await retryOnRequireEsmRace<{
+      config: { plugins?: unknown };
+      dependencies: string[];
+    } | null>(() =>
+      loadConfigFromFile(
+        {
+          command: 'serve',
+          mode: 'development',
+          isSsrBuild: false,
+          isPreview: false,
+        },
+        join(absoluteProjectRoot, configFile),
+        absoluteProjectRoot,
+        'silent'
+      )
+    );
+    return {
+      readyWhen: (await loadsReadySignalPlugin(viteConfig?.config.plugins))
+        ? { signal: true }
+        : commandReadyWhen,
+      configDependencies: viteConfig
+        ? [...new Set(viteConfig.dependencies.map((file) => resolve(file)))]
+        : undefined,
+    };
+  } catch {
+    // Optional readiness detection must not prevent graph creation.
+  }
+  return { readyWhen: commandReadyWhen };
+}
+
+async function loadsReadySignalPlugin(plugins: unknown): Promise<boolean> {
+  const plugin = await plugins;
+  if (Array.isArray(plugin)) {
+    return (await Promise.all(plugin.map(loadsReadySignalPlugin))).some(
+      Boolean
+    );
+  }
+  const candidate = plugin as { name?: unknown; apply?: unknown } | null;
+  // Function predicates may depend on the task environment.
+  return (
+    candidate?.name === 'nx-ready-signal' &&
+    (!candidate.apply || candidate.apply === 'serve')
   );
 }
 
@@ -346,13 +506,15 @@ async function startTarget(
   return startTarget;
 }
 
-function normalizeOptions(options: ReactRouterPluginOptions) {
+function normalizeOptions(
+  options: ReactRouterPluginOptions | undefined
+): NormalizedReactRouterPluginOptions {
   options ??= {};
-  options.buildTargetName ??= 'build';
-  options.devTargetName ??= 'dev';
-  options.startTargetName ??= 'start';
-
-  return options;
+  return Object.assign(options, {
+    buildTargetName: options.buildTargetName ?? 'build',
+    devTargetName: options.devTargetName ?? 'dev',
+    startTargetName: options.startTargetName ?? 'start',
+  });
 }
 
 function checkIfConfigFileShouldBeProject(

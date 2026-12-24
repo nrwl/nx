@@ -93,7 +93,13 @@ export function createTargetDefaultsResults(
   // (document order, later winning) — matching the in-key merge the reader does.
   const syntheticProjectsByKeyIndex: Record<
     string,
-    Record<number, Record<string, ProjectConfiguration>>
+    Record<
+      number,
+      Record<
+        string,
+        ProjectConfiguration & { targets: Record<string, TargetConfiguration> }
+      >
+    >
   > = {};
 
   const allRoots = new Set<string>([
@@ -406,6 +412,50 @@ export function readTargetDefaultsForTarget(
       command: opts?.command,
     }
   );
+}
+
+/**
+ * The `targetDefaults` graph construction applies to a target running
+ * `executor`, with the key they resolve from. Entries incompatible with the
+ * target are dropped, so `config` is `{}` when none of the key's entries apply.
+ */
+export function resolveApplicableTargetDefaults(
+  targetName: string,
+  targetDefaults: TargetDefaults | undefined,
+  executor: string | undefined,
+  opts: {
+    projectName?: string;
+    projectNode?: ProjectGraphProjectNode;
+    sourcePlugin?: string;
+  }
+): { key: string; config: Partial<TargetConfiguration> } | null {
+  if (!targetDefaults) return null;
+  const resolved = resolveTargetDefaultMatches(
+    normalizeTargetDefaults(targetDefaults),
+    targetName,
+    {
+      executor,
+      projectName: opts.projectName,
+      projectNode: opts.projectNode,
+      sourcePlugin: opts.sourcePlugin,
+      command: undefined,
+    }
+  );
+  if (!resolved) return null;
+
+  let config: Partial<TargetConfiguration> | null = null;
+  for (const match of resolved.matches) {
+    const synthetic = resolveCommandSyntacticSugar(
+      deepClone(match.config),
+      opts.projectNode?.data.root ?? targetName
+    );
+    if (!isCompatibleTarget({ executor }, synthetic)) continue;
+    config =
+      config === null
+        ? match.config
+        : mergeTargetConfigurations(match.config, config);
+  }
+  return { key: resolved.key, config: config ?? {} };
 }
 
 interface MatchContext {

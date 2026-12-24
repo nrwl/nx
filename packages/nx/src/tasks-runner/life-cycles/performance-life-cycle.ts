@@ -22,7 +22,8 @@ import {
 /**
  * Measures how much wall-clock a run loses to parallelism contention versus its
  * critical-path floor, and reports it at the end of a run. Added on every run by
- * `constructLifeCycles`, but only emitted where the report is flushed (the CLI
+ * `constructLifeCycles` unless the native experiment is on, where the native
+ * orchestrator analyzes the run instead. Only emitted where the report is flushed (the CLI
  * `invokeTasksRunner` path) — the programmatic `init-tasks-runner` path collects
  * timings but never displays them.
  *
@@ -118,8 +119,17 @@ export class PerformanceLifeCycle implements LifeCycle {
   }
 }
 
-/** The most recently constructed performance lifecycle, read after the run. Cleared once consumed. */
-let activePerformanceLifeCycle: PerformanceLifeCycle | null = null;
+/** What the report reads its summary from: this life cycle, or the native orchestrator's */
+export interface PerformanceSource {
+  getSummary(): PerformanceSummary | null;
+}
+
+/** The most recently constructed performance source, read after the run. Cleared once consumed. */
+let activePerformanceLifeCycle: PerformanceSource | null = null;
+
+export function setActivePerformanceSource(source: PerformanceSource): void {
+  activePerformanceLifeCycle = source;
+}
 
 /**
  * Structured report for the TUI's exit-countdown popup, or null when nothing to

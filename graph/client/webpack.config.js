@@ -1,8 +1,10 @@
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 // nx-ignore-next-line
 const { NxAppWebpackPlugin } = require('@nx/webpack/app-plugin');
 // nx-ignore-next-line
 const { NxReactWebpackPlugin } = require('@nx/react/webpack-plugin');
+
+const preact = dirname(require.resolve('preact/package.json'));
 
 module.exports = {
   output: {
@@ -15,11 +17,13 @@ module.exports = {
     },
   },
   resolve: {
+    // Absolute, because webpack resolves an aliased request from the importer,
+    // which pnpm's global virtual store places outside the repo.
     alias: {
-      react: 'preact/compat',
-      'react-dom/test-utils': 'preact/test-utils',
-      'react-dom': 'preact/compat', // Must be below test-utils
-      'react/jsx-runtime': 'preact/jsx-runtime',
+      react: join(preact, 'compat'),
+      'react-dom/test-utils': join(preact, 'test-utils'),
+      'react-dom': join(preact, 'compat'), // Must be below test-utils
+      'react/jsx-runtime': join(preact, 'jsx-runtime'),
     },
   },
   plugins: [

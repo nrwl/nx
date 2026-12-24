@@ -9,15 +9,25 @@ import type { NgPackagr } from 'ng-packagr';
 import { join, resolve } from 'path';
 import { from } from 'rxjs';
 import { mapTo, switchMap } from 'rxjs/operators';
+import { warnOnDeprecatedNgPackagrExecutor } from '../utilities/ng-packagr/deprecation';
 import { parseRemappedTsConfigAndMergeDefaults } from '../utilities/typescript';
 import { getNgPackagrInstance } from './ng-packagr-adjustments/ng-packagr';
 import type { BuildAngularLibraryExecutorOptions } from './schema';
 
+export type NormalizedLibraryExecutorOptions =
+  BuildAngularLibraryExecutorOptions & { project: string };
+
 async function initializeNgPackagr(
-  options: BuildAngularLibraryExecutorOptions,
+  options: NormalizedLibraryExecutorOptions,
   context: ExecutorContext,
-  projectDependencies: DependentBuildableProjectNode[]
+  projectDependencies: DependentBuildableProjectNode[],
+  projectRoot: string
 ): Promise<NgPackagr> {
+  warnOnDeprecatedNgPackagrExecutor(
+    '@nx/angular:package',
+    context.projectName,
+    context.root
+  );
   const ngPackagr = await getNgPackagrInstance();
   ngPackagr.forProject(resolve(context.root, options.project));
 
@@ -25,7 +35,7 @@ async function initializeNgPackagr(
     const remappedTsConfigFilePath = createTmpTsConfig(
       join(context.root, options.tsConfig),
       context.root,
-      context.projectsConfigurations.projects[context.projectName].root,
+      projectRoot,
       projectDependencies
     );
     const tsConfig = await parseRemappedTsConfigAndMergeDefaults(
@@ -46,39 +56,50 @@ async function initializeNgPackagr(
  */
 export function createLibraryExecutor(
   initializeNgPackagr: (
-    options: BuildAngularLibraryExecutorOptions,
+    options: NormalizedLibraryExecutorOptions,
     context: ExecutorContext,
-    projectDependencies: DependentBuildableProjectNode[]
+    projectDependencies: DependentBuildableProjectNode[],
+    projectRoot: string
   ) => Promise<NgPackagr>
 ) {
   return async function* (
-    options: BuildAngularLibraryExecutorOptions,
+    rawOptions: BuildAngularLibraryExecutorOptions,
     context: ExecutorContext
   ) {
-    options.project ??= join(
-      context.projectsConfigurations.projects[context.projectName].root,
-      'ng-package.json'
-    );
+    const { projectName, targetName } = context;
+    if (!projectName || !targetName) {
+      throw new Error('The library executor must be run for a project target.');
+    }
+    const projectRoot =
+      context.projectsConfigurations.projects[projectName].root;
+    const options: NormalizedLibraryExecutorOptions = {
+      ...rawOptions,
+      project: rawOptions.project ?? join(projectRoot, 'ng-package.json'),
+    };
 
     const { dependencies } = calculateProjectBuildableDependencies(
       context.taskGraph,
       context.projectGraph,
       context.root,
-      context.projectName,
-      context.targetName,
+      projectName,
+      targetName,
       context.configurationName
     );
 
     if (options.watch) {
       return yield* eachValueFrom(
-        from(initializeNgPackagr(options, context, dependencies)).pipe(
+        from(
+          initializeNgPackagr(options, context, dependencies, projectRoot)
+        ).pipe(
           switchMap((packagr) => packagr.watch()),
           mapTo({ success: true })
         )
       );
     }
 
-    return from(initializeNgPackagr(options, context, dependencies))
+    return from(
+      initializeNgPackagr(options, context, dependencies, projectRoot)
+    )
       .pipe(
         switchMap((packagr) => packagr.build()),
         mapTo({ success: true })

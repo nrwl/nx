@@ -16,10 +16,14 @@ import {
 } from '../tokens';
 import { getExecutorForTask } from '../utils';
 import { formatDuration } from '../../native';
+import {
+  getReadyWhenShapeErrors,
+  isPositiveInteger,
+  MAX_DURATION,
+  PROBE_KEYS,
+} from './ready-when-shape';
 
 export const DEFAULT_READY_TIMEOUT = 600_000;
-// Node timers take at most a signed 32-bit count of milliseconds
-const MAX_DURATION = 2_147_483_647;
 
 // No interval means the probe's own default applies. A command's env is set
 // only by getReadyWhen, which knows the env the producer runs with.
@@ -52,8 +56,6 @@ export interface ReadyWhenWait {
   description: string;
 }
 
-const PROBE_KEYS = ['url', 'port', 'command', 'logMatches', 'signal'] as const;
-
 class EnvUnknownHere extends Error {}
 
 // A value that reads the producer's env. It keeps its written form, and
@@ -74,13 +76,13 @@ const PATHLESS_TOKENS = new Set([
   'projectName',
 ]);
 
-export interface ReadyWhenData {
+export type ReadyWhenData = {
   workspaceRoot: string;
   projectRoot: string;
   projectName: string;
   options: Record<string, unknown>;
   env: () => NodeJS.ProcessEnv;
-}
+};
 
 export function normalizeReadyWhen(
   readyWhen: ReadyWhen,
@@ -104,17 +106,19 @@ function resolveReadyWhen(
       `Task "${taskId}" has an invalid "readyWhen": ${reason}.`
     );
 
-  if (typeof readyWhen !== 'object' || readyWhen === null) {
-    throw invalid('expected an object');
+  const [shapeError] = getReadyWhenShapeErrors(readyWhen);
+  if (shapeError) {
+    throw invalid(shapeError);
   }
 
   const config = readyWhen as unknown as Record<string, unknown>;
+  const dataByName: Record<string, unknown> = data;
   const scope: TokenScope = {
     isToken: (name, path) =>
       path === undefined
         ? PATHLESS_TOKENS.has(name)
         : name === 'options' || name === 'env',
-    read: (name, path) => readPath(data[name], path),
+    read: (name, path) => readPath(dataByName[name], path),
     env: { read: data.env },
     noValue: (token) => {
       throw invalid(`"${token}" has no value`);
@@ -149,7 +153,7 @@ function resolveReadyWhen(
     try {
       nodes = parseTokens(value, tokenScope);
     } catch (e) {
-      throw invalid(e.message);
+      throw invalid(e instanceof Error ? e.message : String(e));
     }
     try {
       return renderTokens(nodes, tokenScope);
@@ -173,21 +177,10 @@ function resolveReadyWhen(
     return value;
   };
   const present = PROBE_KEYS.filter((key) => config[key] != null);
-  if (present.length !== 1) {
-    throw invalid(
-      `expected exactly one of ${PROBE_KEYS.map((k) => `"${k}"`).join(', ')}`
-    );
-  }
-  const timeout = config.timeout ?? DEFAULT_READY_TIMEOUT;
-  if (!isDuration(timeout)) {
-    throw invalid(`"timeout" must be an integer from 1 to ${MAX_DURATION}`);
-  }
+  const timeout = (config.timeout ?? DEFAULT_READY_TIMEOUT) as number;
   const shared: { timeout: number; interval?: number } = { timeout };
   if (config.interval != null) {
-    if (!isDuration(config.interval)) {
-      throw invalid(`"interval" must be an integer from 1 to ${MAX_DURATION}`);
-    }
-    shared.interval = config.interval;
+    shared.interval = config.interval as number;
   }
 
   switch (present[0]) {
@@ -259,15 +252,8 @@ function resolveReadyWhen(
       }
       return { kind: 'logMatches', logMatches, ...shared };
     }
-    case 'signal': {
-      if (config.signal !== true) {
-        throw invalid('"signal" must be true');
-      }
-      if (config.interval != null) {
-        throw invalid('"interval" is not used by "signal"');
-      }
+    case 'signal':
       return { kind: 'signal', timeout };
-    }
   }
 }
 
@@ -453,11 +439,14 @@ export function getReadyWhenInputs(
     return null;
   }
   const node = projectGraph.nodes[task.target.project];
-  const target = node.data.targets[task.target.target];
+  const target = node.data.targets?.[task.target.target];
+  if (!target) {
+    return null;
+  }
   const { schema } = getExecutorForTask(task, projects);
   const options = combineOptionsForExecutor(
     task.overrides as Options,
-    task.target.configuration ?? target.defaultConfiguration,
+    task.target.configuration ?? target.defaultConfiguration ?? '',
     target,
     schema,
     task.target.project,
@@ -485,7 +474,8 @@ export function mayReportReadyUrl(
   if (typeof readyWhen !== 'object' || readyWhen === null) {
     return false;
   }
-  const kind = PROBE_KEYS.find((key) => readyWhen[key] != null);
+  const config = new Map<string, unknown>(Object.entries(readyWhen));
+  const kind = PROBE_KEYS.find((key) => config.get(key) != null);
   switch (kind) {
     case 'signal':
       return true;
@@ -526,14 +516,6 @@ export function getReadyDependencies(
     }
   }
   return readyDependencies;
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) > 0;
-}
-
-function isDuration(value: unknown): value is number {
-  return isPositiveInteger(value) && value <= MAX_DURATION;
 }
 
 function isHttpUrl(value: string): boolean {

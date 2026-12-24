@@ -1,9 +1,7 @@
-// Require the real chalk module by resolving its actual path
-// to avoid circular reference from moduleNameMapper
+// Absolute path: newer jest-resolve applies moduleNameMapper to
+// require.resolve('chalk'), which would return this mock.
 const path = require('path');
-const realChalkPath = require.resolve('chalk', {
-  paths: [path.join(__dirname, '../../node_modules')],
-});
+const realChalkPath = path.join(__dirname, '../../node_modules/chalk');
 const chalk = require(realChalkPath);
 
 // chalk v4 is a Chalk instance where color methods (green, blue, etc.)

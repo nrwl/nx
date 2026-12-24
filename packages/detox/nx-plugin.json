@@ -1,0 +1,12 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/detox/plugin",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/{detox.config,.detoxrc}.{json,js}"
+        }
+      }
+    }
+  }
+}

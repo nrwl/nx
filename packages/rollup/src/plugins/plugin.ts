@@ -142,7 +142,7 @@ async function createNodesInternal(
 async function buildRollupTarget(
   configFilePath: string,
   projectRoot: string,
-  options: RollupPluginOptions,
+  options: Required<RollupPluginOptions>,
   context: CreateNodesContext,
   isTsSolutionSetup: boolean,
   pmc: ReturnType<typeof getPackageManagerCommand>
@@ -198,6 +198,8 @@ async function buildRollupTarget(
         : ['default', '^default']),
       { externalDependencies: ['rollup'] },
       TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+      // A dependency consumed as built is read from its build's outputs.
+      { dependentTasksOutputFiles: '**/*', transitive: true },
     ],
     outputs,
     metadata: {
@@ -307,11 +309,11 @@ async function filterRollupConfigs(
 }
 
 function normalizeOptions(
-  options: RollupPluginOptions
+  options: RollupPluginOptions | undefined
 ): Required<RollupPluginOptions> {
   return {
-    buildTargetName: options.buildTargetName ?? 'build',
-    buildDepsTargetName: options.buildDepsTargetName ?? 'build-deps',
-    watchDepsTargetName: options.watchDepsTargetName ?? 'watch-deps',
+    buildTargetName: options?.buildTargetName ?? 'build',
+    buildDepsTargetName: options?.buildDepsTargetName ?? 'build-deps',
+    watchDepsTargetName: options?.watchDepsTargetName ?? 'watch-deps',
   };
 }

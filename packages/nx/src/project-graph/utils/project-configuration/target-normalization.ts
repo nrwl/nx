@@ -8,6 +8,7 @@ import {
   parseExecutor,
 } from '../../../command-line/run/executor-utils';
 import { readJsonFile } from '../../../utils/fileutils';
+import type { PackageJson } from '../../../utils/package-json';
 import { toProjectName } from '../../../config/to-project-name';
 import {
   isProjectWithExistingNameError,
@@ -28,16 +29,23 @@ import type { ConfigurationSourceMaps } from './source-maps';
 
 import { existsSync } from 'node:fs';
 import { analyzeWorktreeConflicts } from '../../../utils/git-worktrees';
+import {
+  getReadyWhenShapeErrors,
+  PROBE_KEYS,
+} from '../../../tasks-runner/readiness/ready-when-shape';
 import { join } from 'path';
 
 export function validateProject(
   project: ProjectConfiguration,
   // name -> project
-  knownProjects: Record<string, ProjectConfiguration>
-) {
+  knownProjects: Record<string, ProjectConfiguration>,
+  workspaceRoot: string
+): asserts project is ProjectConfiguration & { name: string } {
   if (!project.name) {
     try {
-      const { name } = readJsonFile(join(project.root, 'package.json'));
+      const { name } = readJsonFile<PackageJson>(
+        join(workspaceRoot, project.root, 'package.json')
+      );
       if (!name) {
         throw new Error(`Project at ${project.root} has no name provided.`);
       }
@@ -45,7 +53,8 @@ export function validateProject(
     } catch {
       throw new ProjectWithNoNameError(project.root);
     }
-  } else if (
+  }
+  if (
     knownProjects[project.name] &&
     knownProjects[project.name].root !== project.root
   ) {
@@ -127,6 +136,8 @@ const KNOWN_ULTRACACHE_KEYS = new Set<string>([
   'collectStats',
   'ignoreReads',
   'ignoreWrites',
+  'includeUnstableFiles',
+  'excludeFolderStateHash',
   NX_SPREAD_TOKEN,
 ]);
 
@@ -162,17 +173,12 @@ function validateTargetUltracache(
     return [];
   }
 
-  const targetSourceMaps = sourceMaps?.[projectRoot];
-  const [file, plugin] =
-    targetSourceMaps?.[`targets.${targetName}.ultracache`] ??
-    targetSourceMaps?.[`targets.${targetName}`] ??
-    [];
-  const origin = file
-    ? ` (defined in ${file})`
-    : plugin
-      ? ` (defined by ${plugin})`
-      : '';
-  const where = `"${targetName}" in project "${projectName}"${origin}`;
+  const where = `"${targetName}" in project "${projectName}"${describeOrigin(
+    sourceMaps,
+    projectRoot,
+    targetName,
+    'ultracache'
+  )}`;
 
   if (!isObject(ultracache)) {
     return [
@@ -187,7 +193,7 @@ function validateTargetUltracache(
   for (const key of Object.keys(ultracache)) {
     if (!KNOWN_ULTRACACHE_KEYS.has(key)) {
       errors.push(
-        `"ultracache.${key}" for target ${where} is not an ultracache option. Supported options are "mode", "collectStats", "ignoreReads" and "ignoreWrites".`
+        `"ultracache.${key}" for target ${where} is not an ultracache option. Supported options are "mode", "collectStats", "ignoreReads", "ignoreWrites", "includeUnstableFiles" and "excludeFolderStateHash".`
       );
     }
   }
@@ -206,13 +212,17 @@ function validateTargetUltracache(
     );
   }
 
-  if (
-    ultracache.collectStats !== undefined &&
-    typeof ultracache.collectStats !== 'boolean'
-  ) {
-    errors.push(
-      `"ultracache.collectStats" for target ${where} must be a boolean, but it is ${describeUltracacheValue(ultracache.collectStats)}.`
-    );
+  for (const key of [
+    'collectStats',
+    'includeUnstableFiles',
+    'excludeFolderStateHash',
+  ] as const) {
+    const value = ultracache[key];
+    if (value !== undefined && typeof value !== 'boolean') {
+      errors.push(
+        `"ultracache.${key}" for target ${where} must be a boolean, but it is ${describeUltracacheValue(value)}.`
+      );
+    }
   }
 
   for (const key of ['ignoreReads', 'ignoreWrites'] as const) {
@@ -237,6 +247,57 @@ function validateTargetUltracache(
   }
 
   return errors;
+}
+
+function describeOrigin(
+  sourceMaps: ConfigurationSourceMaps,
+  projectRoot: string,
+  targetName: string,
+  property: string
+): string {
+  const targetSourceMaps = sourceMaps?.[projectRoot];
+  const [file, plugin] =
+    targetSourceMaps?.[`targets.${targetName}.${property}`] ??
+    targetSourceMaps?.[`targets.${targetName}`] ??
+    [];
+  return file
+    ? ` (defined in ${file})`
+    : plugin
+      ? ` (defined by ${plugin})`
+      : '';
+}
+
+// Returns messages for the same reason as validateTargetUltracache. Values
+// that depend on placeholders are checked when the task runs.
+function validateTargetReadyWhen(
+  readyWhen: unknown,
+  projectName: string,
+  projectRoot: string,
+  targetName: string,
+  sourceMaps: ConfigurationSourceMaps
+): string[] {
+  if (readyWhen == null || hasNoProbe(readyWhen)) {
+    return [];
+  }
+  const where = `Target "${targetName}" in project "${projectName}"${describeOrigin(
+    sourceMaps,
+    projectRoot,
+    targetName,
+    'readyWhen'
+  )}`;
+  return getReadyWhenShapeErrors(readyWhen).map(
+    (reason) => `${where} has an invalid "readyWhen": ${reason}.`
+  );
+}
+
+// Such as a targetDefaults `{ "...": true, timeout }`, expanded on a target
+// with no check to extend. Only a task that waits for it reads it.
+function hasNoProbe(readyWhen: unknown): boolean {
+  if (typeof readyWhen !== 'object' || readyWhen === null) {
+    return false;
+  }
+  const config = readyWhen as Record<string, unknown>;
+  return PROBE_KEYS.every((key) => config[key] == null);
 }
 
 function normalizeTargets(
@@ -264,6 +325,17 @@ function normalizeTargets(
     targetErrorMessage.push(
       ...validateTargetUltracache(
         target.ultracache,
+        project.name ?? project.root,
+        project.root,
+        targetName,
+        sourceMaps
+      ).map((message) => `- ${message}`)
+    );
+
+    targetErrorMessage.push(
+      ...validateTargetReadyWhen(
+        // Tasks of other targets never read it
+        target.continuous === true ? target.readyWhen : undefined,
         project.name ?? project.root,
         project.root,
         targetName,
@@ -319,7 +391,9 @@ export function validateAndNormalizeProjectRootMap(
     const project = projectRootMap[root];
     // We're setting `// targets` as a comment `targets` is empty due to Project Crystal.
     // Strip it before returning configuration for usage.
-    if (project['// targets']) delete project['// targets'];
+    if ('// targets' in project && project['// targets']) {
+      delete project['// targets'];
+    }
 
     // We initially did this in the project.json plugin, but
     // that resulted in project.json files without names causing
@@ -342,7 +416,7 @@ export function validateAndNormalizeProjectRootMap(
     }
 
     try {
-      validateProject(project, projects);
+      validateProject(project, projects, workspaceRoot);
       projects[project.name] = project;
     } catch (e) {
       if (isProjectWithNoNameError(e)) {

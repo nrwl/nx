@@ -23,6 +23,7 @@
     "dist",
     "!dist/tsconfig.tsbuildinfo",
     "!dist/package.json",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -61,6 +62,7 @@
   },
   "homepage": "https://nx.dev",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "generators": "./generators.json",
   "ng-update": {
     "requirements": {},
@@ -71,14 +73,13 @@
     "@nx/devkit": "workspace:*",
     "@nx/eslint": "workspace:*",
     "@nx/js": "workspace:*",
-    "@phenomnomnominal/tsquery": "catalog:typescript",
-    "@typescript-eslint/type-utils": "catalog:eslint",
     "jsonc-parser": "catalog:",
     "magic-string": "~0.30.2",
     "picocolors": "catalog:",
     "picomatch": "catalog:",
     "semver": "catalog:",
-    "tslib": "catalog:typescript"
+    "tslib": "catalog:typescript",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@nx/storybook": "workspace:*",
@@ -90,6 +91,7 @@
     "@angular-devkit/build-angular": "catalog:angular-supported-versions",
     "@angular-devkit/core": "catalog:angular-supported-versions",
     "@angular-devkit/schematics": "catalog:angular-supported-versions",
+    "@angular/compiler-cli": "catalog:angular-supported-versions",
     "@nx/cypress": "workspace:*",
     "@nx/playwright": "workspace:*",
     "@schematics/angular": "catalog:angular-supported-versions",
@@ -97,13 +99,16 @@
     "@nx/webpack": "workspace:*",
     "ng-packagr": "catalog:angular-supported-versions",
     "rxjs": "catalog:angular-supported-versions",
-    "webpack-merge": "^5.8.0"
+    "webpack-merge": "^5.8.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "@angular/build": {
       "optional": true
     },
     "@angular-devkit/build-angular": {
+      "optional": true
+    },
+    "@angular/compiler-cli": {
       "optional": true
     },
     "@nx/cypress": {

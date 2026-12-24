@@ -2,9 +2,8 @@ import type {
   ExpandedPluginConfiguration,
   NxJsonConfiguration,
 } from '@nx/devkit';
-import picomatch = require('picomatch');
 import type { TscPluginOptions } from '../../plugins/typescript/plugin';
-import { findMatchingConfigFiles } from '@nx/devkit/internal';
+import { matchPluginFiles } from '@nx/devkit/internal';
 
 export function ensureProjectIsIncludedInPluginRegistrations(
   nxJson: NxJsonConfiguration,
@@ -37,15 +36,13 @@ export function ensureProjectIsIncludedInPluginRegistrations(
       // actually process it (its path matches the plugin's createNodes glob)
       // before the registration's include/exclude filters are applied.
       const tsconfigPath = `${projectRoot}/tsconfig.json`;
-      const matchingConfigFiles = picomatch('**/tsconfig.json', { dot: true })(
-        tsconfigPath
-      )
-        ? findMatchingConfigFiles(
-            [tsconfigPath],
-            registration.include,
-            registration.exclude
-          )
-        : [];
+      const matchingConfigFiles = matchPluginFiles([tsconfigPath], {
+        pattern: '**/tsconfig.json',
+        include: registration.include,
+        exclude: registration.exclude,
+        name: registration.plugin,
+        index,
+      });
       if (matchingConfigFiles.length) {
         // it's included by the plugin registration, check if the user-specified options would result
         // in the appropriate build task being inferred, if not, we need to exclude it
@@ -99,20 +96,20 @@ export function ensureProjectIsIncludedInPluginRegistrations(
   if (!isIncluded) {
     // the project is not included by any plugin registration with an inferred build task
     // with the given name, so we create a new plugin registration for it
-    const registration: ExpandedPluginConfiguration<TscPluginOptions> = {
-      plugin: '@nx/js/typescript',
-      include: [`${projectRoot}/*`],
-      options: {
-        typecheck: { targetName: 'typecheck' },
-      },
+    const options: TscPluginOptions = {
+      typecheck: { targetName: 'typecheck' },
     };
-
     if (buildTargetName) {
-      registration.options.build = {
+      options.build = {
         targetName: buildTargetName,
         configName: 'tsconfig.lib.json',
       };
     }
+    const registration: ExpandedPluginConfiguration<TscPluginOptions> = {
+      plugin: '@nx/js/typescript',
+      include: [`${projectRoot}/*`],
+      options,
+    };
 
     nxJson.plugins.push(registration);
   }

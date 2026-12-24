@@ -5,8 +5,8 @@ import { isAiAgent } from '../../../native';
  * agent's terminal session. Used to short-circuit the agentic flow so we never
  * spawn an inner agent inside an outer agent.
  *
- * Native `isAiAgent()` covers all supported agents (Claude Code, Cursor,
- * OpenCode, Codex, Gemini, Replit) via parent-process env-var sniffing.
+ * Native `isAiAgent()` covers every agent that `native/utils/ai.rs` detects
+ * from environment variables.
  */
 export function isInsideAgent(): boolean {
   return isAiAgent();

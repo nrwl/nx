@@ -33,17 +33,19 @@ function updateJsonValue(
   config: TargetConfiguration,
   callback: (x: string) => void | string
 ): boolean {
-  function recur(obj, key, value): boolean {
+  function recur(obj: object, key: string | number, value: unknown): boolean {
     let changed = false;
     if (typeof value === 'string') {
       const result = callback(value);
-      if (result && obj[key] !== result) {
-        obj[key] = result;
+      if (result && value !== result) {
+        Reflect.set(obj, key, result);
         changed = true;
       }
     } else if (Array.isArray(value)) {
-      value.forEach((x, idx) => recur(value, idx, x));
-    } else if (typeof value === 'object') {
+      value.forEach((x, idx) => {
+        changed = recur(value, idx, x) || changed;
+      });
+    } else if (value && typeof value === 'object') {
       Object.entries(value).forEach(([k, v]) => {
         changed = recur(value, k, v) || changed;
       });

@@ -298,7 +298,7 @@ The real value isn't raw scaffolding, AI can do that too. It's deterministic, co
 
 In large workspaces, unchecked dependencies between projects lead to architectural drift. Both tools offer mechanisms to enforce boundaries, but with different maturity and scope.
 
-Nx has provided [module boundary rules](/docs/features/enforce-module-boundaries) since its earliest versions. You assign tags to projects and define which tags can depend on which, enforced as a lint rule. For polyglot workspaces where ESLint isn't available, Nx also offers [conformance rules](/docs/enterprise/conformance) that work across any language.
+Nx has provided [module boundary rules](/docs/features/enforce-module-boundaries) since its earliest versions. You assign tags to projects and define which tags can depend on which, enforced as a lint rule. For polyglot workspaces where ESLint isn't available, Nx also offers [conformance rules](/docs/features/conformance) that work across any language.
 
 This becomes especially important with AI coding agents. Boundary rules act as guardrails, preventing agents from creating arbitrary cross-project dependencies that violate your architecture.
 
@@ -315,7 +315,7 @@ Turborepo can orchestrate any language by wrapping CLI commands in `package.json
 
 ## AI integration
 
-Nx actively embraces AI and autonomous agents across the entire development lifecycle, not only individual features. Running [`nx configure-ai-agents`](/blog/nx-ai-agent-skills) sets up everything your AI agent needs in one command: agent skills, an MCP server, and `CLAUDE.md` / `AGENTS.md` guidelines. It works across **Claude Code, Cursor, GitHub Copilot, Gemini, Codex, and OpenCode**.
+Nx actively embraces AI and autonomous agents across the entire development lifecycle, not only individual features. Running [`nx configure-ai-agents`](/blog/nx-ai-agent-skills) sets up everything your AI agent needs in one command: agent skills and an MCP server. It works across **Claude Code, Codex, and OpenCode**.
 
 - **[Agent skills](/blog/why-we-deleted-most-of-our-mcp-tools)** teach agents _how_ to work in your monorepo: when to use generators, how to explore the project graph, how to run tasks efficiently. Skills are loaded incrementally, keeping context focused and token-efficient.
 - **[Self-healing CI](/docs/features/ci-features/self-healing-ci)** is a specialized AI agent that runs on CI, monitors runs, diagnoses broken tasks, provides verified fixes, and automatically identifies and [re-runs flaky tasks](/docs/kb/flaky-tasks).
@@ -330,7 +330,7 @@ Nx works on any CI provider out of the box. Run `nx affected` or `nx run-many` i
 
 Turborepo supports CI through remote caching (Vercel Remote Cache) plus flags like `--affected` and `--filter` to scope what runs. What it doesn't provide is built-in distributed CI agents, self-healing CI, or flaky-test recovery.
 
-![Nx Cloud CI report integrated into a GitHub PR](../../../assets/guides/adopting-nx/ci-report.avif)
+![Nx Cloud report integrated into a GitHub PR](../../../assets/guides/adopting-nx/ci-report.avif)
 
 ### Distributed CI
 
@@ -439,7 +439,7 @@ Turborepo has a more simplified version of a TUI which shows task output in a sp
 ### IDE extensions
 
 [Nx Console](/docs/getting-started/editor-setup) provides extensions for VS Code and WebStorm/IntelliJ with close to 2 million installations.
-You can run tasks, explore the project graph, scaffold with generators, and inspect Nx Cloud CI runs directly from your editor.
+You can run tasks, explore the project graph, scaffold with generators, and inspect CI runs on Nx Cloud directly from your editor.
 It also includes a language server that provides autocompletion in `nx.json` and `project.json` files.
 
 Turborepo provides basic LSP support for `turbo.json`.

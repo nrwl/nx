@@ -1,0 +1,9 @@
+[package]
+name = "nx_json_schema"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nx_js_value = { path = "../js_value" }
+regress = { version = "0.12", features = ["utf16"] }

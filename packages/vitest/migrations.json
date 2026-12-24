@@ -249,6 +249,31 @@
           "alwaysAddToPackageJson": false
         }
       }
+    },
+    "24.2.0-happy-dom": {
+      "version": "24.2.0-beta.5",
+      "requires": {
+        "happy-dom": "<21.0.4"
+      },
+      "packages": {
+        "happy-dom": {
+          "version": "^21.0.4",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "24.2.0-analog": {
+      "version": "24.2.0-beta.5",
+      "packages": {
+        "@analogjs/vite-plugin-angular": {
+          "version": "~2.9.8",
+          "alwaysAddToPackageJson": false
+        },
+        "@analogjs/vitest-angular": {
+          "version": "~2.9.8",
+          "alwaysAddToPackageJson": false
+        }
+      }
     }
   }
 }

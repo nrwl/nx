@@ -3,6 +3,7 @@ import chalk from 'chalk';
 
 import {
   CreateWorkspaceOptions,
+  removedAgents,
   supportedAgents,
 } from '../src/create-workspace-options';
 import {
@@ -68,7 +69,8 @@ import {
   writeAiOutput,
   buildSuccessResult,
   buildErrorResult,
-  buildTemplateRequiredResult,
+  AGENT_CI_PROMPT,
+  getRequiredInput,
   SUGGESTED_WORKSPACE_NAME,
 } from '../src/utils/ai/ai-output';
 
@@ -316,7 +318,7 @@ export const commandsObject: yargs.Argv<Arguments> = yargs
           .option('aiAgents', {
             describe: chalk.dim`List of AI agents to configure. Use "none" to skip.`,
             type: 'array',
-            choices: [...supportedAgents, 'none'],
+            choices: [...supportedAgents, ...removedAgents, 'none'],
           })
           .option('template', {
             describe: chalk.dim`GitHub template repository to use. Available templates: nrwl/empty-template, nrwl/react-template, nrwl/angular-template, nrwl/typescript-template`,
@@ -327,7 +329,7 @@ export const commandsObject: yargs.Argv<Arguments> = yargs
             type: 'boolean',
             default: false,
           }),
-        withNxCloud,
+        (argv) => withNxCloud(argv).choices('nxCloud', ['nx-cloud']),
         withUseGitHub,
         withAllPrompts,
         withPackageManager,
@@ -352,9 +354,9 @@ export const commandsObject: yargs.Argv<Arguments> = yargs
 // This keeps --help clean for human users
 if (isAiAgent()) {
   commandsObject
-    .example(chalk.green('AI AGENTS (RECOMMENDED):'), '')
+    .example(chalk.green('AI AGENTS'), AGENT_CI_PROMPT)
     .example(
-      '  npx create-nx-workspace@latest myorg --template=empty --nxCloud=yes --interactive=false',
+      '  npx create-nx-workspace@latest myorg --template=empty --ci=<choice>',
       ''
     )
     .example('', '')
@@ -391,7 +393,7 @@ process.on('SIGINT', async () => {
     },
   });
 
-  const { directory, connectUrl } = getInterruptedWorkspaceState();
+  const { directory, connectUrl, nxCloudCI } = getInterruptedWorkspaceState();
 
   if (directory) {
     const path = require('path');
@@ -408,9 +410,11 @@ process.on('SIGINT', async () => {
         '',
         'To complete the setup:',
         `  1. Ensure your repo is pushed (e.g. ${githubUrl})`,
-        connectUrl
-          ? `  2. Connect to Nx Cloud: ${connectUrl}`
-          : '  2. Connect to Nx Cloud: Run "nx connect"',
+        nxCloudCI
+          ? '  2. Run "npx nx-cloud onboard --skip-ci-optimization" inside the workspace, then commit and push nx.json'
+          : connectUrl
+            ? `  2. Connect to Nx Cloud: ${connectUrl}`
+            : '  2. Connect to Nx Cloud: Run "nx connect"',
       ],
     });
   }
@@ -453,6 +457,7 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       template: chosenTemplate ?? '',
       preset: chosenPreset ?? '',
       connectUrl: workspaceInfo.connectUrl ?? '',
+      nxCloudLoginRequired: workspaceInfo.nxCloudLoginRequired,
       nodeVersion: process.versions.node,
       packageManager: packageManager ?? '',
       aiAgent: aiMode,
@@ -466,7 +471,9 @@ async function main(parsedArgs: yargs.Arguments<Arguments>) {
       workspaceName: parsedArgs.name,
       template: chosenTemplate,
       preset: chosenPreset,
+      nxCloudCI: parsedArgs.nxCloud === 'nx-cloud',
       nxCloudConnectUrl: workspaceInfo.connectUrl,
+      nxCloudError: workspaceInfo.nxCloudError,
     });
     writeAiOutput(successResult);
   } else if (parsedArgs.nxCloud && workspaceInfo.nxCloudInfo) {
@@ -540,12 +547,40 @@ async function normalizeArgsMiddleware(
   try {
     rawArgs = { ...argv };
 
+    // Normalize both spellings before the template and custom preset paths split.
+    // Consume the --ci alias here so it can't override --nxCloud=skip in nx new.
+    if (argv.nxCloud === 'yes' || argv.nxCloud === 'nx-cloud') {
+      argv.nxCloud = 'nx-cloud';
+      delete argv.ci;
+    }
+
     // AI Agent Detection: When an AI agent is detected, switch to AI-optimized mode
     const aiMode = isAiAgent();
 
     if (aiMode) {
       // Force non-interactive mode for AI agents
       argv.interactive = false;
+
+      const requiredInput = getRequiredInput({
+        workspaceName: argv.name || (argv._[0] as string),
+        template: argv.template,
+        preset: argv.preset,
+        nxCloud: argv.nxCloud,
+      });
+      if (requiredInput) {
+        writeAiOutput(requiredInput);
+        await recordStat({
+          nxVersion,
+          command: 'create-nx-workspace',
+          useCloud: false,
+          meta: {
+            type: 'cancel',
+            flowVariant: getFlowVariant(),
+            aiAgent: true,
+          },
+        });
+        process.exit(0); // The agent reads needs_input from the JSON result.
+      }
 
       // Map legacy presets to templates for AI agents
       // Many AI models were trained on old preset syntax, so we convert them.
@@ -578,29 +613,6 @@ async function normalizeArgsMiddleware(
         }
       }
 
-      // Check if --template or --preset was EXPLICITLY provided via CLI
-      const templateProvided = Boolean(rawArgs.template);
-      const presetProvided = Boolean(rawArgs.preset);
-
-      // If no template/preset provided, output help and exit
-      // AI agent must explicitly choose a template after asking the user
-      if (!templateProvided && !presetProvided) {
-        const workspaceName = (argv.name as string) || (argv._[0] as string);
-        writeAiOutput(buildTemplateRequiredResult(workspaceName));
-        await recordStat({
-          nxVersion,
-          command: 'create-nx-workspace',
-          useCloud: false,
-          meta: {
-            type: 'cancel',
-            flowVariant: getFlowVariant(),
-            aiAgent: true,
-          },
-        });
-        process.exit(0); // Exit 0 - JSON output has success: false, AI parses that
-      }
-
-      // Log starting progress (only if we have a template)
       logProgress('starting', `Creating Nx workspace v${nxVersion}...`);
 
       // Use suggested workspace name if not provided
@@ -736,7 +748,8 @@ async function normalizeArgsMiddleware(
           useGitHub =
             nxCloud === 'skip'
               ? undefined
-              : nxCloud === 'github' ||
+              : nxCloud === 'nx-cloud' ||
+                nxCloud === 'github' ||
                 (await determineIfGitHubWillBeUsed(argv));
         } else {
           // No CLI arg: use simplified prompt (same as template flow)
@@ -1259,23 +1272,8 @@ async function determineReactOptions(
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
           },
           {
-            value: 'less',
-            label: 'LESS              [ https://lesscss.org     ]',
-          },
-          {
-            value: 'styled-components',
-            label:
-              'styled-components [ https://styled-components.com            ]',
-          },
-          {
-            value: '@emotion/styled',
-            label:
-              'emotion           [ https://emotion.sh                       ]',
-          },
-          {
-            value: 'styled-jsx',
-            label:
-              'styled-jsx        [ https://www.npmjs.com/package/styled-jsx ]',
+            value: 'none',
+            label: 'None',
           },
         ],
         initial: 'css',
@@ -1379,10 +1377,6 @@ async function determineVueOptions(
           {
             value: 'scss',
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
-          },
-          {
-            value: 'less',
-            label: 'LESS              [ https://lesscss.org     ]',
           },
           { value: 'none', label: 'None' },
         ],
@@ -1508,6 +1502,10 @@ async function determineAngularOptions(
             label: 'SASS(.scss)       [ https://sass-lang.com   ]',
           },
           {
+            value: 'sass',
+            label: 'SASS(.sass)       [ https://sass-lang.com   ]',
+          },
+          {
             value: 'less',
             label: 'LESS              [ https://lesscss.org     ]',
           },
@@ -1603,7 +1601,7 @@ async function determineNodeOptions(
   let preset: Preset;
   let appName: string;
   let framework: 'express' | 'fastify' | 'koa' | 'nest' | 'none';
-  let bundler = parsedArgs.bundler;
+  let bundler: NodeArguments['bundler'] | undefined = parsedArgs.bundler;
   let docker: boolean;
   let linter: undefined | Linter;
   let unitTestRunner: undefined | 'none' | 'jest' | 'vitest' = undefined;

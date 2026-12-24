@@ -1,5 +1,6 @@
 import '@nx/devkit/internal-testing-utils/mock-project-graph';
 import {
+  NxJsonConfiguration,
   ProjectConfiguration,
   Tree,
   addProjectConfiguration,
@@ -12,13 +13,17 @@ import { createRequire } from 'module';
 
 // `addLintingToProject` loads @nx/eslint through ensurePackage (`require`), so
 // the spy must live on the CJS channel.
-const cjsLinter = createRequire(import.meta.url)('@nx/eslint');
+const cjsLinter = createRequire(__filename)('@nx/eslint');
 const lintProjectGenerator = vi.fn(cjsLinter.lintProjectGenerator);
-mockCjsModule(import.meta.url, '@nx/eslint', {
+mockCjsModule(__filename, '@nx/eslint', {
   ...cjsLinter,
   lintProjectGenerator,
 });
 import { addLintingGenerator } from './add-linting';
+
+type EslintRc = {
+  overrides: { files: string | string[]; parserOptions?: unknown }[];
+};
 
 describe('addLinting generator', () => {
   let tree: Tree;
@@ -120,9 +125,9 @@ describe('addLinting generator', () => {
 
     expect(lintProjectGenerator).not.toHaveBeenCalled();
     expect(tree.exists('.oxlintrc.json')).toBe(true);
-    const plugins = (readJson(tree, 'nx.json').plugins ?? []).map((p) =>
-      typeof p === 'string' ? p : p.plugin
-    );
+    const plugins = (
+      readJson<NxJsonConfiguration>(tree, 'nx.json').plugins ?? []
+    ).map((p) => (typeof p === 'string' ? p : p.plugin));
     expect(plugins).toContain('@nx/oxlint');
     // The one observable this generator alone controls. `addLintingToProject`
     // resolves the linter again on its own, so the oxlint config and the plugin
@@ -179,6 +184,19 @@ describe('addLinting generator', () => {
     expect(devDependencies['@typescript-eslint/utils']).toBe('^8.58.0');
   });
 
+  it('should install ESLint v10 when the workspace uses the latest Angular version', async () => {
+    await addLintingGenerator(tree, {
+      linter: 'eslint',
+      prefix: 'myOrg',
+      projectName: appProjectName,
+      projectRoot: appProjectRoot,
+      skipFormat: true,
+    });
+
+    const { devDependencies } = readJson(tree, 'package.json');
+    expect(devDependencies['eslint']).toBe('^10.0.0');
+  });
+
   it('should correctly generate the .eslintrc.json file', async () => {
     process.env.ESLINT_USE_FLAT_CONFIG = 'false';
     await addLintingGenerator(tree, {
@@ -204,11 +222,15 @@ describe('addLinting generator', () => {
       enableTypedLinting: true,
     });
 
-    const eslintConfig = readJson(tree, `${appProjectRoot}/.eslintrc.json`);
+    const eslintConfig = readJson<EslintRc>(
+      tree,
+      `${appProjectRoot}/.eslintrc.json`
+    );
     const tsOverride = eslintConfig.overrides.find((o) =>
       o.files.includes('*.ts')
     );
-    expect(tsOverride.parserOptions).toEqual({
+    expect(tsOverride).toBeDefined();
+    expect(tsOverride?.parserOptions).toEqual({
       project: [`${appProjectRoot}/tsconfig.*?.json`],
     });
     expect(
@@ -234,11 +256,15 @@ describe('addLinting generator', () => {
       skipFormat: true,
     });
 
-    const eslintConfig = readJson(tree, `${appProjectRoot}/.eslintrc.json`);
+    const eslintConfig = readJson<EslintRc>(
+      tree,
+      `${appProjectRoot}/.eslintrc.json`
+    );
     const tsOverride = eslintConfig.overrides.find((o) =>
       o.files.includes('*.ts')
     );
-    expect(tsOverride.parserOptions).toEqual({
+    expect(tsOverride).toBeDefined();
+    expect(tsOverride?.parserOptions).toEqual({
       project: [`${appProjectRoot}/tsconfig.*?.json`],
     });
   });
@@ -260,11 +286,15 @@ describe('addLinting generator', () => {
       skipFormat: true,
     });
 
-    const eslintConfig = readJson(tree, `${appProjectRoot}/.eslintrc.json`);
+    const eslintConfig = readJson<EslintRc>(
+      tree,
+      `${appProjectRoot}/.eslintrc.json`
+    );
     const tsOverride = eslintConfig.overrides.find((o) =>
       o.files.includes('*.ts')
     );
-    expect(tsOverride.parserOptions).toBeUndefined();
+    expect(tsOverride).toBeDefined();
+    expect(tsOverride?.parserOptions).toBeUndefined();
   });
 
   it('should not carry over parserOptions.project when the project service is also on', async () => {
@@ -285,11 +315,15 @@ describe('addLinting generator', () => {
       skipFormat: true,
     });
 
-    const eslintConfig = readJson(tree, `${appProjectRoot}/.eslintrc.json`);
+    const eslintConfig = readJson<EslintRc>(
+      tree,
+      `${appProjectRoot}/.eslintrc.json`
+    );
     const tsOverride = eslintConfig.overrides.find((o) =>
       o.files.includes('*.ts')
     );
-    expect(tsOverride.parserOptions).toBeUndefined();
+    expect(tsOverride).toBeDefined();
+    expect(tsOverride?.parserOptions).toBeUndefined();
   });
 
   it('should not set parserOptions in the .eslintrc.json file when typed linting is disabled', async () => {
@@ -302,11 +336,15 @@ describe('addLinting generator', () => {
       skipFormat: true,
     });
 
-    const eslintConfig = readJson(tree, `${appProjectRoot}/.eslintrc.json`);
+    const eslintConfig = readJson<EslintRc>(
+      tree,
+      `${appProjectRoot}/.eslintrc.json`
+    );
     const tsOverride = eslintConfig.overrides.find((o) =>
       o.files.includes('*.ts')
     );
-    expect(tsOverride.parserOptions).toBeUndefined();
+    expect(tsOverride).toBeDefined();
+    expect(tsOverride?.parserOptions).toBeUndefined();
   });
 
   it('should not touch the package.json when run with `--skipPackageJson`', async () => {
@@ -351,7 +389,7 @@ describe('addLinting generator', () => {
       "import nx from "@nx/eslint-plugin";
       import baseConfig from "../../eslint.config.mjs";
 
-      export default [
+      const eslintConfig = [
           ...nx.configs["flat/angular"],
           ...nx.configs["flat/angular-template"],
           ...baseConfig,
@@ -404,12 +442,14 @@ describe('addLinting generator', () => {
               rules: {}
           }
       ];
+
+      export default eslintConfig;
       "
     `);
     expect(tree.read('eslint.config.mjs', 'utf-8')).toMatchInlineSnapshot(`
       "import nx from "@nx/eslint-plugin";
 
-      export default [
+      const eslintConfig = [
           ...nx.configs["flat/base"],
           ...nx.configs["flat/typescript"],
           ...nx.configs["flat/javascript"],
@@ -461,6 +501,8 @@ describe('addLinting generator', () => {
               rules: {}
           }
       ];
+
+      export default eslintConfig;
       "
     `);
   });

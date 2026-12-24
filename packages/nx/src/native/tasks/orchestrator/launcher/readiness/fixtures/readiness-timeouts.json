@@ -1,0 +1,32 @@
+[
+  {
+    "timeout": 1,
+    "description": "port 4200",
+    "message": "Task \"app:serve\" did not become ready within 1ms (readyWhen: port 4200). If it needs longer, set \"timeout\": 2 in the target's \"readyWhen\", as { \"...\": true, \"timeout\": 2 } to keep an inferred check. To change the check, set \"readyWhen\" on the target or in \"targetDefaults\" in nx.json, or set it to null to turn it off."
+  },
+  {
+    "timeout": 1500,
+    "description": "url http://localhost:4200",
+    "message": "Task \"app:serve\" did not become ready within 1.5s (readyWhen: url http://localhost:4200). If it needs longer, set \"timeout\": 3000 in the target's \"readyWhen\", as { \"...\": true, \"timeout\": 3000 } to keep an inferred check. To change the check, set \"readyWhen\" on the target or in \"targetDefaults\" in nx.json, or set it to null to turn it off."
+  },
+  {
+    "timeout": 60000,
+    "description": "logMatches \"ready\"",
+    "message": "Task \"app:serve\" did not become ready within 1m 0s (readyWhen: logMatches \"ready\"). If it needs longer, set \"timeout\": 120000 in the target's \"readyWhen\", as { \"...\": true, \"timeout\": 120000 } to keep an inferred check. To change the check, set \"readyWhen\" on the target or in \"targetDefaults\" in nx.json, or set it to null to turn it off."
+  },
+  {
+    "timeout": 3723000,
+    "description": "signal",
+    "message": "Task \"app:serve\" did not become ready within 62m 3s (readyWhen: signal). If it needs longer, set \"timeout\": 7446000 in the target's \"readyWhen\", as { \"...\": true, \"timeout\": 7446000 } to keep an inferred check. To change the check, set \"readyWhen\" on the target or in \"targetDefaults\" in nx.json, or set it to null to turn it off."
+  },
+  {
+    "timeout": 1073741824,
+    "description": "command \"curl localhost\"",
+    "message": "Task \"app:serve\" did not become ready within 17895m 42s (readyWhen: command \"curl localhost\"). If it needs longer, set \"timeout\": 2147483647 in the target's \"readyWhen\", as { \"...\": true, \"timeout\": 2147483647 } to keep an inferred check. To change the check, set \"readyWhen\" on the target or in \"targetDefaults\" in nx.json, or set it to null to turn it off."
+  },
+  {
+    "timeout": 2147483647,
+    "description": "port 0",
+    "message": "Task \"app:serve\" did not become ready within 35791m 24s (readyWhen: port 0). If it needs longer, set \"timeout\": 2147483647 in the target's \"readyWhen\", as { \"...\": true, \"timeout\": 2147483647 } to keep an inferred check. To change the check, set \"readyWhen\" on the target or in \"targetDefaults\" in nx.json, or set it to null to turn it off."
+  }
+]

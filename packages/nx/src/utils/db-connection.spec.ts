@@ -1,95 +1,73 @@
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { closeDbConnection, connectToNxDb } from '../native';
-import {
-  getDbConnection,
-  getLocalDbConnection,
-  removeDbConnections,
-} from './db-connection';
 
-vi.mock('../native', () => ({
-  connectToNxDb: vi.fn(() => ({})),
-  closeDbConnection: vi.fn(),
-}));
+describe('where databases live', () => {
+  let dir: string;
+  let machineDb: string;
+  let removeDbConnections: () => void;
 
-vi.mock('./cache-directory', () => ({
-  sharedDataDirectory: vi.fn(() => '/shared/workspace-data'),
-  workspaceDataDirectoryForWorkspace: vi.fn(() => '/local/workspace-data'),
-}));
+  const databases = () =>
+    readdirSync(join(dir, 'data')).filter((name) => name.endsWith('.db'));
 
-vi.mock('./workspace-root', () => ({ workspaceRoot: '/workspace' }));
+  beforeAll(() => {
+    const probe = mkdtempSync(join(tmpdir(), 'nx-machine-db-'));
+    closeDbConnection(connectToNxDb(probe));
+    [machineDb] = readdirSync(probe).filter((name) => name.endsWith('.db'));
+    rmSync(probe, { recursive: true, force: true });
+  });
 
-describe.each([
-  ['getDbConnection', getDbConnection, '/shared/workspace-data'],
-  ['getLocalDbConnection', getLocalDbConnection, '/local/workspace-data'],
-] as const)('%s', (_name, getConnection, directory) => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.stubEnv('NX_DB_NAME', undefined);
+  beforeEach(async () => {
+    vi.resetModules();
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'nx-db-connection-')));
+    // Nothing is shared, so every database is in the workspace data directory.
+    vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', join(dir, 'data'));
+    ({ removeDbConnections } = await import('./db-connection'));
   });
 
   afterEach(() => {
     removeDbConnections();
     vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  it.each([undefined, ''])(
-    'uses the machine default when NX_DB_NAME is %j',
-    (value) => {
-      vi.stubEnv('NX_DB_NAME', value);
+  describe.each(['true', 'false'])('with CI=%s', (ci) => {
+    beforeEach(() => vi.stubEnv('CI', ci));
 
-      getConnection();
+    it('should name the task cache database by machine, even in the workspace', async () => {
+      const { getDbConnection } = await import('./db-connection');
+      getDbConnection();
 
-      expect(connectToNxDb).toHaveBeenCalledWith(directory, undefined);
+      expect(databases()).toEqual([machineDb]);
+    });
+
+    it("should not name the checkout's own database by machine", async () => {
+      const { getLocalDbConnection } = await import('./db-connection');
+      getLocalDbConnection();
+
+      const [name, ...others] = databases();
+      expect(others).toEqual([]);
+      expect(name).toMatch(/^workspace-v\d+\.db$/);
+    });
+  });
+
+  it.each([
+    ['true', /^workspace-v\d+\.db$/],
+    ['false', /^plugin-cache-v\d+\.db$/],
+  ])(
+    'should keep plugin results with CI=%s in %s',
+    async (ci, expectedName) => {
+      vi.stubEnv('CI', ci);
+      const { withPluginCache } =
+        await import('../project-graph/plugins/isolation/plugin-cache-db');
+
+      expect(withPluginCache((cache) => cache.result('none'), 'failed')).toBe(
+        null
+      );
+      const [name, ...others] = databases();
+      expect(others).toEqual([]);
+      expect(name).toMatch(expectedName);
     }
   );
-
-  it('uses NX_DB_NAME when no explicit name is provided', () => {
-    vi.stubEnv('NX_DB_NAME', 'ci');
-
-    getConnection();
-
-    expect(connectToNxDb).toHaveBeenCalledWith(directory, 'ci');
-  });
-
-  it('prefers an explicit name over NX_DB_NAME', () => {
-    vi.stubEnv('NX_DB_NAME', 'ci');
-
-    getConnection({ dbName: 'custom' });
-
-    expect(connectToNxDb).toHaveBeenCalledWith(directory, 'custom');
-  });
-
-  it('reuses a connection for the same resolved name', () => {
-    vi.stubEnv('NX_DB_NAME', 'ci');
-
-    const connection = getConnection();
-
-    expect(getConnection({ dbName: 'ci' })).toBe(connection);
-    expect(connectToNxDb).toHaveBeenCalledTimes(1);
-  });
-
-  it('opens separate connections when NX_DB_NAME changes', () => {
-    vi.stubEnv('NX_DB_NAME', 'first');
-    const first = getConnection();
-    vi.stubEnv('NX_DB_NAME', 'second');
-    const second = getConnection();
-
-    expect(first).not.toBe(second);
-    expect(connectToNxDb).toHaveBeenCalledTimes(2);
-    expect(connectToNxDb).toHaveBeenLastCalledWith(directory, 'second');
-
-    removeDbConnections();
-    expect(closeDbConnection).toHaveBeenCalledTimes(2);
-    expect(closeDbConnection).toHaveBeenCalledWith(first);
-    expect(closeDbConnection).toHaveBeenCalledWith(second);
-  });
-
-  it('keeps the name "default" distinct from the machine default', () => {
-    const machineDefault = getConnection();
-    vi.stubEnv('NX_DB_NAME', 'default');
-    const namedDefault = getConnection();
-
-    expect(namedDefault).not.toBe(machineDefault);
-    expect(connectToNxDb).toHaveBeenCalledTimes(2);
-    expect(connectToNxDb).toHaveBeenLastCalledWith(directory, 'default');
-  });
 });

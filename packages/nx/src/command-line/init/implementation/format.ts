@@ -3,10 +3,7 @@ import * as path from 'node:path';
 import { chunkify } from '../../../utils/chunkify';
 import { detectFormatter } from '../../../utils/formatters';
 import { writeWithOxfmt } from '../../../utils/formatters/oxfmt';
-import {
-  filterToPrettierSupportedFiles,
-  writeWithPrettier,
-} from '../../../utils/formatters/prettier';
+import { writeWithPrettier } from '../../../utils/formatters/prettier';
 import { output } from '../../../utils/output';
 
 /**
@@ -99,12 +96,7 @@ export async function formatInitWrites(
         }
       }
     } else {
-      // oxfmt needs no equivalent filter - it silently skips file types it
-      // does not handle and exits 0. prettier still formats the rest of the
-      // batch, but exits 2 on one unsupported file, which would end a
-      // successful init with a spurious warning and prettier's own stderr.
-      const supported = await filterToPrettierSupportedFiles(files);
-      for (const chunk of chunkify(supported)) {
+      for (const chunk of chunkify(files)) {
         if (chunk.length) {
           writeWithPrettier(chunk, repoRoot);
         }
@@ -116,7 +108,7 @@ export async function formatInitWrites(
         ? `Could not format the files ${command} wrote with ${formatter}.`
         : `Could not work out which formatter to use for the files ${command} wrote.`,
       bodyLines: [
-        ...(e?.message ? [e.message] : []),
+        ...(e instanceof Error && e.message ? [e.message] : []),
         'Run "nx format:write" to format them.',
       ],
     });

@@ -57,22 +57,86 @@ describe('upgrade-to-angular-22-2 migration', () => {
     });
   });
 
+  function declareDevDependency(name: string, version: string): void {
+    updateJson(tree, 'package.json', (json) => ({
+      ...json,
+      devDependencies: { ...json.devDependencies, [name]: version },
+    }));
+  }
+
+  function installPackage(name: string, version: string): void {
+    writeJson(tree, `node_modules/${name}/package.json`, { name, version });
+  }
+
   test.each([
     `import { mount } from 'cypress/angular';`,
     `import { nxComponentTestingPreset } from '@nx/angular/plugins/component-testing';`,
   ])(
-    'should keep Angular 22.1 for Cypress component testing (%s)',
+    'should keep Angular 22.1 for Cypress component testing on a Cypress below 16.4 (%s)',
     async (content) => {
+      declareDevDependency('cypress', '~16.3.0');
+      installPackage('cypress', '16.3.0');
       tree.write('libs/ui/cypress/support/component.ts', content);
 
       const result = await migration(tree);
 
       expect(readAngularCore()).toBe('~22.1.0');
-      expect(result.nextSteps).toEqual([
-        'Kept Angular 22.1. Cypress component testing (libs/ui/cypress/support/component.ts) fails with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259). A later Nx migration updates Angular once these issues are fixed. To update before then, move the Angular packages to 22.2 by hand and work around the issues.',
+      expect(result?.nextSteps).toEqual([
+        'Kept Angular 22.1. Cypress component testing (libs/ui/cypress/support/component.ts) needs Cypress 16.4.0 or higher to run with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259), and the workspace has Cypress 16.3.0. Update Cypress to 16.4.0 or higher, then update the Angular packages to 22.2.',
       ]);
     }
   );
+
+  it('should update Angular for Cypress component testing on Cypress 16.4 or higher', async () => {
+    declareDevDependency('cypress', '^16.4.0');
+    tree.write(
+      'libs/ui/cypress/support/component.ts',
+      `import { mount } from 'cypress/angular';`
+    );
+
+    const result = await migration(tree);
+
+    expect(readAngularCore()).toBe('~22.2.0');
+    expect(result).toBeUndefined();
+  });
+
+  it("should keep Angular 22.1 for Cypress component testing when the root package.json doesn't declare Cypress", async () => {
+    tree.write(
+      'libs/ui/cypress/support/component.ts',
+      `import { mount } from 'cypress/angular';`
+    );
+
+    const result = await migration(tree);
+
+    expect(readAngularCore()).toBe('~22.1.0');
+    expect(result?.nextSteps).toEqual([
+      "Kept Angular 22.1. Cypress component testing (libs/ui/cypress/support/component.ts) needs Cypress 16.4.0 or higher to run with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259), and the root package.json doesn't declare Cypress. Move the Angular packages to 22.2 by hand once these component tests run on Cypress 16.4.0 or higher.",
+    ]);
+  });
+
+  it('should list both reasons when Cypress component testing and Module Federation keep Angular 22.1', async () => {
+    declareDevDependency('cypress', '^15.20.1');
+    installPackage('cypress', '15.21.2');
+    tree.write(
+      'libs/ui/cypress/support/component.ts',
+      `import { mount } from 'cypress/angular';`
+    );
+    addWebpackProject('host', {
+      executor: '@nx/angular:webpack-browser',
+      options: { customWebpackConfig: { path: 'apps/host/webpack.config.ts' } },
+    });
+    tree.write(
+      'apps/host/webpack.config.ts',
+      `import { withModuleFederation } from '@nx/module-federation/angular';`
+    );
+
+    const result = await migration(tree);
+
+    expect(readAngularCore()).toBe('~22.1.0');
+    expect(result?.nextSteps).toEqual([
+      'Kept Angular 22.1. Cypress component testing (libs/ui/cypress/support/component.ts) needs Cypress 16.4.0 or higher to run with the webpack-dev-server 6 that Angular 22.2 installs (https://github.com/cypress-io/cypress/issues/34259), and the workspace has Cypress 15.21.2. Module Federation builds (apps/host/webpack.config.ts) fail with the webpack 5.111 that Angular 22.2 installs (https://github.com/module-federation/core/issues/5077). Update Cypress to 16.4.0 or higher. A later Nx migration updates Angular once the Module Federation issue is fixed. To update before then, move the Angular packages to 22.2 by hand and work around it.',
+    ]);
+  });
 
   test.each([
     {
@@ -105,7 +169,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
       const result = await migration(tree);
 
       expect(readAngularCore()).toBe('~22.1.0');
-      expect(result.nextSteps[0]).toContain(
+      expect(result?.nextSteps[0]).toContain(
         'Module Federation builds (tools/webpack/with-mf.ts) fail'
       );
     }
@@ -133,7 +197,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
     const result = await migration(tree);
 
     expect(readAngularCore()).toBe('~22.1.0');
-    expect(result.nextSteps[0]).toContain(
+    expect(result?.nextSteps[0]).toContain(
       'Module Federation builds (apps/legacy/webpack.config.js) fail'
     );
   });
@@ -159,7 +223,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
     const result = await migration(tree);
 
     expect(readAngularCore()).toBe('~22.1.0');
-    expect(result.nextSteps[0]).toContain(
+    expect(result?.nextSteps[0]).toContain(
       'Module Federation builds (apps/remote/webpack.prod.config.ts) fail'
     );
   });
@@ -232,7 +296,7 @@ describe('upgrade-to-angular-22-2 migration', () => {
     const result = await migration(tree);
 
     expect(readAngularCore()).toBe('~22.1.0');
-    expect(result.nextSteps[0]).toContain(
+    expect(result?.nextSteps[0]).toContain(
       'libs/webpack-utils/src/index.ts import it, and the migration could not tell whether an Angular webpack build does: apps/host/webpack.config.ts loads "@myorg/webpack-utils", which is not an installed package'
     );
   });

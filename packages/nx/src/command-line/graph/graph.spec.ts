@@ -2,13 +2,14 @@ import type { Mock } from 'vitest';
 import * as http from 'node:http';
 import type { Server } from 'node:net';
 import type { FileData } from '../../config/project-graph';
-import { expandFilesInput, HashPlanner } from '../../native';
+import { HashPlanner } from '../../native';
 import {
   createProjectGraphAndSourceMapsAsync,
   createProjectGraphAsync,
 } from '../../project-graph/project-graph';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
 import { allFileData } from '../../utils/all-file-data';
+import { expandFilesInputUsingContext } from '../../utils/workspace-context';
 import {
   getExpandedTaskInputs,
   isSameOriginLocalRequest,
@@ -23,7 +24,10 @@ vi.mock('../../native', async (importOriginal) => ({
   ...(await importOriginal<any>()),
   HashPlanner: vi.fn(),
   transferProjectGraph: vi.fn((g) => g),
-  expandFilesInput: vi.fn((_root: string, globs: string[]) =>
+}));
+vi.mock('../../utils/workspace-context', async () => ({
+  ...(await vi.importActual('../../utils/workspace-context')),
+  expandFilesInputUsingContext: vi.fn(async (_root: string, globs: string[]) =>
     globs.filter((g) => !g.startsWith('!'))
   ),
 }));
@@ -171,8 +175,8 @@ describe('getExpandedTaskInputs', () => {
       'myproj:build': [
         // grouped workspace inputs: exact file + top-level glob
         'workspace:[{workspaceRoot}/package.json,{workspaceRoot}/*.md]',
-        // project root fileset
-        'myproj:{projectRoot}/src/**/*',
+        'myproj:{projectRoot}/src/**/*.ts',
+        'myproj:{projectRoot}/src/index.ts,{projectRoot}/README.md',
         // "other" named input
         'ProjectConfiguration',
         // external dependency (has a modifier prefix)
@@ -189,7 +193,15 @@ describe('getExpandedTaskInputs', () => {
 
     const cache = new Map<string, Record<string, string[]>>();
     const result = await getExpandedTaskInputs(
-      makeResponse(),
+      makeResponse({
+        fileMap: {
+          myproj: [
+            { file: 'libs/myproj/src/index.ts', hash: 'a' },
+            { file: 'libs/myproj/project.json', hash: 'b' },
+            { file: 'libs/myproj/README.md', hash: 'c' },
+          ],
+        },
+      }),
       cache,
       'myproj:build'
     );
@@ -197,8 +209,7 @@ describe('getExpandedTaskInputs', () => {
     expect(result).toEqual({
       // workspace roots are sorted, then the ProjectConfiguration file is appended
       general: ['package.json', 'readme.md', 'libs/myproj/project.json'],
-      // project root glob only matches files under libs/myproj/src
-      myproj: ['libs/myproj/src/index.ts'],
+      myproj: ['libs/myproj/src/index.ts', 'libs/myproj/README.md'],
       external: ['npm:some-pkg'],
     });
     // and the same result is stored in the cache
@@ -220,7 +231,9 @@ describe('getExpandedTaskInputs', () => {
       'myproj:build'
     );
 
-    expect(expandFilesInput as unknown as Mock).toHaveBeenCalledWith(
+    expect(
+      expandFilesInputUsingContext as unknown as Mock
+    ).toHaveBeenCalledWith(
       expect.any(String),
       ['libs/myproj/generated/a.json', '!libs/myproj/generated/b.json'],
       ['libs/myproj']
@@ -241,7 +254,9 @@ describe('getExpandedTaskInputs', () => {
     const cache = new Map<string, Record<string, string[]>>();
     await getExpandedTaskInputs(makeResponse(), cache, 'myproj:build');
 
-    expect(expandFilesInput as unknown as Mock).toHaveBeenCalledWith(
+    expect(
+      expandFilesInputUsingContext as unknown as Mock
+    ).toHaveBeenCalledWith(
       expect.any(String),
       [
         '{nx,tsconfig.base}.json',
@@ -278,7 +293,9 @@ describe('getExpandedTaskInputs', () => {
 
     await getExpandedTaskInputs(makeResponse(), new Map(), 'myproj:build');
 
-    expect(expandFilesInput as unknown as Mock).toHaveBeenCalledWith(
+    expect(
+      expandFilesInputUsingContext as unknown as Mock
+    ).toHaveBeenCalledWith(
       expect.any(String),
       ['libs/myproj/{a.json', 'libs/myproj/b.json'],
       ['libs/myproj']

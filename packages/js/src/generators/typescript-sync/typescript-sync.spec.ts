@@ -1,4 +1,5 @@
 import {
+  type NxJsonConfiguration,
   readJson,
   readNxJson,
   updateJson,
@@ -8,7 +9,14 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import * as ts from 'typescript';
 import { syncGenerator } from './typescript-sync';
+
+function readNxJsonOrThrow(tree: Tree): NxJsonConfiguration {
+  const nxJson = readNxJson(tree);
+  if (!nxJson) throw new Error('nx.json not found');
+  return nxJson;
+}
 
 let projectGraph: ProjectGraph;
 vi.mock('@nx/devkit', async () => ({
@@ -160,14 +168,14 @@ describe('syncGenerator()', () => {
     });
     const changesBeforeSyncing = tree
       .listChanges()
-      .map((c) => [c.path, c.type, c.content.toString('utf-8')]);
+      .map((c) => [c.path, c.type, c.content?.toString('utf-8')]);
 
     await syncGenerator(tree);
 
     expect(
       tree
         .listChanges()
-        .map((c) => [c.path, c.type, c.content.toString('utf-8')])
+        .map((c) => [c.path, c.type, c.content?.toString('utf-8')])
     ).toStrictEqual(changesBeforeSyncing);
   });
 
@@ -313,8 +321,7 @@ describe('syncGenerator()', () => {
 
       await syncGenerator(tree);
 
-      expect(tree.read('tsconfig.json').toString('utf-8'))
-        .toMatchInlineSnapshot(`
+      expect(tree.read('tsconfig.json', 'utf-8')).toMatchInlineSnapshot(`
         "{
           // This is a top level comment
           "compilerOptions": {
@@ -343,8 +350,7 @@ describe('syncGenerator()', () => {
 
       await syncGenerator(tree);
 
-      expect(tree.read('tsconfig.json').toString('utf-8'))
-        .toMatchInlineSnapshot(`
+      expect(tree.read('tsconfig.json', 'utf-8')).toMatchInlineSnapshot(`
         "{
           "compilerOptions": {
             "composite": true
@@ -357,6 +363,35 @@ describe('syncGenerator()', () => {
         }
         "
       `);
+    });
+
+    it('should not report a non-composite project as missing from the root tsconfig.json', async () => {
+      addProject('c');
+      writeJson(tree, 'packages/c/tsconfig.json', { compilerOptions: {} });
+      updateJson(tree, 'tsconfig.json', (json) => ({
+        ...json,
+        references: [{ path: './packages/a' }, { path: './packages/b' }],
+      }));
+
+      const result = await syncGenerator(tree);
+
+      expect((result as any).outOfSyncDetails).toStrictEqual([
+        'packages/b/tsconfig.json:',
+        '  - Missing references: packages/a/tsconfig.json',
+      ]);
+    });
+
+    it('should not list the source files of the referenced projects when checking composite', async () => {
+      const readDirectory = vi.spyOn(ts.sys, 'readDirectory');
+
+      await syncGenerator(tree);
+
+      expect(readJson(tree, 'tsconfig.json').references).toStrictEqual([
+        { path: './packages/a' },
+        { path: './packages/b' },
+      ]);
+      expect(readDirectory).not.toHaveBeenCalled();
+      readDirectory.mockRestore();
     });
 
     it('should detect and report duplicate references in root tsconfig.json', async () => {
@@ -515,6 +550,47 @@ describe('syncGenerator()', () => {
           },
         ]
       `);
+    });
+
+    it('should not prune existing external project references that are not dependencies but are ignored by .nxignore', async () => {
+      writeJson(tree, 'packages/b/tsconfig.json', {
+        compilerOptions: {
+          composite: true,
+        },
+        references: [{ path: '../../ignored/dir' }, { path: '../c' }],
+      });
+      tree.write('ignored/dir/tsconfig.json', '{}');
+      tree.write('.nxignore', 'ignored/dir');
+
+      await syncGenerator(tree);
+
+      expect(readJson(tree, 'packages/b/tsconfig.json').references).toEqual([
+        { path: '../a' },
+        { path: '../../ignored/dir' },
+      ]);
+    });
+
+    it('should read the ignore files once regardless of the number of references checked', async () => {
+      addProject('c', ['a']);
+      addProject('d', ['a']);
+      for (const name of ['b', 'c', 'd']) {
+        writeJson(tree, `packages/${name}/tsconfig.json`, {
+          compilerOptions: {
+            composite: true,
+          },
+          references: [{ path: '../x' }, { path: '../y' }, { path: '../z' }],
+        });
+      }
+      tree.write('.gitignore', 'node_modules');
+      tree.write('.nxignore', 'tmp');
+      const read = vi.spyOn(tree, 'read');
+
+      await syncGenerator(tree);
+
+      const readsOf = (file: string) =>
+        read.mock.calls.filter(([path]) => path === file);
+      expect(readsOf('.gitignore')).toHaveLength(1);
+      expect(readsOf('.nxignore')).toHaveLength(1);
     });
 
     it('should skip dependencies listed in `nx.sync.ignoredDependencies` and prune existing references for them', async () => {
@@ -677,7 +753,7 @@ describe('syncGenerator()', () => {
 
       await syncGenerator(tree);
 
-      expect(tree.read('packages/foo/tsconfig.build.json').toString('utf-8'))
+      expect(tree.read('packages/foo/tsconfig.build.json', 'utf-8'))
         .toMatchInlineSnapshot(`
         "{
           // This is a top level comment
@@ -707,8 +783,7 @@ describe('syncGenerator()', () => {
 
       await syncGenerator(tree);
 
-      expect(tree.read('tsconfig.json').toString('utf-8'))
-        .toMatchInlineSnapshot(`
+      expect(tree.read('tsconfig.json', 'utf-8')).toMatchInlineSnapshot(`
         "{
           "compilerOptions": {
             "composite": true
@@ -728,7 +803,7 @@ describe('syncGenerator()', () => {
         "
       `);
 
-      expect(tree.read('packages/foo/tsconfig.json').toString('utf-8'))
+      expect(tree.read('packages/foo/tsconfig.json', 'utf-8'))
         .toMatchInlineSnapshot(`
         "{
           "compilerOptions": {
@@ -739,13 +814,46 @@ describe('syncGenerator()', () => {
       `);
     });
 
+    it('should read `composite` through `extends` separately for each dependency tsconfig', async () => {
+      writeJson(tree, 'tsconfig.base.json', {
+        compilerOptions: { composite: true },
+      });
+      addProject(
+        'consumer',
+        ['inherits', 'overrides', 'inherits-after-override'],
+        ['tsconfig.lib.json']
+      );
+      addProject('inherits', [], ['tsconfig.lib.json']);
+      addProject('overrides', [], ['tsconfig.lib.json']);
+      addProject('inherits-after-override', [], ['tsconfig.lib.json']);
+      writeJson(tree, 'packages/inherits/tsconfig.lib.json', {
+        extends: '../../tsconfig.base.json',
+      });
+      writeJson(tree, 'packages/overrides/tsconfig.lib.json', {
+        extends: '../../tsconfig.base.json',
+        compilerOptions: { composite: false },
+      });
+      writeJson(tree, 'packages/inherits-after-override/tsconfig.lib.json', {
+        extends: '../../tsconfig.base.json',
+      });
+
+      await syncGenerator(tree);
+
+      expect(
+        readJson(tree, 'packages/consumer/tsconfig.lib.json').references
+      ).toStrictEqual([
+        { path: '../inherits-after-override/tsconfig.lib.json' },
+        { path: '../inherits/tsconfig.lib.json' },
+      ]);
+    });
+
     it('should not add a reference if dependent project is an implicit dependency', async () => {
       addProject('implicit-dep');
       addProjectWithImplicitDependencies('foo', ['implicit-dep']);
 
       await syncGenerator(tree);
 
-      expect(tree.read('packages/foo/tsconfig.json').toString('utf-8'))
+      expect(tree.read('packages/foo/tsconfig.json', 'utf-8'))
         .toMatchInlineSnapshot(`
         "{
           "compilerOptions": {
@@ -763,8 +871,7 @@ describe('syncGenerator()', () => {
 
       await syncGenerator(tree);
 
-      expect(tree.read('tsconfig.json').toString('utf-8'))
-        .toMatchInlineSnapshot(`
+      expect(tree.read('tsconfig.json', 'utf-8')).toMatchInlineSnapshot(`
         "{
           "compilerOptions": {
             "composite": true
@@ -783,7 +890,7 @@ describe('syncGenerator()', () => {
         }
         "
       `);
-      expect(tree.read('packages/foo/tsconfig.json').toString('utf-8'))
+      expect(tree.read('packages/foo/tsconfig.json', 'utf-8'))
         .toMatchInlineSnapshot(`
         "{
           "compilerOptions": {
@@ -792,7 +899,7 @@ describe('syncGenerator()', () => {
         }
         "
       `);
-      expect(tree.read('packages/foo/tsconfig.lib.json').toString('utf-8'))
+      expect(tree.read('packages/foo/tsconfig.lib.json', 'utf-8'))
         .toMatchInlineSnapshot(`
         "{
           "compilerOptions": {
@@ -1229,7 +1336,7 @@ describe('syncGenerator()', () => {
 
     describe('with custom sync generator options', () => {
       it('should sync project references to configured tsconfig.custom.json files', async () => {
-        const nxJson = readNxJson(tree);
+        const nxJson = readNxJsonOrThrow(tree);
         nxJson.sync = {
           generatorOptions: {
             '@nx/js:typescript-sync': {
@@ -1265,7 +1372,7 @@ describe('syncGenerator()', () => {
       });
 
       it('should sync project references to multiple configured runtime tsconfig files', async () => {
-        const nxJson = readNxJson(tree);
+        const nxJson = readNxJsonOrThrow(tree);
         nxJson.sync = {
           generatorOptions: {
             '@nx/js:typescript-sync': {
@@ -1318,7 +1425,7 @@ describe('syncGenerator()', () => {
       });
 
       it('should sync project references to different configured runtime tsconfig files', async () => {
-        const nxJson = readNxJson(tree);
+        const nxJson = readNxJsonOrThrow(tree);
         nxJson.sync = {
           generatorOptions: {
             '@nx/js:typescript-sync': {
@@ -1444,7 +1551,7 @@ describe('syncGenerator()', () => {
       });
 
       it('should collect transitive dependencies and sync project references to configured tsconfig.custom.json files', async () => {
-        const nxJson = readNxJson(tree);
+        const nxJson = readNxJsonOrThrow(tree);
         nxJson.sync = {
           generatorOptions: {
             '@nx/js:typescript-sync': {
@@ -1529,7 +1636,7 @@ describe('syncGenerator()', () => {
       });
 
       it('should not make changes to tsconfig files not configured as runtime', async () => {
-        const nxJson = readNxJson(tree);
+        const nxJson = readNxJsonOrThrow(tree);
         nxJson.sync = {
           generatorOptions: {
             '@nx/js:typescript-sync': {

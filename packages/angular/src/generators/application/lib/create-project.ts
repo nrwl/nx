@@ -6,7 +6,6 @@ import {
   type Tree,
 } from '@nx/devkit';
 import type { AngularProjectConfiguration } from '../../../utils/types';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import type { NormalizedSchema } from './normalized-schema';
 
 export function createProject(tree: Tree, options: NormalizedSchema) {
@@ -22,8 +21,6 @@ export function createProject(tree: Tree, options: NormalizedSchema) {
 }
 
 function createProjectForEsbuild(tree: Tree, options: NormalizedSchema) {
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
-
   const buildExecutor = '@angular/build:application';
 
   addBuildTargetDefaults(tree, buildExecutor);
@@ -108,15 +105,6 @@ function createProjectForEsbuild(tree: Tree, options: NormalizedSchema) {
         },
         defaultConfiguration: 'development',
       },
-      'extract-i18n':
-        angularMajorVersion < 21
-          ? {
-              executor: '@angular/build:extract-i18n',
-              options: {
-                buildTarget: `${options.name}:build`,
-              },
-            }
-          : undefined,
     },
   };
 

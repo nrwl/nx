@@ -6,9 +6,14 @@ import { output } from '../../utils/output';
 
 export async function daemonHandler(args: Arguments) {
   const { daemonClient } = await handleImport(
-    '../../daemon/client/client.js',
+    '../../daemon/client.js',
     __dirname
   );
+
+  // A running daemon is not a daemon in use: the marker keeps clients off it.
+  if (!args.stop) {
+    daemonClient.warnIfDisabledByMarker();
+  }
 
   if (args.start) {
     const pid = await daemonClient.startInBackground();

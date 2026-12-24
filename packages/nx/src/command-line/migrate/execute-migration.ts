@@ -17,7 +17,6 @@ import { logger } from '../../utils/logger';
 import { singleLine } from './text';
 import {
   ArrayPackageGroup,
-  NxMigrationsConfiguration,
   PackageJson,
   readModulePackageJson,
   readNxMigrateConfig,
@@ -36,13 +35,19 @@ import {
 } from '../../project-graph/project-graph';
 import { normalizeVersion } from './version-utils';
 import { terminalOutput, type MigrateOutputSink } from './deferred-output';
+import {
+  snapshotWorkingTree,
+  workingTreeChangesSince,
+} from './working-tree-changes';
 
 // Migration execution engine shared by the CLI migrate loop, the Console
 // API, and the single-migration child process.
 
-interface PackageMigrationConfig extends NxMigrationsConfiguration {
+interface PackageMigrationConfig {
   packageJson: PackageJson;
-  packageGroup: ArrayPackageGroup;
+  migrations: string | null;
+  packageGroup?: ArrayPackageGroup;
+  supportsOptionalMigrations?: boolean;
 }
 
 export function readPackageMigrationConfig(
@@ -60,25 +65,20 @@ export function readPackageMigrationConfig(
     return { packageJson: json, migrations: null, packageGroup: [] };
   }
 
-  try {
-    const migrationFile = require.resolve(config.migrations, {
-      paths: [dirname(packageJsonPath)],
-    });
-
-    return {
-      packageJson: json,
-      migrations: migrationFile,
-      packageGroup: config.packageGroup,
-      supportsOptionalMigrations: config.supportsOptionalMigrations,
-    };
-  } catch {
-    return {
-      packageJson: json,
-      migrations: null,
-      packageGroup: config.packageGroup,
-      supportsOptionalMigrations: config.supportsOptionalMigrations,
-    };
+  let migrationFile: string | null = null;
+  if (config.migrations) {
+    try {
+      migrationFile = require.resolve(config.migrations, {
+        paths: [dirname(packageJsonPath)],
+      });
+    } catch {}
   }
+  return {
+    packageJson: json,
+    migrations: migrationFile,
+    packageGroup: config.packageGroup,
+    supportsOptionalMigrations: config.supportsOptionalMigrations,
+  };
 }
 
 /**
@@ -142,7 +142,7 @@ export function runInstall(
       }
       if (shouldCaptureStderr) stderrChunks.push(chunk);
     });
-    if (sink) child.stderr.on('end', () => out.raw(stderrText.end()));
+    if (sink) child.stderr?.on('end', () => out.raw(stderrText.end()));
 
     // With a sink the rejection waits for `close`, which follows the streams'
     // `end`: a caller must be able to render what it collected on rejection.
@@ -359,6 +359,9 @@ export async function runNxOrAngularMigration(
   // DryRunEvent stream so Nx and Angular paths can share commit/validation
   // gating via `changes.length > 0`.
   let madeChanges = false;
+  // A migration can run a CLI that writes to disk without going through the
+  // tree. The snapshot lets those writes count as the migration's changes.
+  const workingTreeBefore = snapshotWorkingTree(root);
   logger.info(pc.dim('→ Running generator…'));
   if (!isAngularMigration(collection, migration.name)) {
     ({ nextSteps, changes, agentContext, skipAgentic, logs } =
@@ -370,6 +373,10 @@ export async function runNxOrAngularMigration(
         migration.version,
         captureGeneratorOutput
       ));
+    changes = [
+      ...changes,
+      ...workingTreeChangesSince(root, workingTreeBefore, changes),
+    ];
     madeChanges = changes.length > 0;
 
     logger.info(singleLine(`Ran ${migration.name} from ${migration.package}`));
@@ -403,8 +410,13 @@ export async function runNxOrAngularMigration(
       isVerbose,
       migrationProjectGraph
     );
-    changes = ngResult.changes;
-    madeChanges = ngResult.madeChanges;
+    const changesOutsideSchematic = workingTreeChangesSince(
+      root,
+      workingTreeBefore,
+      ngResult.changes
+    );
+    changes = [...ngResult.changes, ...changesOutsideSchematic];
+    madeChanges = ngResult.madeChanges || changesOutsideSchematic.length > 0;
     logs = ngResult.loggingQueue.join('\n');
 
     logger.info(singleLine(`Ran ${migration.name} from ${migration.package}`));
@@ -426,6 +438,7 @@ export async function runNxOrAngularMigration(
 
     logger.info('Changes:');
     ngResult.loggingQueue.forEach((log) => logger.info(singleLine('  ' + log)));
+    printChanges(changesOutsideSchematic, '  ');
     logger.info('');
   }
 
@@ -540,6 +553,11 @@ export function readMigrationCollection(
     packageName,
     root
   ).migrations;
+  if (!collectionPath) {
+    throw new Error(
+      `Unable to resolve the migrations file for "${packageName}"`
+    );
+  }
   const collection = readJsonFile<MigrationsJson>(collectionPath);
   collection.name ??= packageName;
   return {
@@ -582,6 +600,11 @@ export function getImplementationPath(
     );
   }
   const implRelativePathAndMaybeSymbol = g.implementation || g.factory;
+  if (!implRelativePathAndMaybeSymbol) {
+    throw new Error(
+      `Unable to determine implementation path for "${collectionPath}:${name}"`
+    );
+  }
   const [implRelativePath, fnSymbol = 'default'] =
     implRelativePathAndMaybeSymbol.split('#');
 

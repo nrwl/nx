@@ -2,13 +2,14 @@ import type { Socket } from 'net';
 import { ProgressTopic } from '../../utils/progress-topics';
 import { isOnDaemon } from '../is-on-daemon';
 import { serverLogger } from '../logger';
+import type { DaemonPushOf, EmitLogLevel } from '../message-types/messages';
 import {
-  EMIT_LOG,
-  EmitLogLevel,
-  EmitLogMessage,
-  UPDATE_PROGRESS_MESSAGE,
-} from '../message-types/streaming-messages';
-import { sendMessage } from '../socket-utils';
+  binaryFormat,
+  isBinarySerializerEnabled,
+  type SerializationFormat,
+} from '../is-binary-serializer-enabled';
+import { serializeWithFallback } from '../socket-utils';
+import { writeMessage } from '../../utils/consume-messages-from-socket';
 
 const topicSubscribers = new Map<ProgressTopic, Set<Socket>>();
 
@@ -43,6 +44,26 @@ export function getTopicSubscribers(topic: ProgressTopic): Set<Socket> {
   return subscribers;
 }
 
+const clientFormats = new WeakMap<Socket, SerializationFormat>();
+
+/**
+ * Pushes to a client use the format it last wrote in, so a client that cannot
+ * read v8, such as the native daemon client, can read them.
+ */
+export function recordClientFormat(
+  socket: Socket,
+  format: SerializationFormat
+) {
+  clientFormats.set(socket, format);
+}
+
+export function clientFormat(socket: Socket): SerializationFormat {
+  return (
+    clientFormats.get(socket) ??
+    (isBinarySerializerEnabled() ? binaryFormat() : 'json')
+  );
+}
+
 export function assertOnDaemon(helperName: string) {
   if (!isOnDaemon()) {
     throw new Error(
@@ -52,8 +73,8 @@ export function assertOnDaemon(helperName: string) {
 }
 
 /**
- * Writes a streaming message over the given socket using the daemon's
- * configured serialization format, length-prefixed like any other message.
+ * Writes a streaming message over the given socket in the client's format,
+ * length-prefixed like any other message.
  * Errors are logged to the daemon's stdout (redirected to the daemon
  * log) rather than propagated — a disconnected client shouldn't tear
  * down the current request handler or other subscribers.
@@ -65,13 +86,17 @@ export function writeStreamingMessage(
 ) {
   try {
     serverLogger.log('Streaming message to client:', description);
-    sendMessage(socket, payload, (err) => {
-      if (err) {
-        console.log(
-          `Streaming message write error (client likely disconnected): ${err.message}`
-        );
+    writeMessage(
+      socket,
+      serializeWithFallback(payload, clientFormat(socket)),
+      (err) => {
+        if (err) {
+          console.log(
+            `Streaming message write error (client likely disconnected): ${err.message}`
+          );
+        }
       }
-    });
+    );
   } catch (e) {
     console.log(
       `Failed to send streaming message to client: ${
@@ -94,7 +119,7 @@ export function sendProgressMessageToTopic(
   assertOnDaemon('sendProgressMessageToTopic');
   const subscribers = getTopicSubscribers(topic);
   if (!subscribers?.size) return;
-  const payload = { type: UPDATE_PROGRESS_MESSAGE, message };
+  const payload = { type: 'UPDATE_PROGRESS_MESSAGE', message };
   for (const socket of subscribers) {
     writeStreamingMessage(
       socket,
@@ -112,8 +137,36 @@ export function sendEmitLogMessageToTopic(
   assertOnDaemon('sendEmitLogMessageToTopic');
   const subscribers = getTopicSubscribers(topic);
   if (!subscribers?.size) return;
-  const payload: EmitLogMessage = { type: EMIT_LOG, message, level };
+  const payload: DaemonPushOf<'EMIT_LOG'> = {
+    type: 'EMIT_LOG',
+    message,
+    level,
+  };
   for (const socket of subscribers) {
     writeStreamingMessage(socket, payload, 'emit log message to ' + topic);
   }
+}
+
+/**
+ * Sends a log line to one specific client socket, so it surfaces in that
+ * client's terminal instead of being lost to the daemon log file.
+ *
+ * Use this instead of a {@link ProgressTopic} broadcast when the daemon
+ * already knows exactly which client the message is about — a topic would fan
+ * the message out to every other subscribed client as well.
+ *
+ * Must only be invoked from inside the Nx daemon process.
+ */
+export function sendEmitLogMessageToSocket(
+  socket: Socket,
+  message: string,
+  level: EmitLogLevel
+): void {
+  assertOnDaemon('sendEmitLogMessageToSocket');
+  const payload: DaemonPushOf<'EMIT_LOG'> = {
+    type: 'EMIT_LOG',
+    message,
+    level,
+  };
+  writeStreamingMessage(socket, payload, 'emit log message to socket');
 }

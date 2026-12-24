@@ -101,6 +101,36 @@ export interface PerformanceLifeCycleOptions {
   nxJson?: NxJsonConfiguration;
 }
 
+/** What the summary reads from outside the run's timings */
+export interface PerformanceEnv {
+  /** Absolute `[start, end]` hashing windows */
+  hashWindows: Array<[number, number]>;
+  skipNxCache: boolean;
+  remoteCacheEnabled: boolean;
+  cloudOptedOut: boolean;
+  isCi: boolean;
+  distributing: boolean;
+  cores: number;
+}
+
+export function performanceEnv(
+  options: PerformanceLifeCycleOptions
+): PerformanceEnv {
+  return {
+    hashWindows: collectHashWindows(),
+    // `skipNxCache` already folds in NX_SKIP_NX_CACHE / NX_DISABLE_NX_CACHE
+    // (normalized in command-line-utils) — don't re-read those env vars here.
+    skipNxCache: options.skipNxCache === true,
+    remoteCacheEnabled: options.nxJson ? isNxCloudUsed(options.nxJson) : false,
+    cloudOptedOut: options.nxJson ? !!isNxCloudDisabled(options.nxJson) : false,
+    // isCiEnv() checks the full set of CI env vars, not just `CI`.
+    isCi: !!isCiEnv(),
+    // TODO: source from the light client's isDistributedExecution() rather than the env var.
+    distributing: !!process.env.NX_CLOUD_DISTRIBUTED_EXECUTION_AGENT_COUNT,
+    cores: detectCoreCount(),
+  };
+}
+
 /** Per-call memo state for the critical-path search (one fresh instance per run). */
 interface FinishContext {
   durations: Map<string, number>;
@@ -124,15 +154,6 @@ export class PerformanceAnalysis {
     private readonly parallel: number,
     private readonly options: PerformanceLifeCycleOptions
   ) {}
-
-  /**
-   * Whether a remote (Nx Cloud) cache is active, from the nx.json handed in at
-   * construction. Assumes no remote cache when it wasn't provided rather than
-   * re-reading nx.json from disk — the CLI path always provides it.
-   */
-  private remoteCacheEnabled(): boolean {
-    return this.options.nxJson ? isNxCloudUsed(this.options.nxJson) : false;
-  }
 
   // === Analysis (pure functions of the collected timings + task graph) ===
 
@@ -363,11 +384,12 @@ export class PerformanceAnalysis {
     const { path: criticalPathTasks, duration: criticalPathDuration } =
       this.criticalPath(durations);
 
+    const env = performanceEnv(this.options);
     const parallel = Math.max(1, this.parallel);
-    const cores = detectCoreCount();
+    const cores = env.cores;
 
     const timespans = buildTimespans(timed, eligible, parallel);
-    const hashWindows = collectHashWindows();
+    const hashWindows = env.hashWindows;
 
     // Pre-dispatch hashing is part of overhead but not the slot split.
     const runDuration = taskWindow + preDispatchHashTime(runStart, hashWindows);
@@ -393,13 +415,8 @@ export class PerformanceAnalysis {
     );
 
     const { cacheHits, cacheableCount } = this.computeCacheStats();
-    // `skipNxCache` already folds in NX_SKIP_NX_CACHE / NX_DISABLE_NX_CACHE
-    // (normalized in command-line-utils) — don't re-read those env vars here.
-    const cacheSkipped = this.options.skipNxCache === true;
-    const remoteCacheEnabled = this.remoteCacheEnabled();
-    const cloudOptedOut = this.options.nxJson
-      ? !!isNxCloudDisabled(this.options.nxJson)
-      : false;
+    const cacheSkipped = env.skipNxCache;
+    const { remoteCacheEnabled, cloudOptedOut } = env;
 
     // Coordinator-dominated: hashing/scheduling outweighs task work by >3x the
     // critical path, which keeps cold runs critical-path-bound.
@@ -407,11 +424,8 @@ export class PerformanceAnalysis {
       coordinatorOverhead >= MEANINGFUL_OVERHEAD &&
       coordinatorOverhead > 3 * criticalPathDuration;
 
-    // isCiEnv() checks the full set of CI env vars, not just `CI`.
-    const isCI = !!isCiEnv();
-    // TODO: source from the light client's isDistributedExecution() rather than the env var.
-    const distributing =
-      !!process.env.NX_CLOUD_DISTRIBUTED_EXECUTION_AGENT_COUNT;
+    const isCI = env.isCi;
+    const { distributing } = env;
 
     return {
       runDuration,

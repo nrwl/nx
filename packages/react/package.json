@@ -24,6 +24,7 @@
     "dist",
     "!dist/tsconfig.tsbuildinfo",
     "typings",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -84,6 +85,7 @@
   },
   "homepage": "https://nx.dev",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "generators": "./generators.json",
   "ng-update": {
     "requirements": {},
@@ -93,16 +95,19 @@
   "peerDependencies": {
     "babel-plugin-react-compiler": "^1.0.0",
     "react": ">=18.0.0 <20.0.0",
-    "react-dom": ">=18.0.0 <20.0.0"
+    "react-dom": ">=18.0.0 <20.0.0",
+    "typescript": "^5.9.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "babel-plugin-react-compiler": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },
   "dependencies": {
     "@babel/preset-react": "^7.22.5",
-    "@phenomnomnominal/tsquery": "catalog:typescript",
     "minimatch": "catalog:",
     "tslib": "catalog:typescript",
     "@nx/devkit": "workspace:*",

@@ -1,0 +1,322 @@
+---
+title: 'Use GitHub Actions in Nx Cloud CI'
+description: 'Run actions written for GitHub Actions in Nx Cloud CI: actions from your repository and other repositories, actions/cache, and the triggering event.'
+sidebar:
+  label: GitHub Actions in Nx Cloud CI
+filter: 'type:Guides'
+topics:
+  - 'Continuous integration'
+  - 'Nx Cloud'
+---
+
+A step in [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) can run an action written for GitHub Actions:
+
+- An action from another repository, with `uses: owner/repo@<ref>`.
+- An action in your own repository, with `uses: ./path`.
+- `actions/cache`, `actions/cache/restore`, and `actions/cache/save`, which run as the Nx Cloud cache step.
+
+Steps can also read the event that started the run, as they do on GitHub.
+
+## Run an action from another repository
+
+Reference an action by a tag, a branch, or a commit SHA, as on GitHub.
+The examples on this page run the Nx Cloud checkout and install steps with the `nx-cloud/<step>@<ref>` form described in [use Nx Cloud steps](#use-nx-cloud-steps):
+
+```yaml
+# .nx/pipelines/ci.yaml
+jobs:
+  main:
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu24.04-node24.22-v3
+    init-steps:
+      - name: Checkout
+        uses: nx-cloud/checkout@v6.1
+      - name: Install node modules
+        uses: nx-cloud/install-node-modules@v6.1
+    steps:
+      - id: go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            api:
+              - 'apps/api/**'
+      - if: steps.filter.outputs.api == 'true'
+        run: echo "Go ${{ steps.go.outputs.go-version }}" && npx nx run api:test
+```
+
+`uses` takes `owner/repo@<ref>`, or `owner/repo/path@<ref>` for an action in a folder of the repository.
+A tag such as `@v5` follows whatever its owner points it to. A full 40-character commit SHA always runs the same code.
+
+### Require commit SHAs
+
+To make every action name a commit SHA, turn on **Require commit SHAs for actions** in the VCS integration settings of your workspace.
+The setting shows when Nx Cloud CI is on for the workspace.
+With it on, a job whose steps or init steps use a tag or branch fails when it starts:
+
+```plaintext
+Pin `actions/setup-go` in 'uses: actions/setup-go@v5' to a full 40-character commit SHA.
+```
+
+The setting also covers `nx-cloud/<step>@<ref>`.
+`actions/cache`, `actions/cache/restore`, and `actions/cache/save` accept any ref, because Nx Cloud CI never downloads them. See [cache with actions/cache](#cache-with-actionscache).
+Only the `uses` of your own pipeline files are checked. Actions that an action uses itself aren't.
+
+### How remote actions run
+
+- An action's `runs.using` must be `node20`, `node24`, or `composite`. Any other value, including `docker`, fails the step.
+- A Node action runs from its downloaded folder with the Node.js of the job's image. The image's Node.js major version must be at least the action's, so a `node24` action on an image with Node.js 20 fails with a message naming the image's version. To pick an image, see [Nx Cloud CI images](/docs/kb/nx-cloud-ci-images).
+- A Node action's `pre` script runs before the job's first step, and its `post` script runs after the job's last step, unless `pre-if` or `post-if` say otherwise.
+- `with` reaches the action as `INPUT_*` variables, and inputs you leave out take the defaults of its `action.yml`.
+- `${{ github.token }}` is the job's repository token, so an input that defaults to it works without setup. `nxcloud.token` is the same value.
+- The action gets `GITHUB_ACTION_PATH`, `GITHUB_ACTION_REPOSITORY`, and `GITHUB_ACTION_REF`. Steps inside a composite action can also read `${{ github.action_path }}`.
+- A step can't set both `run` and `uses`.
+- Each repository and ref is downloaded once per job, when the job starts. Download time counts toward the job's `timeout-minutes`. A failed download fails the step that uses the action when the job reaches it.
+
+### Private action repositories
+
+An action in a private repository works when the repository has the same owner as your workspace's repository and the Nx Cloud GitHub App is installed on it.
+Nx Cloud CI then downloads it with a read-only token for that one repository.
+Runs for pull requests from forks never get this token, so a private action fails there. Public actions still work.
+
+### Download limits
+
+| Limit                                                | Value                                            |
+| ---------------------------------------------------- | ------------------------------------------------ |
+| Download size of one repository                      | 250 MiB                                          |
+| Unpacked size of one repository                      | 1 GiB                                            |
+| Files and folders in one repository                  | 100,000                                          |
+| Different `owner/repo@<ref>` references in one job   | 100, counting references that failed to download |
+| Size of an `action.yml`, `action.yaml`, or step file | 1 MiB                                            |
+
+## Run an action from your repository
+
+`uses: ./path` runs an action from the checked-out repository.
+The path is relative to the repository root and can point to:
+
+- A folder with an `action.yml` or `action.yaml`, using `composite`, `node20`, or `node24`.
+- A folder with an Nx Cloud step template in `main.yaml`.
+- A single Nx Cloud step template file.
+
+```yaml
+# .nx/pipelines/ci.yaml
+jobs:
+  main:
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu24.04-node24.22-v3
+    init-steps:
+      - name: Checkout
+        uses: nx-cloud/checkout@v6.1
+      - name: Install node modules
+        uses: nx-cloud/install-node-modules@v6.1
+    steps:
+      - id: setup
+        uses: ./.github/actions/setup
+        with:
+          registry: ${{ vars.NPM_REGISTRY }}
+      - run: npx nx affected -t lint test build
+```
+
+Nx Cloud CI reads the action when the step runs, so the repository must be checked out by then.
+The `init-steps` above check it out, and so do the [pre-built launch templates](/docs/kb/launch-templates).
+Without a checkout, the step fails with `<path> does not exist; check the repository out before this step`.
+
+- A Node action runs in place, so files next to it resolve. `with` reaches it as `INPUT_*` variables, and `GITHUB_ACTION_PATH` is its folder.
+- The image's Node.js major version must be at least the action's, as for [remote actions](#how-remote-actions-run).
+- A `post` script runs after the job's last step.
+- A `pre` script never runs, as on GitHub, where a local action can only be read after the checkout. A `pre` that names a missing file isn't an error.
+- A step can't set both `run` and `uses`.
+
+`uses: file:///path` also runs a step template from your repository, but Nx Cloud CI reads it when the job starts, before any step runs.
+Use `./` for actions that a checkout step brings in.
+
+## Composite actions
+
+Composite actions can nest up to 10 levels deep, and can use both local and remote actions.
+Each composite has its own `steps` and `inputs`, and its `outputs` become the outputs of the step that uses it:
+
+```yaml
+# .github/actions/version/action.yml
+name: Version
+outputs:
+  version:
+    value: ${{ steps.read.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      run: echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+```
+
+```yaml
+# .nx/pipelines/ci.yaml
+steps:
+  - id: version
+    uses: ./.github/actions/version
+  - run: echo "Building ${{ steps.version.outputs.version }}"
+```
+
+`if`, `continue-on-error`, and `timeout-minutes` on the step that uses a composite apply to the whole composite.
+Steps inside an `action.yml` composite take `run`, `shell`, `uses`, `with`, `env`, `if`, `id`, `name`, and `working-directory`.
+`continue-on-error` and `timeout-minutes` aren't accepted on them.
+
+## Use Nx Cloud steps
+
+The steps in [`nrwl/nx-cloud-workflows`](https://github.com/nrwl/nx-cloud-workflows), such as `install-node` and `cache`, can be used two ways:
+
+```yaml
+# .nx/pipelines/ci.yaml
+steps:
+  # A versioned path, which follows what v6 points to
+  - uses: nrwl/nx-cloud-workflows/v6/workflow-steps/install-node/main.yaml
+  # A tag, with the nx-cloud/ prefix
+  - uses: nx-cloud/install-node@v6.1
+```
+
+`nx-cloud/<step>@<ref>` is short for `nrwl/nx-cloud-workflows/workflow-steps/<step>@<ref>` and takes the same refs as other remote actions. `@v6.1` gets the 6.1 patch releases.
+Both forms keep working, so pipeline files that use the versioned path don't need to change.
+
+## Use actions in init steps
+
+Actions also work in `init-steps`, both on a job and in a [`launch-templates`](/docs/reference/nx-cloud/ci-config#launch-templates) entry.
+They take the same `uses` forms and follow the same rules:
+
+- With [Require commit SHAs](#require-commit-shas) on, an action from another repository needs a full commit SHA.
+- A `./` action needs an earlier init step to check out the repository.
+- `actions/cache` runs the Nx Cloud cache step, as described in [cache with actions/cache](#cache-with-actionscache).
+
+```yaml
+# .nx/pipelines/ci.yaml
+jobs:
+  main:
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu24.04-node24.22-v3
+    init-steps:
+      - name: Checkout
+        uses: nx-cloud/checkout@v6.1
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install node modules
+        uses: nx-cloud/install-node-modules@v6.1
+    steps:
+      - run: python --version && npx nx affected -t lint test build
+```
+
+Changes that an init step makes to `PATH`, such as the Python that `actions/setup-python` installs, reach the job's later steps.
+
+## Setup actions and Nx Cloud steps
+
+Setup actions from a GitHub Actions workflow, such as `actions/checkout` and `actions/setup-node`, work in `init-steps` as written. Init steps run on the job and on each of its workers, so both get the same setup. A few things work differently than on GitHub:
+
+- Nx Cloud CI fetches the history `nx affected` needs and sets `NX_BASE` and `NX_HEAD` after the init steps. A checkout action doesn't need options such as `fetch-depth: 0`.
+- Inputs that use GitHub's cache service do nothing. For example, the `cache` input of `actions/setup-node` logs a warning and skips caching. Cache with `nx-cloud/cache` or [`actions/cache`](#cache-with-actionscache) instead.
+- Check out the repository once, as the first init step. A later checkout can reset the workspace: `actions/checkout` deletes everything in it, including `node_modules`, because its `clean` input defaults to `true`.
+
+Each common setup action has an Nx Cloud step that does the same job:
+
+| GitHub Actions                                  | Nx Cloud step                                                |
+| ----------------------------------------------- | ------------------------------------------------------------ |
+| `actions/checkout`                              | `nx-cloud/checkout@v6.1`                                     |
+| `actions/setup-node`                            | `nx-cloud/install-node@v6.1`                                 |
+| `npm ci`, `pnpm install`, `yarn install`        | `nx-cloud/install-node-modules@v6.1`                         |
+| `actions/cache`                                 | `nx-cloud/cache@v6.1`, which `actions/cache` already runs as |
+| `npx playwright install`, `npx cypress install` | `nx-cloud/install-browsers@v6.1`                             |
+| `actions/setup-java`                            | `nx-cloud/install-java-if-present@v6.1`                      |
+| A Rust toolchain action                         | `nx-cloud/install-rust-if-present@v6.1`                      |
+| `jdx/mise-action`                               | `nx-cloud/install-mise@v6.1`                                 |
+| Installing the AWS CLI                          | `nx-cloud/install-aws-cli@v6.1`                              |
+| `docker/setup-buildx-action`                    | `nx-cloud/setup-docker-buildx@v6.1`                          |
+| `nrwl/nx-set-shas`                              | None. Nx Cloud CI sets `NX_BASE` and `NX_HEAD`               |
+
+An `-if-present` step does nothing when the repository doesn't use that tool. `install-node`, `install-node-modules`, and `install-mise` also have `-if-present` forms.
+
+## Cache with actions/cache
+
+`actions/cache` runs the Nx Cloud cache step, and stores its entries in Nx Cloud:
+
+```yaml
+# .nx/pipelines/ci.yaml
+steps:
+  - id: cache
+    uses: actions/cache@v4
+    with:
+      path: ~/.cache/my-tool
+      key: my-tool-${{ hashFiles('tools/my-tool.lock') }}
+  - if: steps.cache.outputs.cache-hit != 'true'
+    run: ./tools/install-my-tool.sh
+```
+
+- `path` sets what is cached and `key` names the entry. The step restores when it runs and saves after the job's last step.
+- `cache-hit` is `true` after a restore and empty after a miss.
+- `restore-keys`, `enableCrossOsArchive`, `upload-chunk-size`, and `save-always` are ignored.
+- A `path` line starting with `!` fails the step, and so do `fail-on-cache-miss: true` and `lookup-only: true`.
+
+### Restore and save in separate steps
+
+`actions/cache/restore` only restores, and `actions/cache/save` only saves, at the step itself:
+
+```yaml
+# .nx/pipelines/ci.yaml
+steps:
+  - id: restore
+    uses: actions/cache/restore@v4
+    with:
+      path: '**/node_modules'
+      key: deps-${{ hashFiles('package-lock.json') }}
+  - if: steps.restore.outputs.cache-hit != 'true'
+    run: npm ci
+  - uses: actions/cache/save@v4
+    with:
+      path: '**/node_modules'
+      key: ${{ steps.restore.outputs.cache-primary-key }}
+```
+
+- A restore sets `cache-hit`, `cache-primary-key` (the evaluated `key`), and `cache-matched-key` (the key on a hit, empty on a miss).
+- A save with the same `key`, the same `path` lines, and the same working directory as an earlier restore in the job saves under that restore's entry. When the restore was a hit, the save skips the upload.
+- The cache step's key includes the files that `path` matches. With glob paths, keep the save in the same job as its restore. A save in another job stores the entry under a key the restore doesn't look up.
+- The same input rules as `actions/cache` apply.
+
+## Read the triggering event
+
+Steps can read the event that started the run, in GitHub's shape:
+
+- In expressions, as `${{ github.event }}` or `${{ nxcloud.event }}`.
+- In the JSON file at `$GITHUB_EVENT_PATH`, also named `$NX_CLOUD_EVENT_PATH`.
+
+```yaml
+# .nx/pipelines/ci.yaml
+steps:
+  - if: github.event_name == 'pull_request'
+    run: echo "PR #${{ github.event.pull_request.number }} at ${{ github.event.pull_request.head.sha }}"
+  - if: github.event_name == 'push'
+    run: git diff --name-only ${{ github.event.before }} ${{ github.event.after }}
+```
+
+The event holds a subset of GitHub's fields:
+
+| Trigger       | Fields                                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Every trigger | `repository.full_name`, `repository.name`, `repository.owner.login`, and `repository.default_branch`                           |
+| Pull request  | `number`, and `pull_request.number`, `pull_request.head` and `pull_request.base`, each with `ref`, `sha`, and `repo.full_name` |
+| Push          | `ref`, `before`, and `after`                                                                                                   |
+| Merge group   | Only the repository fields                                                                                                     |
+| Schedule      | Only the repository fields                                                                                                     |
+
+A field is left out when its value isn't known.
+On a pull request, `pull_request.head.sha` is the head commit of the branch, while `$GITHUB_SHA` is the merge commit that the job builds.
+A rerun gets the event of the first attempt.
+Nx Cloud CI workers get the same event, but workers started with `nx-cloud start-workers` on your own CI provider get none.
+
+## Not supported yet
+
+- Docker container actions, and any `runs.using` other than `node20`, `node24`, and `composite`.
+- Job `outputs`, so `needs.<job>.outputs` doesn't work.
+- Actions that need GitHub's artifact service, such as `actions/upload-artifact`. For caches, `actions/cache` runs the Nx Cloud cache step instead.
+
+For the rest, see [Nx Cloud CI limits](/docs/reference/nx-cloud/ci-config#nx-cloud-ci-limits).

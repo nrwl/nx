@@ -43,6 +43,11 @@ describe('release-publish executor', () => {
       typeof npmConfigModule.parseRegistryOptions
     >;
   const mockReadJsonFile = readJsonFile as MockedFunction<typeof readJsonFile>;
+  const noPublishJsonData = {
+    beforeJsonData: '',
+    jsonData: null,
+    afterJsonData: '',
+  };
 
   function npmViewNotFoundError() {
     const error: any = new Error('npm view failed');
@@ -60,9 +65,9 @@ describe('release-publish executor', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockDetectPackageManager.mockReturnValue('npm');
-    vi.spyOn(console, 'log').mockImplementation();
-    vi.spyOn(console, 'warn').mockImplementation();
-    vi.spyOn(console, 'error').mockImplementation();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
 
     context = {
       root: '/root',
@@ -404,6 +409,38 @@ describe('release-publish executor', () => {
       );
     });
 
+    it('passes a plain --registry to bun info for scoped packages', async () => {
+      mockDetectPackageManager.mockReturnValue('bun');
+      mockParseRegistryOptions.mockResolvedValue({
+        registry: 'https://registry.example.com/',
+        tag: 'latest',
+        registryConfigKey: '@scope:registry',
+      });
+      mockExec
+        .mockReturnValueOnce(
+          JSON.stringify({
+            versions: ['0.9.0'],
+            'dist-tags': { latest: '0.9.0' },
+          })
+        )
+        .mockReturnValueOnce('bun publish output');
+
+      const result = await runExecutor(options, context);
+
+      expect(result.success).toBe(true);
+      expect(mockExec).toHaveBeenNthCalledWith(
+        2,
+        'bun',
+        [
+          'info',
+          '@scope/test-package',
+          '--json',
+          '--registry=https://registry.example.com/',
+        ],
+        expect.anything()
+      );
+    });
+
     it('publishes when npm reports the exact version is missing', async () => {
       mockExec
         .mockImplementationOnce(() => {
@@ -489,6 +526,57 @@ describe('release-publish executor', () => {
     });
   });
 
+  describe('devEngines enforcement', () => {
+    it('forces the npm registry calls past a non-npm devEngines pin', async () => {
+      mockDetectPackageManager.mockReturnValue('pnpm');
+      mockExec
+        .mockReturnValueOnce(
+          JSON.stringify({
+            name: '@scope/test-package',
+            version: '1.0.0',
+            'dist-tags[latest]': '0.9.0',
+          })
+        )
+        .mockReturnValueOnce('');
+
+      const result = await runExecutor(options, context);
+
+      expect(result.success).toBe(true);
+      expect(mockExec).toHaveBeenCalledWith(
+        'npm',
+        expect.arrayContaining(['view']),
+        expect.objectContaining({
+          env: expect.objectContaining({ npm_config_force: 'true' }),
+        })
+      );
+      expect(mockExec).toHaveBeenCalledWith(
+        'npm',
+        expect.arrayContaining(['dist-tag', 'add']),
+        expect.objectContaining({
+          env: expect.objectContaining({ npm_config_force: 'true' }),
+        })
+      );
+    });
+
+    it('does not force the publish command', async () => {
+      mockDetectPackageManager.mockReturnValue('pnpm');
+      mockExec
+        .mockImplementationOnce(() => {
+          throw npmViewNotFoundError();
+        })
+        .mockReturnValueOnce('[]');
+      mockExecSync.mockReturnValueOnce('10.0.0' as any);
+
+      await runExecutor(options, context);
+
+      const publishCall = mockExec.mock.calls.find(([, args]) =>
+        args.includes('publish')
+      );
+      expect(publishCall).toBeDefined();
+      expect((publishCall![2] as any).env?.npm_config_force).toBeUndefined();
+    });
+  });
+
   describe('npm view empty output handling', () => {
     it('should continue to publish when npm view returns empty output instead of crashing on JSON.parse', async () => {
       // `npm view` can exit 0 with empty stdout when the package exists in the
@@ -551,7 +639,7 @@ describe('release-publish executor', () => {
         .mockReturnValueOnce('bun publish output');
 
       vi.spyOn(extractModule, 'extractNpmPublishJsonData').mockReturnValue(
-        null
+        noPublishJsonData
       );
 
       const result = await runExecutor(options, context);
@@ -753,7 +841,7 @@ describe('release-publish executor', () => {
         }) // npm view: version not published yet
         .mockReturnValueOnce('{}'); // npm publish
       vi.spyOn(extractModule, 'extractNpmPublishJsonData').mockReturnValue(
-        null
+        noPublishJsonData
       );
 
       await runExecutor(options, context);
@@ -825,7 +913,7 @@ describe('release-publish executor', () => {
         }) // npm view: version not published yet
         .mockReturnValueOnce('{}'); // npm publish
       vi.spyOn(extractModule, 'extractNpmPublishJsonData').mockReturnValue(
-        null
+        noPublishJsonData
       );
 
       await runExecutor(options, context);
@@ -842,7 +930,7 @@ describe('release-publish executor', () => {
         }) // npm view: version not published yet
         .mockReturnValueOnce('{}'); // npm publish
       vi.spyOn(extractModule, 'extractNpmPublishJsonData').mockReturnValue(
-        null
+        noPublishJsonData
       );
 
       await runExecutor(

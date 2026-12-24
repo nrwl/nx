@@ -23,10 +23,22 @@ import { dirname, join } from 'path';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import { getLockFileName } from '@nx/js';
 import type { StorybookConfig } from 'storybook/internal/types';
-import { query } from '@phenomnomnominal/tsquery';
 import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
-import { findStorybookAndBuildTargetsAndCompiler } from '../utils/utilities';
+import {
+  findStorybookAndBuildTargetsAndCompiler,
+  parseStorybookFramework,
+  storybookFilePatterns,
+} from '../utils/utilities';
 import { getStartStorybookReadyWhen } from '../utils/dev-server-ready-check';
+import {
+  getProjectRootFromConfigPath,
+  nameFromRoot,
+  storybookConfigGlob,
+} from '../utils/storybook-project-root';
+import {
+  findStorybookVitestConfig,
+  isViteBuilderFramework,
+} from '../utils/vitest-addon';
 
 export interface StorybookPluginOptions {
   buildStorybookTargetName?: string;
@@ -38,26 +50,16 @@ export interface StorybookPluginOptions {
 }
 
 type StorybookTargets = Record<string, TargetConfiguration>;
+type StorybookInputs = NonNullable<TargetConfiguration['inputs']>;
 
-const storybookConfigGlob = '**/.storybook/main.{js,ts,mjs,mts,cjs,cts}';
-
-// Vite-builder frameworks we infer the addon target for. The addon itself only
-// checks that the resolved builder is Vite, so this list is conservative rather
-// than exhaustive. `@storybook/sveltekit` uses the Vite builder despite the name.
-const VITE_BUILDER_FRAMEWORKS = new Set([
-  '@storybook/angular-vite',
-  '@storybook/react-vite',
-  '@storybook/react-native-web-vite',
-  '@storybook/tanstack-react',
-  '@storybook/vue-vite',
-  '@storybook/vue3-vite',
-  '@storybook/svelte-vite',
-  '@storybook/sveltekit',
-  '@storybook/web-components-vite',
-  '@storybook/html-vite',
-  '@storybook/preact-vite',
-  '@storybook/nextjs-vite',
-]);
+// `production` usually excludes these files. Its `!{projectRoot}/` exclusions
+// don't filter `{workspaceRoot}/` filesets, so these keep the files hashed.
+const storybookFileInputs = Object.values(storybookFilePatterns).map(
+  (pattern) => `{workspaceRoot}/{projectRoot}/${pattern}`
+);
+// `^production` drops dependencies' stories too, which a host Storybook loads
+// from the projects it depends on.
+const dependencyStoriesInput = `^{projectRoot}/${storybookFilePatterns.stories}`;
 
 export const createNodes: CreateNodes<StorybookPluginOptions> = [
   storybookConfigGlob,
@@ -81,7 +83,10 @@ export const createNodes: CreateNodes<StorybookPluginOptions> = [
 
       const projectHashes = await calculateHashesForCreateNodes(
         entries.map((e) => e.projectRoot),
-        normalizedOptions,
+        {
+          ...normalizedOptions,
+          namedInputs: context.nxJsonConfiguration.namedInputs ?? {},
+        },
         context,
         entries.map(() => [lockFileName])
       );
@@ -125,19 +130,6 @@ export const createNodes: CreateNodes<StorybookPluginOptions> = [
 ];
 
 export const createNodesV2 = createNodes;
-
-function getProjectRootFromConfigPath(configFilePath: string): string {
-  let projectRoot = '';
-  if (configFilePath.includes('/.storybook')) {
-    projectRoot = dirname(configFilePath).replace('/.storybook', '');
-  } else {
-    projectRoot = dirname(configFilePath).replace('.storybook', '');
-  }
-  if (projectRoot === '') {
-    projectRoot = '.';
-  }
-  return projectRoot;
-}
 
 async function createNodesInternal(
   configFilePath: string,
@@ -183,9 +175,9 @@ async function createNodesInternal(
 async function buildStorybookTargets(
   configFilePath: string,
   projectRoot: string,
-  options: StorybookPluginOptions,
+  options: Required<StorybookPluginOptions>,
   context: CreateNodesContext,
-  projectName: string,
+  projectName: string | undefined,
   angularBuildTarget: string | undefined,
   pmc: ReturnType<typeof getPackageManagerCommand>
 ) {
@@ -216,7 +208,7 @@ async function buildStorybookTargets(
   // what makes it ours. Resolve first - it is a stat walk, while reading the
   // registration executes the user's config.
   const usesVitestAddon =
-    VITE_BUILDER_FRAMEWORKS.has(storybookFramework) &&
+    isViteBuilderFramework(storybookFramework) &&
     isInstalled(
       '@storybook/addon-vitest',
       context.workspaceRoot,
@@ -259,7 +251,13 @@ async function buildStorybookTargets(
   );
 
   if (usesVitestAddon) {
-    targets[options.testStorybookTargetName] = vitestTestTarget(projectRoot);
+    targets[options.testStorybookTargetName] = vitestTestTarget(
+      projectRoot,
+      findStorybookVitestConfig(
+        (path) => existsSync(join(context.workspaceRoot, path)),
+        projectRoot
+      )
+    );
   } else if (hasTestRunner) {
     targets[options.testStorybookTargetName] = testTarget(projectRoot);
   }
@@ -285,23 +283,28 @@ function storybookInputs(
   namedInputs: { [inputName: string]: any[] },
   frameworkIsAngular: boolean,
   hasTestRunner: boolean
-): TargetConfiguration['inputs'] {
+): StorybookInputs {
   return [
     ...('production' in namedInputs
-      ? ['production', '^production']
+      ? [
+          'production',
+          ...storybookFileInputs,
+          '^production',
+          dependencyStoriesInput,
+        ]
       : ['default', '^default']),
     {
       externalDependencies: [
         'storybook',
         frameworkIsAngular ? '@storybook/angular' : undefined,
         hasTestRunner ? '@storybook/test-runner' : undefined,
-      ].filter(Boolean),
+      ].filter((dependency): dependency is string => !!dependency),
     },
   ];
 }
 
 function buildTarget(
-  inputs: TargetConfiguration['inputs'],
+  inputs: StorybookInputs,
   outputs: string[],
   projectRoot: string,
   frameworkIsAngular: boolean,
@@ -341,7 +344,7 @@ function serveTarget(
   frameworkIsAngular: boolean,
   browserTarget: string,
   configFilePath: string,
-  inputs: TargetConfiguration['inputs']
+  inputs: StorybookInputs
 ) {
   if (frameworkIsAngular) {
     return {
@@ -383,11 +386,18 @@ function testTarget(projectRoot: string) {
   return targetConfig;
 }
 
-function vitestTestTarget(projectRoot: string) {
+function vitestTestTarget(
+  projectRoot: string,
+  storybookVitestConfig: string | undefined
+) {
   const targetConfig: TargetConfiguration = {
     // `--passWithNoTests` so the target is green before any stories exist. It does
     // not mask a missing `storybook` project: that is a startup error either way.
-    command: `vitest run --project=storybook --passWithNoTests`,
+    // Without a dedicated config, the addon's setup added a `storybook` project
+    // to a shared Vitest config.
+    command: storybookVitestConfig
+      ? `vitest run --config ${storybookVitestConfig} --passWithNoTests`
+      : `vitest run --project=storybook --passWithNoTests`,
     options: { cwd: projectRoot },
     inputs: [
       {
@@ -404,9 +414,9 @@ function vitestTestTarget(projectRoot: string) {
 }
 
 function serveStaticTarget(
-  options: StorybookPluginOptions,
+  options: Required<StorybookPluginOptions>,
   projectRoot: string,
-  inputs: TargetConfiguration['inputs']
+  inputs: StorybookInputs
 ) {
   const targetConfig: TargetConfiguration = {
     dependsOn: [`${options.buildStorybookTargetName}`],
@@ -428,65 +438,7 @@ async function getStorybookFramework(
   context: CreateNodesContext
 ): Promise<string | undefined> {
   const resolvedPath = join(context.workspaceRoot, configFilePath);
-  const mainTsJs = readFileSync(resolvedPath, 'utf-8');
-  const importDeclarations = query(
-    mainTsJs,
-    'ImportDeclaration:has(ImportSpecifier:has([text="StorybookConfig"]))'
-  )?.[0];
-
-  if (!importDeclarations) {
-    return parseFrameworkName(mainTsJs);
-  }
-
-  const storybookConfigImportPackage = query(
-    importDeclarations,
-    'StringLiteral'
-  )?.[0];
-
-  const frameworkPackage = stringLiteralValue(storybookConfigImportPackage);
-
-  if (frameworkPackage === '@storybook/core-common') {
-    return parseFrameworkName(mainTsJs);
-  }
-
-  return frameworkPackage;
-}
-
-function parseFrameworkName(mainTsJs: string) {
-  const frameworkPropertyAssignment = query(
-    mainTsJs,
-    `PropertyAssignment:has(Identifier:has([text="framework"]))`
-  )?.[0];
-
-  if (!frameworkPropertyAssignment) {
-    return undefined;
-  }
-
-  const propertyAssignments = query(
-    frameworkPropertyAssignment,
-    `PropertyAssignment:has(Identifier:has([text="name"]))`
-  );
-
-  const namePropertyAssignment = propertyAssignments?.find((expression) => {
-    return expression.getText().startsWith('name');
-  });
-
-  if (!namePropertyAssignment) {
-    const storybookConfigImportPackage = query(
-      frameworkPropertyAssignment,
-      'StringLiteral'
-    )?.[0];
-    return stringLiteralValue(storybookConfigImportPackage);
-  }
-
-  return stringLiteralValue(
-    query(namePropertyAssignment, `StringLiteral`)?.[0]
-  );
-}
-
-function stringLiteralValue(node: { getText(): string } | undefined) {
-  const value = node?.getText();
-  return value?.slice(1, -1);
+  return parseStorybookFramework(readFileSync(resolvedPath, 'utf-8'));
 }
 
 async function getStorybookFullyResolvedFramework(
@@ -495,6 +447,9 @@ async function getStorybookFullyResolvedFramework(
 ): Promise<string> {
   const resolvedPath = join(context.workspaceRoot, configFilePath);
   const { framework } = await loadConfigFile<StorybookConfig>(resolvedPath);
+  if (!framework) {
+    throw new Error(`No Storybook framework is set in ${configFilePath}.`);
+  }
 
   return typeof framework === 'string' ? framework : framework.name;
 }
@@ -551,7 +506,7 @@ async function filterStorybookConfigs(
 }
 
 function normalizeOptions(
-  options: StorybookPluginOptions
+  options: StorybookPluginOptions = {}
 ): Required<StorybookPluginOptions> {
   return {
     buildStorybookTargetName:
@@ -572,9 +527,9 @@ function getProjectMetadata(
 ): { projectName: string | undefined; angularBuildTarget: string | undefined } {
   const packageJsonPath = join(workspaceRoot, projectRoot, 'package.json');
   const projectJsonPath = join(workspaceRoot, projectRoot, 'project.json');
-  let projectJsonName: string;
+  let projectJsonName: string | undefined;
   let projectJsonTargets: Record<string, TargetConfiguration> = {};
-  let packageJsonName: string;
+  let packageJsonName: string | undefined;
   let packageJsonTargets: Record<string, TargetConfiguration> = {};
   if (existsSync(projectJsonPath)) {
     const projectJson = parseJson(readFileSync(projectJsonPath, 'utf-8'));
@@ -597,13 +552,6 @@ function getProjectMetadata(
     angularBuildTarget:
       findStorybookAndBuildTargetsAndCompiler(targets).ngBuildTarget,
   };
-}
-
-// Same derivation as Nx's `toProjectName`. The workspace root has no directory
-// segment to name it after, so leave it undefined and let the caller complain.
-function nameFromRoot(projectRoot: string): string | undefined {
-  const segment = projectRoot.split(/[\/\\]/g).pop();
-  return !segment || segment === '.' ? undefined : segment.toLowerCase();
 }
 
 async function registersVitestAddon(

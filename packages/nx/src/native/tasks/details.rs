@@ -37,7 +37,7 @@ impl TaskDetails {
     }
 
     #[napi]
-    pub fn record_task_details(&mut self, tasks: Vec<HashedTask>) -> anyhow::Result<()> {
+    pub fn record_task_details(&self, tasks: Vec<HashedTask>) -> anyhow::Result<()> {
         trace!("Recording task details");
         self.db.lock().unwrap().transaction(|conn| {
             let mut stmt = conn.prepare(

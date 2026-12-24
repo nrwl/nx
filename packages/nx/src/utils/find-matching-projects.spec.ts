@@ -184,6 +184,27 @@ describe('findMatchingProjects', () => {
     expect(findMatchingProjects(['a', 'b'], projectGraph)).toEqual(['a', 'b']);
   });
 
+  it('should resolve exact project names without listing every project', () => {
+    const ownKeys = vi.fn(Reflect.ownKeys);
+    const projects = new Proxy(projectGraph, { ownKeys });
+
+    expect(findMatchingProjects(['a', 'b'], projects)).toEqual(['a', 'b']);
+    expect(ownKeys).not.toHaveBeenCalled();
+  });
+
+  it('should treat "*" as every project even when a project is named "*"', () => {
+    const projects: Record<string, ProjectGraphProjectNode> = {
+      ...projectGraph,
+      '*': { name: '*', type: 'lib', data: { root: 'lib/star', tags: [] } },
+    };
+    const allProjects = Object.keys(projects);
+
+    expect(findMatchingProjects(['*'], projects)).toEqual(allProjects);
+    expect(findMatchingProjects(['!a'], projects)).toEqual(
+      allProjects.filter((name) => name !== 'a')
+    );
+  });
+
   it('should expand "*" for tags', () => {
     expect(findMatchingProjects(['tag:*'], projectGraph)).toEqual([
       'test-project',
@@ -407,8 +428,13 @@ describe.each([
   });
 });
 
+// Keep the fastest run, since a pause or preemption only adds to a run's time
 function time(fn: () => void, iterations = 1) {
-  const start = performance.now();
-  for (let i = 0; i < iterations; i++) fn();
-  return performance.now() - start;
+  let fastest = Infinity;
+  for (let run = 0; run < 10; run++) {
+    const start = performance.now();
+    for (let i = 0; i < iterations; i++) fn();
+    fastest = Math.min(fastest, performance.now() - start);
+  }
+  return fastest;
 }

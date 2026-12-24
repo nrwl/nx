@@ -10,6 +10,13 @@ import {
   type Tree,
   updateJson,
 } from '@nx/devkit';
+import {
+  ensureTypescript,
+  withSourceFileChecker,
+  type SourceFileChecker,
+  type SourceFileSymbol,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
 import type { Linter } from 'eslint';
 import {
   baseEsLintConfigFile,
@@ -27,11 +34,14 @@ import {
   addImportToFlatConfig,
   addPatternsToFlatConfigIgnoresBlock,
   addPluginsToExportsBlock,
+  exportsFlatConfigArray,
+  flatConfigUsesVariable,
   generateAst,
   generateFlatOverride,
   generateFlatPredefinedConfig,
   generatePluginExtendsElement,
   generatePluginExtendsElementWithCompatFixup,
+  generateSpreadElement,
   generateTypedLintingFlatConfigOverride,
   hasFlatConfigIgnoresBlock,
   hasOverride,
@@ -41,8 +51,24 @@ import {
   replaceOverride,
 } from './flat-config/ast-utils';
 import { mapFilePath } from './flat-config/path-utils';
-import ts = require('typescript');
 import { dirname, extname } from 'node:path/posix';
+import type {
+  ArrowFunction,
+  BinaryOperatorToken,
+  ElementAccessExpression,
+  Expression,
+  FunctionExpression,
+  Node,
+  ObjectLiteralElementLike,
+  ObjectLiteralExpression,
+  PropertyAccessExpression,
+  PropertyName,
+  ShorthandPropertyAssignment,
+  SourceFile,
+  SpreadElement,
+} from 'typescript';
+
+let ts: TypescriptAst;
 
 export function findEslintFile(
   tree: Tree,
@@ -70,9 +96,10 @@ export function findEslintFile(
 
 export function isEslintConfigSupported(tree: Tree, projectRoot = ''): boolean {
   const eslintFile = findEslintFile(tree, projectRoot);
-  if (!eslintFile) {
-    return false;
-  }
+  return !!eslintFile && isEslintConfigFileSupported(eslintFile);
+}
+
+export function isEslintConfigFileSupported(eslintFile: string): boolean {
   return (
     eslintFile.endsWith('.json') ||
     eslintFile.endsWith('.config.js') ||
@@ -86,21 +113,19 @@ export function updateRelativePathsInConfig(
   sourcePath: string,
   destinationPath: string
 ) {
-  if (
-    sourcePath === destinationPath ||
-    !isEslintConfigSupported(tree, destinationPath)
-  ) {
+  if (sourcePath === destinationPath) {
+    return;
+  }
+  const eslintFile = findEslintFile(tree, destinationPath);
+  if (!eslintFile || !isEslintConfigFileSupported(eslintFile)) {
     return;
   }
 
-  const configPath = joinPathFragments(
-    destinationPath,
-    findEslintFile(tree, destinationPath)
-  );
+  const configPath = joinPathFragments(destinationPath, eslintFile);
   const offset = offsetFromRoot(destinationPath);
 
   if (useFlatConfig(tree)) {
-    const config = tree.read(configPath, 'utf-8');
+    const config = readFileOrThrow(tree, configPath);
     tree.write(
       configPath,
       replaceFlatConfigPaths(config, sourcePath, offset, destinationPath, tree)
@@ -221,6 +246,7 @@ function determineEslintConfigFormatForFile(
 }
 
 export function determineEslintConfigFormat(content: string): 'mjs' | 'cjs' {
+  ts ??= ensureTypescript();
   const sourceFile = ts.createSourceFile(
     '',
     content,
@@ -415,19 +441,32 @@ function isFalsyValue(value: unknown): boolean {
   return value === false || value === null || value === undefined;
 }
 
+/**
+ * Reads the config with a type checker attached, so a `parserOptions` written
+ * as a reference resolves under real scope rules (shadowing, destructuring,
+ * parameters, imports) rather than an approximation of them.
+ */
 function findParserOptionsInSource(content: string): ParserOptionsReading[] {
-  const { source, checker } = parseSource(content);
-  const configs = findConfigExpressions(source);
-  if (configs.length === 0) {
-    // No recognizable export (e.g. a `.eslintrc.js` legacy config, or a
-    // tokenizer-only fixture): scan the whole source. That can read a
-    // `parserOptions` from a declaration the config never uses, but a real flat
-    // config exports its array, so the structured walk covers those.
-    return collectParserOptions(source, checker, new Set());
-  }
-  const seen = new Set<ts.Node>();
+  ts ??= ensureTypescript();
+  // Parsed as TS: flat configs may be `.ts`/`.cts`/`.mts`, and TS is a
+  // superset, so the same parse covers the `.js` variants.
+  return withSourceFileChecker(
+    'eslint.config.ts',
+    content,
+    (source, checker) => {
+      const configs = findConfigExpressions(source);
+      if (configs.length === 0) {
+        // No recognizable export (e.g. a `.eslintrc.js` legacy config, or a
+        // tokenizer-only fixture): scan the whole source. That can read a
+        // `parserOptions` from a declaration the config never uses, but a real flat
+        // config exports its array, so the structured walk covers those.
+        return collectParserOptions(source, checker, new Set());
+      }
+      const seen = new Set<Node>();
 
-  return configs.flatMap((config) => walkValue(config, checker, seen));
+      return configs.flatMap((config) => walkValue(config, checker, seen));
+    }
+  );
 }
 
 /**
@@ -435,8 +474,8 @@ function findParserOptionsInSource(content: string): ParserOptionsReading[] {
  * and `module.exports = <expr>`. Only exports declared in this file, so an export
  * assembled in another module names nothing this walk reads.
  */
-function findConfigExpressions(source: ts.SourceFile): ts.Expression[] {
-  const expressions: ts.Expression[] = [];
+function findConfigExpressions(source: SourceFile): Expression[] {
+  const expressions: Expression[] = [];
   for (const statement of source.statements) {
     if (ts.isExportAssignment(statement)) {
       expressions.push(statement.expression);
@@ -454,7 +493,7 @@ function findConfigExpressions(source: ts.SourceFile): ts.Expression[] {
 }
 
 /** The `module.exports` target of a CommonJS config's top-level assignment. */
-function isModuleExports(node: ts.Expression): boolean {
+function isModuleExports(node: Expression): boolean {
   return (
     ts.isPropertyAccessExpression(node) &&
     ts.isIdentifier(node.expression) &&
@@ -471,7 +510,7 @@ const IGNORED_CONFIG_KEYS = new Set(['rules', 'settings', 'plugins']);
  * carry an object with a `parserOptions` key that configures something else;
  * ESLint reads parser options only from `languageOptions`.
  */
-function isIgnoredConfigKey(name: ts.PropertyName): boolean {
+function isIgnoredConfigKey(name: PropertyName): boolean {
   return IGNORED_CONFIG_KEYS.has(getPropertyName(name) ?? '');
 }
 
@@ -491,9 +530,9 @@ function isIgnoredConfigKey(name: ts.PropertyName): boolean {
  * arbitrary function whose arguments stay unread.
  */
 function walkValue(
-  expression: ts.Expression,
-  checker: ts.TypeChecker,
-  seen: Set<ts.Node>,
+  expression: Expression,
+  checker: SourceFileChecker,
+  seen: Set<Node>,
   inConfigPosition = true
 ): ParserOptionsReading[] {
   const value = resolveExpressionValue(expression, checker, seen);
@@ -567,7 +606,7 @@ function walkValue(
 }
 
 /** The `&&`, `||` and `??` operators, whose result is one of their operands. */
-function isShortCircuit(operator: ts.BinaryOperatorToken): boolean {
+function isShortCircuit(operator: BinaryOperatorToken): boolean {
   return (
     operator.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
     operator.kind === ts.SyntaxKind.BarBarToken ||
@@ -577,13 +616,13 @@ function isShortCircuit(operator: ts.BinaryOperatorToken): boolean {
 
 /** The values an inline function returns: a concise arrow body, or each `return`. */
 function returnedExpressions(
-  fn: ts.ArrowFunction | ts.FunctionExpression
-): ts.Expression[] {
+  fn: ArrowFunction | FunctionExpression
+): Expression[] {
   if (!ts.isBlock(fn.body)) {
     return [fn.body];
   }
-  const expressions: ts.Expression[] = [];
-  const visit = (node: ts.Node): void => {
+  const expressions: Expression[] = [];
+  const visit = (node: Node): void => {
     if (ts.isReturnStatement(node)) {
       if (node.expression) {
         expressions.push(node.expression);
@@ -604,9 +643,9 @@ function returnedExpressions(
 
 /** The `parserOptions` a single config-object property contributes. */
 function walkProperty(
-  property: ts.ObjectLiteralElementLike,
-  checker: ts.TypeChecker,
-  seen: Set<ts.Node>
+  property: ObjectLiteralElementLike,
+  checker: SourceFileChecker,
+  seen: Set<Node>
 ): ParserOptionsReading[] {
   if (ts.isSpreadAssignment(property)) {
     return walkValue(property.expression, checker, seen, false);
@@ -647,12 +686,12 @@ function walkProperty(
  * a spread of another module names no file this walk reads.
  */
 function collectParserOptions(
-  root: ts.Node,
-  checker: ts.TypeChecker,
-  localSeen: Set<ts.Node>
+  root: Node,
+  checker: SourceFileChecker,
+  localSeen: Set<Node>
 ): ParserOptionsReading[] {
   const blocks: ParserOptionsReading[] = [];
-  const visit = (node: ts.Node): void => {
+  const visit = (node: Node): void => {
     if (ts.isPropertyAssignment(node) && isIgnoredConfigKey(node.name)) {
       return;
     }
@@ -678,10 +717,10 @@ function collectParserOptions(
  * `const a = b; const b = a`.
  */
 function resolveExpressionValue(
-  expression: ts.Expression,
-  checker: ts.TypeChecker,
-  seen: Set<ts.Node>
-): ts.Expression | null {
+  expression: Expression,
+  checker: SourceFileChecker,
+  seen: Set<Node>
+): Expression | null {
   const unwrapped = unwrapExpression(expression);
   if (
     ts.isPropertyAccessExpression(unwrapped) ||
@@ -715,9 +754,9 @@ function resolveExpressionValue(
  * so sibling accesses on the same registry don't shadow one another.
  */
 function resolveMemberValue(
-  access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-  checker: ts.TypeChecker
-): ts.Expression | null {
+  access: PropertyAccessExpression | ElementAccessExpression,
+  checker: SourceFileChecker
+): Expression | null {
   const key = memberKey(access);
   if (key === null) {
     return null;
@@ -740,16 +779,16 @@ function resolveMemberValue(
  * reached again through a sibling spread still gets read.
  */
 function lookupObjectKey(
-  object: ts.ObjectLiteralExpression,
+  object: ObjectLiteralExpression,
   key: string,
-  checker: ts.TypeChecker,
-  seen: Set<ts.Node>
-): { found: boolean; value: ts.Expression | null } {
+  checker: SourceFileChecker,
+  seen: Set<Node>
+): { found: boolean; value: Expression | null } {
   if (seen.has(object)) {
     return { found: false, value: null };
   }
   seen.add(object);
-  let result: { found: boolean; value: ts.Expression | null } = {
+  let result: { found: boolean; value: Expression | null } = {
     found: false,
     value: null,
   };
@@ -783,9 +822,9 @@ function lookupObjectKey(
 
 /** The initializer a shorthand property's binding was declared with. */
 function shorthandValue(
-  property: ts.ShorthandPropertyAssignment,
-  checker: ts.TypeChecker
-): ts.Expression | null {
+  property: ShorthandPropertyAssignment,
+  checker: SourceFileChecker
+): Expression | null {
   const declaration =
     checker.getShorthandAssignmentValueSymbol(property)?.declarations?.[0];
 
@@ -798,7 +837,7 @@ function shorthandValue(
 
 /** The static key of a member access, or `null` for a dynamic one. */
 function memberKey(
-  access: ts.PropertyAccessExpression | ts.ElementAccessExpression
+  access: PropertyAccessExpression | ElementAccessExpression
 ): string | null {
   if (ts.isPropertyAccessExpression(access)) {
     return access.name.text;
@@ -813,9 +852,9 @@ function memberKey(
 
 /** A local array the config spreads in; its entries belong to this config. */
 function followLocalSpread(
-  expression: ts.Expression,
-  checker: ts.TypeChecker,
-  localSeen: Set<ts.Node>
+  expression: Expression,
+  checker: SourceFileChecker,
+  localSeen: Set<Node>
 ): ParserOptionsReading[] {
   // Only a name needs following. An inline array is already being walked as
   // part of the surrounding config, so resolving it again would double-count.
@@ -831,48 +870,8 @@ function followLocalSpread(
   return value ? collectParserOptions(value, checker, localSeen) : [];
 }
 
-/**
- * Parses the config with a type checker attached, so a `parserOptions` written
- * as a reference resolves under real scope rules (shadowing, destructuring,
- * parameters, imports) rather than an approximation of them. One in-memory
- * file, no lib and no module resolution, so nothing reads from disk.
- */
-function parseSource(content: string): {
-  source: ts.SourceFile;
-  checker: ts.TypeChecker;
-} {
-  // Parsed as TS: flat configs may be `.ts`/`.cts`/`.mts`, and TS is a superset,
-  // so the same parse covers the `.js` variants.
-  const fileName = 'eslint.config.ts';
-  const source = ts.createSourceFile(
-    fileName,
-    content,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS
-  );
-  const host: ts.CompilerHost = {
-    getSourceFile: (name) => (name === fileName ? source : undefined),
-    getDefaultLibFileName: () => 'lib.d.ts',
-    writeFile: () => {},
-    getCurrentDirectory: () => '',
-    getCanonicalFileName: (name) => name,
-    useCaseSensitiveFileNames: () => true,
-    getNewLine: () => '\n',
-    fileExists: (name) => name === fileName,
-    readFile: (name) => (name === fileName ? content : undefined),
-  };
-  const program = ts.createProgram(
-    [fileName],
-    { noLib: true, allowJs: true, types: [] },
-    host
-  );
-
-  return { source, checker: program.getTypeChecker() };
-}
-
 /** A `parserOptions` property, whether written in full or by ES shorthand. */
-function isParserOptionsProperty(node: ts.Node): boolean {
+function isParserOptionsProperty(node: Node): boolean {
   return (
     (ts.isShorthandPropertyAssignment(node) &&
       node.name.text === 'parserOptions') ||
@@ -888,9 +887,9 @@ function isParserOptionsProperty(node: ts.Node): boolean {
  * an unused declaration configures nothing.
  */
 function getParserOptionsObject(
-  node: ts.Node,
-  checker: ts.TypeChecker
-): ts.ObjectLiteralExpression | null {
+  node: Node,
+  checker: SourceFileChecker
+): ObjectLiteralExpression | null {
   if (
     ts.isShorthandPropertyAssignment(node) &&
     node.name.text === 'parserOptions'
@@ -915,7 +914,7 @@ function getParserOptionsObject(
  * literal behind `as const`, `satisfies`, a non-null assertion or parentheses is
  * still read as one.
  */
-function unwrapExpression(node: ts.Expression): ts.Expression {
+function unwrapExpression(node: Expression): Expression {
   let current = node;
   while (
     ts.isParenthesizedExpression(current) ||
@@ -938,10 +937,10 @@ function unwrapExpression(node: ts.Expression): ts.Expression {
  * guards against a cycle such as `const a = b; const b = a`.
  */
 function resolveObjectExpression(
-  expression: ts.Expression,
-  checker: ts.TypeChecker,
-  seen: Set<ts.Node>
-): ts.ObjectLiteralExpression | null {
+  expression: Expression,
+  checker: SourceFileChecker,
+  seen: Set<Node>
+): ObjectLiteralExpression | null {
   const unwrapped = unwrapExpression(expression);
   if (ts.isObjectLiteralExpression(unwrapped)) {
     return unwrapped;
@@ -968,10 +967,10 @@ function resolveObjectExpression(
 
 /** The object literal behind a resolved name, if it was declared with one. */
 function resolveSymbolObject(
-  symbol: ts.Symbol | undefined,
-  checker: ts.TypeChecker,
-  seen: Set<ts.Node>
-): ts.ObjectLiteralExpression | null {
+  symbol: SourceFileSymbol | undefined,
+  checker: SourceFileChecker,
+  seen: Set<Node>
+): ObjectLiteralExpression | null {
   const declaration = symbol?.declarations?.[0];
   return declaration &&
     ts.isVariableDeclaration(declaration) &&
@@ -988,11 +987,11 @@ function resolveSymbolObject(
  * while the same object spread again later still gets read.
  */
 function flattenProperties(
-  node: ts.ObjectLiteralExpression,
-  checker: ts.TypeChecker,
-  seen: Set<ts.Node>
-): { properties: Map<string, ts.Expression | null>; unreadable: boolean } {
-  const properties = new Map<string, ts.Expression | null>();
+  node: ObjectLiteralExpression,
+  checker: SourceFileChecker,
+  seen: Set<Node>
+): { properties: Map<string, Expression | null>; unreadable: boolean } {
+  const properties = new Map<string, Expression | null>();
   let unreadable = false;
   if (seen.has(node)) {
     return { properties, unreadable };
@@ -1035,8 +1034,8 @@ function flattenProperties(
 }
 
 function readParserOptions(
-  node: ts.ObjectLiteralExpression,
-  checker: ts.TypeChecker
+  node: ObjectLiteralExpression,
+  checker: SourceFileChecker
 ): ParserOptions {
   const { properties, unreadable } = flattenProperties(
     node,
@@ -1059,7 +1058,7 @@ function readParserOptions(
   };
 }
 
-function getPropertyName(name: ts.PropertyName): string | null {
+function getPropertyName(name: PropertyName): string | null {
   return ts.isIdentifier(name) ||
     ts.isStringLiteral(name) ||
     ts.isNumericLiteral(name)
@@ -1067,7 +1066,7 @@ function getPropertyName(name: ts.PropertyName): string | null {
     : null;
 }
 
-function isFalsyLiteral(node: ts.Expression | null): boolean {
+function isFalsyLiteral(node: Expression | null | undefined): boolean {
   if (!node) {
     return false;
   }
@@ -1100,7 +1099,7 @@ export function addTypedLintingToFlatConfig(tree: Tree, root: string): void {
   if (!fileName) {
     return;
   }
-  const content = tree.read(fileName, 'utf8');
+  const content = readFileOrThrow(tree, fileName);
   // Idempotent: leave the config alone only when it configures typed-linting
   // parser options itself, an explicit `projectService: false` opt-out included.
   // Typed linting a config merely spreads in from another file need not cover
@@ -1126,9 +1125,10 @@ export function addTypedLintingToFlatConfig(tree: Tree, root: string): void {
   const updated = addBlockToFlatConfigExport(content, block);
   if (updated === content) {
     // `addBlockToFlatConfigExport` only edits a plain array export
-    // (`export default [...]` / `module.exports = [...]`). A wrapper config such
-    // as `export default tseslint.config(...)` is left untouched, so warn rather
-    // than silently dropping the request.
+    // (`export default [...]`, a `const` array exported by
+    // `export default <name>`, `module.exports = [...]`).
+    // A wrapper config such as `export default tseslint.config(...)` is left
+    // untouched, so warn rather than silently dropping the request.
     logger.warn(
       `Could not enable typed linting in "${fileName}" because its ESLint flat config is not a plain array export. Add \`languageOptions: { parserOptions: { projectService: true } }\` to enable typed linting.`
     );
@@ -1146,7 +1146,7 @@ export function addOverrideToLintConfig(
   }
 ) {
   const isBase =
-    options.checkBaseConfig && findEslintFile(tree, root).includes('.base');
+    options.checkBaseConfig && requireEslintFile(tree, root).includes('.base');
   if (useFlatConfig(tree)) {
     let fileName: string | undefined;
     if (isBase) {
@@ -1165,7 +1165,10 @@ export function addOverrideToLintConfig(
       }
     }
 
-    let content = tree.read(fileName, 'utf8');
+    if (!fileName) {
+      throw new Error(`Could not find a flat ESLint config file in "${root}".`);
+    }
+    let content = readFileOrThrow(tree, fileName);
     const format = determineEslintConfigFormatForFile(fileName, content);
 
     const flatOverride = generateFlatOverride(override, format);
@@ -1219,7 +1222,10 @@ export function updateOverrideInLintConfig(
       }
     }
 
-    let content = tree.read(fileName, 'utf8');
+    if (!fileName) {
+      throw new Error(`Could not find a flat ESLint config file in "${root}".`);
+    }
+    let content = readFileOrThrow(tree, fileName);
     content = replaceOverride(content, root, lookup, update);
     tree.write(fileName, content);
   } else {
@@ -1232,6 +1238,9 @@ export function updateOverrideInLintConfig(
       return;
     }
     updateJson(tree, fileName, (json: Linter.LegacyConfig) => {
+      if (!json.overrides) {
+        return json;
+      }
       const index = json.overrides.findIndex(lookup);
       if (index !== -1) {
         const newOverride = update(json.overrides[index]);
@@ -1264,7 +1273,7 @@ export function lintConfigHasOverride(
   const isBase =
     !fileName &&
     checkBaseConfig &&
-    findEslintFile(tree, root).includes('.base');
+    requireEslintFile(tree, root).includes('.base');
   if (isBase) {
     for (const file of BASE_ESLINT_CONFIG_FILENAMES) {
       if (tree.exists(joinPathFragments(root, file))) {
@@ -1282,7 +1291,10 @@ export function lintConfigHasOverride(
         }
       }
     }
-    const content = tree.read(fileName, 'utf8');
+    if (!fileName) {
+      throw new Error(`Could not find a flat ESLint config file in "${root}".`);
+    }
+    const content = readFileOrThrow(tree, fileName);
     return hasOverride(content, lookup);
   } else {
     fileName ??= joinPathFragments(
@@ -1297,17 +1309,11 @@ export function lintConfigHasOverride(
 export function replaceOverridesInLintConfig(
   tree: Tree,
   root: string,
-  overrides: Linter.ConfigOverride<Linter.RulesRecord>[]
+  overrides: Partial<Linter.ConfigOverride<Linter.RulesRecord>>[]
 ) {
   if (useFlatConfig(tree)) {
-    let fileName: string | undefined;
-    for (const f of eslintFlatConfigFilenames) {
-      if (tree.exists(joinPathFragments(root, f))) {
-        fileName = joinPathFragments(root, f);
-        break;
-      }
-    }
-    let content = tree.read(fileName, 'utf8');
+    const fileName = requireFlatConfigFile(tree, root);
+    let content = readFileOrThrow(tree, fileName);
     const format = determineEslintConfigFormatForFile(fileName, content);
     // Check if any of the provided overrides using legacy eslintrc properties or plugins, if so we need to add compat
     if (overrides.some(overrideNeedsCompat)) {
@@ -1339,20 +1345,14 @@ export function addExtendsToLintConfig(
   insertAtTheEnd = false
 ): GeneratorCallback {
   if (useFlatConfig(tree)) {
-    const pluginExtends: ts.SpreadElement[] = [];
-    let fileName: string | undefined;
-    for (const f of eslintFlatConfigFilenames) {
-      if (tree.exists(joinPathFragments(root, f))) {
-        fileName = joinPathFragments(root, f);
-        break;
-      }
-    }
+    const pluginExtends: SpreadElement[] = [];
+    const fileName = requireFlatConfigFile(tree, root);
     // Check the file extension to determine the format of the config if it is .js we look for the export
     const eslintConfigFormat = fileName.endsWith('.mjs')
       ? 'mjs'
       : fileName.endsWith('.cjs')
         ? 'cjs'
-        : tree.read(fileName, 'utf-8').includes('module.exports')
+        : readFileOrThrow(tree, fileName).includes('module.exports')
           ? 'cjs'
           : 'mjs';
 
@@ -1385,7 +1385,7 @@ export function addExtendsToLintConfig(
       pluginExtends.push(generatePluginExtendsElement(compatiblePluginsBatch));
     }
 
-    let content = tree.read(fileName, 'utf8');
+    let content = readFileOrThrow(tree, fileName);
     if (shouldImportEslintCompat) {
       content = addImportToFlatConfig(
         content,
@@ -1461,15 +1461,9 @@ export function addPredefinedConfigToFlatLintConfig(
   if (!useFlatConfig(tree))
     throw new Error('Predefined configs can only be used with flat configs');
 
-  let fileName: string | undefined;
-  for (const f of eslintFlatConfigFilenames) {
-    if (tree.exists(joinPathFragments(root, f))) {
-      fileName = joinPathFragments(root, f);
-      break;
-    }
-  }
+  const fileName = requireFlatConfigFile(tree, root);
 
-  let content = tree.read(fileName, 'utf8');
+  let content = readFileOrThrow(tree, fileName);
   content = addImportToFlatConfig(content, moduleName, moduleImportPath);
   content = addBlockToFlatConfigExport(
     content,
@@ -1480,6 +1474,126 @@ export function addPredefinedConfigToFlatLintConfig(
   tree.write(fileName, content);
 }
 
+/**
+ * Imports a module that exports a flat config array and spreads it into the
+ * project's flat config, e.g. `...nextVitals` from
+ * `eslint-config-next/core-web-vitals`. Returns false, leaving the config
+ * unchanged, when the config already declares or references a variable named
+ * `variableName` or does not export an array literal.
+ */
+export function addSpreadConfigToFlatLintConfig(
+  tree: Tree,
+  root: string,
+  variableName: string,
+  importPath: string,
+  options: { insertAtTheEnd?: boolean; checkBaseConfig?: boolean } = {}
+): boolean {
+  return addImportedConfigToFlatLintConfig(
+    tree,
+    root,
+    variableName,
+    importPath,
+    generateSpreadElement(variableName),
+    options
+  );
+}
+
+/**
+ * Imports a plugin and adds one of its flat config objects to the project's
+ * flat config, e.g. `nextEslintPluginNext.configs['core-web-vitals']` from
+ * `@next/eslint-plugin-next`. Returns false, leaving the config unchanged, when
+ * the config already declares or references a variable named `variableName` or
+ * does not export an array literal.
+ */
+export function addPluginConfigToFlatLintConfig(
+  tree: Tree,
+  root: string,
+  variableName: string,
+  importPath: string,
+  configName: string,
+  options: { insertAtTheEnd?: boolean; checkBaseConfig?: boolean } = {}
+): boolean {
+  ts ??= ensureTypescript();
+  return addImportedConfigToFlatLintConfig(
+    tree,
+    root,
+    variableName,
+    importPath,
+    ts.factory.createElementAccessExpression(
+      ts.factory.createPropertyAccessExpression(
+        ts.factory.createIdentifier(variableName),
+        'configs'
+      ),
+      ts.factory.createStringLiteral(configName)
+    ),
+    options
+  );
+}
+
+function addImportedConfigToFlatLintConfig(
+  tree: Tree,
+  root: string,
+  variableName: string,
+  importPath: string,
+  element: Expression,
+  options: { insertAtTheEnd?: boolean; checkBaseConfig?: boolean }
+): boolean {
+  const { insertAtTheEnd = true, checkBaseConfig = false } = options;
+
+  if (!useFlatConfig(tree))
+    throw new Error('Imported configs can only be used with flat configs');
+
+  const fileName = requireFlatConfigFile(tree, root);
+  let content = readFileOrThrow(tree, fileName);
+  if (
+    flatConfigUsesVariable(content, variableName) ||
+    !exportsFlatConfigArray(content)
+  ) {
+    return false;
+  }
+  content = addImportToFlatConfig(content, variableName, importPath);
+  content = addBlockToFlatConfigExport(content, element, {
+    insertAtTheEnd,
+    checkBaseConfig,
+  });
+
+  tree.write(fileName, content);
+  return true;
+}
+
+function requireEslintFile(tree: Tree, root: string): string {
+  const eslintFile = findEslintFile(tree, root);
+  if (!eslintFile) {
+    throw new Error(`Could not find an ESLint config file in "${root}".`);
+  }
+  return eslintFile;
+}
+
+function requireFlatConfigFile(tree: Tree, root: string): string {
+  const fileName = findFlatConfigFile(tree, root);
+  if (!fileName) {
+    throw new Error(`Could not find a flat ESLint config file in "${root}".`);
+  }
+  return fileName;
+}
+
+export function readFileOrThrow(tree: Tree, path: string): string {
+  const content = tree.read(path, 'utf8');
+  if (content === null) {
+    throw new Error(`Could not read "${path}".`);
+  }
+  return content;
+}
+
+export function findFlatConfigFile(
+  tree: Tree,
+  root: string
+): string | undefined {
+  return eslintFlatConfigFilenames
+    .map((file) => joinPathFragments(root, file))
+    .find((path) => tree.exists(path));
+}
+
 export function addPluginsToLintConfig(
   tree: Tree,
   root: string,
@@ -1487,15 +1601,9 @@ export function addPluginsToLintConfig(
 ) {
   const plugins = Array.isArray(plugin) ? plugin : [plugin];
   if (useFlatConfig(tree)) {
-    let fileName: string | undefined;
-    for (const f of eslintFlatConfigFilenames) {
-      if (tree.exists(joinPathFragments(root, f))) {
-        fileName = joinPathFragments(root, f);
-        break;
-      }
-    }
+    const fileName = requireFlatConfigFile(tree, root);
 
-    let content = tree.read(fileName, 'utf8');
+    let content = readFileOrThrow(tree, fileName);
     const mappedPlugins: { name: string; varName: string; imp: string }[] = [];
     plugins.forEach((name) => {
       const imp = getPluginImport(name);
@@ -1534,12 +1642,12 @@ export function addIgnoresToLintConfig(
       return;
     }
 
-    let content = tree.read(fileName, 'utf8');
+    let content = readFileOrThrow(tree, fileName);
     if (hasFlatConfigIgnoresBlock(content)) {
       content = addPatternsToFlatConfigIgnoresBlock(content, ignorePatterns);
       tree.write(fileName, content);
     } else {
-      const block = generateAst<ts.ObjectLiteralExpression>({
+      const block = generateAst<ObjectLiteralExpression>({
         ignores: ignorePatterns.map((path) => mapFilePath(path)),
       });
       tree.write(fileName, addBlockToFlatConfigExport(content, block));

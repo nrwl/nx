@@ -324,6 +324,44 @@ describe('shared', () => {
           ]
         `);
       });
+
+      it('should leave {version} as written when a single fixed release group has no new version', () => {
+        const releaseGroups: ReleaseGroupWithName[] = [
+          {
+            name: '__default__',
+            projectsRelationship: 'fixed',
+            projects: ['a'],
+            version: {
+              ...createVersionConfig(),
+              conventionalCommits: true,
+            },
+            changelog: false,
+            releaseTag: {
+              pattern: 'v{version}',
+              checkAllBranchesWhen: undefined,
+              requireSemver: true,
+              preferDockerVersion: undefined,
+              strictPreid: false,
+            },
+            versionPlans: false,
+            resolvedVersionPlans: false,
+          },
+        ];
+
+        const result = createCommitMessageValues(
+          releaseGroups,
+          new Map().set(releaseGroups[0], new Set(['a'])),
+          {
+            a: {
+              currentVersion: '1.0.0',
+              dependentProjects: [],
+              newVersion: null,
+            },
+          },
+          'chore(release): publish {version}'
+        );
+        expect(result).toEqual(['chore(release): publish {version}']);
+      });
     });
   });
 

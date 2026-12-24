@@ -5,6 +5,7 @@
     { "glob": "**/files/**/.gitkeep" },
     { "glob": "src/**/schema.json" },
     { "glob": "src/**/schema.d.ts" },
+    { "glob": "src/executors/file-server/http-server-child.js" },
     { "glob": "src/migrations/**/*.md" },
     { "glob": "typings/**/*.d.ts" },
     "LICENSE"

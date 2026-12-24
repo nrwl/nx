@@ -8,13 +8,14 @@ use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, trace};
 
-use super::changed_contents::{ChangedContents, FileRevisions};
+use super::changed_contents::{ChangedContents, ChangedFileStatus, FileRevisions};
 use super::dependency_closure::dependency_closure;
 use super::dependent_outputs::compute_dependent_output_edges;
 use super::touched::{ChangedExternals, InputMatches, TaskInputMatches, compute_input_matches};
 use crate::native::glob::build_glob_set;
 use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::types::{HashPlans, TaskGraph};
+use crate::native::workspace::types::ProjectFiles;
 
 #[napi(object)]
 pub struct AffectedTasksOptions {
@@ -49,6 +50,11 @@ pub struct AffectedTasksOptions {
     pub selectively_hash_ts_config: bool,
     /// Whether to return why each task was reached, for `--explain`.
     pub explain: bool,
+    /// Whether each changed file was added, edited or deleted, keyed by its
+    /// path as in the changed files. Unset when the files were named rather
+    /// than diffed (`--files`, `--stdin`): the folder-state check then guesses.
+    #[napi(ts_type = "Record<string, 'added' | 'modified' | 'deleted'>")]
+    pub changed_file_statuses: Option<HashMap<String, ChangedFileStatus>>,
 }
 
 #[napi(object)]
@@ -87,12 +93,18 @@ pub fn affected_tasks(
     task_graph: TaskGraph,
     changed_files: Vec<String>,
     options: AffectedTasksOptions,
+    // Each project's files in the file map the hash reads, for the
+    // folder-state check. Unset when the caller has none: any change then
+    // counts as moving a folder's state.
+    #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>> | undefined | null")]
+    project_files: Option<&External<Arc<ProjectFiles>>>,
 ) -> Result<AffectedTaskSelection> {
     Ok(compute_affected_task_selection(
         project_graph,
         hash_plans,
         &task_graph,
         &changed_files,
+        project_files.map(|files| files.as_ref().as_ref()),
         &options,
     )?)
 }
@@ -102,6 +114,7 @@ pub(crate) fn compute_affected_task_selection(
     hash_plans: &HashPlans,
     task_graph: &TaskGraph,
     changed_files: &[String],
+    project_files: Option<&ProjectFiles>,
     options: &AffectedTasksOptions,
 ) -> anyhow::Result<AffectedTaskSelection> {
     let start = Instant::now();
@@ -118,8 +131,10 @@ pub(crate) fn compute_affected_task_selection(
         &options.workspace_root,
         options.revisions.as_ref(),
         changed_files,
+        project_files,
         options.selectively_hash_ts_config,
-    );
+    )
+    .with_statuses(options.changed_file_statuses.as_ref());
     let input_matches = compute_input_matches(
         graph,
         hash_plans,
@@ -380,6 +395,7 @@ mod tests {
             revisions: None,
             selectively_hash_ts_config: false,
             explain: true,
+            changed_file_statuses: None,
         }
     }
 
@@ -388,6 +404,78 @@ mod tests {
         let indexes = &e.task_input_matches[task];
         assert_eq!(indexes.len(), 1, "{task} holds one matching instruction");
         &e.input_matches[indexes[0] as usize]
+    }
+
+    #[test]
+    fn a_named_input_of_only_negations_selects_the_task_and_its_dependents() {
+        use crate::native::project_graph::types::{Project, ProjectGraph, Target};
+        use crate::native::tasks::hashing::hash_planner::HashPlanner;
+        use crate::native::types::NxJson;
+        use napi::bindgen_prelude::{Either9, External};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+
+        let project = |root: &str| Project {
+            root: root.into(),
+            named_inputs: Some(HashMap::from([(
+                "production".into(),
+                vec![Either9::B("!{projectRoot}/**/*.spec.ts".into())],
+            )])),
+            targets: HashMap::from([(
+                "build".into(),
+                Target {
+                    inputs: Some(vec![
+                        Either9::B("production".into()),
+                        Either9::B("^production".into()),
+                    ]),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let graph = Arc::new(ProjectGraph {
+            nodes: HashMap::from([
+                ("app".to_string(), project("apps/app")),
+                ("lib".to_string(), project("libs/lib")),
+            ]),
+            dependencies: HashMap::from([
+                ("app".to_string(), strings(&["lib"])),
+                ("lib".to_string(), vec![]),
+            ]),
+            external_nodes: HashMap::new(),
+        });
+        let tasks = || task_graph(&[("app:build", &[]), ("lib:build", &[])], &[]);
+        let planner = HashPlanner::new(
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
+            &External::new(graph.clone()),
+        );
+        let plans = planner
+            .get_plans_internal(vec!["app:build", "lib:build"], &tasks(), None, &[])
+            .unwrap();
+        let affected = |changed: &[&str]| {
+            compute_affected_task_selection(
+                &graph,
+                &plans,
+                &tasks(),
+                &strings(changed),
+                None,
+                &options(&[]),
+            )
+            .unwrap()
+            .affected
+        };
+        assert_eq!(
+            affected(&["apps/app/src/index.ts"]),
+            strings(&["app:build"])
+        );
+        assert_eq!(
+            affected(&["libs/lib/src/index.ts"]),
+            strings(&["app:build", "lib:build"])
+        );
+        assert!(affected(&["apps/app/src/index.spec.ts"]).is_empty());
     }
 
     /// A changed config is matched against the plugin globs here, so the plan's ProjectConfiguration fires.
@@ -407,6 +495,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["packages/nx/package.json"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -429,6 +518,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/removed/project.json"]),
+            None,
             &options,
         )
         .unwrap();
@@ -443,8 +533,9 @@ mod tests {
         let p = hash_plans(&[("a:build", vec![]), ("b:build", vec![])]);
         let tg = task_graph(&[("a:build", &[]), ("b:build", &[])], &[]);
         let deleted = "packages/nx/does-not-exist/project.json";
-        let s = compute_affected_task_selection(&g, &p, &tg, &strings(&[deleted]), &options(&[]))
-            .unwrap();
+        let s =
+            compute_affected_task_selection(&g, &p, &tg, &strings(&[deleted]), None, &options(&[]))
+                .unwrap();
         assert_eq!(s.affected, strings(&["a:build", "b:build"]));
     }
 
@@ -453,9 +544,15 @@ mod tests {
         let g = graph(&[("a", "libs/a")]);
         let p = hash_plans(&[("a:build", vec![])]);
         let tg = task_graph(&[("a:build", &[])], &[]);
-        let s =
-            compute_affected_task_selection(&g, &p, &tg, &[], &options(&["a:build", "gone:build"]))
-                .unwrap();
+        let s = compute_affected_task_selection(
+            &g,
+            &p,
+            &tg,
+            &[],
+            None,
+            &options(&["a:build", "gone:build"]),
+        )
+        .unwrap();
         assert_eq!(s.affected, strings(&["a:build"]));
     }
 
@@ -493,6 +590,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/ui/src/index.ts"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -537,9 +635,15 @@ mod tests {
             ],
             &[("b:build", &["a:build"]), ("c:build", &["b:build"])],
         );
-        let s =
-            compute_affected_task_selection(&g, &p, &tg, &strings(&["libs/a/x.ts"]), &options(&[]))
-                .unwrap();
+        let s = compute_affected_task_selection(
+            &g,
+            &p,
+            &tg,
+            &strings(&["libs/a/x.ts"]),
+            None,
+            &options(&[]),
+        )
+        .unwrap();
         assert_eq!(s.affected, strings(&["a:build", "b:build", "c:build"]));
     }
 
@@ -592,6 +696,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/lib/src/x.ts"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -649,6 +754,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/ui/src/x.ts"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -715,6 +821,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["libs/lib/src/x.ts"]),
+            None,
             &options(&[]),
         )
         .unwrap();
@@ -772,6 +879,7 @@ mod tests {
                 &p,
                 &tg,
                 &strings(&["libs/lib/src/x.ts"]),
+                None,
                 &options(&[]),
             )
             .unwrap()
@@ -794,6 +902,7 @@ mod tests {
             p,
             tg,
             &strings(&["x.txt"]),
+            None,
             options,
         )
         .unwrap()
@@ -971,6 +1080,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["x.txt"]),
+            None,
             &options,
         )
         .unwrap()
@@ -993,10 +1103,11 @@ mod tests {
         let p = hash_plans(&[("a:build", vec![])]);
         let tg = task_graph(&[("a:build", &[])], &[]);
         let deleted = "packages/nx/does-not-exist/project.json";
-        let e = compute_affected_task_selection(&g, &p, &tg, &strings(&[deleted]), &options(&[]))
-            .unwrap()
-            .explanation
-            .unwrap();
+        let e =
+            compute_affected_task_selection(&g, &p, &tg, &strings(&[deleted]), None, &options(&[]))
+                .unwrap()
+                .explanation
+                .unwrap();
         assert_eq!(e.deleted_project_configs, strings(&[deleted]));
     }
 
@@ -1015,6 +1126,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["packages/nx/package.json"]),
+            None,
             &options(&[]),
         )
         .unwrap()
@@ -1041,6 +1153,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["x.txt"]),
+            None,
             &options,
         )
         .unwrap();
@@ -1062,6 +1175,7 @@ mod tests {
             &p,
             &tg,
             &strings(&["x.txt"]),
+            None,
             &options,
         )
         .unwrap()

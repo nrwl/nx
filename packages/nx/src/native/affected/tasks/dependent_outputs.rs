@@ -2,8 +2,9 @@
 //! producer -> consumer. Outputs are gitignored and may not exist yet, so this
 //! compares declared configuration, never the filesystem. A `TaskOutput` embeds
 //! its producer's `outputs` verbatim and is matched by equality. An
-//! `IgnoredFileSet` (snapshot plans carry observed reads instead of any
-//! `TaskOutput`) names no producer and is matched by pattern overlap.
+//! `IgnoredFileSet` (a snapshot plan's observed reads; it carries a
+//! `TaskOutput` only for a declared `dependentTasksOutputFiles`) names no
+//! producer and is matched by pattern overlap.
 
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -13,7 +14,7 @@ use tracing::{debug, trace};
 use super::dependency_closure::walk_dependencies;
 use super::plan_ids::referenced_ids;
 use crate::native::glob::{normalize_glob, parse_glob, partition_glob};
-use crate::native::tasks::hashers::{Positive, ProjectScope};
+use crate::native::tasks::hashing::hashers::{Positive, ProjectScope};
 use crate::native::tasks::types::{HashInstruction, HashPlans, TaskGraph};
 
 /// Consumer task id -> the upstream task ids whose declared outputs it reads.
@@ -60,7 +61,19 @@ fn producers_by_consumer(
         .plans
         .par_iter()
         .map_init(HashSet::new, |seen, (consumer, plan)| {
-            let producers = producers_read_by(consumer, plan, reads, patterns_of, task_graph, seen);
+            let producers = producers_read_by(
+                consumer,
+                &plan
+                    .only(
+                        crate::native::tasks::hashing::plan::kind::DISK
+                            | crate::native::tasks::hashing::plan::kind::OUTPUT,
+                    )
+                    .ids(),
+                reads,
+                patterns_of,
+                task_graph,
+                seen,
+            );
             (!producers.is_empty()).then(|| (consumer.clone(), producers))
         })
         .flatten()
@@ -102,6 +115,7 @@ impl OutputReads {
                 HashInstruction::IgnoredFileSet {
                     globs: patterns,
                     project_roots,
+                    ..
                 } => {
                     let scope = ProjectScope::new(project_roots);
                     // Negated patterns are exclusions, not things read.
@@ -296,8 +310,8 @@ mod tests {
         assert_eq!(e["app:build"], strings(&["ui:build"]));
     }
 
-    /// An observed read with no TaskOutput anywhere in the plan, which is what
-    /// I/O tracing produces once it has preempted the declared input.
+    /// An observed read with no TaskOutput anywhere in the plan, as a snapshot
+    /// plan has without a declared `dependentTasksOutputFiles`.
     #[test]
     fn resolves_an_include_ignored_read_by_overlap() {
         let e = edges(
@@ -317,8 +331,9 @@ mod tests {
     #[test]
     fn a_read_does_not_reach_an_output_in_a_nested_project_it_skips() {
         let scoped = HashInstruction::IgnoredFileSet {
-            globs: strings(&["packages/gradle/**/*"]),
+            globs: ["packages/gradle/**/*"].map(Into::into).into(),
             project_roots: strings(&["packages/gradle", "packages/gradle/runner"]),
+            from_ultracache: false,
         };
         let e = edges(
             &[
@@ -539,7 +554,7 @@ mod tests {
     #[test]
     fn a_planned_task_output_still_names_its_producer() {
         use crate::native::project_graph::types::{Project, ProjectGraph, Target};
-        use crate::native::tasks::hash_planner::HashPlanner;
+        use crate::native::tasks::hashing::hash_planner::HashPlanner;
         use crate::native::types::{DepsOutputsInput, NxJson};
         use napi::bindgen_prelude::{Either9, External};
 
@@ -551,12 +566,10 @@ mod tests {
                     transitive: Some(false),
                 })]
             }),
-            outputs: None,
-            options: None,
-            configurations: None,
-            parallelism: None,
+            ..Default::default()
         };
         let project = |root: &str, reads_outputs: bool| Project {
+            target_groups: None,
             root: root.into(),
             named_inputs: None,
             tags: None,
@@ -583,15 +596,18 @@ mod tests {
                     (ui.id.clone(), vec![]),
                 ]),
                 continuous_dependencies: HashMap::new(),
-                tasks: HashMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
+                tasks: indexmap::IndexMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
             }
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let plans = planner
-            .get_plans_internal(vec!["app:build", "ui:build"], graph_of_tasks(), None, &[])
+            .get_plans_internal(vec!["app:build", "ui:build"], &graph_of_tasks(), None, &[])
             .unwrap();
         let e = compute_dependent_output_edges(&plans, &graph_of_tasks());
         assert_eq!(e["app:build"], strings(&["ui:build"]));

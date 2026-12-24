@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Nx Cloud CI runs this pipeline. It is in private beta, see https://nx.dev/docs/features/ci-features#run-ci-on-nx-cloud
+# Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+name: <%= workflowName %>
+
+on:
+  pull-requests:
+    event: PR
+  main-pushes:
+    event: PUSH
+    branches: [<%= mainBranch %>]
+
+jobs:
+  main:
+    runs-on: linux-medium-js
+    steps:
+      - run: <%= nxCloudCiCommand %>

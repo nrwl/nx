@@ -38,7 +38,9 @@ function withConfigureAiAgentsOptions(yargs: Argv) {
       type: 'array',
       string: true,
       description: 'List of AI agents to set up.',
-      choices: ['claude', 'codex', 'copilot', 'cursor', 'gemini', 'opencode'],
+      // copilot, cursor and gemini are no longer configured; they are accepted
+      // so the command can warn about them instead of failing.
+      choices: ['claude', 'codex', 'cursor', 'opencode', 'copilot', 'gemini'],
     })
     .option('interactive', {
       type: 'boolean',
@@ -48,7 +50,7 @@ function withConfigureAiAgentsOptions(yargs: Argv) {
     .option('check', {
       type: 'string',
       description:
-        'Check agent configurations. Use --check or --check=outdated to check only configured agents, or --check=all to include unconfigured/partial configurations. Does not make any changes.',
+        'Check agent configurations. Use --check or --check=outdated to check only configured agents, or --check=all to include unconfigured agents. Does not make any changes.',
       coerce: (value: string) => {
         // --check (no value)
         if (value === '') return 'outdated';
@@ -66,8 +68,8 @@ function withConfigureAiAgentsOptions(yargs: Argv) {
       'Interactively select AI agents to update and configure'
     )
     .example(
-      '$0 configure-ai-agents --agents claude gemini',
-      'Prompts for updates and and configuration of Claude and Gemini AI agents'
+      '$0 configure-ai-agents --agents claude codex',
+      'Prompts for updates and and configuration of Claude and Codex AI agents'
     )
     .example(
       '$0 configure-ai-agents --check',
@@ -75,10 +77,10 @@ function withConfigureAiAgentsOptions(yargs: Argv) {
     )
     .example(
       '$0 configure-ai-agents --check=all',
-      'Checks if any agents are not configured, out of date or partially configured'
+      'Checks if any agents are not configured or out of date'
     )
     .example(
-      '$0 configure-ai-agents --agents claude gemini --no-interactive',
-      'Configures and updates Claude and Gemini AI agents without prompts'
+      '$0 configure-ai-agents --agents claude codex --no-interactive',
+      'Configures and updates Claude and Codex AI agents without prompts'
     ) as any; // because of the coerce function
 }

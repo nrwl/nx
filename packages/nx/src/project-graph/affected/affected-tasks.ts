@@ -5,15 +5,20 @@ import { TaskGraph } from '../../config/task-graph';
 import {
   affectedTasks as nativeAffectedTasks,
   type AffectedTaskExplanation,
+  type ExternalObject,
+  type FileData,
   type FileRevisions,
   type UltracacheConfigurations,
 } from '../../native';
-import { ultracacheEligibilityOptions } from '../../ultracache/overrides';
+import {
+  buildUltracacheOverrides,
+  ultracacheEligibilityOptions,
+} from '../../ultracache/overrides';
+import { nativeTaskGraph } from '../../hasher/native-task-hasher-impl';
 import {
   configurationsOf,
   type UltracacheConfigurationOutcome,
 } from '../../ultracache/store';
-import type { UltracacheConfigurationVersion } from '../../daemon/message-types/ultracache-configuration-version';
 import {
   createTaskGraph,
   createTaskGraphWithDependencyOverrides,
@@ -28,15 +33,16 @@ import {
   createProjectGraphAsync,
   readProjectsConfigurationFromProjectGraph,
 } from '../project-graph';
+import { getFileMap } from '../build-project-graph';
 import {
   calculateFileChanges,
   FileChange,
   readPackageJson,
 } from '../file-utils';
-import type { NxArgs } from '../../utils/command-line-utils';
+import type { ChangedFileStatus, NxArgs } from '../../utils/command-line-utils';
 import { findMatchingProjects } from '../../utils/find-matching-projects';
 import { logger } from '../../utils/logger';
-import { DaemonProjectGraphError, ProjectGraphError } from '../error-types';
+import { isDaemonProjectGraphError, ProjectGraphError } from '../error-types';
 import {
   hydrateExplanation,
   type AffectedExplanation,
@@ -53,12 +59,13 @@ import {
 } from '../../hasher/task-planning-context';
 import { DependencyChanges } from './affected-project-graph-models';
 import type { TaskSelection } from '../../tasks-runner/run-command';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { isOnDaemon } from '../../daemon/is-on-daemon';
 import { getProjectGlobPatterns } from './affected-projects';
 import { lockFileDependencyChanges } from '../../plugins/js/project-graph/affected/lock-file-changes';
 import { packageJsonDependencyChanges } from '../../plugins/js/project-graph/affected/npm-packages';
 import { AUTO_AFFECTED_LOCK_FILES } from '../../plugins/js/lock-file/lock-file';
+import type { UltracacheConfigurationVersion } from '../../daemon/message-types/messages';
 
 /**
  * Whether `nx affected` selects the individual tasks whose inputs a change
@@ -103,6 +110,8 @@ export interface ComputeAffectedTasksOptions {
   nxJson: NxJsonConfiguration;
   targets: string[];
   touchedFiles: FileChange[];
+  /** Whether each touched file was added, edited or deleted, when it was diffed. */
+  changedFileStatuses?: Record<string, ChangedFileStatus>;
   /** What `touchedFiles` was computed from, so the daemon reads the same diff. */
   fileChangeArgs?: FileChangeArgs;
   configuration?: string;
@@ -113,7 +122,7 @@ export interface ComputeAffectedTasksOptions {
   exclude?: string[];
   packageJson?: any;
   /** This command's Ultracache configurations. Selection plans with them, as the run hashes with them. */
-  ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
+  ultracacheConfigurationOutcome?: Promise<UltracacheConfigurationOutcome | null>;
   selectivelyHashTsConfig?: boolean;
   /** Whether to say why each task is affected, for `--explain`. */
   explain?: boolean;
@@ -129,6 +138,11 @@ export type FileChangeArgs = Pick<NxArgs, 'base' | 'head' | 'files'>;
 export interface AffectedTasksRequest {
   targets: string[];
   changedFiles: string[];
+  /**
+   * Whether each changed file was added, edited or deleted. Unset for
+   * `--files` and `--stdin`, which name files without a diff.
+   */
+  changedFileStatuses?: Record<string, ChangedFileStatus>;
   fileChangeArgs?: FileChangeArgs;
   configuration?: string;
   overrides: Record<string, unknown>;
@@ -156,6 +170,7 @@ export async function computeAffectedTasks(
   const request: AffectedTasksRequest = {
     targets: opts.targets,
     changedFiles: opts.touchedFiles.map((f) => f.file),
+    changedFileStatuses: opts.changedFileStatuses,
     fileChangeArgs: opts.fileChangeArgs,
     configuration: opts.configuration,
     overrides: opts.overrides ?? {},
@@ -165,17 +180,16 @@ export async function computeAffectedTasks(
     selectivelyHashTsConfig: opts.selectivelyHashTsConfig,
     explain: opts.explain,
   };
-  const ultracacheConfigurations = configurationsOf(
-    opts.ultracacheConfigurationOutcome ?? null
-  );
-  if (ultracacheConfigurations) {
-    request.ultracacheConfigurationsVersion = {
-      commit: ultracacheConfigurations.commit,
-      fetchedAt: ultracacheConfigurations.resolution.fetchedAt,
-    };
-  }
 
   if (!isOnDaemon() && daemonClient.enabled()) {
+    const outcome = await opts.ultracacheConfigurationOutcome;
+    const configurations = configurationsOf(outcome ?? null);
+    if (configurations) {
+      request.ultracacheConfigurationsVersion = {
+        commit: configurations.commit,
+        fetchedAt: configurations.resolution.fetchedAt,
+      };
+    }
     try {
       const selection = await daemonClient.selectAffectedTasks(request);
       return {
@@ -185,11 +199,11 @@ export async function computeAffectedTasks(
           selection.explanation && hydrateExplanation(selection.explanation),
         taskSelection: {
           ...selection.taskSelection,
-          ultracacheConfigurationOutcome: opts.ultracacheConfigurationOutcome,
+          ultracacheConfigurationOutcome: outcome,
         },
       };
     } catch (e) {
-      if (e?.name === DaemonProjectGraphError.name) {
+      if (isDaemonProjectGraphError(e)) {
         throw ProjectGraphError.fromDaemonProjectGraphError(e);
       }
       // Not rethrown: the graph fetch handles an unreachable daemon, and a
@@ -198,8 +212,12 @@ export async function computeAffectedTasks(
     }
   }
 
-  const projectGraph =
-    opts.projectGraph ?? (await createProjectGraphAsync({ exitOnError: true }));
+  // The graph builds while the Ultracache configurations load.
+  const [projectGraph, outcome] = await Promise.all([
+    opts.projectGraph ?? createProjectGraphAsync({ exitOnError: true }),
+    opts.ultracacheConfigurationOutcome,
+  ]);
+  const ultracacheConfigurations = configurationsOf(outcome ?? null);
   const planningContext = createTaskPlanningContext(projectGraph, opts.nxJson);
   const selection = await selectAffectedTasks(
     projectGraph,
@@ -210,6 +228,7 @@ export async function computeAffectedTasks(
       touchedFiles: opts.touchedFiles,
       packageJson: opts.packageJson,
       ultracacheConfigurations,
+      projectFiles: getFileMap().rustReferences?.projectFiles,
     }
   );
   return {
@@ -222,7 +241,7 @@ export async function computeAffectedTasks(
       ...selection.taskSelection,
       // The planner remembers what selection planned, so the run's hashing reuses it.
       planningContext,
-      ultracacheConfigurationOutcome: opts.ultracacheConfigurationOutcome,
+      ultracacheConfigurationOutcome: outcome,
     },
   };
 }
@@ -258,10 +277,13 @@ async function matchAffectedTasks(
     ),
     packageJson,
     ultracacheConfigurations,
+    projectFiles,
   }: {
     touchedFiles?: FileChange[];
     packageJson?: any;
     ultracacheConfigurations?: UltracacheConfigurations;
+    /** Each project's files in the file map the hash reads, for the folder-state check. */
+    projectFiles?: ExternalObject<Record<string, FileData[]>>;
   } = {}
 ): Promise<{
   affectedTaskIds: Set<string>;
@@ -284,7 +306,13 @@ async function matchAffectedTasks(
     return {
       affectedTaskIds: new Set(),
       taskGraph: empty,
-      taskSelection: { taskGraph: empty, initiatingTaskIds: [], taskIds: [] },
+      taskSelection: {
+        taskGraph: empty,
+        initiatingTaskIds: [],
+        taskIds: [],
+        skippedTasks: [],
+        ultracacheSkippedTaskIds: [],
+      },
       explanation: request.explain
         ? {
             inputs: [],
@@ -309,14 +337,15 @@ async function matchAffectedTasks(
       false
     );
   const taskIds = Object.keys(taskGraph.tasks);
+  const graph = nativeTaskGraph(taskGraph);
   const plans = ultracacheConfigurations
     ? planningContext.planner.getPlansReference(
         taskIds,
-        taskGraph,
+        graph,
         ultracacheConfigurations,
         ultracacheEligibilityOptions(projectGraph, taskGraph)
       )
-    : planningContext.planner.getPlansReference(taskIds, taskGraph);
+    : planningContext.planner.getPlansReference(taskIds, graph);
 
   const dependencies = dependencyChanges(
     projectGraph,
@@ -348,13 +377,15 @@ async function matchAffectedTasks(
     revisions: fileRevisions(request.fileChangeArgs),
     selectivelyHashTsConfig: request.selectivelyHashTsConfig ?? false,
     explain: request.explain ?? false,
+    changedFileStatuses: request.changedFileStatuses,
   };
   const selection = nativeAffectedTasks(
     planningContext.projectGraphRef,
     plans,
     taskGraph,
     request.changedFiles,
-    options
+    options,
+    projectFiles
   );
   // The run builds from the owning projects, so only their requested tasks
   // take the CLI overrides there; every other task is a dependency.
@@ -371,6 +402,40 @@ async function matchAffectedTasks(
   const keep = request.excludeTaskDependencies
     ? selection.required.filter((id) => initial.has(id))
     : selection.required;
+
+  // `--exclude` and `--exclude-task-dependencies` drop tasks whatever changed.
+  const excluded = new Set(options.excludedProjects);
+  const runnable = new Set(
+    taskIds.filter((id) => {
+      const { project, target } = taskGraph.tasks[id].target;
+      return targets.includes(target) && !excluded.has(project);
+    })
+  );
+  if (!request.excludeTaskDependencies) {
+    // A Set visits what is added while iterating it.
+    for (const id of runnable) {
+      for (const dep of [
+        ...(taskGraph.dependencies[id] ?? []),
+        ...(taskGraph.continuousDependencies[id] ?? []),
+      ]) {
+        runnable.add(dep.id);
+      }
+    }
+  }
+  const kept = new Set(keep);
+  const skippedTasks = [...runnable]
+    .filter((id) => !kept.has(id) && taskGraph.tasks[id].cache)
+    .map((id) => {
+      const { project, target } = taskGraph.tasks[id].target;
+      return { id, project, target };
+    });
+  const ultracacheSkippedTaskIds = ultracacheConfigurations
+    ? buildUltracacheOverrides(
+        projectGraph,
+        taskGraph,
+        ultracacheConfigurations
+      ).used.filter((id) => runnable.has(id) && !kept.has(id))
+    : [];
 
   return {
     affectedTaskIds: new Set(selection.affected),
@@ -396,7 +461,7 @@ async function matchAffectedTasks(
           taskGraph,
           dependencyOverrides,
           initial,
-          new Set(keep)
+          kept
         ) ??
         pruneToSelectedTasks(
           createTaskGraph(
@@ -412,6 +477,8 @@ async function matchAffectedTasks(
         ),
       initiatingTaskIds: keep.filter((id) => initial.has(id)),
       taskIds: keep,
+      skippedTasks,
+      ultracacheSkippedTaskIds,
     },
   };
 }
@@ -497,14 +564,17 @@ function dependencyChanges(
   for (const external of packageJsonChanges.externals) {
     movedBy.set(external, 'package.json');
   }
-  for (const external of lockFile.externals) {
-    movedBy.set(external, changedLockFile);
+  if (changedLockFile !== undefined) {
+    for (const external of lockFile.externals) {
+      movedBy.set(external, changedLockFile);
+    }
   }
   const ecosystemMovedBy = new Map<string, string[]>();
   for (const [changes, file] of [
     [packageJsonChanges, 'package.json'],
     [lockFile, changedLockFile],
   ] as const) {
+    if (file === undefined) continue;
     for (const ecosystem of changes.changedExternalTypes) {
       ecosystemMovedBy.set(ecosystem, [
         ...(ecosystemMovedBy.get(ecosystem) ?? []),
@@ -604,7 +674,7 @@ function explainTasks(
     }
 
     const project = taskGraph.tasks[taskId]?.target.project;
-    for (const reason of (project && named.get(project)) ?? []) {
+    for (const reason of (project ? named.get(project) : undefined) ?? []) {
       forTask.push(reason);
     }
     if (customHashed.has(taskId)) {
@@ -642,8 +712,7 @@ function explainTasks(
     ...Object.keys(result.affected),
     ...Object.keys(result.upstream),
   ].flatMap((id) => explanation.producersOf[id] ?? []);
-  while (producers.length) {
-    const id = producers.pop();
+  for (let id = producers.pop(); id !== undefined; id = producers.pop()) {
     if (id in result.affected || id in result.upstream) continue;
     result.upstream[id] = reasonsFor(id);
     producers.push(...(explanation.producersOf[id] ?? []));

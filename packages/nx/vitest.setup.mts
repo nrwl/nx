@@ -41,6 +41,10 @@ const nxSrcPath = (relative: string) => {
 process.env.NX_DAEMON = 'false';
 delete process.env.npm_config_user_agent;
 
+// The repo's .env opts into NX_NATIVE_EXPERIMENT, and Nx passes it to this
+// task. Specs exercise the default path unless they stub it themselves.
+delete process.env.NX_NATIVE_EXPERIMENT;
+
 // nx:run-commands injects FORCE_COLOR=true, which would put ANSI codes into
 // snapshotted error output; snapshots are recorded colorless, so pin color
 // detection off regardless of how the suite is invoked.
@@ -75,13 +79,13 @@ vi.doMock(loadIsolatedPath, async () => {
   const actual = await vi.importActual<any>(loadIsolatedPath);
   return {
     ...actual,
-    loadIsolatedNxPlugin: vi.fn((plugin, root, index) => {
+    loadIsolatedNxPlugin: vi.fn((plugin, root, ...rest) => {
       if (root === realWorkspaceRoot) {
         throw new Error(
           '[vitest-setup] loadIsolatedNxPlugin called with the real workspace root'
         );
       }
-      return actual.loadIsolatedNxPlugin(plugin, root, index);
+      return actual.loadIsolatedNxPlugin(plugin, root, ...rest);
     }),
   };
 });
@@ -128,6 +132,10 @@ vi.doMock(workspaceContextPath, async () => {
       'multiGlobWithWorkspaceContext',
       () => Promise.resolve([])
     ),
+    globPluginFilesWithWorkspaceContext: guarded(
+      'globPluginFilesWithWorkspaceContext',
+      (plugins: unknown[]) => Promise.resolve(plugins.map(() => []))
+    ),
     hashWithWorkspaceContext: guarded('hashWithWorkspaceContext', () =>
       Promise.resolve('0')
     ),
@@ -163,6 +171,13 @@ vi.doMock(workspaceContextPath, async () => {
     getFilesInDirectoryUsingContext: guarded(
       'getFilesInDirectoryUsingContext',
       () => Promise.resolve([])
+    ),
+    expandFilesInputUsingContext: guarded('expandFilesInputUsingContext', () =>
+      Promise.resolve([])
+    ),
+    expandFilesInputUsingContextSync: guarded(
+      'expandFilesInputUsingContextSync',
+      () => []
     ),
     updateContextWithChangedFiles: realFn('updateContextWithChangedFiles'),
     trackedFilesInContext: guarded('trackedFilesInContext', () => []),

@@ -1,5 +1,11 @@
 import { type TargetConfiguration, type Tree } from '@nx/devkit';
-import { processTargetOutputs } from '@nx/devkit/internal';
+import {
+  processTargetOutputs,
+  resolveNxTokensInOptions,
+  toMappedConfigPath,
+} from '@nx/devkit/internal';
+import { posix } from 'node:path';
+import { vitestConfigFileNamePatterns } from '../../../utils/config-file-names';
 import { toProjectRelativePath } from './utils';
 
 export function testPostTargetTransformer(
@@ -8,17 +14,31 @@ export function testPostTargetTransformer(
   projectDetails: { projectName: string; root: string },
   inferredTargetConfiguration: TargetConfiguration
 ) {
+  const mappedConfigFile = toMappedConfigPath(
+    target.options?.configFile,
+    vitestConfigFileNamePatterns
+  );
+
   if (target.options) {
-    removePropertiesFromTargetOptions(target.options, projectDetails.root);
+    removePropertiesFromTargetOptions(
+      target.options,
+      projectDetails,
+      mappedConfigFile
+    );
   }
 
-  if (target.configurations) {
-    for (const configurationName in target.configurations) {
-      const configuration = target.configurations[configurationName];
-      removePropertiesFromTargetOptions(configuration, projectDetails.root);
+  const { configurations } = target;
+  if (configurations) {
+    for (const configurationName in configurations) {
+      const configuration = configurations[configurationName];
+      removePropertiesFromTargetOptions(
+        configuration,
+        projectDetails,
+        mappedConfigFile
+      );
     }
 
-    if (Object.keys(target.configurations).length === 0) {
+    if (Object.keys(configurations).length === 0) {
       if ('defaultConfiguration' in target) {
         delete target.defaultConfiguration;
       }
@@ -27,7 +47,7 @@ export function testPostTargetTransformer(
 
     if (
       'defaultConfiguration' in target &&
-      !target.configurations[target.defaultConfiguration]
+      !configurations[String(target.defaultConfiguration)]
     ) {
       delete target.defaultConfiguration;
     }
@@ -57,9 +77,17 @@ export function testPostTargetTransformer(
 
 function removePropertiesFromTargetOptions(
   targetOptions: any,
-  projectRoot: string
+  projectDetails: { projectName: string; root: string },
+  mappedConfigFile: string | undefined
 ) {
-  if ('configFile' in targetOptions) {
+  const projectRoot = projectDetails.root;
+  if (
+    mappedConfigFile &&
+    'configFile' in targetOptions &&
+    posix.normalize(targetOptions.configFile) === mappedConfigFile
+  ) {
+    delete targetOptions.configFile;
+  } else if ('configFile' in targetOptions) {
     targetOptions.config = toProjectRelativePath(
       targetOptions.configFile,
       projectRoot
@@ -74,17 +102,46 @@ function removePropertiesFromTargetOptions(
         ''
       );
     }
+    const { reportsDirectory } = resolveNxTokensInOptions(
+      { reportsDirectory: targetOptions.reportsDirectory },
+      { root: projectRoot, name: projectDetails.projectName },
+      'reportsDirectory'
+    );
     targetOptions['coverage.reportsDirectory'] = toProjectRelativePath(
-      targetOptions.reportsDirectory,
+      reportsDirectory,
       projectRoot
     );
     delete targetOptions.reportsDirectory;
   }
 
-  if ('testFiles' in targetOptions) {
-    targetOptions.testNamePattern = `"/(${targetOptions.testFiles
-      .map((f) => f.replace('.', '\\.'))
-      .join('|')})/"`;
-    delete targetOptions.testFiles;
+  // A later --coverage replaces the whole coverage object on the Vitest CLI
+  if (typeof targetOptions.coverage === 'boolean') {
+    targetOptions['coverage.enabled'] = targetOptions.coverage;
+    delete targetOptions.coverage;
   }
+
+  for (const name of ['testFiles', 'testFile']) {
+    if (name in targetOptions) {
+      const filters: string[] = resolveNxTokensInOptions(
+        [targetOptions[name]].flat(),
+        { root: projectRoot, name: projectDetails.projectName },
+        name
+      );
+      targetOptions.args = filters.map((filter) =>
+        toProjectFilter(filter, projectRoot)
+      );
+      delete targetOptions[name];
+    }
+  }
+}
+
+// Vitest resolves a relative filter against the cwd, which is now the project
+// root. nx:run-commands joins args with spaces, so a filter with one is quoted.
+function toProjectFilter(filter: string, projectRoot: string): string {
+  const normalized = posix.normalize(filter);
+  const prefix = `${posix.normalize(projectRoot)}/`;
+  const relative = normalized.startsWith(prefix)
+    ? normalized.slice(prefix.length)
+    : normalized;
+  return relative.includes(' ') ? `"${relative}"` : relative;
 }

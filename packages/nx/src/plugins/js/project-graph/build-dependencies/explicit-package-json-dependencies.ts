@@ -1,3 +1,4 @@
+import { dirname } from 'node:path/posix';
 import { DependencyType } from '../../../../config/project-graph';
 import { defaultFileRead } from '../../../../project-graph/file-utils';
 import type { CreateDependenciesContext } from '../../../../project-graph/plugins';
@@ -14,7 +15,7 @@ export function buildExplicitPackageJsonDependencies(
   targetProjectLocator: TargetProjectLocator
 ): RawProjectGraphDependency[] {
   const res: RawProjectGraphDependency[] = [];
-  const roots = {};
+  const roots: Record<string, boolean> = {};
   Object.values(ctx.projects).forEach((project) => {
     roots[project.root] = true;
   });
@@ -50,7 +51,11 @@ function processPackageJson(
   collectedDeps: RawProjectGraphDependency[]
 ) {
   try {
-    const deps = readDeps(parseJson(defaultFileRead(packageJsonPath)));
+    const content = defaultFileRead(packageJsonPath);
+    if (content === null) {
+      throw new Error(`Could not read ${packageJsonPath}`);
+    }
+    const deps = readDeps(parseJson(content));
 
     Object.keys(deps).forEach((packageName) => {
       const packageVersion = deps[packageName];
@@ -73,22 +78,36 @@ function processPackageJson(
         return;
       }
 
-      const externalNodeName = targetProjectLocator.findNpmProjectFromImport(
-        packageName,
-        packageJsonPath
-      );
+      const externalNodeName =
+        targetProjectLocator.findInstalledLocalPathNpmProject(
+          packageName,
+          dirname(packageJsonPath)
+        ) ??
+        targetProjectLocator.findNpmProjectFromImport(
+          packageName,
+          packageJsonPath
+        );
       if (!externalNodeName) {
         return;
       }
 
-      const dependency: RawProjectGraphDependency = {
-        source: sourceProject,
-        target: externalNodeName,
-        sourceFile: packageJsonPath,
-        type: DependencyType.static,
-      };
-      validateDependency(dependency, ctx);
-      collectedDeps.push(dependency);
+      const linkedProject = targetProjectLocator.findLinkedProject(
+        externalNodeName,
+        packageName,
+        packageJsonPath
+      );
+      for (const target of linkedProject
+        ? [linkedProject, externalNodeName]
+        : [externalNodeName]) {
+        const dependency: RawProjectGraphDependency = {
+          source: sourceProject,
+          target,
+          sourceFile: packageJsonPath,
+          type: DependencyType.static,
+        };
+        validateDependency(dependency, ctx);
+        collectedDeps.push(dependency);
+      }
     });
   } catch (e) {
     if (process.env.NX_VERBOSE_LOGGING === 'true') {
@@ -112,9 +131,12 @@ function readDeps(packageJson: PackageJson) {
   ] as const;
 
   for (const type of depType) {
-    Object.keys(packageJson[type] || {}).forEach((depName) => {
-      deps[depName] = packageJson[type][depName];
-    });
+    const section = packageJson[type];
+    if (section) {
+      Object.keys(section).forEach((depName) => {
+        deps[depName] = section[depName];
+      });
+    }
   }
 
   return deps;

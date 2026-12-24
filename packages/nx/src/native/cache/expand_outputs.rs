@@ -8,7 +8,7 @@ use crate::native::utils::path::escapes_workspace;
 use crate::native::walker::nx_walker_sync_under;
 
 #[napi]
-pub fn expand_outputs(directory: String, entries: Vec<String>) -> anyhow::Result<Vec<String>> {
+pub fn expand_outputs(directory: PathBuf, entries: Vec<String>) -> anyhow::Result<Vec<String>> {
     _expand_outputs(directory, entries)
 }
 
@@ -157,6 +157,13 @@ fn exists_below_no_link(directory: &Path, path: &str) -> bool {
 /// negated entries matches everything not excluded. An empty list matches
 /// nothing.
 pub fn match_output_paths(entries: Vec<String>, paths: Vec<String>) -> anyhow::Result<Vec<bool>> {
+    match_output_path_refs(&entries, &paths)
+}
+
+pub(crate) fn match_output_path_refs(
+    entries: &[String],
+    paths: &[impl AsRef<str>],
+) -> anyhow::Result<Vec<bool>> {
     if entries.is_empty() {
         return Ok(vec![false; paths.len()]);
     }
@@ -187,7 +194,10 @@ pub fn match_output_paths(entries: Vec<String>, paths: Vec<String>) -> anyhow::R
         .collect::<Vec<_>>();
 
     let glob_set = build_glob_set(&globs)?;
-    Ok(paths.iter().map(|path| glob_set.is_match(path)).collect())
+    Ok(paths
+        .iter()
+        .map(|path| glob_set.is_match(path.as_ref()))
+        .collect())
 }
 
 /// An output as the cache reads it: made workspace-relative if absolute. An
@@ -354,13 +364,12 @@ pub(crate) fn copied_files(directory: &Path, dir: &str) -> Option<Vec<String>> {
 /// entries in parallel using Rayon. Each entry is a list of output paths
 /// for a single task.
 pub fn get_files_for_outputs_batch(
-    directory: String,
+    directory: PathBuf,
     entries_batch: Vec<Vec<String>>,
 ) -> anyhow::Result<Vec<Vec<String>>> {
-    let directory = Path::new(&directory);
     entries_batch
         .into_par_iter()
-        .map(|entries| get_files_for_outputs(directory, entries))
+        .map(|entries| get_files_for_outputs(&directory, entries))
         .collect()
 }
 
@@ -413,7 +422,7 @@ mod test {
             "folder/nested-folder".to_string(),
             "test.txt".to_string(),
         ];
-        let mut result = expand_outputs(temp.display().to_string(), entries).unwrap();
+        let mut result = expand_outputs(temp.to_path_buf(), entries).unwrap();
         result.sort();
         assert_eq!(
             result,
@@ -429,7 +438,7 @@ mod test {
     fn should_handle_multiple_extensions() {
         let temp = setup_fs();
         let entries = vec!["multi/*.{js,map,ts}".to_string()];
-        let mut result = expand_outputs(temp.display().to_string(), entries).unwrap();
+        let mut result = expand_outputs(temp.to_path_buf(), entries).unwrap();
         result.sort();
         assert_eq!(
             result,
@@ -444,7 +453,7 @@ mod test {
             "apps/web/.next".to_string(),
             "!apps/web/.next/cache".to_string(),
         ];
-        let mut result = expand_outputs(temp.display().to_string(), entries).unwrap();
+        let mut result = expand_outputs(temp.to_path_buf(), entries).unwrap();
         result.sort();
         assert_eq!(
             result,
@@ -471,7 +480,7 @@ mod test {
             "target/test-classes".to_string(),
             "!target/test-classes/**/*.class".to_string(),
         ];
-        let mut result = expand_outputs(temp.display().to_string(), entries).unwrap();
+        let mut result = expand_outputs(temp.to_path_buf(), entries).unwrap();
         result.sort();
         assert_eq!(
             result,
@@ -540,7 +549,7 @@ mod test {
         }
         let entries: Vec<String> = entries.iter().map(|e| e.to_string()).collect();
 
-        let expanded = expand_outputs(temp.display().to_string(), entries.clone()).unwrap();
+        let expanded = expand_outputs(temp.to_path_buf(), entries.clone()).unwrap();
         assert!(
             !expanded.is_empty(),
             "fixture expanded to nothing for entries {:?} — the assertion below would be vacuous",
@@ -767,7 +776,7 @@ mod test {
             ".next/standalone".to_string(),
             ".next/server".to_string(),
         ];
-        let mut result = expand_outputs(temp.display().to_string(), entries).unwrap();
+        let mut result = expand_outputs(temp.to_path_buf(), entries).unwrap();
         result.sort();
 
         // Verify that the symlink is included in expanded outputs
@@ -944,7 +953,7 @@ mod test {
             ];
 
             // Test both functions
-            let _result1 = expand_outputs(temp.display().to_string(), entries.clone());
+            let _result1 = expand_outputs(temp.to_path_buf(), entries.clone());
             let _result2 = get_files_for_outputs(temp.path(), entries);
 
             drop(temp);

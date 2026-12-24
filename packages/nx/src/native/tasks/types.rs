@@ -1,8 +1,10 @@
+use indexmap::IndexMap;
 use std::fmt::Formatter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::HashMap, fmt, ptr};
 
+use crate::native::glob::partition_glob;
 use dashmap::DashMap;
 use napi::{
     bindgen_prelude::{ToNapiValue, check_status},
@@ -82,6 +84,15 @@ pub struct TaskUltracacheSettings {
     /// and `?`, `!`, `[`, `]` and extglobs are not supported; anchor the
     /// pattern to a directory instead of leading with `**`.
     pub ignore_writes: Option<Vec<String>>,
+    /// Hash recorded reads of unstable files too: those `.gitignore` or
+    /// `.nxignore` exclude, such as dependency outputs. Defaults to the
+    /// recording's setting, or `true` when the recording omits it.
+    pub include_unstable_files: Option<bool>,
+    /// Never hash the folder state of the task's project beside its
+    /// Ultracache configuration, even when Nx Cloud asks for it. For projects
+    /// where files come and go without changing what the task does. Defaults
+    /// to `false`.
+    pub exclude_folder_state_hash: Option<bool>,
 }
 
 impl Task {
@@ -140,13 +151,14 @@ pub struct TaskHashDetails {
 }
 
 #[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskTarget {
     /// The project for which the task belongs to
     pub project: String,
     /// The target name which the task should invoke
     pub target: String,
     /// The configuration of the target which the task invokes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<String>,
 }
 
@@ -184,11 +196,12 @@ pub struct TaskGraphEdge {
 // Nx Cloud decodes this shape by `TASK_GRAPH_FORMAT` in `nx-cloud-internals.ts`; bump it when the shape changes.
 /// Graph of Tasks to be executed
 #[napi(object)]
+#[derive(Clone)]
 pub struct TaskGraph {
     /// IDs of Tasks which do not have any dependencies and are thus ready to execute immediately
     pub roots: Vec<String>,
     /// Map of Task IDs to Tasks
-    pub tasks: HashMap<String, Task>,
+    pub tasks: IndexMap<String, Task>,
     /// Map of Task IDs to the edges to tasks which the task depends on
     pub dependencies: HashMap<String, Vec<TaskGraphEdge>>,
     pub continuous_dependencies: HashMap<String, Vec<TaskGraphEdge>>,
@@ -221,13 +234,16 @@ pub enum HashInstruction {
     ProjectFileSet(String, Vec<String>),
     /// Workspace-relative globs expanded against the disk, so gitignored and
     /// generated files count: a project's `includeIgnored` globs, or the
-    /// reads in a task's Ultracache configuration. The project is not part of
+    /// reads in the Ultracache configuration of a task whose target leaves
+    /// `includeUnstableFiles` on. The project is not part of
     /// it: the same globs read the same files wherever they were declared.
     /// `project_roots` keep each glob out of projects nested below the one it
     /// reads from; they follow from the globs, see `scope_roots`.
     IgnoredFileSet {
-        globs: Vec<String>,
+        globs: Arc<[Arc<str>]>,
         project_roots: Vec<String>,
+        /// Read by the task per its Ultracache configuration, not declared.
+        from_ultracache: bool,
     },
     ProjectConfiguration(String),
     TsConfiguration(String),
@@ -239,6 +255,36 @@ pub enum HashInstruction {
     /// hash moves when its own observations do. Hashed as the text `Display`
     /// renders, which also keeps it from colliding with a native key.
     UltracacheConfiguration(String),
+    /// The folder state under a normalized workspace-relative folder (`.`
+    /// for the workspace root): for each folder of the file map's files under
+    /// it, minus those of projects nested below it, the kinds of files
+    /// directly in it (see `hashers::hash_folder_state`). Added beside an
+    /// Ultracache configuration with the task's project root, so a new kind of
+    /// file the recorded globs miss still changes the task's hash. Build it
+    /// with `folder_state`.
+    FolderState(String),
+}
+
+pub type InstructionFlags = u16;
+
+/// See `HashInstruction::flags`. The bits within `CLASSES` hold exactly one
+/// class, the instruction's class in a `Plan`; the bits above it are extras.
+pub(crate) mod flag {
+    use super::InstructionFlags;
+
+    pub const OTHER: InstructionFlags = 1;
+    pub const TRACKED: InstructionFlags = 2;
+    pub const TS: InstructionFlags = 4;
+    pub const JSON: InstructionFlags = 8;
+    pub const OUTPUT: InstructionFlags = 16;
+    pub const DECLARED_DISK: InstructionFlags = 32;
+    pub const RECORDED_DISK: InstructionFlags = 64;
+    pub const ABSOLUTE_CWD: InstructionFlags = 128;
+    pub const EXTERNAL: InstructionFlags = 256;
+    pub const CLASSES: InstructionFlags = 511;
+    pub const ULTRACACHE_CONFIGURATION: InstructionFlags = 512;
+    /// Hashes to a value that depends on the task's env.
+    pub const ENV_DEPENDENT: InstructionFlags = 1024;
 }
 
 /// Hashed into every task regardless of its inputs (see `HashPlanner::get_plans_internal`).
@@ -253,13 +299,14 @@ pub(crate) const ALWAYS_ON_WORKSPACE_FILES: [&str; 3] = [
 /// instead of once per task that references it.
 #[derive(Default)]
 pub struct InstructionPool {
-    ids: DashMap<HashInstruction, u32>,
+    ids: DashMap<HashInstruction, u32, hashbrown::hash_map::DefaultHashBuilder>,
     items: DashMap<u32, HashInstruction>,
-    // Display strings, rendered once per unique instruction at intern time so
-    // hashing can hand out shared keys instead of re-rendering per task.
-    keys: DashMap<u32, Arc<str>>,
-    /// `HashInstruction::label` per id, rendered once like `keys`.
+    /// Split brace alternatives, declared globs and records from different
+    /// handles can all produce the same text in otherwise distinct groups.
+    disk_globs: DashMap<Arc<str>, (), hashbrown::hash_map::DefaultHashBuilder>,
+    /// Compact display labels shared by every task that references the instruction.
     labels: DashMap<u32, Arc<str>>,
+    flags: DashMap<u32, InstructionFlags>,
     next_id: AtomicU32,
 }
 
@@ -271,17 +318,30 @@ impl InstructionPool {
     /// Returns the id for the instruction, allocating one on first sight.
     /// Value-equal instructions always intern to the same id, so sorting a
     /// plan's ids and deduping is equivalent to value-level dedup.
-    pub fn intern(&self, instruction: HashInstruction) -> u32 {
+    pub fn intern(&self, mut instruction: HashInstruction) -> u32 {
         if let Some(id) = self.ids.get(&instruction) {
             return *id;
+        }
+        if let HashInstruction::IgnoredFileSet { globs, .. } = &mut instruction {
+            for glob in Arc::make_mut(globs) {
+                // Most globs are already pooled; `entry` would write-lock their shard.
+                let pooled = self.disk_globs.get(glob).map(|hit| hit.key().clone());
+                *glob = pooled.unwrap_or_else(|| {
+                    self.disk_globs
+                        .entry(glob.clone())
+                        .or_insert(())
+                        .key()
+                        .clone()
+                });
+            }
         }
         match self.ids.entry(instruction) {
             dashmap::mapref::entry::Entry::Occupied(existing) => *existing.get(),
             dashmap::mapref::entry::Entry::Vacant(vacant) => {
                 let id = self.next_id.fetch_add(1, Ordering::Relaxed);
                 self.items.insert(id, vacant.key().clone());
-                self.keys.insert(id, Arc::from(vacant.key().to_string()));
                 self.labels.insert(id, Arc::from(vacant.key().label()));
+                self.flags.insert(id, vacant.key().flags());
                 vacant.insert(id);
                 id
             }
@@ -297,15 +357,33 @@ impl InstructionPool {
         keep_tsconfig: bool,
         read: impl Fn(&str) -> bool,
     ) -> bool {
-        // The configuration's own reads are disk-backed groups too; the caller keeps those.
-        match &*self.get(id) {
-            HashInstruction::ProjectFileSet(..)
-            | HashInstruction::WorkspaceFileSet(_)
-            | HashInstruction::IgnoredFileSet { .. } => true,
-            HashInstruction::TsConfiguration(_) => !keep_tsconfig,
-            HashInstruction::JsonFileSet(json) => !read(&json.json_path),
-            _ => false,
+        let flags = self.flags(id);
+        // The configuration's own reads are filesets too; the caller keeps those.
+        if flags & (flag::TRACKED | flag::DECLARED_DISK | flag::RECORDED_DISK) != 0 {
+            return true;
         }
+        if flags & flag::TS != 0 {
+            return !keep_tsconfig;
+        }
+        if flags & flag::JSON == 0 {
+            return false;
+        }
+        let instruction = self.get(id);
+        let HashInstruction::JsonFileSet(json) = &*instruction else {
+            unreachable!("only a JsonFileSet is flagged JSON")
+        };
+        let glob = json
+            .json_path
+            .strip_prefix("{workspaceRoot}/")
+            .unwrap_or(&json.json_path);
+        match partition_glob(glob) {
+            (path, None) => !read(&path),
+            _ => !read(glob),
+        }
+    }
+
+    pub(super) fn id_of(&self, instruction: &HashInstruction) -> Option<u32> {
+        self.ids.get(instruction).map(|id| *id)
     }
 
     pub fn get(&self, id: u32) -> dashmap::mapref::one::Ref<'_, u32, HashInstruction> {
@@ -314,22 +392,18 @@ impl InstructionPool {
             .expect("instruction ids are only handed out by intern()")
     }
 
-    /// The instruction's Display string, shared across all tasks that
-    /// reference the instruction.
-    pub fn key(&self, id: u32) -> Arc<str> {
-        self.keys
-            .get(&id)
-            .expect("instruction ids are only handed out by intern()")
-            .clone()
-    }
-
-    /// The instruction's label (see `HashInstruction::label`), shared across
-    /// all tasks that reference the instruction.
     pub fn label(&self, id: u32) -> Arc<str> {
         self.labels
             .get(&id)
             .expect("instruction ids are only handed out by intern()")
             .clone()
+    }
+
+    pub fn flags(&self, id: u32) -> InstructionFlags {
+        *self
+            .flags
+            .get(&id)
+            .expect("instruction ids are only handed out by intern()")
     }
 
     pub fn len(&self) -> usize {
@@ -341,11 +415,14 @@ impl InstructionPool {
 /// them. This is what crosses from the HashPlanner to the TaskHasher.
 pub struct HashPlans {
     pub pool: Arc<InstructionPool>,
-    pub plans: HashMap<String, Vec<u32>>,
-    /// Tasks the up-front batch leaves out: the directory a disk-backed
-    /// fileset of theirs reads from contains, or sits inside, an output a
-    /// task they depend on declares.
+    pub plans: HashMap<String, super::hashing::plan::Plan>,
+    /// Tasks the up-front batch leaves out: they read a dependent task's
+    /// outputs, the directory a disk-backed fileset of theirs reads from
+    /// contains, or sits inside, an output a task they depend on declares, or
+    /// they hash their absolute cwd.
     pub deferred: std::collections::HashSet<String>,
+    /// Each task that failed to plan, with its error
+    pub failed: HashMap<String, String>,
 }
 
 /// Entries above which a disk-backed group's label lists only its first
@@ -353,12 +430,46 @@ pub struct HashPlans {
 pub const COMPACT_FILES_LABEL_ABOVE: usize = 8;
 
 impl HashInstruction {
+    /// The folder state under `root`, a project root as the project graph
+    /// spells it: no trailing `/`, and `.` for the workspace root.
+    pub fn folder_state(root: &str) -> Self {
+        HashInstruction::FolderState(crate::native::project_graph::utils::normalize_project_root(
+            root,
+        ))
+    }
+
     /// An `IgnoredFileSet` that no project scopes.
     pub fn ignored_files(globs: Vec<String>) -> Self {
         HashInstruction::IgnoredFileSet {
-            globs,
+            globs: globs.into_iter().map(Arc::from).collect(),
             project_roots: Vec::new(),
+            from_ultracache: false,
         }
+    }
+
+    /// No wildcard arm, so a new variant does not compile until it is classified.
+    pub fn flags(&self) -> InstructionFlags {
+        use HashInstruction::*;
+        let (class, extra) = match self {
+            WorkspaceFileSet(_) | ProjectFileSet(..) => (flag::TRACKED, 0),
+            TsConfiguration(_) => (flag::TS, 0),
+            JsonFileSet(_) => (flag::JSON, 0),
+            TaskOutput(..) => (flag::OUTPUT, 0),
+            Cwd(CwdMode::Absolute) => (flag::ABSOLUTE_CWD, 0),
+            IgnoredFileSet {
+                from_ultracache: true,
+                ..
+            } => (flag::RECORDED_DISK, 0),
+            IgnoredFileSet { .. } => (flag::DECLARED_DISK, 0),
+            Runtime(_) | Environment(_) => (flag::OTHER, flag::ENV_DEPENDENT),
+            UltracacheConfiguration(_) => (flag::OTHER, flag::ULTRACACHE_CONFIGURATION),
+            External(_) => (flag::EXTERNAL, 0),
+            Cwd(CwdMode::Relative)
+            | ProjectConfiguration(_)
+            | AllExternalDependencies
+            | FolderState(_) => (flag::OTHER, 0),
+        };
+        class | extra
     }
 
     /// What hash details name this instruction: its Display, except that a
@@ -370,7 +481,7 @@ impl HashInstruction {
             HashInstruction::IgnoredFileSet { globs, .. }
                 if globs.len() > COMPACT_FILES_LABEL_ABOVE =>
             {
-                let (negations, positives): (Vec<&String>, Vec<&String>) =
+                let (negations, positives): (Vec<_>, Vec<_>) =
                     globs.iter().partition(|glob| glob.starts_with('!'));
                 let shown = positives.len().min(COMPACT_FILES_LABEL_ABOVE);
                 let mut counts = Vec::new();
@@ -380,7 +491,7 @@ impl HashInstruction {
                 if !negations.is_empty() {
                     counts.push(format!("+{} excluded", negations.len()));
                 }
-                let listed: Vec<&str> = positives[..shown].iter().map(|g| g.as_str()).collect();
+                let listed: Vec<&str> = positives[..shown].iter().map(|g| g.as_ref()).collect();
                 match counts.is_empty() {
                     true => format!("files:[{}]", listed.join(",")),
                     false => format!("files:[{} ({})]", listed.join(","), counts.join(", ")),
@@ -453,6 +564,7 @@ impl fmt::Display for HashInstruction {
                 HashInstruction::ProjectConfiguration(project_name) => {
                     format!("{project_name}:ProjectConfiguration")
                 }
+                HashInstruction::FolderState(root) => format!("folder-state:{root}"),
                 HashInstruction::TsConfiguration(project_name) => {
                     format!("{project_name}:TsConfig")
                 }
@@ -502,7 +614,7 @@ mod tests {
         let pool = InstructionPool::new();
         let id = pool.intern(big.clone());
         assert_eq!(&*pool.label(id), label.as_str());
-        assert_eq!(&*pool.key(id), big.to_string().as_str());
+        assert_eq!(pool.get(id).to_string(), big.to_string());
     }
 
     #[test]
@@ -513,7 +625,7 @@ mod tests {
         let c = pool.intern(HashInstruction::UltracacheConfiguration("def".into()));
         assert_eq!(a, b);
         assert_ne!(a, c);
-        assert_eq!(&*pool.key(a), "io-snapshot:abc");
+        assert_eq!(&*pool.label(a), "io-snapshot:abc");
         // Filesets, disk-backed ones included, are replaced by a configuration; the
         // digest is not.
         let fileset = pool.intern(HashInstruction::ProjectFileSet(
@@ -539,18 +651,69 @@ mod tests {
         })));
         assert!(pool.replaced_by_configuration(json, true, unread));
         assert!(!pool.replaced_by_configuration(json, true, |path| path == "p/package.json"));
+        // A resolved path is an escaped glob; the read is checked against the file it names.
+        let escaped = pool.intern(HashInstruction::JsonFileSet(Box::new(JsonFileSetInput {
+            project_name: Some("p".into()),
+            json_path: r"p/\(g\)/package.json".into(),
+            fields: None,
+            exclude_fields: None,
+        })));
+        assert!(
+            !pool.replaced_by_configuration(escaped, true, |path| path == "p/(g)/package.json")
+        );
+        let workspace = pool.intern(HashInstruction::JsonFileSet(Box::new(JsonFileSetInput {
+            project_name: None,
+            json_path: r"{workspaceRoot}/tools/\[s\]/package.json".into(),
+            fields: None,
+            exclude_fields: None,
+        })));
+        assert!(pool.replaced_by_configuration(workspace, true, unread));
+        assert!(
+            !pool.replaced_by_configuration(workspace, true, |path| path
+                == "tools/[s]/package.json")
+        );
     }
 
     #[test]
-    fn pool_key_matches_display_and_is_shared() {
+    fn the_folder_state_renders_its_folder_and_is_never_replaced() {
+        let pool = InstructionPool::new();
+        let id = pool.intern(HashInstruction::folder_state("libs/app/"));
+        assert_eq!(&*pool.label(id), "folder-state:libs/app");
+        assert_eq!(
+            HashInstruction::folder_state(""),
+            HashInstruction::FolderState(".".into())
+        );
+        assert!(!pool.replaced_by_configuration(id, false, |_| false));
+    }
+
+    #[test]
+    fn pool_label_matches_display_and_is_shared() {
         let pool = InstructionPool::new();
         let instruction = HashInstruction::ProjectConfiguration("proj".to_string());
         let id = pool.intern(instruction.clone());
 
-        let key = pool.key(id);
+        let key = pool.label(id);
         assert_eq!(&*key, instruction.to_string());
         // Every call hands out the same allocation, not a fresh string.
-        assert!(Arc::ptr_eq(&key, &pool.key(id)));
+        assert!(Arc::ptr_eq(&key, &pool.label(id)));
+    }
+
+    #[test]
+    fn overlapping_disk_groups_share_their_glob_strings() {
+        let pool = InstructionPool::new();
+        let group = |extra: &str| {
+            let id = pool.intern(HashInstruction::ignored_files(vec![
+                "shared/**".into(),
+                extra.into(),
+            ]));
+            let HashInstruction::IgnoredFileSet { globs, .. } = pool.get(id).value().clone() else {
+                unreachable!()
+            };
+            globs
+        };
+        let a = group("a/**");
+        let b = group("b/**");
+        assert!(Arc::ptr_eq(&a[0], &b[0]));
     }
 
     #[test]

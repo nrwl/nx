@@ -4,6 +4,7 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 use notify::event::{CreateKind, ModifyKind, RemoveKind, RenameMode};
 use notify::{Event, EventKind};
@@ -11,6 +12,7 @@ use parking_lot::RwLock;
 use tracing::trace;
 
 use crate::native::watch::utils::canonicalize_event_paths;
+use crate::native::watch::watch_filterer::WatchFilterer;
 
 /// A notify event with a per-path stat computed on demand. A stat is a
 /// syscall (on Windows a `CreateFileW` + `GetFileInformationByHandle`), and
@@ -138,6 +140,7 @@ pub(super) struct WatchEventInternal {
 pub(super) fn transform_event_to_watch_events(
     value: &RawWatchEvent,
     origin: &str,
+    filter: &WatchFilterer,
 ) -> anyhow::Result<Vec<WatchEventInternal>> {
     let Some(path_ref) = value.first_path() else {
         let error_msg = "unable to get path from the event";
@@ -180,7 +183,7 @@ pub(super) fn transform_event_to_watch_events(
             ) {
                 Ok(vec![])
             } else {
-                folder_events(path_ref, origin)
+                folder_events(path_ref, origin, filter)
             };
         }
 
@@ -235,7 +238,7 @@ pub(super) fn transform_event_to_watch_events(
                 event_kind,
                 EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_))
             ) {
-                folder_events(path_ref, origin)
+                folder_events(path_ref, origin, filter)
             } else {
                 Ok(vec![])
             };
@@ -252,17 +255,17 @@ pub(super) fn transform_event_to_watch_events(
             EventKind::Modify(ModifyKind::Name(RenameMode::To))
         ) && fs::symlink_metadata(path_ref).is_ok_and(|m| m.is_dir());
         if matches!(event_kind, EventKind::Create(CreateKind::Folder)) || moved_in_dir {
-            folder_events(path_ref, origin)
+            folder_events(path_ref, origin, filter)
         } else {
             Ok(create_watch_event_internal(origin, event_kind, path_ref))
         }
     }
 }
 
-/// The ignore rules `folder_events` applies, built once per workspace root.
-/// The root `.nxignore` is read at first use; a change to it restarts the
-/// daemon, so the rules never go stale under it.
+/// The ignore rules `folder_events` applies, cached per workspace root and
+/// rebuilt when the root `.nxignore`'s stamp changes.
 struct FolderEventRules {
+    stamp: Option<(SystemTime, u64)>,
     nxignore: ignore::gitignore::Gitignore,
     hardcoded: std::sync::Arc<crate::native::glob::NxGlobSet>,
 }
@@ -274,14 +277,20 @@ fn folder_event_rules(origin: &str) -> anyhow::Result<Arc<FolderEventRules>> {
 
     static RULES: OnceLock<RwLock<HashMap<String, Arc<FolderEventRules>>>> = OnceLock::new();
     let cache = RULES.get_or_init(Default::default);
-    if let Some(rules) = cache.read().get(origin) {
+    let nxignore = Path::new(origin).join(".nxignore");
+    let stamp = fs::metadata(&nxignore)
+        .ok()
+        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+    if let Some(rules) = cache.read().get(origin)
+        && rules.stamp == stamp
+    {
         return Ok(Arc::clone(rules));
     }
 
     let mut builder = GitignoreBuilder::new(origin);
-    let origin_path: &Path = origin.as_ref();
-    builder.add(origin_path.join(".nxignore"));
+    builder.add(nxignore);
     let rules = Arc::new(FolderEventRules {
+        stamp,
         nxignore: builder.build()?,
         hardcoded: build_glob_set(HARDCODED_IGNORE_PATTERNS)?,
     });
@@ -290,11 +299,15 @@ fn folder_event_rules(origin: &str) -> anyhow::Result<Arc<FolderEventRules>> {
 }
 
 /// A `create` for every file under a directory that appeared whole, so
-/// files that had no events of their own are still reported. The root
-/// `.nxignore` and the hardcoded ignores apply, as they do to the watch.
+/// files that had no events of their own are still reported. A file is
+/// reported only when `filter` admits it, as its own event would be.
 /// Links are not followed, the directory itself included: a linked directory
 /// moved into the workspace would otherwise report files outside it.
-fn folder_events(path_ref: &Path, origin: &str) -> anyhow::Result<Vec<WatchEventInternal>> {
+fn folder_events(
+    path_ref: &Path,
+    origin: &str,
+    filter: &WatchFilterer,
+) -> anyhow::Result<Vec<WatchEventInternal>> {
     use ignore::Match;
     use walkdir::WalkDir;
 
@@ -322,6 +335,7 @@ fn folder_events(path_ref: &Path, origin: &str) -> anyhow::Result<Vec<WatchEvent
                 Match::Ignore(_)
             )
         })
+        .filter(|entry| filter.admits(entry.path(), false))
         .map(|entry| WatchEventInternal {
             path: relative_to_origin(entry.path(), origin),
             r#type: EventType::create,
@@ -369,4 +383,78 @@ fn relative_to_origin(path: &Path, origin: &str) -> PathBuf {
     path.strip_prefix(origin)
         .map(Path::to_path_buf)
         .unwrap_or_else(|_| path.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::watch::watch_filterer::create_filter;
+    use tempfile::TempDir;
+
+    #[test]
+    fn a_folder_walk_reports_only_what_the_filter_admits() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        for file in [
+            "tmp/keep.txt",
+            "tmp/nx-cache/h1/code",
+            "tmp/data/d/other.dat",
+            "tmp/data/d/server-process.json",
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
+        }
+        let origin = root.to_string_lossy().into_owned();
+        let globs = [
+            "/tmp/nx-cache".to_string(),
+            "/tmp/data".to_string(),
+            "!tmp/data/d/server-process.json".to_string(),
+        ];
+        let filter = create_filter(&origin, &globs, None).unwrap();
+        let mut reported: Vec<String> = folder_events(
+            &root.join("tmp"),
+            &format!("{origin}{}", std::path::MAIN_SEPARATOR),
+            &filter,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|e| e.path.to_string_lossy().replace('\\', "/"))
+        .collect();
+        reported.sort();
+        assert_eq!(
+            reported,
+            vec!["tmp/data/d/server-process.json", "tmp/keep.txt"]
+        );
+    }
+
+    fn created_under(dir: &Path, origin: &str) -> Vec<String> {
+        let mut paths: Vec<String> =
+            folder_events(dir, origin, &create_filter(origin, &[], None).unwrap())
+                .unwrap()
+                .into_iter()
+                .map(|event| event.path.to_string_lossy().replace('\\', "/"))
+                .collect();
+        paths.sort();
+        paths
+    }
+
+    #[test]
+    fn folder_events_follow_an_edited_root_nxignore() {
+        let temp = TempDir::new().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let origin = root.to_str().unwrap();
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/a.ts"), "a").unwrap();
+        fs::write(root.join("pkg/b.tmp"), "b").unwrap();
+
+        fs::write(root.join(".nxignore"), "*.tmp\n").unwrap();
+        assert_eq!(created_under(&root.join("pkg"), origin), vec!["pkg/a.ts"]);
+
+        fs::write(root.join(".nxignore"), "").unwrap();
+        assert_eq!(
+            created_under(&root.join("pkg"), origin),
+            vec!["pkg/a.ts", "pkg/b.tmp"]
+        );
+    }
 }

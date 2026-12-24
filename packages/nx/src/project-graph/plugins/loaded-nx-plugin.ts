@@ -3,6 +3,7 @@ import { type PluginConfiguration } from '../../config/nx-json';
 import { customDimensions, PERF_SPAN_SAMPLE_RATE } from '../../analytics';
 import {
   AggregateCreateNodesError,
+  coerceToError,
   isAggregateCreateNodesError,
 } from '../error-types';
 import type { RawProjectGraphDependency } from '../project-graph-builder';
@@ -16,12 +17,13 @@ import type {
   ProjectsMetadata,
 } from './public-api';
 import { isIsolationEnabled } from './isolation/enabled';
-import { isDaemonEnabled } from '../../daemon/client/client';
+import { handleImport } from '../../utils/handle-import';
 import {
   rehydrateTerminalOutputs,
   type MaybeStubbedPostTasksExecutionContext,
 } from './task-results-stub';
 import type { NxPluginCapabilities } from './nx-plugin-capabilities';
+import type { HookCallOptions } from './isolation/plugin-lifecycle-manager';
 
 /**
  * NOTE: Avoid using `import type` with this class. It causes issues with
@@ -36,7 +38,8 @@ export class LoadedNxPlugin {
     // the result's context.
     fn: (
       matchedFiles: string[],
-      context: CreateNodesContext
+      context: CreateNodesContext,
+      options?: HookCallOptions
     ) => Promise<
       Array<readonly [plugin: string, file: string, result: CreateNodesResult]>
     >,
@@ -141,7 +144,7 @@ export class LoadedNxPlugin {
             );
           }
           // The underlying plugin errored out. We can't know any partial results.
-          throw new AggregateCreateNodesError([[null, e]], []);
+          throw new AggregateCreateNodesError([[null, coerceToError(e)]], []);
         } finally {
           performance.mark(`${plugin.name}:createNodes - end`);
           performance.measure(`${plugin.name}:createNodes`, {
@@ -159,21 +162,33 @@ export class LoadedNxPlugin {
       };
     }
 
-    if (plugin.createDependencies) {
+    const { createDependencies, createMetadata, preTasksExecution } = plugin;
+
+    if (createDependencies) {
       this.createDependencies = async (context) =>
-        plugin.createDependencies(this.options, context);
+        createDependencies.call(plugin, this.options, context);
     }
 
-    if (plugin.createMetadata) {
+    if (createMetadata) {
       this.createMetadata = async (graph, context) =>
-        plugin.createMetadata(graph, this.options, context);
+        createMetadata.call(plugin, graph, this.options, context);
     }
 
-    if (plugin.preTasksExecution) {
+    if (preTasksExecution) {
       this.preTasksExecution = async (context: PreTasksExecutionContext) => {
-        const updates = {};
+        const updates: NodeJS.ProcessEnv = {};
         let originalEnv = process.env;
-        if (isIsolationEnabled() || isDaemonEnabled()) {
+        // Imported on use: the client is a large module, and a plugin worker
+        // has its answer from `isIsolationEnabled` first.
+        if (
+          isIsolationEnabled() ||
+          (
+            await handleImport<typeof import('../../daemon/client')>(
+              '../../daemon/client.js',
+              __dirname
+            )
+          ).isDaemonEnabled()
+        ) {
           process.env = new Proxy<NodeJS.ProcessEnv>(originalEnv, {
             set: (target, key: string, value) => {
               target[key] = value;
@@ -182,7 +197,7 @@ export class LoadedNxPlugin {
             },
           });
         }
-        await plugin.preTasksExecution(this.options, context);
+        await preTasksExecution.call(plugin, this.options, context);
         // This doesn't revert env changes, as the proxy still updates
         // originalEnv, rather it removes the proxy.
         process.env = originalEnv;
@@ -191,14 +206,16 @@ export class LoadedNxPlugin {
       };
     }
 
-    if (plugin.postTasksExecution) {
+    const { postTasksExecution } = plugin;
+    if (postTasksExecution) {
       // The single rehydration point: every transport hands its context
       // straight here, so a context bound for an isolated plugin stays stubbed
       // across that second hop rather than being read and re-stubbed.
       this.postTasksExecution = async (
         context: MaybeStubbedPostTasksExecutionContext
       ) =>
-        plugin.postTasksExecution(
+        postTasksExecution.call(
+          plugin,
           this.options,
           await rehydrateTerminalOutputs(context)
         );
@@ -215,6 +232,9 @@ export class LoadedNxPlugin {
     };
   }
 }
+
+export type LoadedNxPluginWith<K extends keyof LoadedNxPlugin> =
+  LoadedNxPlugin & { readonly [P in K]-?: NonNullable<LoadedNxPlugin[P]> };
 
 /**
  * Drops `undefined` values (`null` in arrays) like the default JSON transport,

@@ -63,7 +63,8 @@ When the target is more than one major version ahead of your installed version, 
 - `--multi-major-mode=gradual` migrates to the smallest recommended step (typically the latest in your current major), then tells you to re-run to continue.
 - `--multi-major-mode=direct` migrates straight to the target.
 
-The `NX_MULTI_MAJOR_MODE` environment variable is equivalent and takes precedence over a `multiMajorMode` value set in `nx.json`. In non-interactive environments there is no prompt - Nx warns that updating one major at a time is recommended and proceeds directly to the target.
+The `NX_MULTI_MAJOR_MODE` environment variable is equivalent and takes precedence over a `multiMajorMode` value set in `nx.json`. In non-interactive environments there is no prompt.
+Nx warns that updating one major at a time is recommended and proceeds directly to the target.
 
 ## Choosing which packages to migrate
 
@@ -207,13 +208,53 @@ Pass `--no-validate` or `--no-agentic` to skip the review instructions.
 
 Some migrations ship an AI prompt that an installed agent applies for you. The [agentic flow](/docs/features/automate-updating-dependencies#step-2-run-migrations) is interactive by default, but you can control it with flags:
 
-- `--agentic` enables it and resolves the installed agent. Use `--agentic=claude-code` (or `codex`, `opencode`) to pin one, or `--no-agentic` to disable it.
+- `--agentic` enables it and resolves the installed agent.
+  Use `--agentic=claude-code` (or `codex`, `opencode`, `copilot`, `antigravity`, or `grok`) to prefer a specific agent.
+  If the preferred agent is unavailable, Nx warns before falling back to another usable agent.
+  If no usable agent is available, Nx exits with an error.
+  Use `--no-agentic` to disable the flow.
 - `--validate` / `--no-validate` toggles the agent's review of generator-only migrations. It's on by default.
 - `--final-validation` / `--no-final-validation` toggles the agent's final check of the projects the run touched. It's on by default.
 
 A non-interactive `--agentic` run warns and continues without the agent, since the agent session needs an interactive terminal. When the flow is enabled, Nx commits each migration separately by default so the agent can review an isolated diff.
 
-To always use the agentic flow (or a specific agent) without passing the flag, set the `agentic`, `validate`, and `finalValidation` options in the [`migrate` section of `nx.json`](/docs/reference/nx-json#migrate).
+To save these settings across runs, set `agentic`, `validate`, and `finalValidation` in the [`migrate` section of `nx.json`](/docs/reference/nx-json#migrate).
+
+### Agent versions
+
+Nx doesn't start an agent whose release is below its minimum:
+
+| Agent              | `--agentic` value | Minimum release               |
+| ------------------ | ----------------- | ----------------------------- |
+| Claude Code        | `claude-code`     | 1.0.49                        |
+| OpenAI Codex       | `codex`           | 0.53.0                        |
+| OpenCode           | `opencode`        | 0.6.4                         |
+| OpenCode 2         | `opencode`        | 2.0.19 (stable releases only) |
+| GitHub Copilot CLI | `copilot`         | 1.0.76                        |
+| Antigravity CLI    | `antigravity`     | 1.5.0                         |
+| Grok Build         | `grok`            | 2.0.5                         |
+
+Once you enable the agentic flow, Nx runs the agent's binary with `--version` and reads the
+release from its output.
+When the release is below the minimum, Nx names both releases:
+
+```plaintext
+ NX   OpenCode could not be used.
+  - /usr/local/bin/opencode cannot be launched as OpenCode: OpenCode 0.0.55 is installed. nx needs OpenCode 0.6.4 or later; update OpenCode
+```
+
+Nx also skips a binary whose `--version` fails, exits with an error, prints nothing, or runs
+longer than 5 seconds.
+Other products install `copilot`, `codex`, and `grok` binaries.
+Nx skips one whose output doesn't name the agent, and lists it only when you asked for that
+agent or no agent can be used.
+After skipping a binary, Nx tries the next one with that name on your `PATH`, then any default
+install location Nx knows for that agent.
+
+When the output has no release Nx can read, Nx starts the agent anyway and prints a warning
+with the minimum release.
+OpenCode 1 and OpenCode 2 take different arguments, so Nx skips an OpenCode binary whose
+release it can't read.
 
 ### Continue or replace an agent-driven run
 
@@ -240,7 +281,7 @@ nx migrate --run-migrations --start-fresh --run-id=<run-id>
 
 ## Workspace-wide migrate defaults
 
-To avoid passing the same flags on every run, set defaults in the [`migrate` section of `nx.json`](/docs/reference/nx-json#migrate) - `createCommits`, `commitPrefix`, `include`, `multiMajorMode`, `agentic`, `validate`, and `finalValidation`. A command-line flag always overrides the `nx.json` value, which in turn overrides the built-in Nx defaults.
+To avoid passing the same flags on every run, set defaults in the [`migrate` section of `nx.json`](/docs/reference/nx-json#migrate): `createCommits`, `commitPrefix`, `include`, `multiMajorMode`, `agentic`, `validate`, and `finalValidation`. A command-line flag always overrides the `nx.json` value, which in turn overrides the built-in Nx defaults.
 
 ## Other advanced capabilities
 

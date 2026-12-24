@@ -1,20 +1,30 @@
-import { formatFiles, visitNotIgnoredFiles, type Tree } from '@nx/devkit';
-import { ensureTypescript } from '@nx/js/internal';
-import { ast, replace } from '@phenomnomnominal/tsquery';
-import type { CallExpression, Printer, PropertyName } from 'typescript';
-import { cypressProjectConfigs } from '../../utils/migrations';
+import {
+  applyChangesToString,
+  formatFiles,
+  visitNotIgnoredFiles,
+  type Tree,
+} from '@nx/devkit';
+import {
+  ensureTypescript,
+  tsquery,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
+import type { CallExpression, PropertyName } from 'typescript';
+import { cypressProjectConfigs, removeProperty } from '../../utils/migrations';
 
-let printer: Printer;
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 export default async function updateSelectorPlaygroundApi(tree: Tree) {
   for await (const { projectConfig } of cypressProjectConfigs(tree)) {
     visitNotIgnoredFiles(tree, projectConfig.root, (filePath) => {
-      if (!isJsTsFile(filePath) || !tree.exists(filePath)) {
+      if (!isJsTsFile(filePath)) {
         return;
       }
 
       const originalContent = tree.read(filePath, 'utf-8');
+      if (originalContent === null) {
+        return;
+      }
       const updatedContent = migrateSelectorPlaygroundApi(originalContent);
 
       if (updatedContent !== originalContent) {
@@ -44,34 +54,32 @@ function migrateSelectorPlaygroundApi(fileContent: string): string {
   }
 
   ts ??= ensureTypescript();
-  printer ??= ts.createPrinter();
 
-  const sourceFile = ast(updated);
-  let hasChanges = false;
-
-  const result = replace(
-    updated,
-    'CallExpression:has(Identifier[name="defaults"])',
-    (node: CallExpression) => {
+  const changes = tsquery
+    .query<CallExpression>(
+      updated,
+      'CallExpression:has(Identifier[name="defaults"])'
+    )
+    .flatMap((node) => {
       if (!ts.isPropertyAccessExpression(node.expression)) {
-        return node.getText();
+        return [];
       }
 
       if (node.expression.name.getText() !== 'defaults') {
-        return node.getText();
+        return [];
       }
 
       const selectorExpr = node.expression.expression;
       if (!ts.isPropertyAccessExpression(selectorExpr)) {
-        return node.getText();
+        return [];
       }
 
       if (!ts.isIdentifier(selectorExpr.expression)) {
-        return node.getText();
+        return [];
       }
 
       if (selectorExpr.expression.text !== 'Cypress') {
-        return node.getText();
+        return [];
       }
 
       const selectorName = selectorExpr.name.getText();
@@ -79,59 +87,45 @@ function migrateSelectorPlaygroundApi(fileContent: string): string {
         selectorName !== 'ElementSelector' &&
         selectorName !== 'SelectorPlayground'
       ) {
-        return node.getText();
+        return [];
       }
 
       if (!node.arguments.length) {
-        return node.getText();
+        return [];
       }
 
-      const [firstArg, ...restArgs] = node.arguments;
+      const [firstArg] = node.arguments;
       if (!ts.isObjectLiteralExpression(firstArg)) {
-        return node.getText();
+        return [];
       }
 
-      const filteredProperties = firstArg.properties.filter((prop) => {
-        if (
-          ts.isPropertyAssignment(prop) ||
-          ts.isShorthandPropertyAssignment(prop) ||
-          ts.isMethodDeclaration(prop) ||
-          ts.isGetAccessorDeclaration(prop) ||
-          ts.isSetAccessorDeclaration(prop)
-        ) {
-          return !isOnElementProperty(prop.name);
-        }
+      return firstArg.properties
+        .filter(
+          (prop) =>
+            (ts.isPropertyAssignment(prop) ||
+              ts.isShorthandPropertyAssignment(prop) ||
+              ts.isMethodDeclaration(prop) ||
+              ts.isGetAccessorDeclaration(prop) ||
+              ts.isSetAccessorDeclaration(prop)) &&
+            isOnElementProperty(prop.name)
+        )
+        .flatMap((prop) => removeProperty(updated, prop));
+    });
 
-        return true;
-      });
-
-      if (filteredProperties.length === firstArg.properties.length) {
-        return node.getText();
-      }
-
-      hasChanges = true;
-
-      const updatedObjectLiteral = ts.factory.updateObjectLiteralExpression(
-        firstArg,
-        filteredProperties
-      );
-
-      const updatedCall = ts.factory.updateCallExpression(
-        node,
-        node.expression,
-        node.typeArguments,
-        [updatedObjectLiteral, ...restArgs]
-      );
-
-      return printer.printNode(
-        ts.EmitHint.Unspecified,
-        updatedCall,
-        sourceFile
-      );
-    }
+  // A deletion inside another one, e.g. of a defaults call in a removed
+  // onElement callback, has nothing left to delete.
+  return applyChangesToString(
+    updated,
+    changes.filter(
+      (change) =>
+        !changes.some(
+          (other) =>
+            other !== change &&
+            other.start <= change.start &&
+            change.start + change.length <= other.start + other.length
+        )
+    )
   );
-
-  return hasChanges ? result : updated;
 }
 
 function isOnElementProperty(name: PropertyName): boolean {

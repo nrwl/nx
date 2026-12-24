@@ -3,7 +3,13 @@ import { ProjectGraph } from '../config/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
 import { NxArgs } from '../utils/command-line-utils';
 import { TaskHasher } from '../hasher/task-hasher';
-import { DaemonClient } from '../daemon/client/client';
+import type { DaemonClient } from '../daemon/client/daemon-client';
+
+export interface SkippedTask {
+  id: string;
+  project: string;
+  target: string;
+}
 
 export type TaskStatus =
   | 'success'
@@ -33,5 +39,9 @@ export type TasksRunner<T = unknown> = (
     daemon?: DaemonClient;
     /** Tasks hashed only once the tasks they read outputs from have run. */
     hashingDeferredTaskIds?: ReadonlySet<string>;
+    /** Cacheable tasks dropped by task-level `nx affected`. Empty if none, unset for other commands and project-level affected. */
+    skippedTasks?: readonly SkippedTask[];
+    /** Dropped tasks, cacheable or not, hashed from an Ultracache configuration, which Nx Cloud bills for. Empty if none, unset for commands that do not select. */
+    ultracacheSkippedTaskIds?: ReadonlySet<string>;
   }
 ) => any | Promise<{ [id: string]: TaskStatus }>;

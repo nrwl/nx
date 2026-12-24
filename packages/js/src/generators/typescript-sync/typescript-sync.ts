@@ -12,9 +12,15 @@ import {
 import ignore from 'ignore';
 import { applyEdits, modify } from 'jsonc-parser';
 import { dirname, normalize, relative } from 'node:path/posix';
-import * as ts from 'typescript';
+import type { ExtendedConfigCacheEntry } from 'typescript';
 import { assertSupportedTypescriptVersion } from '../../utils/assert-supported-typescript-version';
-import { SyncError, type SyncGeneratorResult } from '@nx/devkit/internal';
+import {
+  readTsConfig,
+  readTsConfigWithoutFiles,
+  SyncError,
+  type SyncGeneratorResult,
+  type TsConfigHost,
+} from '@nx/devkit/internal';
 
 interface Tsconfig {
   references?: Array<{ path: string }>;
@@ -49,6 +55,8 @@ type TsconfigInfoCaches = {
   composite: Map<string, boolean>;
   content: Map<string, string>;
   exists: Map<string, boolean>;
+  extendedConfigs: Map<string, ExtendedConfigCacheEntry>;
+  ignore?: ReturnType<typeof ignore>;
 };
 type ChangedFileDetails = {
   duplicates: Set<string>;
@@ -67,6 +75,7 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
     composite: new Map(),
     content: new Map(),
     exists: new Map(),
+    extendedConfigs: new Map(),
   };
   // Root tsconfig containing project references for the whole workspace
   const rootTsconfigPath = 'tsconfig.json';
@@ -96,8 +105,8 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
     }
   );
 
-  const tsSysFromTree: ts.System = {
-    ...ts.sys,
+  const tsSysFromTree: TsConfigHost = {
+    getCurrentDirectory: () => tree.root,
     fileExists(path) {
       // Given ts.System.resolve resolve full path for tsconfig within node_modules
       // We need to remove the workspace root to ensure we don't have double workspace root within the Tree
@@ -112,7 +121,9 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
       const correctPath = path.startsWith(tree.root)
         ? relative(tree.root, path)
         : path;
-      return readRawTsconfigContents(tree, tsconfigInfoCaches, correctPath);
+      return tsconfigExists(tree, tsconfigInfoCaches, correctPath)
+        ? readRawTsconfigContents(tree, tsconfigInfoCaches, correctPath)
+        : undefined;
     },
   };
 
@@ -166,7 +177,15 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
     for (const node of tsconfigProjectNodeValues) {
       const normalizedPath = normalizeReferencePath(node.data.root);
       // Skip the root tsconfig itself
-      if (node.data.root !== '.' && !referencesSet.has(normalizedPath)) {
+      if (
+        node.data.root !== '.' &&
+        !referencesSet.has(normalizedPath) &&
+        hasCompositeEnabled(
+          tsSysFromTree,
+          tsconfigInfoCaches,
+          toFullProjectReferencePath(node.data.root)
+        )
+      ) {
         referencesSet.add(normalizedPath);
         addChangedFile(
           changedFiles,
@@ -200,6 +219,9 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
     }
   }
 
+  if (!nxJson) {
+    throw new Error('Cannot find nx.json');
+  }
   const userOptions = nxJson.sync?.generatorOptions?.[
     '@nx/js:typescript-sync'
   ] as GeneratorOptions | undefined;
@@ -274,9 +296,10 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
     // duplicate the project references in the tsconfig.json file
     let keepReferencesInTsconfigJson = true;
     if (foundRuntimeTsConfig) {
-      const sourceProjectTsconfig = parseTsconfig(
+      const sourceProjectTsconfig = readTsConfig(
         sourceProjectTsconfigPath,
-        tsSysFromTree
+        tsSysFromTree,
+        tsconfigInfoCaches.extendedConfigs
       );
       keepReferencesInTsconfigJson = sourceProjectTsconfig.fileNames.length > 0;
     }
@@ -337,25 +360,18 @@ function readRawTsconfigContents(
   tsconfigInfoCaches: TsconfigInfoCaches,
   tsconfigPath: string
 ): string {
-  if (!tsconfigInfoCaches.content.has(tsconfigPath)) {
-    tsconfigInfoCaches.content.set(
-      tsconfigPath,
-      tree.read(tsconfigPath, 'utf-8')
-    );
+  const cached = tsconfigInfoCaches.content.get(tsconfigPath);
+  if (cached !== undefined) {
+    return cached;
   }
 
-  return tsconfigInfoCaches.content.get(tsconfigPath);
-}
+  const content = tree.read(tsconfigPath, 'utf-8');
+  if (content === null) {
+    throw new Error(`Cannot find "${tsconfigPath}".`);
+  }
+  tsconfigInfoCaches.content.set(tsconfigPath, content);
 
-function parseTsconfig(
-  tsconfigPath: string,
-  sys: ts.System
-): ts.ParsedCommandLine {
-  return ts.parseJsonConfigFileContent(
-    ts.readConfigFile(tsconfigPath, sys.readFile).config,
-    sys,
-    dirname(tsconfigPath)
-  );
+  return content;
 }
 
 /**
@@ -367,16 +383,18 @@ function tsconfigExists(
   tsconfigInfoCaches: TsconfigInfoCaches,
   tsconfigPath: string
 ): boolean {
-  if (!tsconfigInfoCaches.exists.has(tsconfigPath)) {
-    tsconfigInfoCaches.exists.set(tsconfigPath, tree.exists(tsconfigPath));
+  let exists = tsconfigInfoCaches.exists.get(tsconfigPath);
+  if (exists === undefined) {
+    exists = tree.exists(tsconfigPath);
+    tsconfigInfoCaches.exists.set(tsconfigPath, exists);
   }
 
-  return tsconfigInfoCaches.exists.get(tsconfigPath);
+  return exists;
 }
 
 function updateTsConfigReferences(
   tree: Tree,
-  tsSysFromTree: ts.System,
+  tsSysFromTree: TsConfigHost,
   tsconfigInfoCaches: TsconfigInfoCaches,
   tsConfigPath: string,
   dependencies: ProjectGraphProjectNode[],
@@ -443,7 +461,7 @@ function updateTsConfigReferences(
         projectRoot,
         projectRoots
       ) ||
-      isProjectReferenceIgnored(tree, resolvedRefPath)
+      isProjectReferenceIgnored(tree, tsconfigInfoCaches, resolvedRefPath)
     ) {
       // we keep all references within the current Nx project or that are ignored
       references.push(ref);
@@ -460,7 +478,7 @@ function updateTsConfigReferences(
     }
     // Ensure the project reference for the target is set if we can find the
     // relevant tsconfig file
-    let referencePath: string;
+    let referencePath: string | undefined;
     if (runtimeTsConfigFileName) {
       const runtimeTsConfigPath = joinPathFragments(
         dep.data.root,
@@ -582,12 +600,14 @@ function collectProjectDependencies(
   projectGraph: ProjectGraph,
   collectedDependencies: Map<string, ProjectGraphProjectNode[]>
 ): ProjectGraphProjectNode[] {
-  if (collectedDependencies.has(projectName)) {
+  const collected = collectedDependencies.get(projectName);
+  if (collected) {
     // We've already collected the dependencies for this project
-    return collectedDependencies.get(projectName);
+    return collected;
   }
 
-  collectedDependencies.set(projectName, []);
+  const dependencies: ProjectGraphProjectNode[] = [];
+  collectedDependencies.set(projectName, dependencies);
 
   for (const dep of projectGraph.dependencies[projectName]) {
     const targetProjectNode = projectGraph.nodes[dep.target];
@@ -597,12 +617,8 @@ function collectProjectDependencies(
     }
 
     // Add the target project node to the list of dependencies for the current project
-    if (
-      !collectedDependencies
-        .get(projectName)
-        .some((d) => d.name === targetProjectNode.name)
-    ) {
-      collectedDependencies.get(projectName).push(targetProjectNode);
+    if (!dependencies.some((d) => d.name === targetProjectNode.name)) {
+      dependencies.push(targetProjectNode);
     }
 
     if (process.env.NX_ENABLE_TS_SYNC_TRANSITIVE_DEPENDENCIES !== 'true') {
@@ -616,17 +632,13 @@ function collectProjectDependencies(
       collectedDependencies
     );
     for (const transitiveDep of transitiveDependencies) {
-      if (
-        !collectedDependencies
-          .get(projectName)
-          .some((d) => d.name === transitiveDep.name)
-      ) {
-        collectedDependencies.get(projectName).push(transitiveDep);
+      if (!dependencies.some((d) => d.name === transitiveDep.name)) {
+        dependencies.push(transitiveDep);
       }
     }
   }
 
-  return collectedDependencies.get(projectName);
+  return dependencies;
 }
 
 // Normalize the paths to strip leading `./` and trailing `/tsconfig.json`
@@ -670,18 +682,24 @@ function isProjectReferenceWithinNxProject(
 
 function isProjectReferenceIgnored(
   tree: Tree,
+  tsconfigInfoCaches: TsconfigInfoCaches,
   refTsConfigPath: string
 ): boolean {
-  const ig = ignore();
-  if (tree.exists('.gitignore')) {
-    ig.add('.git');
-    ig.add(tree.read('.gitignore', 'utf-8'));
-  }
-  if (tree.exists('.nxignore')) {
-    ig.add(tree.read('.nxignore', 'utf-8'));
+  if (!tsconfigInfoCaches.ignore) {
+    const ig = ignore();
+    const gitignore = tree.read('.gitignore', 'utf-8');
+    if (gitignore !== null) {
+      ig.add('.git');
+      ig.add(gitignore);
+    }
+    const nxignore = tree.read('.nxignore', 'utf-8');
+    if (nxignore !== null) {
+      ig.add(nxignore);
+    }
+    tsconfigInfoCaches.ignore = ig;
   }
 
-  return ig.ignores(refTsConfigPath);
+  return tsconfigInfoCaches.ignore.ignores(refTsConfigPath);
 }
 
 function getTsConfigDirName(tsConfigPath: string): string {
@@ -731,19 +749,22 @@ function patchTsconfigJsonReferences(
 }
 
 function hasCompositeEnabled(
-  tsSysFromTree: ts.System,
+  tsSysFromTree: TsConfigHost,
   tsconfigInfoCaches: TsconfigInfoCaches,
   tsconfigPath: string
 ): boolean {
-  if (!tsconfigInfoCaches.composite.has(tsconfigPath)) {
-    const parsed = parseTsconfig(tsconfigPath, tsSysFromTree);
-    tsconfigInfoCaches.composite.set(
+  let composite = tsconfigInfoCaches.composite.get(tsconfigPath);
+  if (composite === undefined) {
+    const parsed = readTsConfigWithoutFiles(
       tsconfigPath,
-      parsed.options.composite === true
+      tsSysFromTree,
+      tsconfigInfoCaches.extendedConfigs
     );
+    composite = parsed.options.composite === true;
+    tsconfigInfoCaches.composite.set(tsconfigPath, composite);
   }
 
-  return tsconfigInfoCaches.composite.get(tsconfigPath);
+  return composite;
 }
 
 function addChangedFile(
@@ -752,13 +773,15 @@ function addChangedFile(
   referencePath: string,
   type: ChangeType
 ) {
-  if (!changedFiles.has(filePath)) {
-    changedFiles.set(filePath, {
+  let details = changedFiles.get(filePath);
+  if (!details) {
+    details = {
       duplicates: new Set(),
       missing: new Set(),
       stale: new Set(),
-    });
+    };
+    changedFiles.set(filePath, details);
   }
 
-  changedFiles.get(filePath)[type].add(referencePath);
+  details[type].add(referencePath);
 }

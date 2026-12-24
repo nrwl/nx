@@ -62,6 +62,13 @@ describe('waitForNuxtDevServer', () => {
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'nx-nuxt-ready-'));
+    // @nuxt/kit loads @nuxt/schema through the project's nuxt, which these fixtures fake
+    mkdirSync(join(dir, 'node_modules/@nuxt'), { recursive: true });
+    symlinkSync(
+      dirname(require.resolve('@nuxt/schema/package.json')),
+      join(dir, 'node_modules/@nuxt/schema'),
+      'junction'
+    );
     listeners = [];
     vi.mocked(waitUntilServing).mockClear();
     port = await getFreePort();
@@ -471,7 +478,10 @@ function close(server: Server) {
 }
 
 async function getFreePort(): Promise<number> {
-  const v4 = await listen(0, '127.0.0.1');
+  const requestedPort = process.env.NX_E2E_PORT_POOL
+    ? await (await import('@nx/devkit/internal-testing-utils')).reservePort()
+    : 0;
+  const v4 = await listen(requestedPort, '127.0.0.1');
   const { port } = v4.address() as AddressInfo;
   // The wait also probes ::1, where a port free on 127.0.0.1 can be taken
   const v6 = await listen(port, '::1').catch((e: NodeJS.ErrnoException) => e);

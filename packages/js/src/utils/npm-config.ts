@@ -1,5 +1,6 @@
 import { existsSync } from 'fs';
 import { join, relative } from 'path';
+import { detectPackageManager } from '@nx/devkit';
 import { PackageJson, safeSpawn } from '@nx/devkit/internal';
 
 export async function parseRegistryOptions(
@@ -61,7 +62,8 @@ export async function parseRegistryOptions(
     publishConfigRegistry ||
     options.registry ||
     (await getNpmRegistry(cwd, scope));
-  const tag = options.tag || (await getNpmTag(cwd));
+  // npm publishes to `latest` when no tag is configured.
+  const tag = options.tag || (await getNpmTag(cwd)) || 'latest';
 
   return { registry, tag, registryConfigKey };
 }
@@ -98,7 +100,7 @@ export async function getNpmRegistry(
  *
  * @param cwd the directory where the npm config should be read from
  */
-export async function getNpmTag(cwd: string): Promise<string> {
+export async function getNpmTag(cwd: string): Promise<string | undefined> {
   // npm does not support '@scope:tag' in the npm config, so we only need to check for 'tag'.
   return getNpmConfigValue('tag', cwd);
 }
@@ -118,19 +120,42 @@ async function readNpmConfigValue(
   key: string,
   cwd: string
 ): Promise<string | undefined> {
-  const result = await npmConfigGet(key, cwd);
-  return result === 'undefined' ? undefined : result;
+  const binaries =
+    detectPackageManager(cwd) === 'pnpm' ? ['pnpm', 'npm'] : ['npm'];
+  const failures: unknown[] = [];
+
+  for (const binary of binaries) {
+    try {
+      const result = await configGet(binary, key, cwd);
+      if (result && result !== 'undefined' && result !== 'null') {
+        return result;
+      }
+    } catch (e) {
+      failures.push(e);
+    }
+  }
+  if (failures.length > 0) {
+    throw failures[0];
+  }
+  return undefined;
 }
 
 // `key` carries the package's own scope, so it goes to npm as an argument
 // rather than through a shell.
-async function npmConfigGet(key: string, cwd: string): Promise<string> {
+async function configGet(
+  binary: string,
+  key: string,
+  cwd: string
+): Promise<string> {
   // Must be non-blocking async to allow spinner to render
   return new Promise<string>((resolve, reject) => {
-    const child = safeSpawn('npm', ['config', 'get', key], {
+    const child = safeSpawn(binary, ['config', 'get', key], {
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    if (!child.stdout || !child.stderr) {
+      throw new Error('npm config get was spawned without piped stdout/stderr');
+    }
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf-8').on('data', (chunk) => (stdout += chunk));
@@ -140,7 +165,7 @@ async function npmConfigGet(key: string, cwd: string): Promise<string> {
       if (code !== 0) {
         return reject(
           (stderr ? `${stderr}\n` : '') +
-            `npm config get ${key} exited with code ${code}`
+            `${binary} config get ${key} exited with code ${code}`
         );
       }
       return resolve(stdout.trim());

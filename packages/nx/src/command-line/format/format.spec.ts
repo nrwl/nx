@@ -1,4 +1,6 @@
 import type { Mock, MockInstance } from 'vitest';
+import { join } from 'node:path';
+import { workspaceRoot } from '../../utils/workspace-root';
 import { format } from './format';
 
 // `nx format` is otherwise covered only by e2e, so the branches that decide
@@ -21,12 +23,11 @@ vi.mock('../../utils/formatters/prettier', () => ({
   getPrettierPath: vi.fn(),
   writeWithPrettier: vi.fn(),
   checkWithPrettier: vi.fn().mockResolvedValue([]),
-  filterToPrettierSupportedFiles: vi.fn(async (files: string[]) => files),
 }));
 vi.mock('../../config/configuration', () => ({ readNxJson: () => ({}) }));
 vi.mock('../../utils/command-line-utils', () => ({
   splitArgsIntoNxArgsAndOverrides: vi.fn(),
-  parseFiles: vi.fn(() => ({ files: [] })),
+  parseFiles: vi.fn(async () => ({ files: [] })),
   getProjectRoots: vi.fn(() => []),
 }));
 vi.mock('../../plugins/js/utils/typescript', () => ({
@@ -75,7 +76,7 @@ describe('nx format', () => {
     ].forEach((mock) => mock.mockReset());
     getOxfmtBinPath.mockReturnValue('/bin/oxfmt');
     getPrettierPath.mockReturnValue('/bin/prettier');
-    parseFiles.mockReturnValue({ files: [] });
+    parseFiles.mockResolvedValue({ files: [] });
 
     const { output } = await import('../../utils/output');
     warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
@@ -177,7 +178,7 @@ describe('nx format', () => {
     // never format them.
     detectFormatter.mockReturnValue('oxfmt');
     withArgs({ all: false });
-    parseFiles.mockReturnValue({ files: ['libs/a.ts'] });
+    parseFiles.mockResolvedValue({ files: ['libs/a.ts'] });
 
     await format('write', {} as any);
 
@@ -185,5 +186,20 @@ describe('nx format', () => {
     expect(chunks.flat()).toEqual(
       expect.arrayContaining(['nx.json', 'tsconfig.base.json'])
     );
+  });
+
+  it('hands prettier files only a prettier plugin can parse', async () => {
+    // Prettier's built-in languages do not include `.svelte`; the workspace's
+    // configured plugins decide whether it can be formatted.
+    detectFormatter.mockReturnValue('prettier');
+    withArgs({ all: false });
+    parseFiles.mockResolvedValue({
+      files: [join(workspaceRoot, 'apps/web/App.svelte')],
+    });
+
+    await format('write', {} as any);
+
+    const chunks = writeWithPrettier.mock.calls.map(([chunk]) => chunk);
+    expect(chunks.flat()).toContain(join('apps', 'web', 'App.svelte'));
   });
 });

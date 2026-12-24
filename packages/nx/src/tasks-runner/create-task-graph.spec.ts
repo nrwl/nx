@@ -11,10 +11,12 @@ import {
   createTaskGraph,
   createTaskGraphWithDependencyOverrides,
   filterDummyTasks,
-  getNonDummyDeps,
   filterTaskGraphToSelection,
 } from './create-task-graph';
 import { pruneToSelectedTasks } from './utils';
+import { findCycle } from './task-graph-utils';
+import { output } from '../utils/output';
+import type { MockInstance } from 'vitest';
 
 describe('createTaskGraph', () => {
   let projectGraph: ProjectGraph;
@@ -2463,7 +2465,7 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph).toEqual({
-      roots: ['app1:compile', 'app3:compile'],
+      roots: ['app3:compile'],
       tasks: {
         'app1:compile': {
           id: 'app1:compile',
@@ -2497,7 +2499,7 @@ describe('createTaskGraph', () => {
         },
       },
       dependencies: {
-        'app1:compile': [],
+        'app1:compile': [{ id: 'app3:compile' }],
         'app3:compile': [],
       },
       continuousDependencies: {
@@ -2563,7 +2565,7 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph).toEqual({
-      roots: ['app1:compile', 'app3:compile'],
+      roots: ['app3:compile'],
       tasks: {
         'app1:compile': {
           id: 'app1:compile',
@@ -2597,7 +2599,7 @@ describe('createTaskGraph', () => {
         },
       },
       dependencies: {
-        'app1:compile': [],
+        'app1:compile': [{ id: 'app3:compile' }],
         'app3:compile': [],
       },
       continuousDependencies: {
@@ -2989,7 +2991,7 @@ describe('createTaskGraph', () => {
     });
   });
 
-  it('should drop a continuous dependency reached through a cycle of projects without the target, like a regular one', () => {
+  it('should keep a continuous dependency reached through a cycle of projects without the target, like a regular one', () => {
     projectGraph = {
       nodes: {
         e2e: {
@@ -3048,7 +3050,7 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph).toEqual({
-      roots: ['e2e:e2e', 'app:serve'],
+      roots: ['app:serve'],
       tasks: {
         'e2e:e2e': {
           id: 'e2e:e2e',
@@ -3086,13 +3088,103 @@ describe('createTaskGraph', () => {
         'app:serve': [],
       },
       continuousDependencies: {
-        'e2e:e2e': [],
+        'e2e:e2e': [{ id: 'app:serve' }],
         'app:serve': [],
       },
     });
   });
 
-  it('should break a continuous cycle reached only through projects without the target, like a regular one', () => {
+  it('should break a cycle that mixes regular and continuous edges reached through projects without the target', () => {
+    const node = (name: string, targets: any): ProjectGraphProjectNode => ({
+      name,
+      type: 'lib',
+      data: { root: `${name}-root`, targets },
+    });
+    const edge = (source: string, target: string) => ({
+      source,
+      target,
+      type: 'static',
+    });
+    projectGraph = {
+      nodes: {
+        a: node('a', {
+          build: { executor: 'nx:run-commands', dependsOn: ['^serve'] },
+        }),
+        x: node('x', {}),
+        z: node('z', {}),
+        b: node('b', {
+          serve: {
+            executor: 'nx:run-commands',
+            continuous: true,
+            dependsOn: ['^build'],
+          },
+        }),
+        y: node('y', {}),
+      },
+      dependencies: {
+        a: [edge('a', 'x')],
+        x: [edge('x', 'z'), edge('x', 'b')],
+        z: [edge('z', 'x')],
+        b: [edge('b', 'y')],
+        y: [edge('y', 'a')],
+      },
+    };
+
+    const taskGraph = createTaskGraph(
+      projectGraph,
+      {},
+      ['a'],
+      ['build'],
+      undefined,
+      { __overrides_unparsed__: [] }
+    );
+
+    expect(findCycle(taskGraph)).toBeNull();
+    expect(taskGraph.continuousDependencies['a:build']).toEqual([
+      { id: 'b:serve' },
+    ]);
+    expect(taskGraph.dependencies['b:serve']).toEqual([]);
+  });
+
+  it('should keep the same edges of a cycle through projects without the target whichever task the run starts from', () => {
+    const node = (name: string, targets: any): ProjectGraphProjectNode => ({
+      name,
+      type: 'lib',
+      data: { root: `${name}-root`, targets },
+    });
+    const edge = (source: string, target: string) => ({
+      source,
+      target,
+      type: 'static',
+    });
+    const build = { executor: 'nx:run-commands', dependsOn: ['^build'] };
+    projectGraph = {
+      nodes: {
+        a: node('a', { build }),
+        x: node('x', {}),
+        b: node('b', { build }),
+        y: node('y', {}),
+      },
+      dependencies: {
+        a: [edge('a', 'x')],
+        x: [edge('x', 'b')],
+        b: [edge('b', 'y')],
+        y: [edge('y', 'a')],
+      },
+    };
+    const run = (project: string) =>
+      createTaskGraph(projectGraph, {}, [project], ['build'], undefined, {
+        __overrides_unparsed__: [],
+      }).dependencies;
+
+    expect(run('a')).toEqual({
+      'a:build': [{ id: 'b:build' }],
+      'b:build': [],
+    });
+    expect(run('b')).toEqual(run('a'));
+  });
+
+  it('should break a continuous cycle reached only through projects without the target at the edge that closes it', () => {
     projectGraph = {
       nodes: {
         a: {
@@ -3159,7 +3251,7 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph).toEqual({
-      roots: ['a:serve', 'b:serve'],
+      roots: ['b:serve'],
       tasks: {
         'a:serve': {
           id: 'a:serve',
@@ -3197,7 +3289,7 @@ describe('createTaskGraph', () => {
         'b:serve': [],
       },
       continuousDependencies: {
-        'a:serve': [],
+        'a:serve': [{ id: 'b:serve' }],
         'b:serve': [],
       },
     });
@@ -3722,6 +3814,181 @@ describe('createTaskGraph', () => {
     expect(taskGraph.dependencies['app1:build']).toEqual([
       { id: 'lib1:build' },
       { id: 'lib2:build' },
+    ]);
+  });
+
+  describe('dependsOn entries that match nothing', () => {
+    function graphWithDependsOn(
+      dependsOn: TargetConfiguration['dependsOn']
+    ): ProjectGraph {
+      return {
+        nodes: {
+          app1: {
+            name: 'app1',
+            type: 'app',
+            data: {
+              root: 'app1-root',
+              targets: {
+                build: { executor: 'nx:run-commands', dependsOn },
+              },
+            },
+          },
+          lib1: {
+            name: 'lib1',
+            type: 'lib',
+            data: {
+              root: 'lib1-root',
+              targets: {
+                'build:prod': { executor: 'nx:run-commands' },
+              },
+            },
+          },
+          lib2: {
+            name: 'lib2',
+            type: 'lib',
+            data: {
+              root: 'lib2-root',
+              targets: {
+                'build:dev': { executor: 'nx:run-commands' },
+              },
+            },
+          },
+        },
+        dependencies: { app1: [], lib1: [], lib2: [] },
+      };
+    }
+
+    function buildApp1(graph: ProjectGraph) {
+      createTaskGraph(graph, {}, ['app1'], ['build'], null, {});
+    }
+
+    function warning(entry: string) {
+      return {
+        title: '`dependsOn` is misconfigured for app1:build',
+        bodyLines: [`${entry} does not match any task.`],
+      };
+    }
+
+    let warnSpy: MockInstance<typeof output.warn>;
+
+    beforeEach(() => {
+      warnSpy = vi.spyOn(output, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      warnSpy.mockRestore();
+    });
+
+    it('should warn when a project:target string names no project and no target', () => {
+      buildApp1(graphWithDependsOn(['missing-project:dependency']));
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        warning('"missing-project:dependency"')
+      );
+    });
+
+    it('should warn when a project:target string names a project without the target', () => {
+      buildApp1(graphWithDependsOn(['lib1:typo']));
+
+      expect(warnSpy).toHaveBeenCalledWith(warning('"lib1:typo"'));
+    });
+
+    it('should warn when a projects filter matches no project', () => {
+      buildApp1(
+        graphWithDependsOn([{ projects: 'missing-project', target: 'build' }])
+      );
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        warning('{"projects":"missing-project","target":"build"}')
+      );
+    });
+
+    it('should warn when no project in a projects filter has the target', () => {
+      buildApp1(graphWithDependsOn([{ projects: 'lib*', target: 'typo' }]));
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        warning('{"projects":"lib*","target":"typo"}')
+      );
+    });
+
+    it('should not warn when one project in a projects filter has a target the glob matches', () => {
+      buildApp1(graphWithDependsOn([{ projects: 'lib1', target: 'build:*' }]));
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('should not warn for a target with colons that some other project has', () => {
+      buildApp1(graphWithDependsOn(['build:prod']));
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('should not warn for a plain target the project lacks', () => {
+      buildApp1(graphWithDependsOn(['codegen']));
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('should not warn for a dependencies entry no dependency can run', () => {
+      buildApp1(graphWithDependsOn(['^typo:target']));
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('should leave the project graph entries untouched', () => {
+      const graph = graphWithDependsOn([{ target: 'codegen' }]);
+
+      buildApp1(graph);
+      buildApp1(graph);
+
+      expect(graph.nodes.app1.data.targets.build.dependsOn).toEqual([
+        { target: 'codegen' },
+      ]);
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  it('should handle dependsOn targets whose names contain glob characters', () => {
+    const graph: ProjectGraph = {
+      nodes: {
+        app1: {
+          name: 'app1',
+          type: 'app',
+          data: {
+            root: 'app1-root',
+            targets: {
+              'test-ci': {
+                executor: 'nx:noop',
+                dependsOn: [
+                  'test-ci--plain.test.ts',
+                  'test-ci--src/app/[id]/page.test.ts',
+                ],
+              },
+              'test-ci--plain.test.ts': {
+                executor: 'nx:run-commands',
+              },
+              'test-ci--src/app/[id]/page.test.ts': {
+                executor: 'nx:run-commands',
+              },
+            },
+          },
+        },
+      },
+      dependencies: {
+        app1: [],
+      },
+    };
+    const taskGraph = createTaskGraph(
+      graph,
+      {},
+      ['app1'],
+      ['test-ci'],
+      null,
+      {}
+    );
+    expect(taskGraph.dependencies['app1:test-ci']).toEqual([
+      { id: 'app1:test-ci--plain.test.ts' },
+      { id: 'app1:test-ci--src/app/[id]/page.test.ts' },
     ]);
   });
 
@@ -4418,12 +4685,12 @@ describe('createTaskGraph', () => {
       }
     );
     expect(taskGraph.dependencies).toEqual({
-      'app1:compile': [],
-      'app2:compile': [],
+      'app1:compile': [{ id: 'app4:precompile' }],
+      'app2:compile': [{ id: 'app4:precompile' }],
       'app3:compile': [{ id: 'app4:precompile' }],
       'app4:precompile': [],
-      'app5:compile': [],
-      'app6:compile': [],
+      'app5:compile': [{ id: 'app8:precompile' }],
+      'app6:compile': [{ id: 'app8:precompile' }],
       'app7:compile': [{ id: 'app8:precompile' }],
       'app8:precompile': [],
     });
@@ -4590,7 +4857,7 @@ describe('waitFor', () => {
     ).toEqual([{ id: 'lib:serve', waitFor: 'ready' }, { id: 'app:serve' }]);
   });
 
-  it('waits for the start only when a project cycle drops the ready entry chain and a plain entry keeps the edge', () => {
+  it('keeps ready on an edge reached through a project cycle', () => {
     expect(
       continuousEdges(
         [
@@ -4600,7 +4867,7 @@ describe('waitFor', () => {
         { e2e: {}, lib: {}, app: { serve } },
         { e2e: ['lib'], lib: ['e2e', 'app'] }
       )
-    ).toEqual([{ id: 'app:serve' }]);
+    ).toEqual([{ id: 'app:serve', waitFor: 'ready' }]);
   });
 
   it('records ready only on continuous edges of a wildcard target', () => {
@@ -4633,7 +4900,72 @@ describe('filterDummyTasks', () => {
     });
   });
 
-  it('should filter out dummy tasks with 1 cycle', () => {
+  it('keeps real dependencies reached through dummy tasks that lead into a cycle', () => {
+    const dependencies = {
+      'app:build': [{ id: 'x:__nx_dummy_task__' }],
+      'x:__nx_dummy_task__': [
+        { id: 'y:__nx_dummy_task__' },
+        { id: 'libA:build' },
+      ],
+      'y:__nx_dummy_task__': [
+        { id: 'z:__nx_dummy_task__' },
+        { id: 'libB:build' },
+      ],
+      'z:__nx_dummy_task__': [{ id: 'y:__nx_dummy_task__' }],
+      'libA:build': [],
+      'libB:build': [],
+    };
+    filterDummyTasks(dependencies);
+    expect(dependencies).toEqual({
+      'app:build': [{ id: 'libB:build' }, { id: 'libA:build' }],
+      'libA:build': [],
+      'libB:build': [],
+    });
+  });
+
+  it('drops only the edge through dummy tasks that closes a cycle of real tasks', () => {
+    const dependencies = {
+      'a:build': [{ id: 'x:__nx_dummy_task__' }, { id: 'lib:build' }],
+      'x:__nx_dummy_task__': [{ id: 'b:build' }],
+      'b:build': [{ id: 'y:__nx_dummy_task__' }],
+      'y:__nx_dummy_task__': [{ id: 'a:build' }, { id: 'lib:build' }],
+      'lib:build': [],
+    };
+    filterDummyTasks(dependencies);
+    expect(dependencies).toEqual({
+      'a:build': [{ id: 'b:build' }, { id: 'lib:build' }],
+      'b:build': [{ id: 'lib:build' }],
+      'lib:build': [],
+    });
+  });
+
+  it('drops the edge through dummy tasks when a direct edge closes the cycle', () => {
+    const dependencies = {
+      'a:build': [{ id: 'x:__nx_dummy_task__' }],
+      'x:__nx_dummy_task__': [{ id: 'b:build' }],
+      'b:build': [{ id: 'a:build' }],
+    };
+    filterDummyTasks(dependencies);
+    expect(dependencies).toEqual({
+      'a:build': [],
+      'b:build': [{ id: 'a:build' }],
+    });
+  });
+
+  it('leaves a cycle of direct edges for the cycle check to report', () => {
+    const dependencies = {
+      'a:build': [{ id: 'b:build' }],
+      'b:build': [{ id: 'x:__nx_dummy_task__' }, { id: 'a:build' }],
+      'x:__nx_dummy_task__': [{ id: 'a:build' }],
+    };
+    filterDummyTasks(dependencies);
+    expect(dependencies).toEqual({
+      'a:build': [{ id: 'b:build' }],
+      'b:build': [{ id: 'a:build' }],
+    });
+  });
+
+  it('should keep real dependencies behind a cycle of dummy tasks', () => {
     const dependencies = {
       'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
       'app2:__nx_dummy_task__': [{ id: 'app3:__nx_dummy_task__' }],
@@ -4646,12 +4978,12 @@ describe('filterDummyTasks', () => {
     };
     filterDummyTasks(dependencies);
     expect(dependencies).toEqual({
-      'app1:compile': [],
+      'app1:compile': [{ id: 'app5:build' }],
       'app5:build': [],
     });
   });
 
-  it('should filter out dummy tasks with 2 cycles', () => {
+  it('should keep real dependencies behind 2 cycles of dummy tasks', () => {
     const dependencies = {
       'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
       'app2:__nx_dummy_task__': [{ id: 'app3:__nx_dummy_task__' }],
@@ -4671,9 +5003,9 @@ describe('filterDummyTasks', () => {
     };
     filterDummyTasks(dependencies);
     expect(dependencies).toEqual({
-      'app1:compile': [],
+      'app1:compile': [{ id: 'app5:build' }],
       'app5:build': [],
-      'app5:compile': [],
+      'app5:compile': [{ id: 'app8:precompile' }],
       'app8:precompile': [],
     });
   });
@@ -4715,102 +5047,6 @@ describe('filterDummyTasks', () => {
       'app10:build': [{ id: 'app21:build' }],
       'app21:build': [],
     });
-  });
-});
-
-describe('getNonDummyDeps', () => {
-  it('should return the non dummy dependencies', () => {
-    const dependencies = {
-      'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
-      'app2:__nx_dummy_task__': [{ id: 'app3:__nx_dummy_task__' }],
-      'app3:__nx_dummy_task__': [{ id: 'app4:__nx_dummy_task__' }],
-      'app4:__nx_dummy_task__': [{ id: 'app5:build' }],
-      'app5:build': [],
-    };
-    expect(
-      getNonDummyDeps(
-        { id: 'app2:__nx_dummy_task__' },
-        dependencies,
-        null,
-        new Set(['app1:compile'])
-      )
-    ).toEqual([{ id: 'app5:build' }]);
-  });
-
-  it('should return the non dummy dependencies with a cycle even no cycle arg got passed in', () => {
-    const dependencies = {
-      'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
-      'app2:__nx_dummy_task__': [
-        { id: 'app3:__nx_dummy_task__' },
-        { id: 'app8:precompile' },
-        { id: 'app5:build' },
-      ],
-      'app3:__nx_dummy_task__': [
-        { id: 'app2:__nx_dummy_task__' },
-        { id: 'app4:precompile' },
-      ],
-      'app4:precompile': [{ id: 'app5:build' }],
-      'app5:build': [{ id: 'app6:__nx_dummy_task__' }],
-      'app6:__nx_dummy_task__': [
-        { id: 'app7:__nx_dummy_task__' },
-        { id: 'app1:compile' },
-      ],
-      'app7:__nx_dummy_task__': [{ id: 'app8:precompile' }],
-      'app8:precompile': [],
-    };
-    expect(
-      getNonDummyDeps({ id: 'app2:__nx_dummy_task__' }, dependencies)
-    ).toEqual([
-      { id: 'app4:precompile' },
-      { id: 'app8:precompile' },
-      { id: 'app5:build' },
-    ]);
-    expect(
-      getNonDummyDeps({ id: 'app3:__nx_dummy_task__' }, dependencies)
-    ).toEqual([
-      { id: 'app8:precompile' },
-      { id: 'app5:build' },
-      { id: 'app4:precompile' },
-    ]);
-    expect(
-      getNonDummyDeps({ id: 'app6:__nx_dummy_task__' }, dependencies)
-    ).toEqual([{ id: 'app8:precompile' }, { id: 'app1:compile' }]);
-  });
-
-  it('should handle a long list of dependencies without cycle', () => {
-    const dependencies = {
-      'app1:compile': [{ id: 'app2:__nx_dummy_task__' }],
-      'app2:__nx_dummy_task__': [{ id: 'app3:__nx_dummy_task__' }],
-      'app3:__nx_dummy_task__': [{ id: 'app4:precompile' }],
-      'app4:precompile': [{ id: 'app5:build' }],
-      'app5:build': [{ id: 'app6:__nx_dummy_task__' }],
-      'app6:__nx_dummy_task__': [{ id: 'app7:__nx_dummy_task__' }],
-      'app7:__nx_dummy_task__': [{ id: 'app8:precompile' }],
-      'app8:precompile': [
-        { id: 'app9:__nx_dummy_task__' },
-        { id: 'app10:build' },
-      ],
-      'app9:__nx_dummy_task__': [{ id: 'app10:__nx_dummy_task__' }],
-      'app10:__nx_dummy_task__': [{ id: 'app11:__nx_dummy_task__' }],
-      'app10:build': [{ id: 'app11:__nx_dummy_task__' }],
-      'app11:__nx_dummy_task__': [{ id: 'app12:__nx_dummy_task__' }],
-      'app12:__nx_dummy_task__': [{ id: 'app13:__nx_dummy_task__' }],
-      'app13:__nx_dummy_task__': [{ id: 'app14:__nx_dummy_task__' }],
-      'app14:__nx_dummy_task__': [{ id: 'app15:__nx_dummy_task__' }],
-      'app15:__nx_dummy_task__': [{ id: 'app16:__nx_dummy_task__' }],
-      'app16:__nx_dummy_task__': [{ id: 'app17:__nx_dummy_task__' }],
-      'app17:__nx_dummy_task__': [{ id: 'app18:__nx_dummy_task__' }],
-      'app18:__nx_dummy_task__': [{ id: 'app19:__nx_dummy_task__' }],
-      'app19:__nx_dummy_task__': [{ id: 'app20:__nx_dummy_task__' }],
-      'app20:__nx_dummy_task__': [{ id: 'app21:build' }],
-      'app21:build': [],
-    };
-    expect(
-      getNonDummyDeps({ id: 'app2:__nx_dummy_task__' }, dependencies)
-    ).toEqual([{ id: 'app4:precompile' }]);
-    expect(
-      getNonDummyDeps({ id: 'app9:__nx_dummy_task__' }, dependencies)
-    ).toEqual([{ id: 'app21:build' }]);
   });
 });
 
@@ -4999,11 +5235,11 @@ describe('filterTaskGraphToSelection', () => {
     ).toBeUndefined();
   });
 
-  // b and c form a cycle without the target, so the dummy tasks standing in
-  // for them are dropped, yet the run still reaches x:build through them and
-  // x:build's forwarding edge may be the one that creates x:gen. Every edge
-  // into x:gen counts, not just those left in the final graph.
-  it('counts edges from tasks reached only through a dropped dummy cycle', () => {
+  // b and c form a cycle without the target. The run reaches x:build only
+  // through their dummy tasks, and x:build's forwarding edge may be the one
+  // that creates x:gen. Every edge into x:gen counts, not just those left in
+  // the final graph.
+  it('counts edges from tasks reached only through a dummy cycle', () => {
     const run = (dependsOn?: any[]) => ({
       executor: 'nx:run-commands',
       options: {},

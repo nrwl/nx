@@ -1,8 +1,23 @@
 import type { Mock } from 'vitest';
-import type { CreateNodesContext } from '@nx/devkit';
+import type {
+  CreateNodesContext,
+  CreateNodesResult,
+  TargetConfiguration,
+} from '@nx/devkit';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createNodes, type AngularProjectConfiguration } from './plugin';
 import { loadVite } from './utils/vitest';
+
+function readInferredBuildTarget(
+  nodes: Array<readonly [string, CreateNodesResult]>,
+  projectRoot: string
+): TargetConfiguration {
+  const target = nodes[0][1].projects?.[projectRoot]?.targets?.build;
+  if (!target) {
+    throw new Error(`No build target was inferred for "${projectRoot}".`);
+  }
+  return target;
+}
 
 vi.mock('nx/src/utils/cache-directory', async () => ({
   ...(await vi.importActual<any>('nx/src/utils/cache-directory')),
@@ -38,8 +53,8 @@ describe('@nx/angular/plugin', () => {
 
   afterEach(() => {
     vi.resetModules();
-    tempFs.cleanup();
     process.chdir(cwd);
+    tempFs.cleanup();
   });
 
   it('should infer tasks from multiple projects in angular.json', async () => {
@@ -113,6 +128,12 @@ describe('@nx/angular/plugin', () => {
                       "production",
                       "^production",
                       {
+                        "fields": [
+                          "projects.my-app",
+                        ],
+                        "json": "{workspaceRoot}/angular.json",
+                      },
+                      {
                         "externalDependencies": [
                           "@angular/cli",
                         ],
@@ -176,6 +197,12 @@ describe('@nx/angular/plugin', () => {
                       "default",
                       "^production",
                       {
+                        "fields": [
+                          "projects.my-app",
+                        ],
+                        "json": "{workspaceRoot}/angular.json",
+                      },
+                      {
                         "externalDependencies": [
                           "@angular/cli",
                           "karma",
@@ -219,6 +246,12 @@ describe('@nx/angular/plugin', () => {
                       "production",
                       "^production",
                       {
+                        "fields": [
+                          "projects.my-lib",
+                        ],
+                        "json": "{workspaceRoot}/angular.json",
+                      },
+                      {
                         "externalDependencies": [
                           "@angular/cli",
                         ],
@@ -251,6 +284,12 @@ describe('@nx/angular/plugin', () => {
                     "inputs": [
                       "default",
                       "^production",
+                      {
+                        "fields": [
+                          "projects.my-lib",
+                        ],
+                        "json": "{workspaceRoot}/angular.json",
+                      },
                       {
                         "externalDependencies": [
                           "@angular/cli",
@@ -416,6 +455,12 @@ describe('@nx/angular/plugin', () => {
                       "production",
                       "^production",
                       {
+                        "fields": [
+                          "projects.org1-app1",
+                        ],
+                        "json": "{workspaceRoot}/nested-ng-workspaces/org1/angular.json",
+                      },
+                      {
                         "externalDependencies": [
                           "@angular/cli",
                         ],
@@ -479,6 +524,12 @@ describe('@nx/angular/plugin', () => {
                       "default",
                       "^production",
                       {
+                        "fields": [
+                          "projects.org1-app1",
+                        ],
+                        "json": "{workspaceRoot}/nested-ng-workspaces/org1/angular.json",
+                      },
+                      {
                         "externalDependencies": [
                           "@angular/cli",
                           "karma",
@@ -522,6 +573,12 @@ describe('@nx/angular/plugin', () => {
                       "production",
                       "^production",
                       {
+                        "fields": [
+                          "projects.org1-lib1",
+                        ],
+                        "json": "{workspaceRoot}/nested-ng-workspaces/org1/angular.json",
+                      },
+                      {
                         "externalDependencies": [
                           "@angular/cli",
                         ],
@@ -554,6 +611,12 @@ describe('@nx/angular/plugin', () => {
                     "inputs": [
                       "default",
                       "^production",
+                      {
+                        "fields": [
+                          "projects.org1-lib1",
+                        ],
+                        "json": "{workspaceRoot}/nested-ng-workspaces/org1/angular.json",
+                      },
                       {
                         "externalDependencies": [
                           "@angular/cli",
@@ -604,6 +667,12 @@ describe('@nx/angular/plugin', () => {
                     "inputs": [
                       "production",
                       "^production",
+                      {
+                        "fields": [
+                          "projects.org2-app1",
+                        ],
+                        "json": "{workspaceRoot}/nested-ng-workspaces/org2/angular.json",
+                      },
                       {
                         "externalDependencies": [
                           "@angular/cli",
@@ -668,6 +737,12 @@ describe('@nx/angular/plugin', () => {
                       "default",
                       "^production",
                       {
+                        "fields": [
+                          "projects.org2-app1",
+                        ],
+                        "json": "{workspaceRoot}/nested-ng-workspaces/org2/angular.json",
+                      },
+                      {
                         "externalDependencies": [
                           "@angular/cli",
                           "karma",
@@ -711,6 +786,12 @@ describe('@nx/angular/plugin', () => {
                       "production",
                       "^production",
                       {
+                        "fields": [
+                          "projects.org2-lib1",
+                        ],
+                        "json": "{workspaceRoot}/nested-ng-workspaces/org2/angular.json",
+                      },
+                      {
                         "externalDependencies": [
                           "@angular/cli",
                         ],
@@ -743,6 +824,12 @@ describe('@nx/angular/plugin', () => {
                     "inputs": [
                       "default",
                       "^production",
+                      {
+                        "fields": [
+                          "projects.org2-lib1",
+                        ],
+                        "json": "{workspaceRoot}/nested-ng-workspaces/org2/angular.json",
+                      },
                       {
                         "externalDependencies": [
                           "@angular/cli",
@@ -809,7 +896,7 @@ describe('@nx/angular/plugin', () => {
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
     expect(
-      nodes[0][1].projects['projects/my-lib'].targets.build.outputs
+      nodes[0][1].projects?.['projects/my-lib'].targets?.build.outputs
     ).toEqual(['{workspaceRoot}/build-output/custom-nested/my-lib']);
   });
 
@@ -842,7 +929,7 @@ describe('@nx/angular/plugin', () => {
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
     expect(
-      nodes[0][1].projects['projects/my-lib'].targets.build.outputs
+      nodes[0][1].projects?.['projects/my-lib'].targets?.build.outputs
     ).toEqual(['{workspaceRoot}/build-output/custom-nested/my-lib']);
   });
 
@@ -877,7 +964,7 @@ describe('@nx/angular/plugin', () => {
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
     expect(
-      nodes[0][1].projects['projects/my-lib'].targets.build.outputs
+      nodes[0][1].projects?.['projects/my-lib'].targets?.build.outputs
     ).toEqual(['{workspaceRoot}/build-output/custom-nested/my-lib']);
   });
 
@@ -912,8 +999,107 @@ describe('@nx/angular/plugin', () => {
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
     expect(
-      nodes[0][1].projects['projects/my-lib'].targets.build.outputs
+      nodes[0][1].projects?.['projects/my-lib'].targets?.build.outputs
     ).toEqual(['{workspaceRoot}/build-output/custom-nested/my-lib']);
+  });
+
+  it('should infer a cacheable build task for the @angular/build:library builder', async () => {
+    await createAngularWorkspace('');
+    await addAngularProjectToWorkspace('my-lib', '', {
+      root: 'projects/my-lib',
+      sourceRoot: 'projects/my-lib',
+      projectType: 'library',
+      architect: {
+        build: {
+          builder: '@angular/build:library',
+          options: { tsConfig: 'projects/my-lib/tsconfig.lib.json' },
+        },
+      },
+    });
+
+    const nodes = await createNodesFunction(['angular.json'], {}, context);
+
+    const buildTarget = readInferredBuildTarget(nodes, 'projects/my-lib');
+    expect(buildTarget).toMatchObject({
+      cache: true,
+      dependsOn: ['^build'],
+      inputs: [
+        'production',
+        '^production',
+        {
+          json: '{workspaceRoot}/angular.json',
+          fields: ['projects.my-lib'],
+        },
+        { externalDependencies: ['@angular/cli'] },
+      ],
+      outputs: ['{workspaceRoot}/dist/my-lib'],
+    });
+    expect(buildTarget.metadata?.help?.example?.options).toEqual({
+      watch: true,
+    });
+  });
+
+  it('should only cache library builds whose configurations write to the same directory', async () => {
+    await createAngularWorkspace('');
+    await addAngularProjectToWorkspace('my-lib', '', {
+      root: 'projects/my-lib',
+      sourceRoot: 'projects/my-lib',
+      projectType: 'library',
+      architect: {
+        build: {
+          builder: '@angular/build:library',
+          configurations: { production: { outputPath: 'artifacts/my-lib' } },
+        },
+      },
+    });
+    await addAngularProjectToWorkspace('other-lib', '', {
+      root: 'projects/other-lib',
+      sourceRoot: 'projects/other-lib',
+      projectType: 'library',
+      architect: {
+        build: {
+          builder: '@angular/build:library',
+          configurations: { production: { outputPath: './dist/other-lib/' } },
+        },
+      },
+    });
+
+    const nodes = await createNodesFunction(['angular.json'], {}, context);
+
+    const myLibBuild = readInferredBuildTarget(nodes, 'projects/my-lib');
+    const otherLibBuild = readInferredBuildTarget(nodes, 'projects/other-lib');
+    expect(myLibBuild.cache).toBeUndefined();
+    expect(myLibBuild.outputs).toBeUndefined();
+    expect(otherLibBuild.cache).toBe(true);
+    expect(otherLibBuild.outputs).toStrictEqual([
+      '{workspaceRoot}/dist/other-lib',
+    ]);
+  });
+
+  it('should use the whole angular.json as an input for a project name containing a dot', async () => {
+    await createAngularWorkspace('');
+    await addAngularProjectToWorkspace('my.lib', '', {
+      root: 'projects/my.lib',
+      sourceRoot: 'projects/my.lib',
+      projectType: 'library',
+      architect: {
+        build: {
+          builder: '@angular/build:library',
+          options: { tsConfig: 'projects/my.lib/tsconfig.lib.json' },
+        },
+      },
+    });
+
+    const nodes = await createNodesFunction(['angular.json'], {}, context);
+
+    expect(
+      readInferredBuildTarget(nodes, 'projects/my.lib').inputs
+    ).toStrictEqual([
+      'production',
+      '^production',
+      '{workspaceRoot}/angular.json',
+      { externalDependencies: ['@angular/cli'] },
+    ]);
   });
 
   it('should infer the `app-shell` task inputs & outputs from the `browserTarget` and `serverTarget` tasks', async () => {
@@ -960,7 +1146,7 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets['app-shell'])
+    expect(nodes[0][1].projects?.['.'].targets?.['app-shell'])
       .toMatchInlineSnapshot(`
       {
         "cache": true,
@@ -977,6 +1163,12 @@ describe('@nx/angular/plugin', () => {
         "inputs": [
           "production",
           "^production",
+          {
+            "fields": [
+              "projects.my-app",
+            ],
+            "json": "{workspaceRoot}/angular.json",
+          },
           {
             "externalDependencies": [
               "@angular/cli",
@@ -1056,7 +1248,7 @@ describe('@nx/angular/plugin', () => {
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
     expect(
-      nodes[0][1].projects['.'].targets['app-shell'].outputs
+      nodes[0][1].projects?.['.'].targets?.['app-shell'].outputs
     ).toStrictEqual([
       '{projectRoot}/dist/my-app/browser',
       '{projectRoot}/dist/my-app/server',
@@ -1108,7 +1300,8 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets.prerender).toMatchInlineSnapshot(`
+    expect(nodes[0][1].projects?.['.'].targets?.prerender)
+      .toMatchInlineSnapshot(`
       {
         "cache": true,
         "command": "ng run my-app:prerender",
@@ -1124,6 +1317,12 @@ describe('@nx/angular/plugin', () => {
         "inputs": [
           "production",
           "^production",
+          {
+            "fields": [
+              "projects.my-app",
+            ],
+            "json": "{workspaceRoot}/angular.json",
+          },
           {
             "externalDependencies": [
               "@angular/cli",
@@ -1171,7 +1370,7 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets['some-target'])
+    expect(nodes[0][1].projects?.['.'].targets?.['some-target'])
       .toMatchInlineSnapshot(`
       {
         "command": "ng run my-app:some-target",
@@ -1206,7 +1405,9 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets['serve-ssr'].readyWhen).toEqual({
+    expect(
+      nodes[0][1].projects?.['.'].targets?.['serve-ssr'].readyWhen
+    ).toEqual({
       command: `node -e "require('@nx/angular/ready-check').waitForDevServer(process.argv[1])" angular.json`,
       interval: 1000,
     });
@@ -1241,7 +1442,7 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets.test.outputs).toEqual([
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).toEqual([
       '{projectRoot}/custom-coverage-dir',
     ]);
   });
@@ -1261,14 +1462,14 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets.test.outputs).toEqual([
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).toEqual([
       '{workspaceRoot}/coverage/{projectName}',
     ]);
-    expect(nodes[0][1].projects['.'].targets.test.inputs).toContainEqual({
+    expect(nodes[0][1].projects?.['.'].targets?.test.inputs).toContainEqual({
       externalDependencies: ['@angular/cli', 'vitest'],
     });
     expect(
-      nodes[0][1].projects['.'].targets.test.metadata.help.example.options
+      nodes[0][1].projects?.['.'].targets?.test.metadata?.help?.example.options
     ).toEqual({ coverage: true });
   });
 
@@ -1290,7 +1491,7 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets.test.outputs).toEqual([
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).toEqual([
       '{workspaceRoot}/coverage/{projectName}',
       '{projectRoot}/test-results/results.json',
     ]);
@@ -1317,7 +1518,7 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets.test.outputs).toEqual([
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).toEqual([
       '{workspaceRoot}/coverage/{projectName}',
       '{projectRoot}/test-results/junit.xml',
     ]);
@@ -1351,11 +1552,11 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets.test.outputs).toEqual([
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).toEqual([
       '{workspaceRoot}/coverage/{projectName}',
       '{projectRoot}/executor-results.json',
     ]);
-    expect(nodes[0][1].projects['.'].targets.test.outputs).not.toContain(
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).not.toContain(
       '{projectRoot}/config-results.xml'
     );
   });
@@ -1388,11 +1589,11 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets.test.outputs).toEqual([
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).toEqual([
       '{workspaceRoot}/coverage/{projectName}',
       '{projectRoot}/executor-json.json',
     ]);
-    expect(nodes[0][1].projects['.'].targets.test.outputs).not.toContain(
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).not.toContain(
       '{projectRoot}/config-junit.xml'
     );
   });
@@ -1425,7 +1626,7 @@ describe('@nx/angular/plugin', () => {
 
     const nodes = await createNodesFunction(['angular.json'], {}, context);
 
-    expect(nodes[0][1].projects['.'].targets.test.outputs).toEqual([
+    expect(nodes[0][1].projects?.['.'].targets?.test.outputs).toEqual([
       '{workspaceRoot}/coverage/{projectName}',
       '{projectRoot}/config-results.xml',
       '{projectRoot}/config-junit.xml',

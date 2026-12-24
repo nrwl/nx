@@ -3,8 +3,8 @@ import {
   applyChangesToString,
   formatFiles,
   generateFiles,
-  getProjects,
   joinPathFragments,
+  readProjectConfiguration,
   Tree,
 } from '@nx/devkit';
 import { NormalizedSchema, normalizeOptions } from './lib/normalize-options';
@@ -12,6 +12,7 @@ import { addImport } from './lib/add-import';
 import { ensureTypescript, getProjectType } from '@nx/js/internal';
 import { dirname, join, parse, relative } from 'path';
 import { assertSupportedReactNativeVersion } from '../../utils/versions';
+import type { TypescriptAst } from '@nx/devkit/internal';
 export async function reactNativeComponentGenerator(
   host: Tree,
   schema: Schema
@@ -49,14 +50,13 @@ function createComponentFiles(host: Tree, options: NormalizedSchema) {
   }
 }
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const workspace = getProjects(host);
-  const proj = workspace.get(options.projectName);
+  const proj = readProjectConfiguration(host, options.projectName);
   const isApp =
     getProjectType(host, proj.root, proj.projectType) === 'application';
 
@@ -68,11 +68,10 @@ function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
       options.fileExtensionType === 'js' ? 'index.js' : 'index.ts'
     );
 
-    if (!host.exists(indexFilePath)) {
+    const indexSource = host.read(indexFilePath, 'utf-8');
+    if (indexSource === null) {
       return;
     }
-
-    const indexSource = host.read(indexFilePath, 'utf-8');
     const indexSourceFile = tsModule.createSourceFile(
       indexFilePath,
       indexSource,

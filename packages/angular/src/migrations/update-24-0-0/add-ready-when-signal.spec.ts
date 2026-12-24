@@ -1,6 +1,18 @@
-import { addProjectConfiguration, readProjectConfiguration } from '@nx/devkit';
+import {
+  addProjectConfiguration,
+  readProjectConfiguration,
+  type Tree,
+} from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-ready-when-signal';
+
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
 
 describe('add-ready-when-signal migration', () => {
   it('adds a signal readyWhen to Angular dev server targets only', async () => {
@@ -27,11 +39,11 @@ describe('add-ready-when-signal migration', () => {
 
     await update(tree);
 
-    const { targets } = readProjectConfiguration(tree, 'app');
-    expect(targets.serve.readyWhen).toEqual({ signal: true });
-    expect(targets['serve-devkit'].readyWhen).toEqual({ signal: true });
-    expect(targets['serve-ssr'].readyWhen).toEqual({ signal: true });
-    expect(targets['serve-nx'].readyWhen).toEqual({ signal: true });
+    const targets = readTargets(tree, 'app');
+    expect(targets?.serve.readyWhen).toEqual({ signal: true });
+    expect(targets?.['serve-devkit'].readyWhen).toEqual({ signal: true });
+    expect(targets?.['serve-ssr'].readyWhen).toEqual({ signal: true });
+    expect(targets?.['serve-nx'].readyWhen).toEqual({ signal: true });
     expect(targets['serve-nguniversal'].readyWhen).toBeUndefined();
   });
 });

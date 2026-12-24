@@ -1,11 +1,13 @@
 import {
   cleanupProject,
+  configureCypressComponentTesting,
   createFile,
   newProject,
   packageInstall,
   runCLI,
   uniq,
   updateFile,
+  cypressTaskEnv,
   shouldRunCypressTests,
 } from '@nx/e2e-utils';
 
@@ -24,33 +26,41 @@ describe('NextJs Component Testing', () => {
     const appName = uniq('next-app');
     createAppWithCt(appName);
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${appName}`)).toContain(
-        'All specs passed!'
-      );
+      expect(
+        runCLI(`component-test ${appName}`, { env: cypressTaskEnv() })
+      ).toContain('All specs passed!');
     }
   });
 
   it('should test a NextJs app using babel compiler', async () => {
     const appName = uniq('next-app');
     createAppWithCt(appName);
-    //  add bable compiler to app
     addBabelSupport(`apps/${appName}`);
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${appName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `apps/${appName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${appName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   });
 
   it('should test a NextJs lib using babel compiler', async () => {
     const libName = uniq('next-lib');
     createLibWithCt(libName, false);
-    //  add bable compiler to lib
     addBabelSupport(`libs/${libName}`);
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${libName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `libs/${libName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${libName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   });
 
@@ -58,9 +68,14 @@ describe('NextJs Component Testing', () => {
     const libName = uniq('next-lib');
     createLibWithCt(libName, false);
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${libName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `libs/${libName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${libName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   });
 
@@ -68,9 +83,14 @@ describe('NextJs Component Testing', () => {
     const buildableLibName = uniq('next-buildable-lib');
     createLibWithCt(buildableLibName, true);
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${buildableLibName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `libs/${buildableLibName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${buildableLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   });
 
@@ -78,7 +98,14 @@ describe('NextJs Component Testing', () => {
     const lib = uniq('next-lib');
     createLibWithCtCypress(lib);
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${lib}`)).toContain('All specs passed!');
+      const componentTestArgs = await configureCypressComponentTesting(
+        `${lib}/cypress.config.ts`
+      );
+      expect(
+        runCLI(`component-test ${lib} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   }, 600_000);
 });
@@ -93,7 +120,7 @@ function addBabelSupport(path: string) {
   });
 
   // Install babel-plugin-istanbul needed for code coverage
-  packageInstall('babel-plugin-istanbul', null, '7.0.0');
+  packageInstall('babel-plugin-istanbul', undefined, '7.0.0');
 
   //  added needed .babelrc file with defaults
   createFile(

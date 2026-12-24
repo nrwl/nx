@@ -14,6 +14,9 @@ const HtmlCommentRegex = /<!--[\s\S]*?-->/g;
 // git keeps \r, U+2028 and U+2029 inside commit text, and each of them ends a line.
 const LineTerminatorRegex = /\r\n|[\n\r\u2028\u2029]/g;
 
+// Conventional Commits accepts BREAKING-CHANGE as a synonym of BREAKING CHANGE.
+const BreakingChangeTokenRegex = /BREAKING[ -]CHANGE:/;
+
 // Keyed on email: agent display names track model versions (e.g. "Claude Opus
 // 5 (1M context)"), and a human contributor can share a name with an agent.
 const AiAgentAuthorEmails = new Set([
@@ -85,7 +88,7 @@ export default class DefaultChangelogRenderer {
   protected relevantChanges: ChangelogChange[];
   protected breakingChanges: string[];
   protected additionalChangesForAuthorsSection: ChangelogChange[];
-  protected remoteReleaseClient: RemoteReleaseClient<unknown>;
+  protected remoteReleaseClient: RemoteReleaseClient<object>;
 
   /**
    * A ChangelogRenderer class takes in the determined changes and other relevant metadata
@@ -111,7 +114,7 @@ export default class DefaultChangelogRenderer {
     changelogRenderOptions: DefaultChangelogRenderOptions;
     dependencyBumps?: DependencyBump[];
     conventionalCommitsConfig: NxReleaseConfig['conventionalCommits'];
-    remoteReleaseClient: RemoteReleaseClient<unknown>;
+    remoteReleaseClient: RemoteReleaseClient<object>;
   }) {
     this.changes = this.filterChanges(config.changes, config.project);
     this.changelogEntryVersion = config.changelogEntryVersion;
@@ -315,19 +318,19 @@ export default class DefaultChangelogRenderer {
   }
 
   protected hasDependencyBumps(): boolean {
-    return this.dependencyBumps && this.dependencyBumps.length > 0;
+    return !!this.dependencyBumps && this.dependencyBumps.length > 0;
   }
 
   protected renderDependencyBumps(): string[] {
     const markdownLines = ['', '### 🧱 Updated Dependencies', ''];
-    this.dependencyBumps.forEach(({ dependencyName, newVersion }) => {
+    (this.dependencyBumps ?? []).forEach(({ dependencyName, newVersion }) => {
       markdownLines.push(`- Updated ${dependencyName} to ${newVersion}`);
     });
     return markdownLines;
   }
 
   protected shouldRenderAuthors(): boolean {
-    return this.changelogRenderOptions.authors;
+    return !!this.changelogRenderOptions.authors;
   }
 
   protected async renderAuthors(): Promise<string[]> {
@@ -349,11 +352,13 @@ export default class DefaultChangelogRenderer {
         if (!name || name.includes('[bot]') || this.isAiAgentAuthor(author)) {
           continue;
         }
-        if (!_authors.has(name)) {
-          _authors.set(name, { email: new Set<string>() });
+        let authorEntry = _authors.get(name);
+        if (!authorEntry) {
+          authorEntry = { email: new Set<string>() };
+          _authors.set(name, authorEntry);
         }
         if (author.email) {
-          _authors.get(name).email.add(author.email);
+          authorEntry.email.add(author.email);
         }
       }
     }
@@ -512,19 +517,21 @@ export default class DefaultChangelogRenderer {
     return scopeGroups;
   }
 
-  protected extractBreakingChangeExplanation(message: string): string | null {
+  protected extractBreakingChangeExplanation(
+    message: string | undefined
+  ): string | null {
     if (!message) {
       return null;
     }
 
-    const breakingChangeIdentifier = 'BREAKING CHANGE:';
-    const startIndex = message.indexOf(breakingChangeIdentifier);
+    const breakingChangeToken = BreakingChangeTokenRegex.exec(message);
 
-    if (startIndex === -1) {
+    if (!breakingChangeToken) {
       return null;
     }
 
-    const startOfBreakingChange = startIndex + breakingChangeIdentifier.length;
+    const startOfBreakingChange =
+      breakingChangeToken.index + breakingChangeToken[0].length;
 
     // A squash-merged PR body can trail the note with template sections,
     // trailers, and git metadata. Strip comments (they can appear anywhere),
@@ -533,7 +540,7 @@ export default class DefaultChangelogRenderer {
       .slice(startOfBreakingChange)
       .replace(HtmlCommentRegex, '')
       .split(LineTerminatorRegex);
-    // The rest of the "BREAKING CHANGE:" line is always kept; scan from the next.
+    // The rest of the token's line is always kept; scan from the next.
     const explanationLines: string[] = [lines[0]];
     for (let i = 1; i < lines.length; i++) {
       if (this.isBreakingChangeBoundary(lines[i])) {

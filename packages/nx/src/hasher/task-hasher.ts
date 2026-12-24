@@ -5,11 +5,11 @@ import {
 } from '../config/project-graph';
 import { NxJsonConfiguration } from '../config/nx-json';
 import { Task, TaskGraph } from '../config/task-graph';
-import { DaemonClient } from '../daemon/client/client';
-import type { UltracacheConfigurationVersion } from '../daemon/message-types/ultracache-configuration-version';
+import type { DaemonClient } from '../daemon/client/daemon-client';
 import { hashArray } from './file-hasher';
 import { InputDefinition } from '../config/workspace-json-project-json';
 import { minimatch } from 'minimatch';
+import { escapeGlob } from '../utils/globs';
 import { NativeTaskHasherImpl } from './native-task-hasher-impl';
 import type { TaskPlanningContext } from './task-planning-context';
 import { workspaceRoot } from '../utils/workspace-root';
@@ -17,8 +17,10 @@ import {
   HashInputs,
   UltracacheConfigurations,
   NxWorkspaceFilesExternals,
+  type JsonInput,
+  hasTaskInputSubscribers,
 } from '../native';
-import { getTaskIOService } from '../tasks-runner/task-io-service';
+import type { UltracacheConfigurationVersion } from '../daemon/message-types/messages';
 
 // Re-export HashInputs from native module for public API
 export { HashInputs };
@@ -107,6 +109,12 @@ export interface TaskHasher {
   ): Promise<Record<string, Hash>>;
 }
 
+/** Each hashed task's partial hash, and each failed task's error */
+export interface SettledHashes {
+  hashes: Record<string, PartialHash>;
+  errors: Record<string, string>;
+}
+
 export interface TaskHasherImpl {
   /**
    * Hash `tasks` where each task is keyed in `perTaskEnvs` by `task.id`.
@@ -131,6 +139,19 @@ export interface TaskHasherImpl {
     collectInputs?: boolean,
     ultracacheConfigurations?: UltracacheConfigurations
   ): Promise<PartialHash>;
+
+  /**
+   * `hashTasks`, with each task that fails in `errors` instead of failing
+   * the rest
+   */
+  hashTasksSettled(
+    tasks: Task[],
+    taskGraph: TaskGraph,
+    perTaskEnvs: Record<string, NodeJS.ProcessEnv>,
+    cwd?: string,
+    collectInputs?: boolean,
+    ultracacheConfigurations?: UltracacheConfigurations
+  ): Promise<SettledHashes>;
 
   hashTasksUpfront(
     tasks: Task[],
@@ -185,7 +206,7 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     taskGraph: TaskGraph,
     envOrPerTaskEnvs: NodeJS.ProcessEnv | Record<string, NodeJS.ProcessEnv>
   ): Promise<Hash[]> {
-    const collectInputs = getTaskIOService().hasTaskInputSubscribers();
+    const collectInputs = hasTaskInputSubscribers();
     return this.daemonClient.hashTasks(
       this.runnerOptions,
       tasks,
@@ -197,12 +218,23 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     );
   }
 
+  nativeDaemonHashing() {
+    const client = this.daemonClient.nativeBinding?.();
+    return client
+      ? {
+          client,
+          runnerOptions: this.runnerOptions,
+          ultracacheConfigurationsVersion: this.ultracacheConfigurationsVersion,
+        }
+      : null;
+  }
+
   async hashTasksUpfront(
     tasks: Task[],
     taskGraph: TaskGraph,
     perTaskEnvs: Record<string, NodeJS.ProcessEnv>
   ): Promise<Record<string, Hash>> {
-    const collectInputs = getTaskIOService().hasTaskInputSubscribers();
+    const collectInputs = hasTaskInputSubscribers();
     return this.daemonClient.hashTasksUpfront(
       this.runnerOptions,
       tasks,
@@ -227,6 +259,36 @@ export class DaemonBasedTaskHasher implements TaskHasher {
   }
 }
 
+/** Hashers that only forward to another, as `run-command`'s does */
+const forwarders = new WeakMap<TaskHasher, TaskHasher>();
+
+export function forwardsTo<T extends TaskHasher>(
+  forwarder: T,
+  hasher: TaskHasher
+): T {
+  forwarders.set(forwarder, hasher);
+  return forwarder;
+}
+
+/**
+ * The native hasher and planner behind `hasher`, when Rust hashes as it would.
+ * Only the plain in-process hasher: a subclass may hash differently.
+ */
+export function nativeHashingOf(hasher: TaskHasher) {
+  const inner = forwarders.get(hasher) ?? hasher;
+  return inner.constructor === InProcessTaskHasher
+    ? (inner as InProcessTaskHasher).nativeHashing()
+    : null;
+}
+
+/** The native daemon client and request behind `hasher`, when Rust can send it */
+export function daemonHashingOf(hasher: TaskHasher) {
+  const inner = forwarders.get(hasher) ?? hasher;
+  return inner.constructor === DaemonBasedTaskHasher
+    ? (inner as DaemonBasedTaskHasher).nativeDaemonHashing()
+    : null;
+}
+
 export class InProcessTaskHasher implements TaskHasher {
   private taskHasher: TaskHasherImpl;
 
@@ -239,16 +301,38 @@ export class InProcessTaskHasher implements TaskHasher {
     /** This run's Ultracache configurations; the daemon passes them per request instead. */
     private readonly ultracacheConfigurations?: UltracacheConfigurations
   ) {
+    if (!externalRustReferences) {
+      throw new Error('Task hashing requires workspace file references.');
+    }
     this.taskHasher = new NativeTaskHasherImpl(
       workspaceRoot,
       this.nxJson,
       this.projectGraph,
-      this.externalRustReferences,
+      externalRustReferences,
       {
         selectivelyHashTsConfig: this.options?.selectivelyHashTsConfig ?? false,
       },
       this.planningContext
     );
+  }
+
+  /**
+   * The native hasher and planner, and the run's Ultracache configurations
+   * they plan from, for the native orchestrator to hash with off the JS thread.
+   */
+  nativeHashing(): {
+    hasher: NativeTaskHasherImpl['hasher'];
+    planner: NativeTaskHasherImpl['planner'];
+    ultracacheConfigurations?: UltracacheConfigurations;
+  } | null {
+    if (!(this.taskHasher instanceof NativeTaskHasherImpl)) {
+      return null;
+    }
+    return {
+      hasher: this.taskHasher.hasher,
+      planner: this.taskHasher.planner,
+      ultracacheConfigurations: this.ultracacheConfigurations,
+    };
   }
 
   async hashTasks(
@@ -270,6 +354,35 @@ export class InProcessTaskHasher implements TaskHasher {
     return tasks.map((task, index) =>
       this.createHashDetails(task, hashes[index])
     );
+  }
+
+  /** `hashTasks`, answering each task with its hash or its error */
+  async hashTasksSettled(
+    tasks: Task[],
+    taskGraph: TaskGraph,
+    perTaskEnvs: Record<string, NodeJS.ProcessEnv>,
+    cwd?: string,
+    collectInputs?: boolean,
+    ultracacheConfigurations?: UltracacheConfigurations
+  ): Promise<Array<Hash | { error: string }>> {
+    const { hashes, errors } = await this.taskHasher.hashTasksSettled(
+      tasks,
+      taskGraph,
+      perTaskEnvs,
+      cwd ?? process.cwd(),
+      collectInputs,
+      ultracacheConfigurations ?? this.ultracacheConfigurations
+    );
+    return tasks.map((task) => {
+      if (task.id in errors) {
+        return { error: errors[task.id] };
+      }
+      try {
+        return this.createHashDetails(task, hashes[task.id]);
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) };
+      }
+    });
   }
 
   async hashTasksUpfront(
@@ -317,7 +430,7 @@ export class InProcessTaskHasher implements TaskHasher {
   }
 
   private createHashDetails(task: Task, res: PartialHash): Hash {
-    const command = this.hashCommand(task);
+    const command = hashTaskCommand(task);
     return {
       value: hashArray([res.value, command]),
       details: {
@@ -329,29 +442,32 @@ export class InProcessTaskHasher implements TaskHasher {
       inputs: res.inputs,
     };
   }
+}
 
-  private hashCommand(task: Task): string {
-    const overrides = { ...task.overrides };
-    delete overrides['__overrides_unparsed__'];
-    const sortedOverrides = {};
-    for (let k of Object.keys(overrides).sort()) {
-      sortedOverrides[k] = overrides[k];
-    }
-
-    return hashArray([
-      task.target.project ?? '',
-      task.target.target ?? '',
-      task.target.configuration ?? '',
-      JSON.stringify(sortedOverrides),
-    ]);
+/** The part of a task's hash that `createHashDetails` adds to the planned hash */
+export function hashTaskCommand(task: Task): string {
+  const overrides = { ...task.overrides };
+  delete overrides['__overrides_unparsed__'];
+  const sortedOverrides: Record<string, unknown> = {};
+  for (let k of Object.keys(overrides).sort()) {
+    sortedOverrides[k] = overrides[k];
   }
+
+  return hashArray([
+    task.target.project ?? '',
+    task.target.target ?? '',
+    task.target.configuration ?? '',
+    JSON.stringify(sortedOverrides),
+  ]);
 }
 
 export type ExpandedSelfInput =
   | { fileset: string }
   | { runtime: string }
   | { env: string }
-  | { externalDependencies: string[] };
+  | { externalDependencies: string[] }
+  | { workingDirectory: 'relative' | 'absolute' }
+  | JsonInput;
 export type ExpandedDepsOutput = {
   dependentTasksOutputFiles: string;
   transitive?: boolean;
@@ -385,7 +501,10 @@ export function getTargetInputs(
 ) {
   const namedInputs = getNamedInputs(nxJson, projectNode);
 
-  const targetData = projectNode.data.targets[target];
+  const targetData = projectNode.data.targets?.[target];
+  if (!targetData) {
+    throw new Error(`Project "${projectNode.name}" has no target "${target}".`);
+  }
   const inputs = splitInputsIntoSelfAndDependencies(
     targetData.inputs || DEFAULT_INPUTS,
     namedInputs
@@ -409,8 +528,8 @@ export function extractPatternsFromFileSets(
   inputs: readonly ExpandedInput[]
 ): string[] {
   return inputs
-    .filter((c): c is { fileset: string } => !!c['fileset'])
-    .map((c) => c['fileset']);
+    .filter((c): c is { fileset: string } => 'fileset' in c && !!c.fileset)
+    .map((c) => c.fileset);
 }
 
 export function getInputs(
@@ -420,7 +539,12 @@ export function getInputs(
 ) {
   const projectNode = projectGraph.nodes[task.target.project];
   const namedInputs = getNamedInputs(nxJson, projectNode);
-  const targetData = projectNode.data.targets[task.target.target];
+  const targetData = projectNode.data.targets?.[task.target.target];
+  if (!targetData) {
+    throw new Error(
+      `Project "${projectNode.name}" has no target "${task.target.target}".`
+    );
+  }
   // See `getTargetInputs` — graph construction already merged any
   // matching target-default's `inputs` onto `targetData.inputs`, so a
   // separate `targetDefaults` lookup here would either repeat that
@@ -529,7 +653,7 @@ export function expandSingleProjectInputs(
   inputs: ReadonlyArray<InputDefinition | string>,
   namedInputs: { [inputName: string]: ReadonlyArray<InputDefinition | string> }
 ): ExpandedInput[] {
-  const expanded = [];
+  const expanded: ExpandedInput[] = [];
   for (const d of inputs) {
     if (typeof d === 'string') {
       if (d.startsWith('^'))
@@ -546,15 +670,7 @@ export function expandSingleProjectInputs(
           `namedInputs definitions can only refer to other namedInputs definitions within the same project.`
         );
       }
-      if (
-        (d as any).fileset ||
-        (d as any).env ||
-        (d as any).runtime ||
-        (d as any).externalDependencies ||
-        (d as any).dependentTasksOutputFiles ||
-        (d as any).workingDirectory ||
-        (d as any).json
-      ) {
+      if (isExpandedInput(d)) {
         expanded.push(d);
       } else {
         expanded.push(...expandNamedInput((d as any).input, namedInputs));
@@ -562,6 +678,18 @@ export function expandSingleProjectInputs(
     }
   }
   return expanded;
+}
+
+function isExpandedInput(d: InputDefinition): d is ExpandedInput {
+  return !!(
+    ('fileset' in d && d.fileset) ||
+    ('env' in d && d.env) ||
+    ('runtime' in d && d.runtime) ||
+    ('externalDependencies' in d && d.externalDependencies) ||
+    ('dependentTasksOutputFiles' in d && d.dependentTasksOutputFiles) ||
+    ('workingDirectory' in d && d.workingDirectory) ||
+    ('json' in d && d.json)
+  );
 }
 
 export function expandNamedInput(
@@ -578,8 +706,9 @@ export function filterUsingGlobPatterns(
   files: FileData[],
   patterns: string[]
 ): FileData[] {
+  const escapedRoot = escapeGlob(root);
   const filesetWithExpandedProjectRoot = patterns
-    .map((f) => f.replace('{projectRoot}', root))
+    .map((f) => f.replace('{projectRoot}', escapedRoot))
     .map((r) => {
       // handling root level projects that create './' pattern that doesn't work with minimatch
       if (r.startsWith('./')) return r.substring(2);
@@ -587,8 +716,8 @@ export function filterUsingGlobPatterns(
       return r;
     });
 
-  const positive = [];
-  const negative = [];
+  const positive: string[] = [];
+  const negative: string[] = [];
   for (const p of filesetWithExpandedProjectRoot) {
     if (p.startsWith('!')) {
       negative.push(p);
@@ -605,7 +734,7 @@ export function filterUsingGlobPatterns(
     let matchedPositive = false;
     if (
       positive.length === 0 ||
-      (positive.length === 1 && positive[0] === `${root}/**/*`)
+      (positive.length === 1 && positive[0] === `${escapedRoot}/**/*`)
     ) {
       matchedPositive = true;
     } else {

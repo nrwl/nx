@@ -204,6 +204,24 @@
       "description": "Renames the ultracache target options \"ignoredReads\" and \"ignoredWrites\" to \"ignoreReads\" and \"ignoreWrites\", and renames .nx/workflows/sandboxing-config.yaml to ultracache-config.yaml with its \"exclude-reads\" and \"exclude-writes\" keys renamed to \"ignore-reads\" and \"ignore-writes\".",
       "implementation": "./dist/src/migrations/update-24-0-0/rename-ultracache-ignore-options",
       "documentation": "./dist/src/migrations/update-24-0-0/rename-ultracache-ignore-options.md"
+    },
+    "24-1-0-replace-powerpack-conformance": {
+      "version": "24.1.0-beta.0",
+      "description": "Replaces @nx/powerpack-conformance with @nx/conformance, which nx conformance now loads. Rewrites its rule specifiers, executors and imports, points ensure-owners at @nx/owners, and adds esbuild for the bundle-rules executor.",
+      "implementation": "./dist/src/migrations/update-24-1-0/replace-powerpack-conformance",
+      "documentation": "./dist/src/migrations/update-24-1-0/replace-powerpack-conformance.md"
+    },
+    "24-1-0-remove-nx-rules-from-agent-files": {
+      "version": "24.1.0-beta.2",
+      "description": "Removes the Nx guidelines block that earlier versions of nx configure-ai-agents wrote into AGENTS.md, CLAUDE.md and GEMINI.md. The command no longer writes these guidelines.",
+      "implementation": "./dist/src/migrations/update-24-1-0/remove-nx-rules-from-agent-files",
+      "documentation": "./dist/src/migrations/update-24-1-0/remove-nx-rules-from-agent-files.md"
+    },
+    "24-2-0-update-ai-agents-to-plugins": {
+      "version": "24.2.0-beta.0",
+      "description": "Switches the Claude Code, Codex and OpenCode setup that nx configure-ai-agents wrote to the Nx agent plugins (nx@nx-plugins, plus nx-cloud@nx-plugins in workspaces connected to Nx Cloud), and deletes the Nx skills it copied into .agents/skills and .opencode/skills.",
+      "implementation": "./dist/src/migrations/update-24-2-0/update-ai-agents-to-plugins",
+      "documentation": "./dist/src/migrations/update-24-2-0/update-ai-agents-to-plugins.md"
     }
   }
 }
