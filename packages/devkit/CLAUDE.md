@@ -33,7 +33,7 @@
 - An export that fits none of the four goes in `common` when it loads few modules. A heavy one stays in the root entry until it has a home of its own.
 - Each value is exported from one entry. `goldens.spec.ts` checks it.
 - `nx/src/devkit-exports/<entry>.ts` backs each public entry. Internal symbols are grouped by subject in `nx/src/devkit-internals/<subject>.ts`. The barrels re-export those files.
-- `packages/devkit/src/` loads nx values through the `src/nx/<kind>/<name>.ts` shims. They fall back to the full barrel on an nx that doesn't ship the file.
+- Files in `packages/devkit/src/` that a `goldens/` entry or a graph plugin's `internals/` entry loads must not import values from the nx barrels. They use the `src/nx/<kind>/<name>.ts` shims, which fall back to the full barrel on an nx that doesn't ship the file.
 - When `packages/devkit/src/` needs an nx internal that has no subject yet, put it in a new subject file. An nx that already ships the subject without that symbol gives `undefined`, because the shim only falls back when the whole file is missing.
 
 ## Version Compatibility Contract
@@ -42,7 +42,7 @@
 
 `@nx/devkit` supports `nx` at the current major version **+/- 1 major version**. The `peerDependencies` in `package.json` encode this — e.g. `"nx": ">= 21 <= 23"` means `@nx/devkit@22` works with `nx@21`, `nx@22`, and `nx@23`.
 
-**This tolerance applies to the root `@nx/devkit` entry only.** The other entries import `nx/src/devkit-exports/<entry>` directly, so they fail to load on an nx that doesn't ship those files.
+**This tolerance applies to the root `@nx/devkit` entry only.** The `goldens/` entries import `nx/src/devkit-exports/<entry>` directly, so they fail to load on an nx that doesn't ship those files.
 
 **The root entry's tolerance covers the public API surface only.** It exists for _external_ plugins, which are built against one `@nx/devkit` major and may run against a neighbouring `nx`. It does **not** extend to `@nx/devkit/internal` or `@nx/devkit/internals/*` — see below.
 
@@ -71,7 +71,7 @@
 ### Practical Guidelines
 
 1. **Adding a new export to `devkit-exports.ts`**: This is a public API addition. Keep the surface area small. Once published, removing it is a breaking change.
-2. **Adding a new export to `devkit-internals.ts`**: Safe to add. First-party plugins consuming it via `@nx/devkit/internal` ship in lockstep, so they need no version guarding; `packages/devkit/src/` code consuming it still does (see the two consumer classes above). Weigh the eager-load cost too: every plugin worker loads this barrel, so a value export drags its whole require closure into graph construction. Prefer `export type` where the symbol is only used as a type.
+2. **Adding a new nx internal**: Safe to add. Put it in `packages/nx/src/devkit-internals/<subject>.ts`, which `devkit-internals.ts` re-exports, and re-export it from `packages/devkit/internals/<subject>.ts`. First-party plugins ship in lockstep, so they need no version guarding; `packages/devkit/src/` code consuming it still does (see the two consumer classes above). Weigh the eager-load cost too: a plugin worker that imports the subject loads its whole require closure during graph construction, so give a heavy export its own subject. Prefer `export type` where the symbol is only used as a type.
 3. **Removing an export from either file**: Only safe if no published `@nx/devkit` version within the supported range depends on it.
 4. **Changing the signature of an existing export**: Must remain compatible across all supported `nx` major versions.
 
