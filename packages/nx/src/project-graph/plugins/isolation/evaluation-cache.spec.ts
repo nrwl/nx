@@ -261,6 +261,22 @@ describe('readCallTrace', () => {
     });
   });
 
+  it('should leave out a file a tool wrote for the plugin to read', () => {
+    write(
+      workerScript,
+      '!begin a',
+      '/ws/data/out.json',
+      '!probe /ws/data/out.json',
+      '/ws/data/other.json',
+      '!output /ws/data/out.json',
+      '!end a'
+    );
+    expect(readCallTrace(markers(), 'a')).toMatchObject({
+      reads: [workerScript, resolve('/ws/data/other.json')],
+      probes: [],
+    });
+  });
+
   it("should leave the worker's own read log out of the writes", () => {
     const own = join(dataDir, 'plugin-reads', 'worker.log');
     write(workerScript, '!begin a', `!write ${own}`, '!end a');
