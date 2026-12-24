@@ -10,12 +10,13 @@ import {
   mkdtempSync,
   readdirSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 
 const dataDir = vi.hoisted(() => {
@@ -134,6 +135,37 @@ describe('readCallTrace', () => {
         .map((p) => resolve(p))
         .sort()
     );
+  });
+
+  it('should leave out what tools keep for themselves, and only that', () => {
+    const cargo = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
+    const m2 = join(homedir(), '.m2', 'repository');
+    const compiled = process.getuid
+      ? `v8-compile-cache-${process.getuid()}`
+      : 'v8-compile-cache';
+    const inputs = [
+      join(cargo, 'config.toml'),
+      join(cargo, 'registry.toml'),
+      join(m2, 'org', 'example', 'parent.pom'),
+      resolve('/ws/node_modules/.vite/deps/a.js'),
+      join(tmpdir(), `${compiled}-other`, 'a'),
+    ];
+    write(
+      workerScript,
+      '!begin a',
+      join(cargo, 'registry', 'index', 'a'),
+      join(cargo, 'git', 'db', 'a'),
+      join(cargo, '.package-cache'),
+      join(m2, '.meta', 'a'),
+      resolve('/ws/node_modules/.vite-temp/vite.config.mjs'),
+      join(tmpdir(), compiled, 'a'),
+      ...inputs,
+      '!end a'
+    );
+    expect(readCallTrace(markers(), 'a')?.reads).toEqual([
+      workerScript,
+      ...inputs,
+    ]);
   });
 
   it.runIf(process.platform === 'darwin')(
@@ -927,6 +959,33 @@ describe('CreateNodesCache', () => {
       expect(same().isUnstorable()).toBe(true);
     });
 
+    it('should wait longer for a call that can never be stored', async () => {
+      const record = vi.spyOn(PluginCache.prototype, 'recordFailure');
+      const registry = join(dir, 'daemon', '8.14.3', 'registry.bin');
+      mkdirSync(dirname(registry), { recursive: true });
+      writeFileSync(registry, '');
+      try {
+        cache.recordUnstored(false);
+        cache.recordUnstored(true);
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a, registry]),
+          later(),
+          true
+        );
+        cache.recordUnstored(false);
+        expect(record.mock.calls.map(([, , lasting]) => lasting)).toEqual([
+          false,
+          true,
+          true,
+        ]);
+      } finally {
+        record.mockRestore();
+      }
+    });
+
     it('should be tried again once an entry is stored', async () => {
       const store = same();
       store.recordUnstored(false);
@@ -1135,6 +1194,54 @@ describe('CreateNodesCache', () => {
 
     writeFileSync(b, 'changed');
     expect(await cache.lookup(configFiles, context)).toBeNull();
+  });
+
+  describe('a directory renamed into place while the call ran', () => {
+    const inPkg = () => join(dir, 'pkg', 'package.json');
+    beforeEach(() => {
+      mkdirSync(join(dir, 'staged', 'src'), { recursive: true });
+      writeFileSync(join(dir, 'staged', 'package.json'), '{}');
+    });
+
+    it.each([
+      ['checked for a file in it', () => t([a], [], [], [inPkg()])],
+      [
+        'checked for a directory in it',
+        () => t([a], [], [], [join(dir, 'pkg', 'src')]),
+      ],
+      ['read a file in it', () => t([inPkg()])],
+      ['listed it', () => t([a], [dirname(inPkg())])],
+    ])('should not store a call that %s', async (_, call) => {
+      const started = await stampAfter(join(dir, 'staged', 'package.json'));
+      renameSync(join(dir, 'staged'), join(dir, 'pkg'));
+
+      expect(
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          call(),
+          started,
+          true
+        )
+      ).toBe(false);
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should store a call that started after it', async () => {
+      renameSync(join(dir, 'staged'), join(dir, 'pkg'));
+
+      expect(
+        await cache.store(
+          configFiles,
+          context,
+          [...results],
+          t([a], [], [], [inPkg()]),
+          await stampAfter(join(dir, 'pkg')),
+          true
+        )
+      ).toBe(true);
+    });
   });
 
   describe('probes', () => {
@@ -1567,6 +1674,85 @@ describe('CreateNodesCache', () => {
         expect(
           await store({ ...t([b]), loadStartedNs }, loadStartedNs, false)
         ).toBe(true);
+      });
+
+      // Moving an older file or directory into place leaves its times alone.
+      describe('moved into place', () => {
+        const link = () => join(dir, 'link');
+        const swapDir = () => {
+          renameSync(join(dir, 'v1'), join(dir, 'old'));
+          renameSync(join(dir, 'v2'), join(dir, 'v1'));
+        };
+        const retarget = () => {
+          rmSync(link());
+          symlinkSync(join(dir, 'v2'), link());
+        };
+        beforeEach(() => {
+          for (const version of ['v1', 'v2']) {
+            mkdirSync(join(dir, version));
+            writeFileSync(join(dir, version, 'config.json'), version);
+          }
+          symlinkSync(join(dir, 'v1'), link());
+        });
+
+        const moves: Array<
+          [string, () => ReturnType<typeof t>, () => void, () => string]
+        > = [
+          [
+            'a file in a renamed directory',
+            () => t([join(dir, 'v1', 'config.json')]),
+            swapDir,
+            () => join(dir, 'v1'),
+          ],
+          [
+            'a file behind a retargeted symlink',
+            () => t([join(link(), 'config.json')]),
+            retarget,
+            () => dir,
+          ],
+          [
+            'a file behind a symlink to a renamed directory',
+            () => t([join(link(), 'config.json')]),
+            swapDir,
+            () => join(dir, 'v1'),
+          ],
+          [
+            'a retargeted symlink',
+            () => t([a], [], [], [link()]),
+            retarget,
+            () => dir,
+          ],
+        ];
+
+        it.each(moves)(
+          'should not store %s while the worker ran',
+          async (_, first, move, moved) => {
+            expect(await store(first(), later(), true)).toBe(true);
+            const loadStartedNs = await stampAfter(dir);
+            move();
+
+            expect(
+              await store(
+                { ...t([b]), loadStartedNs },
+                await stampAfter(moved()),
+                false
+              )
+            ).toBe(false);
+          }
+        );
+
+        it.each(moves)(
+          'should store %s before the worker started',
+          async (_, first, move, moved) => {
+            expect(await store(first(), later(), true)).toBe(true);
+            move();
+            const loadStartedNs = await stampAfter(moved());
+
+            expect(
+              await store({ ...t([b]), loadStartedNs }, loadStartedNs, false)
+            ).toBe(true);
+          }
+        );
       });
 
       it('should store when the call read the changed input itself', async () => {
