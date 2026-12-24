@@ -16,8 +16,11 @@ import { gradleConfigAndTestGlob } from '../../utils/split-config-files';
 import { nxVersion } from '../../utils/versions';
 import { getNxProjectGraphLines } from './get-project-graph-lines';
 import { GradlePluginOptions, normalizeOptions } from './gradle-plugin-options';
+import { getMachineConfigFiles } from './machine-config-files';
 import {
+  hashFile,
   hashWithWorkspaceContext,
+  runWithReportedInputs,
   workspaceDataDirectory,
   hashObject,
 } from '@nx/devkit/internal';
@@ -47,6 +50,10 @@ function readProjectGraphReportCache(
   cachePath: string,
   hash: string
 ): ProjectGraphReport | undefined {
+  // As `PluginCache` does, which Nx relies on to see a call's own reads.
+  if (process.env.NX_CACHE_PROJECT_GRAPH === 'false') {
+    return;
+  }
   const projectGraphReportCache: Partial<ProjectGraphReportCache> | undefined =
     existsSync(cachePath) ? readJsonFile(cachePath) : undefined;
   if (
@@ -85,6 +92,7 @@ export function writeProjectGraphReportToCache(
 }
 
 let projectGraphReportCache: ProjectGraphReport;
+let projectGraphReportHash: string | undefined;
 let projectGraphReportCachePath: string = join(
   workspaceDataDirectory,
   'gradle-nodes.hash'
@@ -119,25 +127,33 @@ export function getCurrentBuildFiles(): string[] {
  * @param workspaceRoot
  * @param gradlewFiles absolute paths to all gradlew files in the workspace
  * @param options user specified gradle plugin options
+ * @param reuseLoaded keep the report this process loaded last while it still holds
  * @returns Promise<void>
  */
 export async function populateProjectGraph(
   workspaceRoot: string,
   gradlewFiles: string[],
-  options: GradlePluginOptions | undefined
+  options: GradlePluginOptions | undefined,
+  reuseLoaded = false
 ): Promise<void> {
   const normalizedOptions = normalizeOptions(options);
+  const machineConfig = getMachineConfigFiles(gradlewFiles);
   const gradleConfigHash = hashArray([
     await hashWithWorkspaceContext(workspaceRoot, [gradleConfigAndTestGlob]),
     hashObject(normalizedOptions),
     process.env.CI,
+    ...machineConfig.paths.map((path) => hashFile(path)),
   ]);
+  if (reuseLoaded && projectGraphReportHash === gradleConfigHash) {
+    return;
+  }
   const cached = readProjectGraphReportCache(
     projectGraphReportCachePath,
     gradleConfigHash
   );
   if (cached) {
     projectGraphReportCache = cached;
+    projectGraphReportHash = gradleConfigHash;
     return;
   }
 
@@ -145,34 +161,48 @@ export async function populateProjectGraph(
     'gradleProjectGraphReport:start'
   );
 
-  let projectGraphLines: string[];
+  let report: ProjectGraphReport;
   try {
-    projectGraphLines = await gradlewFiles.reduce(
-      async (
-        projectGraphLines: Promise<string[]>,
-        gradlewFile: string
-      ): Promise<string[]> => {
-        const getNxProjectGraphLinesStart = performance.mark(
-          `${gradlewFile}GetNxProjectGraphLines:start`
+    ({ report } = await runWithReportedInputs(
+      async (env) => {
+        const lines = await gradlewFiles.reduce(
+          async (
+            projectGraphLines: Promise<string[]>,
+            gradlewFile: string
+          ): Promise<string[]> => {
+            const getNxProjectGraphLinesStart = performance.mark(
+              `${gradlewFile}GetNxProjectGraphLines:start`
+            );
+            const allLines = await projectGraphLines;
+            const currentLines = await getNxProjectGraphLines(
+              gradlewFile,
+              gradleConfigHash,
+              normalizedOptions,
+              env
+            );
+            const getNxProjectGraphLinesEnd = performance.mark(
+              `${gradlewFile}GetNxProjectGraphLines:end`
+            );
+            performance.measure(
+              `${gradlewFile}GetNxProjectGraphLines`,
+              getNxProjectGraphLinesStart.name,
+              getNxProjectGraphLinesEnd.name
+            );
+            return [...allLines, ...currentLines];
+          },
+          Promise.resolve([] as string[])
         );
-        const allLines = await projectGraphLines;
-        const currentLines = await getNxProjectGraphLines(
-          gradlewFile,
-          gradleConfigHash,
-          normalizedOptions
-        );
-        const getNxProjectGraphLinesEnd = performance.mark(
-          `${gradlewFile}GetNxProjectGraphLines:end`
-        );
-        performance.measure(
-          `${gradlewFile}GetNxProjectGraphLines`,
-          getNxProjectGraphLinesStart.name,
-          getNxProjectGraphLinesEnd.name
-        );
-        return [...allLines, ...currentLines];
+        return {
+          report: processNxProjectGraph(lines),
+          reportFiles: findReportFiles(lines),
+        };
       },
-      Promise.resolve([])
-    );
+      ({ reportFiles }) => ({
+        paths: [...gradlewFiles, ...machineConfig.paths],
+        directories: machineConfig.directories,
+        outputs: reportFiles,
+      })
+    ));
   } catch (e) {
     if (
       e instanceof Error &&
@@ -192,13 +222,15 @@ export async function populateProjectGraph(
     gradleProjectGraphReportStart.name,
     gradleProjectGraphReportEnd.name
   );
-  projectGraphReportCache = processNxProjectGraph(projectGraphLines);
+  projectGraphReportCache = report;
+  projectGraphReportHash = undefined;
   // An empty report can be legitimate (e.g. no project produced nodes), but
   // don't cache it so a transiently-degraded run cannot pin the workspace to
   // a graph without gradle projects.
   if (Object.keys(projectGraphReportCache.nodes).length === 0) {
     return;
   }
+  projectGraphReportHash = gradleConfigHash;
   writeProjectGraphReportToCache(
     projectGraphReportCachePath,
     projectGraphReportCache,
@@ -206,18 +238,10 @@ export async function populateProjectGraph(
   );
 }
 
-export function processNxProjectGraph(
-  projectGraphLines: string[]
-): ProjectGraphReport {
+/** The report file each `nxProjectGraph` task printed. */
+function findReportFiles(projectGraphLines: string[]): string[] {
+  const files: string[] = [];
   let index = 0;
-  let projectGraphReportForAllProjects: ProjectGraphReport = {
-    nodes: {},
-    dependencies: [],
-    externalNodes: {},
-  };
-  const allBuildFiles = new Set<string>();
-  const buildFileByProjectRoot: Record<string, string> = {};
-
   while (index < projectGraphLines.length) {
     const line = projectGraphLines[index].trim();
     if (line.startsWith('> Task ') && line.endsWith(':nxProjectGraph')) {
@@ -235,39 +259,56 @@ export function processNxProjectGraph(
       if (!file?.endsWith('.json')) {
         continue;
       }
-      const projectGraphReportJson: ProjectGraphReport =
-        readJsonFile<ProjectGraphReport>(file);
-      projectGraphReportForAllProjects.nodes = {
-        ...projectGraphReportForAllProjects.nodes,
-        ...projectGraphReportJson.nodes,
+      files.push(file);
+    }
+    index++;
+  }
+  return files;
+}
+
+export function processNxProjectGraph(
+  projectGraphLines: string[]
+): ProjectGraphReport {
+  let projectGraphReportForAllProjects: ProjectGraphReport = {
+    nodes: {},
+    dependencies: [],
+    externalNodes: {},
+  };
+  const allBuildFiles = new Set<string>();
+  const buildFileByProjectRoot: Record<string, string> = {};
+
+  for (const file of findReportFiles(projectGraphLines)) {
+    const projectGraphReportJson: ProjectGraphReport =
+      readJsonFile<ProjectGraphReport>(file);
+    projectGraphReportForAllProjects.nodes = {
+      ...projectGraphReportForAllProjects.nodes,
+      ...projectGraphReportJson.nodes,
+    };
+    if (projectGraphReportJson.dependencies) {
+      projectGraphReportForAllProjects.dependencies.push(
+        ...projectGraphReportJson.dependencies
+      );
+    }
+    if (Object.keys(projectGraphReportJson.externalNodes ?? {}).length > 0) {
+      projectGraphReportForAllProjects.externalNodes = {
+        ...projectGraphReportForAllProjects.externalNodes,
+        ...projectGraphReportJson.externalNodes,
       };
-      if (projectGraphReportJson.dependencies) {
-        projectGraphReportForAllProjects.dependencies.push(
-          ...projectGraphReportJson.dependencies
-        );
-      }
-      if (Object.keys(projectGraphReportJson.externalNodes ?? {}).length > 0) {
-        projectGraphReportForAllProjects.externalNodes = {
-          ...projectGraphReportForAllProjects.externalNodes,
-          ...projectGraphReportJson.externalNodes,
-        };
-      }
-      if (projectGraphReportJson.buildFiles) {
-        projectGraphReportJson.buildFiles.forEach((buildFile) =>
-          allBuildFiles.add(buildFile)
-        );
-        // One report describes one project, so its single build file is that project's.
-        const [buildFile] = projectGraphReportJson.buildFiles;
-        if (buildFile) {
-          for (const projectRoot of Object.keys(
-            projectGraphReportJson.nodes ?? {}
-          )) {
-            buildFileByProjectRoot[projectRoot] = buildFile;
-          }
+    }
+    if (projectGraphReportJson.buildFiles) {
+      projectGraphReportJson.buildFiles.forEach((buildFile) =>
+        allBuildFiles.add(buildFile)
+      );
+      // One report describes one project, so its single build file is that project's.
+      const [buildFile] = projectGraphReportJson.buildFiles;
+      if (buildFile) {
+        for (const projectRoot of Object.keys(
+          projectGraphReportJson.nodes ?? {}
+        )) {
+          buildFileByProjectRoot[projectRoot] = buildFile;
         }
       }
     }
-    index++;
   }
 
   // Convert Set to array for the final result
