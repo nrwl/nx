@@ -127,7 +127,14 @@ A few things to get right:
   ```
 
 - **Respect `NX_CACHE_PROJECT_GRAPH=false`.** `PluginCache` already does this: it returns an empty cache when the variable is set, which is what makes the [development overrides](#develop-and-debug-your-plugin) below work.
-  With the experimental `NX_PLUGIN_CACHE=true`, Nx sets `NX_CACHE_PROJECT_GRAPH=false` for the first call it records. If your plugin still reads a file it keeps in the workspace data directory during that call, even one it just wrote, Nx doesn't reuse its results. `PluginCache` reads nothing during that call.
+  With the experimental `NX_PLUGIN_CACHE=true`, Nx sets `NX_CACHE_PROJECT_GRAPH=false` for the first call it records.
+  If your plugin still reads a file that was in the workspace data directory before that call, Nx doesn't reuse its results.
+  A file the call creates directly in that directory doesn't count.
+  `PluginCache` reads nothing during that call.
+
+  When Nx can't store the results of a recorded call, it runs that hook normally for 10 minutes before it tries again.
+  The wait is a day if the next try also fails, or if Nx knows it can't store the results.
+  After you fix your plugin, run `nx reset` to end the wait.
 
 ## Hoist shared work out of the per-file loop
 
