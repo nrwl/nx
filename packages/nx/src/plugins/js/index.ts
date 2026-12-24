@@ -227,7 +227,7 @@ function deserializeKeyMap(
   return keyMap;
 }
 
-/** The switch every plugin cache follows, which Nx also sets to record a full run. */
+/** Whether plugins may use their own caches. Nx turns them off to record a full run. */
 function cachesEnabled(): boolean {
   return process.env.NX_CACHE_PROJECT_GRAPH !== 'false';
 }
