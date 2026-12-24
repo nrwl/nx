@@ -4,6 +4,7 @@ export {
   PluginCache,
   safeWriteFileCache,
   emitPluginWorkerLog,
+  runWithReportedInputs,
   resolveImplementation,
   resolveInstalledPackage,
   resolveSchema,
@@ -50,6 +51,7 @@ export {
   prettierConfigFiles,
   oxfmtConfigFiles,
 } from 'nx/src/devkit-internals';
+export type { ReportedInputs } from 'nx/src/devkit-internals';
 export type { FormatterType } from 'nx/src/devkit-internals';
 
 // Generators

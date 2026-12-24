@@ -169,6 +169,10 @@ export {
 } from './project-graph/utils/project-graph-paths';
 export { handleImport } from './utils/handle-import';
 export { PluginCache, safeWriteFileCache } from './utils/plugin-cache-utils';
+export {
+  runWithReportedInputs,
+  type ReportedInputs,
+} from './project-graph/plugins/isolation/traced-call';
 export { emitPluginWorkerLog } from './project-graph/plugins/isolation/worker-streaming';
 export {
   resolveImplementation,

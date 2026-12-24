@@ -5,6 +5,8 @@ import {
   openSync,
   writeSync,
 } from 'node:fs';
+import { resolve } from 'node:path';
+import { workspaceRoot } from '../../../utils/workspace-root';
 import { type EnvReads, recordEnvReads } from './env-reads';
 
 const CALLS_LABEL = '!calls: ';
@@ -48,12 +50,64 @@ function markTrace(
   }
 }
 
+/** What a tool's answer depended on, absolute or relative to the workspace root. */
+export interface ReportedInputs {
+  /** Files it read, and paths it only checked, whether or not they exist. */
+  paths: string[];
+  /** Directories whose entries it depended on. */
+  directories?: string[];
+}
+
+let reportLost = false;
+
+/**
+ * Runs a tool that can say what its answer depended on, and records that for
+ * the current graph hook instead of what the tool opens. `run` must start the
+ * tool with the environment it is given, which keeps the tool out of the trace.
+ * `wanted` is false when nothing is traced, and then no report is used. A tool
+ * that fails or reports nothing leaves the hook's result uncached.
+ */
+export async function runWithReportedInputs<T>(
+  run: (env: NodeJS.ProcessEnv, wanted: boolean) => Promise<T>,
+  inputsOf: (result: T) => ReportedInputs | null
+): Promise<T> {
+  const logPath = process.env.FSTRACE_OUT;
+  if (!logPath) return run(process.env, false);
+  let report: string | null = null;
+  try {
+    const result = await run({ ...process.env, FSTRACE_OUT: '' }, true);
+    report = toTraceLines(inputsOf(result));
+    return result;
+  } finally {
+    try {
+      appendFileSync(
+        logPath,
+        report ?? '!untraced a tool did not report its inputs\n'
+      );
+    } catch {
+      reportLost = true;
+    }
+  }
+}
+
+function toTraceLines(inputs: ReportedInputs | null): string | null {
+  if (!inputs) return null;
+  const { paths, directories = [] } = inputs;
+  if ([...paths, ...directories].some((path) => /[\r\n]/.test(path)))
+    return null;
+  return [
+    // A checked file counts as read, but a checked directory is not listed.
+    ...paths.map((path) => `!probe ${resolve(workspaceRoot, path)}\n`),
+    ...directories.map((dir) => `!list ${resolve(workspaceRoot, dir)}\n`),
+  ].join('');
+}
+
 /**
  * Runs a graph hook between its trace markers, recording the environment it
  * reads on top of what loading read. With `bypassPluginCaches` the plugin's own
- * result caches are off for the call, so it reads every input. A marker the
- * log could not take leaves the call without `envReads`, so the host does not
- * store it.
+ * result caches are off for the call, so it reads every input. A marker or a
+ * tool's report the log could not take leaves the call without `envReads`, so
+ * the host does not store it.
  */
 export async function traced<T>(
   traceId: string | undefined,
@@ -65,6 +119,7 @@ export async function traced<T>(
   if (bypassPluginCaches) {
     process.env.NX_CACHE_PROJECT_GRAPH = 'false';
   }
+  reportLost = false;
   const begun = markTrace('begin', traceId);
   const envRecorder = traceId ? recordEnvReads() : null;
   let ended = false;
@@ -87,7 +142,7 @@ export async function traced<T>(
   return {
     result,
     envReads:
-      begun && ended && callEnvReads
+      begun && ended && !reportLost && callEnvReads
         ? {
             names: [...(loadEnvReads?.names ?? []), ...callEnvReads.names],
             all: !!loadEnvReads?.all || callEnvReads.all,

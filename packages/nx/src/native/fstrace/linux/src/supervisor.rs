@@ -10,6 +10,7 @@
 use crate::calls;
 use crate::magic::{AT_PROBES, MAGIC, PATH_PROBES};
 use libc::{c_int, c_long, c_void, sock_filter};
+use std::collections::HashSet;
 use std::ffi::{CString, OsString};
 use std::mem::{size_of, zeroed};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -405,6 +406,7 @@ unsafe fn run(
     pid: libc::pid_t,
     mut listener: Option<c_int>,
 ) -> (c_int, Option<c_int>) {
+    let mut logged = Logged::default();
     loop {
         let mut fds = [
             libc::pollfd {
@@ -423,7 +425,7 @@ unsafe fn run(
         }
         if let Some(l) = listener {
             if fds[1].revents & libc::POLLIN != 0 {
-                serve(l, log, pid);
+                serve(l, log, pid, &mut logged);
             } else if fds[1].revents != 0 {
                 libc::close(l);
                 listener = None;
@@ -519,11 +521,48 @@ enum Event {
 
 static REPORTED_FOREIGN_ABI: AtomicBool = AtomicBool::new(false);
 
+/// Threads known to log, so their environment is read once. Only these are kept, because a
+/// reused thread id then logs too much rather than too little.
+#[derive(Default)]
+struct Logged(HashSet<u32>);
+
+impl Logged {
+    const MAX: usize = 4096;
+
+    /// Whether `pid` runs with an empty `FSTRACE_OUT`, as a tool that reports its own inputs
+    /// does. The shim logs nothing for one either.
+    fn is_silenced(&mut self, pid: u32) -> bool {
+        if self.0.contains(&pid) {
+            return false;
+        }
+        let silenced = std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| {
+            env.split(|&b| b == 0)
+                .find_map(|var| var.strip_prefix(b"FSTRACE_OUT="))
+                .is_some_and(|out| out.is_empty())
+        });
+        if !silenced {
+            if self.0.len() == Self::MAX {
+                self.0.clear();
+            }
+            self.0.insert(pid);
+        }
+        silenced
+    }
+
+    /// `pid` may run with another environment from here on.
+    fn execs(&mut self, pid: u32) {
+        self.0.remove(&pid);
+    }
+}
+
 /// `root` is the program itself, whose execs start it rather than a child.
-unsafe fn serve(listener: c_int, log: c_int, root: libc::pid_t) {
+unsafe fn serve(listener: c_int, log: c_int, root: libc::pid_t, logged: &mut Logged) {
     let mut req: SeccompNotif = zeroed();
     if libc::ioctl(listener, SECCOMP_IOCTL_NOTIF_RECV, &mut req) != 0 {
         return;
+    }
+    if logged.is_silenced(req.pid) {
+        return proceed(listener, req.id);
     }
     let event = if native_abi(&req.data) {
         event(req.pid, req.data.nr as c_long, &req.data.args)
@@ -537,6 +576,7 @@ unsafe fn serve(listener: c_int, log: c_int, root: libc::pid_t) {
             Some(Event::Read(path)) => write_line(log, b"", &path),
             Some(Event::Probe(path)) => write_line(log, b"!probe ", &path),
             Some(Event::Exec(path)) => {
+                logged.execs(req.pid);
                 write_line(log, b"", &path);
                 if req.pid as libc::pid_t != root {
                     write_line(log, b"!exec ", &path);
