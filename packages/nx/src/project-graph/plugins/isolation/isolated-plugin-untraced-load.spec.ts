@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./plugin-cache-db', () => ({
   withPluginCache: (use: (db: object) => unknown, fallback: unknown) => {
     try {
-      return use({ failures: () => 0 });
+      return use({ holdsOff: () => false });
     } catch {
       return fallback;
     }

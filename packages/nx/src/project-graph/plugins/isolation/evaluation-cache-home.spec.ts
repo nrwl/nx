@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const { dataDir, home } = vi.hoisted(() => {
@@ -34,6 +34,12 @@ describe('a call that probed the home directory', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // Past the tick of every write made so far.
+  const laterStamp = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return startStamp()!;
+  };
 
   const store = (probe: string, startedNs: bigint) =>
     new CreateNodesCache(
@@ -96,5 +102,25 @@ describe('a call that probed the home directory', () => {
     writeFileSync(join(home, '.another.json'), '');
 
     expect(await store(join(home, '.absent'), 1n)).toBe(false);
+  });
+
+  describe('and the workspace data directory', () => {
+    it('should be stored when a file there is older than the call', async () => {
+      const index = join(dataDir, 'nx_files_v3.nxt');
+      writeFileSync(index, '');
+      const started = await laterStamp();
+      writeFileSync(join(dataDir, 'another-plugin.hash'), '');
+
+      expect(await store(index, started)).toBe(true);
+    });
+
+    it('should not be stored when a file there was replaced meanwhile', async () => {
+      const index = join(dataDir, 'nx_files_v3.nxt');
+      const started = startStamp()!;
+      writeFileSync(join(dataDir, 'staged'), '');
+      renameSync(join(dataDir, 'staged'), index);
+
+      expect(await store(index, started)).toBe(false);
+    });
   });
 });

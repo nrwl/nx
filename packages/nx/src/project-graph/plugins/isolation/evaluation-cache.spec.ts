@@ -288,6 +288,22 @@ describe('readCallTrace', () => {
     }
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'should record only the missing directory a .. steps out of',
+    () => {
+      write(
+        workerScript,
+        '!begin a',
+        `!probe ${dir}/${'${basedir}'}/../pom.xml`,
+        '!end a'
+      );
+      expect(readCallTrace(markers(), 'a')).toMatchObject({
+        reads: [workerScript],
+        probes: [join(dir, '${basedir}')],
+      });
+    }
+  );
+
   it('should distrust a trace where an open failed for a reason no fingerprint covers', () => {
     write(workerScript, '!begin a', '!failed /ws/libs/a/config.json', '!end a');
     expect(readCallTrace(markers(), 'a')).toBeNull();
@@ -892,17 +908,15 @@ describe('CreateNodesCache', () => {
     const same = () =>
       new CreateNodesCache('unstorable-plugin', 0, 'plugin', 'plugin.js');
 
-    it('should be given up on after two failures, also by a later process', async () => {
-      same().recordUnstored();
+    it('should not be tried again right away, also by a later process', async () => {
       expect(same().isUnstorable()).toBe(false);
-      same().recordUnstored();
+      same().recordUnstored(false);
       expect(same().isUnstorable()).toBe(true);
     });
 
     it('should be tried again once an entry is stored', async () => {
       const store = same();
-      store.recordUnstored();
-      store.recordUnstored();
+      store.recordUnstored(false);
       await store.store(
         configFiles,
         context,
@@ -1430,6 +1444,58 @@ describe('CreateNodesCache', () => {
     expect(cache.canCarryForward()).toBe(false);
   });
 
+  describe('a cache file the plugin wrote with caches off', () => {
+    const own = join(dataDir, 'own-nodes.json');
+    afterEach(() => rmSync(own, { force: true }));
+    const readOwn = (startedNs: bigint, writes: string[]) =>
+      cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a, own], [], writes),
+        startedNs,
+        true
+      );
+
+    it('should let a call that created it read it back', async () => {
+      const started = await stampAfter(a);
+      writeFileSync(own, '{}');
+      expect(await readOwn(started, [own])).toBe(true);
+    });
+
+    it('should not store a call that read one another process created', async () => {
+      const started = await stampAfter(a);
+      writeFileSync(own, '{}');
+      expect(await readOwn(started, [])).toBe(false);
+    });
+
+    it('should not store a call that rewrote one already there', async () => {
+      writeFileSync(own, '{}');
+      const started = await stampAfter(a);
+      writeFileSync(own, '{"new":true}');
+      expect(await readOwn(started, [own])).toBe(false);
+    });
+  });
+
+  it.each([
+    ['Gradle', join('daemon', '8.14.3')],
+    ['mvnd', join('mvnd', 'registry', '1.0.2')],
+  ])('should not store a call that used a %s daemon', async (_, below) => {
+    const registry = join(dir, below, 'registry.bin');
+    mkdirSync(dirname(registry), { recursive: true });
+    writeFileSync(registry, '');
+    expect(
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a, registry]),
+        later(),
+        true
+      )
+    ).toBe(false);
+  });
+
   describe('carrying inputs forward', () => {
     it("should not watch the worker's own read log", async () => {
       const logDir = join(dataDir, 'plugin-reads');
@@ -1458,7 +1524,7 @@ describe('CreateNodesCache', () => {
 
     describe('an input the call did not read again', () => {
       const store = (
-        call: ReturnType<typeof t>,
+        call: ReturnType<typeof t> & { loadStartedNs?: bigint },
         startedNs: bigint,
         bypassed: boolean
       ) =>
@@ -1476,6 +1542,16 @@ describe('CreateNodesCache', () => {
         writeFileSync(a, 'edited after the first call read it');
 
         expect(await store(t([b]), await stampAfter(a), false)).toBe(false);
+      });
+
+      it('should store once it changed before the worker started', async () => {
+        expect(await store(t([a]), later(), true)).toBe(true);
+        writeFileSync(a, 'edited before the worker started');
+        const loadStartedNs = await stampAfter(a);
+
+        expect(
+          await store({ ...t([b]), loadStartedNs }, loadStartedNs, false)
+        ).toBe(true);
       });
 
       it('should store when the call read the changed input itself', async () => {
