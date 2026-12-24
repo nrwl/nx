@@ -1,11 +1,11 @@
-import { CreateNodesContext } from '@nx/devkit';
-import { isUsingTsSolutionSetup } from '@nx/js/internal';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { workspaceDataDirectory } from '@nx/devkit/internals/plugin-cache';
+import { isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
 import type { NextConfig } from 'next';
 import type { Mock } from 'vitest';
 
 import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { workspaceDataDirectory } from '@nx/devkit/internal';
 import { createNodesV2 } from './plugin';
 import {
   mockCjsModule,
@@ -13,8 +13,8 @@ import {
   TempFs,
 } from '@nx/devkit/internal-testing-utils';
 
-vi.mock('@nx/js/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/js/internal')),
+vi.mock('@nx/js/internals/ts-solution', async () => ({
+  ...(await vi.importActual<any>('@nx/js/internals/ts-solution')),
   isUsingTsSolutionSetup: vi.fn(),
 }));
 

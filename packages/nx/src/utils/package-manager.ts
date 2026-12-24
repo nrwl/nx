@@ -18,7 +18,11 @@ import {
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
-import { gte, lt, parse, satisfies, valid } from 'semver';
+import gte = require('semver/functions/gte');
+import lt = require('semver/functions/lt');
+import parse = require('semver/functions/parse');
+import satisfies = require('semver/functions/satisfies');
+import valid = require('semver/functions/valid');
 import { dirSync } from 'tmp';
 import { promisify } from 'util';
 import type { Pair, ParsedNode, YAMLSeq as YAMLSeqType } from 'yaml';

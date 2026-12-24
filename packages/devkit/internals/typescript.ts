@@ -1,0 +1,32 @@
+export * as tsquery from '../src/utils/tsquery';
+export {
+  addSyntheticLeadingComment,
+  createTsModuleResolver,
+  forceRegisterEsmLoader,
+  getSyntaxErrors,
+  getTypescriptAst,
+  getTypescriptBackend,
+  hasParseErrors,
+  loadTsFile,
+  parseTsConfigContent,
+  printList,
+  printNode,
+  printNodeUpdate,
+  readTsConfig,
+  readTsConfigWithoutFiles,
+  registerTsConfigPaths,
+  registerTsProject,
+  requireClassicTypescript,
+  requireWithTsconfigFallback,
+  tsEnums,
+  unhandledTypescriptBackend,
+  withSourceFileChecker,
+  withTypescriptApi,
+} from 'nx/src/devkit-internals/typescript';
+export type {
+  ApiTypescriptBackend,
+  SourceFileChecker,
+  SourceFileSymbol,
+  TsConfigHost,
+  TypescriptAst,
+} from 'nx/src/devkit-internals/typescript';

@@ -1,9 +1,9 @@
 import {
   getForwardedArgs,
   getListeningUrl,
-  getReadyCheckReadyWhen,
   parseCommanderArgs,
 } from './readiness';
+import { getReadyCheckReadyWhen } from './ready-when';
 
 describe('getForwardedArgs', () => {
   it.each([
