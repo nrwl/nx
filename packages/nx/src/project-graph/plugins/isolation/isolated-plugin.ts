@@ -20,6 +20,7 @@ import {
 import { isPermissionDenied } from '../../../utils/permission-errors';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { getPluginOsSocketPath } from '../../../daemon/socket-utils';
+import { isDaemonDisabledForThisProcess } from '../../../daemon/tmp-dir';
 import {
   consumeMessagesFromSocket,
   describeMessage,
@@ -1404,6 +1405,8 @@ export function pluginWorkerEnv(): Record<string, string> {
     withTrustedBerryBinFolders({
       ...process.env,
       ...getLiveClientBerryEnv(),
+      // Only this process knows it stopped using the daemon.
+      ...(isDaemonDisabledForThisProcess() ? { NX_DAEMON: 'false' } : {}),
       ...(isWorkerTypescript()
         ? {
             SWC_NODE_PROJECT: path.join(
