@@ -21,13 +21,16 @@ public static partial class Analyzer
     /// <param name="projectFiles">Relative paths to project files from workspace root.</param>
     /// <param name="workspaceRoot">Absolute path to the workspace root.</param>
     /// <param name="pluginOptions">Plugin options for target customization.</param>
+    /// <param name="reportInputs">Whether to report everything the analysis depended on.</param>
     /// <returns>Analysis results containing node configurations and project references.</returns>
     public static AnalysisResult AnalyzeWorkspace(
         List<string> projectFiles,
         List<string> directoryFiles,
         string workspaceRoot,
-        PluginOptions pluginOptions)
+        PluginOptions pluginOptions,
+        bool reportInputs = false)
     {
+        var recorder = reportInputs ? new InputRecorder() : null;
         // Index Directory.Build.* / Directory.Solution.* matches by their containing directory
         // (workspace-root-relative, forward-slashed; "." for the workspace root itself). Built
         // once up-front so per-project ancestor lookup is O(depth) instead of O(directoryFiles).
@@ -50,6 +53,7 @@ public static partial class Analyzer
         using (PerfLogger.Start("analyze workspace > read nx.json"))
         {
             var nxJsonPath = Path.Combine(workspaceRoot, "nx.json");
+            recorder?.AddPath(nxJsonPath);
             if (File.Exists(nxJsonPath))
             {
                 try
@@ -84,14 +88,20 @@ public static partial class Analyzer
             // which per-class test splitting needs; it costs a few milliseconds per
             // project. Variant evaluations switch the globs back on. The shared context
             // caches SDK resolution and directory listings across the projects.
-            var evaluationContext = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
+            var evaluationContext = InputRecorder.CreateContext(recorder);
             using var projectCollection = new ProjectCollection();
             // A dangling ProjectReference gets an empty stand-in so the graph still builds.
             projectGraph = new ProjectGraph(
                 absoluteProjectFiles.Select(p => new ProjectGraphEntryPoint(p, GraphGlobalProperties)),
                 projectCollection,
-                (path, properties, collection) => File.Exists(path)
-                    ? ProjectInstance.FromFile(
+                (path, properties, collection) =>
+                {
+                    recorder?.AddPath(path);
+                    if (!File.Exists(path))
+                    {
+                        return new ProjectInstance(ProjectRootElement.Create(path, collection), properties, null, collection);
+                    }
+                    var instance = ProjectInstance.FromFile(
                         path,
                         new ProjectOptions
                         {
@@ -99,8 +109,10 @@ public static partial class Analyzer
                             ProjectCollection = collection,
                             EvaluationContext = evaluationContext,
                             LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition,
-                        })
-                    : new ProjectInstance(ProjectRootElement.Create(path, collection), properties, null, collection));
+                        });
+                    recorder?.AddImports(instance);
+                    return instance;
+                });
         }
 
         var nodesByFile = new Dictionary<string, NxProjectGraphNode>();
@@ -139,7 +151,7 @@ public static partial class Analyzer
 
         using (var analyzeProjectsPerf = PerfLogger.Start($"analyze workspace > transform {nodesByPath.Count} projects"))
         {
-            using var variantEvaluator = new VariantEvaluator();
+            using var variantEvaluator = new VariantEvaluator(recorder);
             VariantPlan? variantPlan = null;
             if (pluginOptions.TfmVariants)
             {
@@ -322,6 +334,8 @@ public static partial class Analyzer
             }
         }
 
+        recorder?.AddToolchain(absoluteProjectFiles.Select(path => Path.GetDirectoryName(path)!).Append(workspaceRoot));
+
         return new AnalysisResult
         {
             NodesByFile = nodesByFile,
@@ -329,7 +343,8 @@ public static partial class Analyzer
             EvaluationInputs = evaluationInputs.ToList(),
             RestoreMarkers = restoreMarkers
                 .Select(marker => new RestoreMarker { Path = marker.Key, Restored = marker.Value })
-                .ToList()
+                .ToList(),
+            ReportedInputs = recorder?.ToReport()
         };
     }
 

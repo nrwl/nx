@@ -1,13 +1,13 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  hashArray,
   logger,
   parseJson,
   workspaceRoot,
   ProjectConfiguration,
 } from '@nx/devkit';
 import {
-  hashWithWorkspaceContext,
   workspaceDataDirectory,
   hashObject,
   hashFile,
@@ -15,6 +15,8 @@ import {
   killChildOnHostExit,
   killProcessTreeGraceful,
   PluginCache,
+  type ReportedInputs,
+  runWithReportedInputs,
   safeSpawn,
 } from '@nx/devkit/internal';
 
@@ -150,8 +152,16 @@ function getAnalyzerPath(): string {
  * matches surfaced by the createNodesV2 glob. The analyzer partitions the same list on
  * its side, so we don't classify it here.
  */
-async function calculateProjectFilesHash(files: string[]): Promise<string> {
-  return await hashWithWorkspaceContext(workspaceRoot, files);
+function calculateProjectFilesHash(files: string[]): string {
+  return hashFiles(files);
+}
+
+/**
+ * Reads only the files themselves. The workspace context would also read its index of
+ * every workspace file, and a cached plugin result would then depend on all of them.
+ */
+function hashFiles(files: string[]): string {
+  return hashArray(files.map((file) => hashFile(join(workspaceRoot, file))));
 }
 
 /**
@@ -159,15 +169,12 @@ async function calculateProjectFilesHash(files: string[]): Promise<string> {
  * restore state as given by `isRestored`. Empty when the result carries neither,
  * so a result from an older analyzer never matches and is re-run once.
  */
-async function calculateEvaluationInputsHash(
+function calculateEvaluationInputsHash(
   result: AnalysisSuccessResult,
   isRestored: (marker: RestoreMarker) => boolean
-): Promise<string> {
+): string {
   const inputs = result.evaluationInputs ?? [];
-  const inputsHash =
-    inputs.length === 0
-      ? ''
-      : await hashWithWorkspaceContext(workspaceRoot, inputs);
+  const inputsHash = inputs.length === 0 ? '' : hashFiles(inputs);
   const restored = (result.restoreMarkers ?? [])
     .map((marker) => (isRestored(marker) ? '1' : '0'))
     .join('');
@@ -177,14 +184,14 @@ async function calculateEvaluationInputsHash(
 const restoredWhenEvaluated = (marker: RestoreMarker) => marker.restored;
 const restoredNow = (marker: RestoreMarker) => existsSync(marker.path);
 
-async function isStillValid(
+function isStillValid(
   entry: { result: AnalysisSuccessResult; inputsHash: string } | undefined
-): Promise<boolean> {
+): boolean {
   return (
     entry?.result !== undefined &&
     isAnalysisSuccessResult(entry.result) &&
     entry.inputsHash ===
-      (await calculateEvaluationInputsHash(entry.result, restoredNow))
+      calculateEvaluationInputsHash(entry.result, restoredNow)
   );
 }
 
@@ -201,10 +208,27 @@ async function runAnalyzer(
   }
 
   const analyzerPath = getAnalyzerPath();
+  const { reportedInputs, ...result } = await runWithReportedInputs(
+    (env, reportInputs) =>
+      spawnAnalyzer(analyzerPath, files, options, env, reportInputs),
+    ({ reportedInputs }) =>
+      reportedInputs
+        ? {
+            paths: [analyzerPath, ...files, ...reportedInputs.paths],
+            directories: reportedInputs.directories,
+          }
+        : null
+  );
+  return result;
+}
 
-  // Set environment variables for the analyzer process
-  const env = { ...process.env };
-
+async function spawnAnalyzer(
+  analyzerPath: string,
+  files: string[],
+  options: DotNetAnalyzerOptions | undefined,
+  env: NodeJS.ProcessEnv,
+  reportInputs: boolean
+): Promise<AnalysisSuccessResult & { reportedInputs?: ReportedInputs }> {
   // TODO(@AgentEnder): Remove this if anyone reports issues with being unable
   // to locate the .NET runtime, currently I'm not hitting the issue but when I was
   // this solved it, and it took a deal of effort to track down so I'm leaving it here commented for now.
@@ -235,7 +259,11 @@ async function runAnalyzer(
   // Nothing here may contain a double quote: on Windows `safeSpawn` routes a bare binary
   // name through cmd.exe, whose quoting cannot express one, so it refuses the argument.
   // That is why the options JSON goes over stdin instead (see below).
-  const args = [analyzerPath, workspaceRoot];
+  const args = [
+    analyzerPath,
+    workspaceRoot,
+    ...(reportInputs ? ['--report-inputs'] : []),
+  ];
 
   // Cancel any in-flight analyzer from a previous call, then create a fresh controller.
   cancelPendingAnalysis();
@@ -347,7 +375,7 @@ async function runAnalyzer(
   try {
     // parseJson over JSON.parse: on malformed output it reports line:column with
     // a code frame, where JSON.parse gives only a character offset.
-    return parseJson<AnalysisSuccessResult>(stdout);
+    return parseJson(stdout);
   } catch (error) {
     throw new Error(
       `Failed to parse msbuild-analyzer output: ${(error as Error).message}`
@@ -365,7 +393,7 @@ export async function analyzeProjects(
   options?: DotNetAnalyzerOptions
 ): Promise<AnalysisResult> {
   const filesHash = hashObject({
-    files: await calculateProjectFilesHash(files),
+    files: calculateProjectFilesHash(files),
     analyzer: hashFile(getAnalyzerPath()),
     options,
   });
@@ -379,7 +407,7 @@ export async function analyzeProjects(
     // to allow retrying analysis in case of transient errors or errors fixed
     // that may not be reflected in the hash (like setting an env var).
     isAnalysisSuccessResult(cache.result) &&
-    (await isStillValid({ result: cache.result, inputsHash: cache.inputsHash }))
+    isStillValid({ result: cache.result, inputsHash: cache.inputsHash })
   ) {
     return cache.result;
   }
@@ -389,7 +417,7 @@ export async function analyzeProjects(
     join(workspaceDataDirectory, `dotnet-${optionsHash}.hash`)
   );
   const persisted = analyzerCache.get(filesHash);
-  if (persisted && (await isStillValid(persisted))) {
+  if (persisted && isStillValid(persisted)) {
     cache = {
       hash: filesHash,
       inputsHash: persisted.inputsHash,
@@ -401,7 +429,7 @@ export async function analyzeProjects(
   // Run the analyzer
   try {
     const result = await runAnalyzer(files, options);
-    const inputsHash = await calculateEvaluationInputsHash(
+    const inputsHash = calculateEvaluationInputsHash(
       result,
       restoredWhenEvaluated
     );
