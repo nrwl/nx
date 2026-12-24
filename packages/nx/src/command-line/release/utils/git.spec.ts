@@ -244,6 +244,22 @@ Fixes #36014`,
       `);
     });
 
+    it.each(['my_group/my.project', 'Group/sub.group/project_1'])(
+      'should match a GitLab merge request in %s',
+      (project) => {
+        const references = extractReferencesFromCommit({
+          message: "Merge branch 'feature' into 'main'",
+          body: `See merge request ${project}!12`,
+          shortHash: 'abc123',
+          author: { name: 'Test Author', email: 'test@example.com' },
+        });
+        expect(references).toContainEqual({
+          type: 'pull-request',
+          value: '!12',
+        });
+      }
+    );
+
     it('should match GitLab style merge request references', () => {
       const references = extractReferencesFromCommit({
         message: "Merge branch 'mr-to-fix-issue' into 'main'",
