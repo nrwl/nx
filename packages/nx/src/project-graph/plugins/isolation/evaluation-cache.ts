@@ -282,9 +282,19 @@ function entryChangedSince(
  * Dates the last time a path, or a directory or symlink leading to it, could
  * have been moved into place. Moving one leaves the times below it alone, but
  * moves its own ctime and its parent's, so the earlier of the two bounds it.
+ * Dates are kept, so ask for them only after reading what they vouch for.
  */
 function moveDates(): (path: string) => bigint {
   const dates = new Map<string, bigint>();
+  const dirCtimes = new Map<string, bigint>();
+  const ctimeOf = (dir: string): bigint => {
+    let ctimeNs = dirCtimes.get(dir);
+    if (ctimeNs === undefined) {
+      ({ ctimeNs } = statSync(dir, { bigint: true }));
+      dirCtimes.set(dir, ctimeNs);
+    }
+    return ctimeNs;
+  };
   const dateOf = (path: string): bigint => {
     const known = dates.get(path);
     if (known !== undefined) return known;
@@ -299,7 +309,7 @@ function moveDates(): (path: string) => bigint {
     try {
       const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
       if (entry) {
-        const parentNs = statSync(dir, { bigint: true }).ctimeNs;
+        const parentNs = ctimeOf(dir);
         const movedNs = entry.ctimeNs < parentNs ? entry.ctimeNs : parentNs;
         // Both change all the time for a busy directory in another one.
         const watch = watches.get(path);
@@ -1157,7 +1167,6 @@ function fingerprintTrace(
     );
     return null;
   };
-  const movedAt = moveDates();
   const changedDuringCall = (path: string, s: Seen) => {
     const startedNs = startedOf(path);
     return s.mtimeNs >= startedNs || (s.ctimeNs ?? 0n) >= startedNs;
@@ -1165,12 +1174,13 @@ function fingerprintTrace(
 
   // Creating or removing a path touches its nearest surviving ancestor, and
   // creating or renaming one also moves its own ctime, which `entry` holds.
-  // `parents` keeps the directories checked, so it must be newer than `entry`
-  // and than what was seen of `path`.
+  // `parents` and `movedAt` keep what they checked, so both must be newer than
+  // `entry` and than what was seen of `path`.
   const addedOrRemovedDuringCall = (
     path: string,
     entry: Seen | null,
-    parents: Map<string, Seen | null>
+    parents: Map<string, Seen | null>,
+    movedAt: (path: string) => bigint
   ): boolean => {
     if (movedAt(dirname(path)) >= startedOf(path)) return true;
     if (entry?.ctimeNs && entry.ctimeNs < startedOf(path)) return false;
@@ -1207,13 +1217,19 @@ function fingerprintTrace(
   const listed = new Set(dirs);
   const unhashed: Array<[path: string, s: Seen]> = [];
   const inputParents = new Map<string, Seen | null>();
+  const inputMovedAt = moveDates();
   for (const path of [...stats.keys()].sort()) {
     const s = stats.get(path);
     if (!s) {
       // Gone because the run removed what it wrote: absent is what it left.
       if (
         !written.has(path) &&
-        addedOrRemovedDuringCall(path, seeAll([path], false)[0], inputParents)
+        addedOrRemovedDuringCall(
+          path,
+          seeAll([path], false)[0],
+          inputParents,
+          inputMovedAt
+        )
       )
         return changed(path);
       inputs.push([toStored(path), '-']);
@@ -1226,7 +1242,7 @@ function fingerprintTrace(
       if (!isUnder(path, workspaceDataDirectory)) listed.add(path);
       continue;
     }
-    if (changedDuringCall(path, s) || movedAt(path) >= startedOf(path)) {
+    if (changedDuringCall(path, s) || inputMovedAt(path) >= startedOf(path)) {
       return changed(path);
     }
     const before = known.get(toStored(path));
@@ -1246,14 +1262,22 @@ function fingerprintTrace(
   }
 
   const listings: Fingerprints['listings'] = [];
-  for (const dir of [...listed].sort()) {
-    // Fingerprint before stat, so an entry added in between moves the mtime.
-    const fp = listingFingerprint(dir);
+  // Fingerprint before stat, so an entry added in between moves the mtime.
+  const listingFps = [...listed]
+    .sort()
+    .map((dir) => [dir, listingFingerprint(dir)] as const);
+  const listingMovedAt = moveDates();
+  for (const [dir, fp] of listingFps) {
     const [s] = seeAll([dir]);
     if (
       s
-        ? changedDuringCall(dir, s) || movedAt(dir) >= startedOf(dir)
-        : addedOrRemovedDuringCall(dir, seeAll([dir], false)[0], new Map())
+        ? changedDuringCall(dir, s) || listingMovedAt(dir) >= startedOf(dir)
+        : addedOrRemovedDuringCall(
+            dir,
+            seeAll([dir], false)[0],
+            new Map(),
+            listingMovedAt
+          )
     )
       return changed(dir);
     listings.push([toStored(dir), fp]);
@@ -1265,10 +1289,11 @@ function fingerprintTrace(
   const kinds = pathKinds(probedPaths);
   const entries = seeAll(probedPaths, false);
   const probeParents = new Map<string, Seen | null>();
+  const probeMovedAt = moveDates();
   for (const [i, path] of probedPaths.entries()) {
     if (
       !written.has(path) &&
-      addedOrRemovedDuringCall(path, entries[i], probeParents)
+      addedOrRemovedDuringCall(path, entries[i], probeParents, probeMovedAt)
     )
       return changed(path);
     probes.push([toStored(path), kinds[i]]);
@@ -1296,8 +1321,8 @@ function changedCarriedInput(
     )
   );
   const content = (fp: string) => fp.slice(fp.indexOf('|') + 1);
-  // A worker that started after the change cannot have kept the old version.
   const movedAt = moveDates();
+  // A worker that started after the change cannot have kept the old version.
   const predatesWorker = (stored: string) => {
     const { loadStartedNs } = call;
     const path = fromStored(stored);
