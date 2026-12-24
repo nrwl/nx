@@ -34,6 +34,7 @@ import {
   hashFilesArchive,
   isReflectedDaemonEnvVar,
   pathKinds,
+  statPaths,
 } from '../../../native';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
 import { logger } from '../../../utils/logger';
@@ -314,6 +315,50 @@ function statOrNull(path: string): BigIntStats | null {
   }
 }
 
+/** What a stat says of a path that exists. */
+interface Seen {
+  isFile: boolean;
+  isDirectory: boolean;
+  /** As `describe` gives it. */
+  stat: string;
+  mtimeNs: bigint;
+  /** `null` for a hardlinked file, as `ownCtime` gives it. */
+  ctimeNs: bigint | null;
+}
+
+/** Stats every path, or the links themselves, with `null` for an absent one. */
+function seeAll(paths: string[], followLinks = true): Array<Seen | null> {
+  const all = statPaths(paths, followLinks);
+  if (!all) {
+    return paths.map((path) => {
+      const s = followLinks
+        ? statOrNull(path)
+        : lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      return s
+        ? {
+            isFile: s.isFile(),
+            isDirectory: s.isDirectory(),
+            stat: describe(s),
+            mtimeNs: s.mtimeNs,
+            ctimeNs: ownCtime(s),
+          }
+        : null;
+    });
+  }
+  const { kinds, stats, mtimes, ctimes } = all;
+  return stats.map((stat, i) =>
+    kinds[i] === 0
+      ? null
+      : {
+          isFile: kinds[i] === 1,
+          isDirectory: kinds[i] === 2,
+          stat,
+          mtimeNs: mtimes[i],
+          ctimeNs: ctimes[i] || null,
+        }
+  );
+}
+
 function describe(s: BigIntStats): string {
   return `${s.ino}:${s.size}:${s.mtimeNs}:${ownCtime(s) ?? '-'}`;
 }
@@ -327,9 +372,9 @@ const RACY_NS = 2_000_000_000n;
  * same timestamp tick would leave the stat unchanged. A racy stat matches
  * nothing, so lookups compare the content until one records a settled stat.
  */
-function recordedStat(s: BigIntStats): string {
+function recordedStat({ stat, mtimeNs }: Pick<Seen, 'stat' | 'mtimeNs'>) {
   const now = BigInt(Date.now()) * 1_000_000n;
-  return now - s.mtimeNs < RACY_NS ? 'racy' : describe(s);
+  return now - mtimeNs < RACY_NS ? 'racy' : stat;
 }
 
 /** `path`, which `isUnder(path, dir)` holds for, relative to `dir` with `/`. */
@@ -379,25 +424,29 @@ const hashedFiles = new Map<string, string>();
 
 /** `portableFingerprint` of each file that still has the stat it is given with. */
 function portableFingerprints(
-  files: Array<[path: string, s: BigIntStats]>
+  files: Array<[path: string, s: Seen]>
 ): Map<string, string> {
   const found = new Map<string, string>();
-  const unhashed: Array<[path: string, s: BigIntStats]> = [];
+  const unhashed: Array<[path: string, s: Seen]> = [];
   for (const file of files) {
     const [path, s] = file;
-    const known = hashedFiles.get(`${describe(s)}|${path}`);
+    const known = hashedFiles.get(`${s.stat}|${path}`);
     if (known === undefined) unhashed.push(file);
     else found.set(path, known);
   }
-  const hashes = hashFiles(unhashed.map(([path]) => path));
+  const paths = unhashed.map(([path]) => path);
+  const hashes = hashFiles(paths);
+  const portables = paths.map((path, i) =>
+    isWorkspaceIndex(path)
+      ? portableFingerprint(path)
+      : `hash:${hashes[i] ?? '-'}`
+  );
+  const now = seeAll(paths);
   if (hashedFiles.size > MAX_HASHED_FILES) hashedFiles.clear();
   for (const [i, [path, s]] of unhashed.entries()) {
-    const portable = isWorkspaceIndex(path)
-      ? portableFingerprint(path)
-      : `hash:${hashes[i] ?? '-'}`;
-    const stat = describe(s);
-    const now = statOrNull(path);
-    if (!now || describe(now) !== stat) continue;
+    const { stat } = s;
+    const portable = portables[i];
+    if (now[i]?.stat !== stat) continue;
     found.set(path, portable);
     // A racy stat may not show the next edit, so its hash is not kept.
     if (recordedStat(s) === stat) hashedFiles.set(`${stat}|${path}`, portable);
@@ -435,7 +484,9 @@ function inputHolds(
     now = portableFingerprint(path);
     portables.set(version, now);
   }
-  return now === portable ? `${recordedStat(s)}|${portable}` : null;
+  return now === portable
+    ? `${recordedStat({ stat, mtimeNs: s.mtimeNs })}|${portable}`
+    : null;
 }
 
 /**
@@ -1060,25 +1111,25 @@ function fingerprintTrace(
     );
     return null;
   };
-  const changedDuringCall = (path: string, s: BigIntStats) => {
+  const changedDuringCall = (path: string, s: Seen) => {
     const startedNs = startedOf(path);
-    return s.mtimeNs >= startedNs || (ownCtime(s) ?? 0n) >= startedNs;
+    return s.mtimeNs >= startedNs || (s.ctimeNs ?? 0n) >= startedNs;
   };
 
   // Creating or removing a path touches its nearest surviving ancestor, and
-  // creating or renaming one also moves its own ctime. `parents` keeps the
-  // directories checked, so it must be newer than what was seen of `path`.
+  // creating or renaming one also moves its own ctime, which `entry` holds.
+  // `parents` keeps the directories checked, so it must be newer than `entry`
+  // and than what was seen of `path`.
   const addedOrRemovedDuringCall = (
     path: string,
-    parents: Map<string, BigIntStats | null>
+    entry: Seen | null,
+    parents: Map<string, Seen | null>
   ): boolean => {
-    const s = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    const ctime = s && ownCtime(s);
-    if (ctime && ctime < startedOf(path)) return false;
+    if (entry?.ctimeNs && entry.ctimeNs < startedOf(path)) return false;
     for (let dir = dirname(path); ; dir = dirname(dir)) {
       let parent = parents.get(dir);
       if (parent === undefined) {
-        parent = statOrNull(dir);
+        [parent] = seeAll([dir]);
         parents.set(dir, parent);
       }
       if (parent) {
@@ -1092,25 +1143,30 @@ function fingerprintTrace(
     }
   };
 
-  const stats = new Map<string, BigIntStats | null>();
-  for (const path of paths) stats.set(path, statOrNull(path));
+  const stats = new Map<string, Seen | null>();
+  const read = [...paths];
+  for (const [i, s] of seeAll(read).entries()) stats.set(read[i], s);
   // A stat reports a file's size and times as well as whether it exists, and
   // the tracers log it as a probe, so a probed file is checked as if read.
-  for (const path of probed) {
-    if (stats.has(path) || written.has(path)) continue;
-    const s = statOrNull(path);
-    if (s?.isFile()) stats.set(path, s);
+  const onlyProbed = [...probed].filter(
+    (path) => !stats.has(path) && !written.has(path)
+  );
+  for (const [i, s] of seeAll(onlyProbed).entries()) {
+    if (s?.isFile) stats.set(onlyProbed[i], s);
   }
 
   const inputs: Fingerprints['inputs'] = [];
   const listed = new Set(dirs);
-  const unhashed: Array<[path: string, s: BigIntStats]> = [];
-  const inputParents = new Map<string, BigIntStats | null>();
+  const unhashed: Array<[path: string, s: Seen]> = [];
+  const inputParents = new Map<string, Seen | null>();
   for (const path of [...stats.keys()].sort()) {
     const s = stats.get(path);
     if (!s) {
       // Gone because the run removed what it wrote: absent is what it left.
-      if (!written.has(path) && addedOrRemovedDuringCall(path, inputParents))
+      if (
+        !written.has(path) &&
+        addedOrRemovedDuringCall(path, seeAll([path], false)[0], inputParents)
+      )
         return changed(path);
       inputs.push([toStored(path), '-']);
       continue;
@@ -1118,13 +1174,13 @@ function fingerprintTrace(
     // A tracer can log a directory open as a read, as Windows does for the
     // open behind readdir. Checking it as a listing makes one the call could
     // not open miss once it can be listed.
-    if (s.isDirectory()) {
+    if (s.isDirectory) {
       if (!isUnder(path, workspaceDataDirectory)) listed.add(path);
       continue;
     }
     if (changedDuringCall(path, s)) return changed(path);
     const before = known.get(toStored(path));
-    if (before?.startsWith(`${describe(s)}|`)) {
+    if (before?.startsWith(`${s.stat}|`)) {
       inputs.push([toStored(path), before]);
     } else {
       unhashed.push([path, s]);
@@ -1143,12 +1199,13 @@ function fingerprintTrace(
   for (const dir of [...listed].sort()) {
     // Fingerprint before stat, so an entry added in between moves the mtime.
     const fp = listingFingerprint(dir);
-    try {
-      if (changedDuringCall(dir, statSync(dir, { bigint: true })))
-        return changed(dir);
-    } catch {
-      if (addedOrRemovedDuringCall(dir, new Map())) return changed(dir);
-    }
+    const [s] = seeAll([dir]);
+    if (
+      s
+        ? changedDuringCall(dir, s)
+        : addedOrRemovedDuringCall(dir, seeAll([dir], false)[0], new Map())
+    )
+      return changed(dir);
     listings.push([toStored(dir), fp]);
   }
 
@@ -1156,15 +1213,19 @@ function fingerprintTrace(
   const probedPaths = [...probed];
   // Before the checks, so a path created in between moves the parent's mtime.
   const kinds = pathKinds(probedPaths);
-  const probeParents = new Map<string, BigIntStats | null>();
+  const entries = seeAll(probedPaths, false);
+  const probeParents = new Map<string, Seen | null>();
   for (const [i, path] of probedPaths.entries()) {
-    if (!written.has(path) && addedOrRemovedDuringCall(path, probeParents))
+    if (
+      !written.has(path) &&
+      addedOrRemovedDuringCall(path, entries[i], probeParents)
+    )
       return changed(path);
     probes.push([toStored(path), kinds[i]]);
   }
   // Stored paths sort the same in every checkout, so equal content is one entry.
-  for (const entries of [inputs, listings, probes]) {
-    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const recorded of [inputs, listings, probes]) {
+    recorded.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   }
   return { inputs, listings, probes };
 }

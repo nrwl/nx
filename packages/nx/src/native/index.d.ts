@@ -1888,6 +1888,17 @@ export declare function parseTaskStatus(stringStatus: string): TaskStatus
  */
 export declare function pathKinds(paths: Array<string>): Array<string>
 
+/** What `stat` reports for a batch of paths, by position. */
+export interface PathStats {
+  /** 0 for an absent path, 1 for a file, 2 for a directory and 3 for the rest. */
+  kinds: Uint8Array
+  /** As `changedStats` takes them. */
+  stats: Array<string>
+  mtimes: BigInt64Array
+  /** 0 for a hardlinked file, whose ctime other links to it move. */
+  ctimes: BigInt64Array
+}
+
 /** What JS knows of the run's environment, which the summary reads */
 export interface PerformanceEnv {
   /** The `hash*` measures JS made, as absolute `[start, end]` epoch ms */
@@ -2231,6 +2242,12 @@ export interface StartedTaskUltracache {
 
 /** Idempotent */
 export declare function startProcessMetricsCollection(): void
+
+/**
+ * Stats every path, or with `follow_links` off the links themselves. `null` off
+ * Unix.
+ */
+export declare function statPaths(paths: Array<string>, followLinks: boolean): PathStats | null
 
 /** Returns false if collection was not running */
 export declare function stopProcessMetricsCollection(): boolean

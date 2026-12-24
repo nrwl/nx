@@ -60,12 +60,25 @@ vi.mock('../../../hasher/file-hasher', async (importOriginal) => {
     await importOriginal<typeof import('../../../hasher/file-hasher')>();
   return { ...hasher, hashFile: vi.fn(hasher.hashFile) };
 });
+vi.mock('../../../native', async (importOriginal) => {
+  const native = await importOriginal<typeof import('../../../native')>();
+  return {
+    ...native,
+    hashFiles: vi.fn(native.hashFiles),
+    statPaths: vi.fn(native.statPaths),
+  };
+});
 vi.mock('../../../utils/workspace-context', () => ({
   globWithWorkspaceContext: vi.fn(async () => []),
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
-import { PluginCache, WorkspaceContext } from '../../../native';
+import {
+  hashFiles,
+  PluginCache,
+  statPaths,
+  WorkspaceContext,
+} from '../../../native';
 import { removeDbConnections } from '../../../utils/db-connection';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import {
@@ -1091,20 +1104,22 @@ describe('CreateNodesCache', () => {
   });
 
   it('should not store when an input is edited between its stat and its hash', async () => {
-    const real = vi.mocked(hashFile).getMockImplementation()!;
-    vi.mocked(hashFile).mockImplementationOnce((path) => {
-      writeFileSync(path, 'edited after the stat');
-      return real(path);
+    const real = vi.mocked(hashFiles).getMockImplementation()!;
+    vi.mocked(hashFiles).mockImplementationOnce((paths) => {
+      writeFileSync(a, 'edited after the stat');
+      return real(paths);
     });
-    await cache.store(
-      configFiles,
-      context,
-      [...results],
-      t([a]),
-      later(),
-      true
-    );
-    expect(await cache.lookup(configFiles, context)).toBeNull();
+    expect(
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a]),
+        later(),
+        true
+      )
+    ).toBe(false);
+    expect(readFileSync(a, 'utf8')).toBe('edited after the stat');
   });
 
   it('should reuse results until an input changes', async () => {
@@ -1313,16 +1328,16 @@ describe('CreateNodesCache', () => {
     it('should record what a probe saw when the path appears as it is checked', async () => {
       const flag = join(dir, 'FLAG');
       const started = await stampAfter(a);
-      const realStat = vi.mocked(statSync).getMockImplementation()!;
+      const realStat = vi.mocked(statPaths).getMockImplementation()!;
       let created = false;
-      vi.mocked(statSync).mockImplementation(((path: any, options?: any) => {
-        const result = realStat(path, options);
-        if (path === dir && !created) {
+      vi.mocked(statPaths).mockImplementation((paths, followLinks) => {
+        const result = realStat(paths, followLinks);
+        if (paths.includes(dir) && !created) {
           created = true;
           writeFileSync(flag, '');
         }
         return result;
-      }) as typeof statSync);
+      });
       try {
         await cache.store(
           configFiles,
@@ -1333,7 +1348,7 @@ describe('CreateNodesCache', () => {
           true
         );
       } finally {
-        vi.mocked(statSync).mockImplementation(realStat);
+        vi.mocked(statPaths).mockImplementation(realStat);
       }
       expect(created).toBe(true);
       expect(await cache.lookup(configFiles, context)).toBeNull();

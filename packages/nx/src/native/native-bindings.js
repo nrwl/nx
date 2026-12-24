@@ -954,6 +954,7 @@ module.exports.restoreTerminal = nativeBinding.restoreTerminal
 module.exports.RunMode = nativeBinding.RunMode
 module.exports.silenceTerminal = nativeBinding.silenceTerminal
 module.exports.startProcessMetricsCollection = nativeBinding.startProcessMetricsCollection
+module.exports.statPaths = nativeBinding.statPaths
 module.exports.stopProcessMetricsCollection = nativeBinding.stopProcessMetricsCollection
 module.exports.subscribeToProcessMetrics = nativeBinding.subscribeToProcessMetrics
 module.exports.SupportedEditor = nativeBinding.SupportedEditor

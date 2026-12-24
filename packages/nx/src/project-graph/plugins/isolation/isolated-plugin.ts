@@ -216,6 +216,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private activeCalls = 0;
   private startedCalls = 0;
   private loadCache: LoadResultCache<LoadResultPayload> | null = null;
+  /** Stores what the worker answered when it loaded, once that delays no call. */
+  private storeLoad: (() => void) | null = null;
   /** The hooks this instance was set up with before its worker started. */
   private expectedHooks: { hooks: string; declared: boolean } | null = null;
   private exitHandler:
@@ -389,26 +391,26 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       );
       this.dropReadTrace();
     }
-    if (
-      this.loadCache &&
-      trace &&
-      envReads &&
-      startedNs &&
-      this.envHeldSince(envGeneration)
-    ) {
-      try {
-        this.loadCache.store(
-          loadResult,
-          { ...trace, env: envReads },
-          startedNs
-        );
-      } catch (e) {
-        logger.verbose(
-          `[isolated-plugin] could not cache the load result for "${this.name}": ${e}`
-        );
-      }
+    const { loadCache } = this;
+    if (loadCache && trace && envReads && startedNs) {
+      this.storeLoad = () => {
+        if (!this.envHeldSince(envGeneration)) return;
+        try {
+          loadCache.store(loadResult, { ...trace, env: envReads }, startedNs);
+        } catch (e) {
+          logger.verbose(
+            `[isolated-plugin] could not cache the load result for "${this.name}": ${e}`
+          );
+        }
+      };
     }
     return loadResult;
+  }
+
+  private flushLoadStore(): void {
+    const store = this.storeLoad;
+    this.storeLoad = null;
+    store?.();
   }
 
   /** Reports a plugin whose worker registers other hooks than it was set up with. */
@@ -1002,7 +1004,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     let stored = false;
     let recorded: CallReads | null = null;
     try {
-      const result = await send({ traceId, bypassPluginCaches });
+      const answer = send({ traceId, bypassPluginCaches });
+      // The host is idle while the workers answer.
+      if (this.storeLoad) setImmediate(() => this.flushLoadStore());
+      const result = await answer;
       if (result.success === false) {
         throw result.error;
       }
@@ -1287,6 +1292,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   shutdown(): void {
+    this.flushLoadStore();
     this.cancelScheduledShutdown();
     // Not `_alive`: that is only set once the worker answers a load, so gating
     // on it would leave a worker that never got that far running.
