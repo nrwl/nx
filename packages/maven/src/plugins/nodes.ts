@@ -3,7 +3,7 @@ import { hashObject, hashWithWorkspaceContext } from '@nx/devkit/internal';
 import { relative } from 'path';
 import { nxVersion } from '../utils/versions';
 import { DEFAULT_OPTIONS, MavenPluginOptions } from './types';
-import { runMavenAnalysis } from './maven-analyzer';
+import { isAnalysisCurrent, runMavenAnalysis } from './maven-analyzer';
 import {
   getCachePath,
   readMavenCache,
@@ -65,7 +65,7 @@ export const createNodes: CreateNodes<MavenPluginOptions> = [
       let mavenData = opts.verbose ? null : mavenCache.get(hash);
 
       // If no cached data or cache is stale, run fresh Maven analysis
-      if (!mavenData) {
+      if (!mavenData || !isAnalysisCurrent(mavenData)) {
         try {
           mavenData = await runMavenAnalysis(context.workspaceRoot, {
             ...opts,
