@@ -1258,7 +1258,7 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
 
   /**
    * Whether the worker started under the env a cache key hashes now: the
-   * daemon's env has not changed since `generation`, which the worker has.
+   * daemon's env has not changed since `generation`, and the worker started then.
    */
   private envHeldSince(generation: number): boolean {
     return (
@@ -1278,7 +1278,6 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     if (!this._alive) {
       return;
     }
-    // The update reaches the worker before any request sent after it.
     const result = await this.sendRequest('setWorkerEnv', env);
     if (result.success === false) {
       throw result.error;

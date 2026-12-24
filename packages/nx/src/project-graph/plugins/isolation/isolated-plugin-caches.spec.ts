@@ -1307,7 +1307,7 @@ describe('IsolatedPlugin caches', () => {
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
     });
 
-    /** Loads the plugin with everything but its worker's answers real. */
+    /** Loads the plugin with its real start, restart and shutdown, on a fake worker. */
     async function loadWithWorker(onLoad: Array<() => void> = []) {
       startWorker();
       vi.mocked(IsolatedPlugin.prototype.shutdown).mockRestore();
