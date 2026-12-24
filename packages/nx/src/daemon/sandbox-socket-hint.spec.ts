@@ -1,14 +1,14 @@
 import type { MockedFunction } from 'vitest';
 import { withEnvironmentVariables } from '../internal-testing-utils/with-environment';
-import { detectAiAgent } from '../native';
+import { detectAiAgent } from '../native-bindings';
 import { isSandbox } from '../utils/is-sandbox';
 import {
   sandboxSocketHint,
   type SandboxSocketHintOptions,
 } from './sandbox-socket-hint';
 
-vi.mock('../native', async () => ({
-  ...(await vi.importActual('../native')),
+vi.mock('../native-bindings', async () => ({
+  ...(await vi.importActual('../native-bindings')),
   detectAiAgent: vi.fn(() => null),
 }));
 

@@ -1,4 +1,4 @@
-import type { ChangeBatch, WatchEvent } from '../../../native';
+import type { ChangeBatch, WatchEvent } from '../../../native-bindings';
 import type { DaemonGraphRevision } from '../project-graph-incremental-recomputation';
 import {
   decodeMessagePack,

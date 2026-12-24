@@ -1,7 +1,7 @@
 import type { Mock } from 'vitest';
 import { join } from 'path';
 import type { ProjectGraph } from '../config/project-graph';
-import type { HashInputs } from '../native';
+import type { HashInputs } from '../native-bindings';
 import { workspaceRoot } from '../utils/workspace-root';
 
 // ── Mocks must be declared BEFORE imports that use them ─────────────────────

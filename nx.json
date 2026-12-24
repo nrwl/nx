@@ -33,8 +33,8 @@
     "native": [
       "{projectRoot}/**/*.rs",
       "{projectRoot}/**/Cargo.*",
-      "{projectRoot}/src/native/dts-header.d.ts",
-      "{projectRoot}/src/executors/run-commands/schema.json",
+      "{projectRoot}/src/native-bindings/dts-header.d.ts",
+      "{workspaceRoot}/packages/nx/src/executors/run-commands/schema.json",
       "{workspaceRoot}/Cargo.toml",
       "{workspaceRoot}/Cargo.lock",
       "{workspaceRoot}/clippy.toml",
@@ -162,8 +162,7 @@
         "native",
         "^native",
         "{projectRoot}/**/*.snap",
-        "{projectRoot}/src/native/**/fixtures/**/*",
-        "{projectRoot}/fixtures/**/*"
+        "{projectRoot}/**/fixtures/**/*"
       ],
       "dependsOn": ["^test-native"],
       "executor": "@monodon/rust:test",
@@ -179,14 +178,14 @@
         "inputs": [
           "...",
           {
-            "fileset": "{workspaceRoot}/packages/nx/src/native/*.node",
+            "fileset": "{workspaceRoot}/packages/nx/src/native-bindings/*.node",
             "includeIgnored": true,
             "always": true
           }
         ],
         "ultracache": {
           "...": true,
-          "ignoreReads": ["packages/nx/src/native/*.node"]
+          "ignoreReads": ["packages/nx/src/native-bindings/*.node"]
         }
       },
       {
@@ -309,10 +308,7 @@
   "plugins": [
     "./tools/workspace-plugin/src/plugins/copy-assets-plugin.ts",
     "./tools/workspace-plugin/src/plugins/examples-plugin.ts",
-    {
-      "plugin": "@monodon/rust",
-      "exclude": ["packages/nx/src/native/Cargo.toml"]
-    },
+    "@monodon/rust",
     {
       "plugin": "@nx/vite/plugin",
       "include": [

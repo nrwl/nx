@@ -75,7 +75,7 @@ async function main() {
     process.argv[2] !== 'completion'
   ) {
     const { assertSupportedPlatform } =
-      await import('../src/native/assert-supported-platform.js');
+      await import('../src/native-bindings/assert-supported-platform.js');
     assertSupportedPlatform();
   }
 

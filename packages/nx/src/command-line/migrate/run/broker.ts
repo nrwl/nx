@@ -10,7 +10,7 @@
 import { randomBytes } from 'crypto';
 import { existsSync, readdirSync, rmSync } from 'fs';
 import { join } from 'path';
-import { FileLock, IS_WASM } from '../../../native';
+import { FileLock, IS_WASM } from '../../../native-bindings';
 import { readJsonFile, writeJsonFile } from '../../../utils/fileutils';
 import { parseJson } from '../../../utils/json';
 import { prettyTime } from '../../../tasks-runner/life-cycles/pretty-time';

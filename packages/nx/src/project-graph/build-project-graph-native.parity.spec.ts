@@ -184,7 +184,7 @@ describe('project graph construction parity', () => {
   }
 
   async function viaEngine(nxJson: any) {
-    const { WorkspaceContext } = await import('../native');
+    const { WorkspaceContext } = await import('../native-bindings');
     const {
       readNativeGraphInput,
       resolveContinuousExecutors,

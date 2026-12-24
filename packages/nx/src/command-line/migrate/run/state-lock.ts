@@ -15,7 +15,7 @@
 import { randomBytes } from 'crypto';
 import { type Dirent, mkdirSync, readdirSync } from 'fs';
 import { join } from 'path';
-import { FileLock, IS_WASM } from '../../../native';
+import { FileLock, IS_WASM } from '../../../native-bindings';
 import { MIGRATE_RUNS_RELATIVE_DIR } from '../agentic/types';
 import { singleLine } from '../text';
 import {

@@ -8,7 +8,7 @@ vi.mock('child_process', async () => ({
   spawnSync: vi.fn(),
   execSync: vi.fn(),
 }));
-vi.mock('../native', () => ({ ChildProcess: class {} }));
+vi.mock('../native-bindings', () => ({ ChildProcess: class {} }));
 vi.mock('./package-manager', () => ({
   detectPackageManager: vi.fn(),
   getPackageManagerCommand: vi.fn(),

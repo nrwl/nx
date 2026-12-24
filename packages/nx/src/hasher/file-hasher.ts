@@ -1,8 +1,8 @@
 // Loaded on first use; a top-level import breaks unit tests in the Nx repo.
 // Cached because each `require` call re-resolves the module.
-let native: typeof import('../native') | undefined;
-function getNative(): typeof import('../native') {
-  return (native ??= require('../native'));
+let native: typeof import('../native-bindings') | undefined;
+function getNative(): typeof import('../native-bindings') {
+  return (native ??= require('../native-bindings'));
 }
 
 export function hashArray(content: Array<string | null | undefined>): string {

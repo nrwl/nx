@@ -29,7 +29,7 @@ import {
 } from '../../../daemon/client/daemon-environment';
 import { isOnDaemon } from '../../../daemon/is-on-daemon';
 import { hashArray, hashFile, hashObject } from '../../../hasher/file-hasher';
-import { isReflectedDaemonEnvVar } from '../../../native';
+import { isReflectedDaemonEnvVar } from '../../../native-bindings';
 import { workspaceDataDirectory } from '../../../utils/cache-directory';
 import { logger } from '../../../utils/logger';
 import { NX_TMP_DIR } from '../../../utils/nx-tmp-dir';

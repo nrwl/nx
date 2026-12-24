@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import { flushChanges, FsTree } from '../generators/tree';
-import { isAiAgent } from '../native';
+import { isAiAgent } from '../native-bindings';
 import { readJsonFile } from '../utils/fileutils';
 import { parseJson } from '../utils/json';
 import { isSandbox } from '../utils/is-sandbox';

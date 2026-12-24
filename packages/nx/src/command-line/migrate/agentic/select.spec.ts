@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-vi.mock('../../../native', async (importOriginal) => ({
+vi.mock('../../../native-bindings', async (importOriginal) => ({
   ...(await importOriginal<any>()),
   isAiAgent: vi.fn(() => false),
 }));
@@ -19,7 +19,7 @@ vi.mock('../../../utils/output', () => ({
   },
 }));
 
-import { isAiAgent } from '../../../native';
+import { isAiAgent } from '../../../native-bindings';
 import { autocomplete } from '@clack/prompts';
 import { output } from '../../../utils/output';
 import { parseJson } from '../../../utils/json';

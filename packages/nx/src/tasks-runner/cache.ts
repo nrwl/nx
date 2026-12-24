@@ -10,7 +10,7 @@ import {
   parseMaxCacheSize as nativeParseMaxCacheSize,
   sweepBatchOutputs as nativeSweepBatchOutputs,
   notifyTaskOutputs,
-} from '../native';
+} from '../native-bindings';
 import {
   NxCloudClientUnavailableError,
   verifyOrUpdateNxCloudClient,

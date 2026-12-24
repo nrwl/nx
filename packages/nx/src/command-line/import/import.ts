@@ -50,7 +50,7 @@ import {
   checkCompatibleWithPlugins,
   updatePluginsInNxJson,
 } from '../init/implementation/check-compatible-with-plugins';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 import {
   logProgress,
   writeAiOutput,

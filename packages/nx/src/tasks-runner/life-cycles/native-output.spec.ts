@@ -1,7 +1,7 @@
 import type { Task } from '../../config/task-graph';
 import { createNativeOutput } from './native-output';
 
-vi.mock('../../native', () => ({
+vi.mock('../../native-bindings', () => ({
   createOutput: (settings: unknown) => settings,
 }));
 vi.mock('../../config/nx-json', () => ({ readNxJson: () => ({}) }));

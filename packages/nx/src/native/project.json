@@ -1,0 +1,12 @@
+{
+  "name": "nx_core",
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "targets": {
+    "test-native": {
+      "inputs": [
+        "...",
+        "{workspaceRoot}/packages/nx/src/project-graph/utils/__fixtures__/merge-create-nodes-args.json"
+      ]
+    }
+  }
+}

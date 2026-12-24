@@ -3,7 +3,10 @@ import { existsSync, readFileSync, unlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { randomBytes } from 'crypto';
-import { killProcessTree, killProcessTreeGraceful } from '../index';
+import {
+  killProcessTree,
+  killProcessTreeGraceful,
+} from '../native-bindings/index';
 
 function tmpFile(prefix: string): string {
   return join(tmpdir(), `nx-test-${prefix}-${randomBytes(4).toString('hex')}`);

@@ -9,7 +9,7 @@ import {
   type BigIntStats,
 } from 'fs';
 import { join } from 'path';
-import { IS_WASM } from '../../../native';
+import { IS_WASM } from '../../../native-bindings';
 import { readJsonFile, writeJsonFile } from '../../../utils/fileutils';
 import { publishFileAtomically } from './atomic-write';
 import {

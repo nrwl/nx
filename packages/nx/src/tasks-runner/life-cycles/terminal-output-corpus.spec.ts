@@ -44,7 +44,7 @@ vi.mock('picocolors', async (importOriginal) => {
   });
   return Object.assign(mocked, { default: mocked });
 });
-vi.mock('../../native', async (importOriginal) => {
+vi.mock('../../native-bindings', async (importOriginal) => {
   const { isLogGroupingEnabled } = await import('../../utils/output');
   const real = await importOriginal<Record<string, any>>();
   const createOutput = (settings: any) => {

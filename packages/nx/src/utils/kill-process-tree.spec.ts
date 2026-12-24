@@ -6,7 +6,7 @@ const native = vi.hoisted(() => ({
   killProcessTree: vi.fn(),
   killProcessTreeGraceful: vi.fn(async () => {}),
 }));
-vi.mock('../native', () => ({
+vi.mock('../native-bindings', () => ({
   get IS_WASM() {
     return native.wasm;
   },

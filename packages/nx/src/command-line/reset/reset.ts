@@ -11,7 +11,7 @@ import {
 } from '../../utils/cache-directory';
 import { output } from '../../utils/output';
 import { globalSpinner } from '../../utils/spinner';
-import { getNativeFileCacheLocationToDelete } from '../../native/native-file-cache-location';
+import { getNativeFileCacheLocationToDelete } from '../../native-bindings/native-file-cache-location';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { ResetCommandOptions } from './command-object';
 import { getCloudClient } from '../../nx-cloud/utilities/client';

@@ -21,7 +21,7 @@ import {
   UltracacheConfigurations,
   NxWorkspaceFilesExternals,
   hasTaskInputSubscribers,
-} from '../native';
+} from '../native-bindings';
 import type { UltracacheConfigurationVersion } from '../daemon/message-types/messages';
 
 // Re-export HashInputs from native module for public API

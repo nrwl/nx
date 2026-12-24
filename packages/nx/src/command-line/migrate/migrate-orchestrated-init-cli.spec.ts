@@ -78,8 +78,8 @@ mockCjsModule(import.meta.url, './agentic/select', {
 
 // Hoisted with the mock: the native module is read at import time.
 const wasm = vi.hoisted(() => ({ active: false }));
-vi.mock('../../native', async () => ({
-  ...(await vi.importActual('../../native')),
+vi.mock('../../native-bindings', async () => ({
+  ...(await vi.importActual('../../native-bindings')),
   get IS_WASM() {
     return wasm.active;
   },
@@ -176,7 +176,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { FileLock } from '../../native';
+import { FileLock } from '../../native-bindings';
 import { output } from '../../utils/output';
 import { migrate } from './migrate';
 

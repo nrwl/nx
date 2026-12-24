@@ -10,6 +10,10 @@ export default defineConfig({
     // `nx` resolves to the published package, which ships dist and no src, so
     // its `@nx/nx-source` exports point at files that aren't there.
     alias: [
+      {
+        find: /^nx\/src\/native(\/.*)?$/,
+        replacement: `${import.meta.dirname}/src/native-bindings$1`,
+      },
       { find: /^nx\/src\/(.*)$/, replacement: `${import.meta.dirname}/src/$1` },
       { find: /^nx\/bin\/(.*)$/, replacement: `${import.meta.dirname}/bin/$1` },
       // Source uses CJS-style namespace access (yargs.terminalWidth()); the
@@ -26,7 +30,7 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['**/*.spec.ts'],
-    exclude: ['src/native/tui/**', '**/node_modules/**'],
+    exclude: ['**/node_modules/**'],
     setupFiles: ['./vitest.setup.mts'],
     // Isolated plugin workers boot via swc (see isolated-plugin.ts). Under the
     // previous ts-node boot they cost ~2.8s each, which pushed the graph
@@ -44,12 +48,12 @@ export default defineConfig({
     server: {
       deps: {
         // The napi loader runs under node, not vite, for every import and
-        // every lazy `require('../native')` alike, so a worker holds a single
+        // every lazy `require('../native-bindings')` alike, so a worker holds a single
         // copy of the binding. Two copies are two jemalloc heaps, and a value
         // freed by the heap that did not allocate it kills the worker.
         external: [
-          /src\/native\/index\.js/,
-          /src\/native\/native-bindings\.js/,
+          /src\/native-bindings\/index\.js/,
+          /src\/native-bindings\/native-bindings\.js/,
           /\.node$/,
         ],
       },

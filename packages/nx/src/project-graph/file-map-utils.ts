@@ -8,7 +8,7 @@ import type {
   ProjectConfiguration,
   ProjectsConfigurations,
 } from '../config/workspace-json-project-json';
-import { NxWorkspaceFilesExternals } from '../native';
+import { NxWorkspaceFilesExternals } from '../native-bindings';
 import {
   getAllFileDataInContext,
   updateProjectFiles,

@@ -4,7 +4,7 @@ import {
   createNodesWithNativeCorePlugin,
   IS_WASM,
   nativeExperimentEnabled,
-} from '../../native';
+} from '../../native-bindings';
 import * as PackageJsonPlugin from '../../plugins/package-json';
 import { buildPackageJsonPatterns } from '../../plugins/package-json/create-nodes';
 import { ProjectJsonProjectsPlugin } from '../../plugins/project-json/build-nodes/project-json';

@@ -33,8 +33,8 @@ import {
   RunMode,
   type TerminalOutput,
   type TuiSummary,
-} from '../native';
-import { prepareProjectGraphForRust } from '../native/transform-objects';
+} from '../native-bindings';
+import { prepareProjectGraphForRust } from '../native-bindings/transform-objects';
 import {
   runPostTasksExecution,
   runPreTasksExecution,
@@ -257,8 +257,8 @@ async function getTerminalOutputLifeCycle(
     process.stderr.write = patchedWrite as any;
 
     const { AppLifeCycle, restoreTerminal } = await handleImport<
-      typeof import('../native')
-    >('../native/index.js', __dirname);
+      typeof import('../native-bindings')
+    >('../native-bindings/index.js', __dirname);
     let appLifeCycle: InstanceType<typeof AppLifeCycle> | undefined;
 
     const isRunOne = initiatingProject != null;

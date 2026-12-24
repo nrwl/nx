@@ -1,11 +1,11 @@
 import { NxJsonConfiguration } from '../../config/nx-json';
 import { ProjectGraph } from '../../config/project-graph';
-import { locateTouchedProjects } from '../../native';
+import { locateTouchedProjects } from '../../native-bindings';
 import { capabilitiesOfConfiguredPlugins } from '../plugins/get-plugins';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { FileChange, isDeletedFile } from '../file-utils';
 import { getTouchedProjects as getJSTouchedProjects } from '../../plugins/js/project-graph/affected/touched-projects';
-import { transformProjectGraphForLocators } from '../../native/transform-objects';
+import { transformProjectGraphForLocators } from '../../native-bindings/transform-objects';
 
 /** Runs every locator and returns what each one marked, duplicates included. */
 export async function runTouchedProjectLocators(

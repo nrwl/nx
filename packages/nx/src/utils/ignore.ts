@@ -1,5 +1,5 @@
 import ignore = require('ignore');
-import { getHardcodedIgnorePatterns } from '../native/index';
+import { getHardcodedIgnorePatterns } from '../native-bindings/index';
 import { readFileIfExisting } from './fileutils';
 import { workspaceRoot } from './workspace-root';
 import { Tree } from '../generators/tree';

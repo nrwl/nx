@@ -17,7 +17,7 @@ describe('daemon recomputation through the workspace context engine', () => {
     vi.doUnmock('../../project-graph/native-project-graph-engine');
     vi.doUnmock('../../project-graph/plugins/get-plugins');
     vi.doUnmock('../../project-graph/nx-deps-cache');
-    vi.doUnmock('../../native');
+    vi.doUnmock('../../native-bindings');
     // Survives vi.resetModules(), and the next load would log as the daemon.
     global.NX_DAEMON = undefined;
     fs.cleanup();
@@ -38,8 +38,8 @@ describe('daemon recomputation through the workspace context engine', () => {
       ...(await vi.importActual('../../project-graph/plugins/get-plugins')),
       getPluginsSeparated,
     }));
-    vi.doMock('../../native', async () => ({
-      ...(await vi.importActual('../../native')),
+    vi.doMock('../../native-bindings', async () => ({
+      ...(await vi.importActual('../../native-bindings')),
       serializeNativeGraph: () => ({ projectGraph: '{}', sourceMaps: '{}' }),
     }));
     vi.doMock('../../project-graph/nx-deps-cache', async () => {

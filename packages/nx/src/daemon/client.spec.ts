@@ -1,7 +1,7 @@
 async function clientClassUnder(isWasm: boolean): Promise<string> {
   vi.resetModules();
-  vi.doMock('../native', async () => ({
-    ...(await vi.importActual('../native')),
+  vi.doMock('../native-bindings', async () => ({
+    ...(await vi.importActual('../native-bindings')),
     IS_WASM: isWasm,
     nativeExperimentEnabled: () => true,
   }));
@@ -11,7 +11,7 @@ async function clientClassUnder(isWasm: boolean): Promise<string> {
 
 describe('daemonClient under NX_NATIVE_EXPERIMENT', () => {
   afterEach(() => {
-    vi.doUnmock('../native');
+    vi.doUnmock('../native-bindings');
   });
 
   it('uses the native client', async () => {

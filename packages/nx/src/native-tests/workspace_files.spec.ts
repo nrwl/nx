@@ -1,7 +1,7 @@
-import { WorkspaceContext } from '../index';
-import { TempFs } from '../../internal-testing-utils/temp-fs';
-import { NxJsonConfiguration } from '../../config/nx-json';
-import { cacheDirectoryForWorkspace } from '../../utils/cache-directory';
+import { WorkspaceContext } from '../native-bindings/index';
+import { TempFs } from '../internal-testing-utils/temp-fs';
+import { NxJsonConfiguration } from '../config/nx-json';
+import { cacheDirectoryForWorkspace } from '../utils/cache-directory';
 
 describe('Workspace Context', () => {
   it('should gather workspace file information', async () => {
@@ -468,8 +468,8 @@ describe('Workspace Context', () => {
 
 describe('WorkspaceContext.ready', () => {
   it('resolves once the files exist without blocking the event loop while the walk runs', async () => {
-    const { WorkspaceContext } = require('../index');
-    const { TempFs } = require('../../internal-testing-utils/temp-fs');
+    const { WorkspaceContext } = require('../native-bindings/index');
+    const { TempFs } = require('../internal-testing-utils/temp-fs');
     const fs = new TempFs('workspace-context-ready');
     const files: Record<string, string> = {};
     for (let i = 0; i < 4000; i++)

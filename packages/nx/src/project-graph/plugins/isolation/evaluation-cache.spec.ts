@@ -65,7 +65,7 @@ vi.mock('../../../utils/workspace-context', () => ({
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
-import { PluginCache } from '../../../native';
+import { PluginCache } from '../../../native-bindings';
 import { removeDbConnections } from '../../../utils/db-connection';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import {

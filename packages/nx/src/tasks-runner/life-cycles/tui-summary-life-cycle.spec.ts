@@ -1,7 +1,7 @@
 import { EOL } from 'os';
 import { stripVTControlCharacters } from 'util';
 import { Task } from '../../config/task-graph';
-import { TaskStatus as NativeTaskStatus } from '../../native';
+import { TaskStatus as NativeTaskStatus } from '../../native-bindings';
 import * as taskHistoryUtils from '../../utils/task-history';
 import { getTuiTerminalSummaryLifeCycle } from './tui-summary-life-cycle';
 import { TaskMetadata } from '../life-cycle';

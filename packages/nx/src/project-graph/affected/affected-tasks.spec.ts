@@ -63,7 +63,7 @@ vi.mock('../project-graph', async (importOriginal) => {
 const nativeAffectedTasks = vi.hoisted(() => ({
   projectFiles: [] as unknown[],
 }));
-vi.mock('../../native', async (importOriginal) => {
+vi.mock('../../native-bindings', async (importOriginal) => {
   const actual = await importOriginal<any>();
   return {
     ...actual,
@@ -91,7 +91,7 @@ import {
   closeDbConnection,
   connectToNxDb,
   UltracacheConfigurationStore,
-} from '../../native';
+} from '../../native-bindings';
 import { createHash } from 'crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';

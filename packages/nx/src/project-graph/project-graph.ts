@@ -16,7 +16,7 @@ import {
   markDaemonAsDisabled,
   writeDaemonLogs,
 } from '../daemon/tmp-dir';
-import { FileLock, IS_WASM } from '../native';
+import { FileLock, IS_WASM } from '../native-bindings';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import { preventRecursionInGraphConstruction } from './prevent-recursion';
 import {

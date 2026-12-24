@@ -43,7 +43,7 @@ const from = join(
   debug ? 'debug' : 'release',
   binary
 );
-const to = join('packages', 'nx', 'src', 'native', binary);
+const to = join('packages', 'nx', 'src', 'native-bindings', binary);
 copyFileSync(from, to);
 chmodSync(to, 0o755);
 console.log(from, '=>', to);

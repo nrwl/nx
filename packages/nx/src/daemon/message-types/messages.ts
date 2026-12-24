@@ -4,7 +4,7 @@ import type {
   DaemonPush,
   DaemonRequest,
   DaemonResponses,
-} from '../../native';
+} from '../../native-bindings';
 
 export type {
   AgentStatusInfo,
@@ -25,7 +25,7 @@ export type {
   SetNxConsolePreferenceAndInstallResponse,
   SharedTaskEnvs,
   UltracacheConfigurationVersion,
-} from '../../native';
+} from '../../native-bindings';
 
 export type DaemonMessage = DaemonRequest & DaemonEnvelope;
 

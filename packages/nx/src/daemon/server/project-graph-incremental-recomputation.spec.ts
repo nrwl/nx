@@ -479,7 +479,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const notifiedTags: string[][] = [];
     registerProjectGraphRecomputationListener(
@@ -593,7 +593,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const notifiedTags: string[][] = [];
     registerProjectGraphRecomputationListener(
@@ -696,7 +696,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { getCachedSerializedProjectGraphPromise } =
       await import('./project-graph-incremental-recomputation');
     const { handleWatchEvents } = await import('./handle-watch-events');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const first = getCachedSerializedProjectGraphPromise();
     while (!firstRetrieveDone) {
@@ -789,7 +789,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const notifiedTags: string[][] = [];
     registerProjectGraphRecomputationListener(
@@ -898,7 +898,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { getCachedSerializedProjectGraphPromise } =
       await import('./project-graph-incremental-recomputation');
     const { handleWatchEvents } = await import('./handle-watch-events');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const first = getCachedSerializedProjectGraphPromise();
     while (!firstRetrieveDone) {
@@ -1089,7 +1089,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const waitFor = waitForIn(ctx);
     const envPath = join(fs.tempDir, 'libs/foo/.env.e2e');
@@ -1182,7 +1182,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const first = await getCachedSerializedProjectGraphPromise();
     expect(first.projectGraph.nodes.foo.data.tags).toEqual(['env:PORT=4200']);
@@ -1274,7 +1274,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const waitFor = waitForIn(ctx);
     const envPath = join(fs.tempDir, 'libs/foo/.env.e2e');
@@ -1384,7 +1384,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const waitFor = waitForIn(ctx);
     const envPath = join(fs.tempDir, 'libs/foo/.env.e2e');
@@ -1501,7 +1501,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const waitFor = waitForIn(ctx);
     const trackedPath = join(fs.tempDir, 'libs/foo/.env.k');
@@ -1627,7 +1627,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const waitFor = waitForIn(ctx);
     const trackedPath = join(fs.tempDir, 'libs/foo/.env.k');
@@ -1769,7 +1769,7 @@ describe('pending dotenv replay before serving a graph', () => {
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { nxProjectGraph } =
       await import('../../project-graph/nx-deps-cache');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const waitFor = waitForIn(ctx);
     const trackedPath = join(fs.tempDir, 'libs/foo/.env.k');
@@ -1917,7 +1917,7 @@ describe('pending dotenv replay before serving a graph', () => {
       scheduleProjectGraphRecomputation,
     } = pgir;
     const { handleWatchEvents } = await import('./handle-watch-events');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const waitFor = waitForIn(ctx);
 
@@ -2023,7 +2023,7 @@ describe('pending dotenv replay before serving a graph', () => {
     } = await import('./project-graph-incremental-recomputation');
     const { serverLogger } = await import('../logger');
     const { handleWatchEvents } = await import('./handle-watch-events');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const waitFor = waitForIn(ctx);
     const envPath = join(fs.tempDir, 'libs/foo/.env.e2e');
@@ -2138,7 +2138,7 @@ describe('pending dotenv replay before serving a graph', () => {
       scheduleProjectGraphRecomputation,
     } = await import('./project-graph-incremental-recomputation');
     const { handleWatchEvents } = await import('./handle-watch-events');
-    const { EventType } = await import('../../native');
+    const { EventType } = await import('../../native-bindings');
 
     const notifiedGraphs: import('../../config/project-graph').ProjectGraph[] =
       [];

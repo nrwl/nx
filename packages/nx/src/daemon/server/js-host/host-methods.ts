@@ -1,5 +1,5 @@
 import { readNxJson } from '../../../config/nx-json';
-import { executorProjects } from '../../../native/transform-objects';
+import { executorProjects } from '../../../native-bindings/transform-objects';
 import { getRootTsConfigPath } from '../../../plugins/js/utils/typescript';
 import { ultracacheEligibilityOptions } from '../../../ultracache/overrides';
 import { readJsonFile } from '../../../utils/fileutils';

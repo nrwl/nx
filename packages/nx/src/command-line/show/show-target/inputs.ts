@@ -1,5 +1,5 @@
 import type { TargetConfiguration } from '../../../config/workspace-json-project-json';
-import type { HashInputs } from '../../../native';
+import type { HashInputs } from '../../../native-bindings';
 import {
   checkFilesAreInputs,
   getTaskRawInputs,

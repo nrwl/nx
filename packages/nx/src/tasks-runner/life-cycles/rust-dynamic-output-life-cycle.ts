@@ -1,5 +1,5 @@
 import { hideCursor, showCursor } from '../../utils/cursor';
-import { flushTerminal, type DynamicOutput } from '../../native';
+import { flushTerminal, type DynamicOutput } from '../../native-bindings';
 import { output } from '../../utils/output';
 import { CompositeLifeCycle, type LifeCycle } from '../life-cycle';
 import { shareTerminal, unshareTerminal } from '../native-terminal';

@@ -2,8 +2,8 @@ import { randomBytes } from 'crypto';
 import { rmSync } from 'fs';
 import { join } from 'path';
 
-import { getDbConnection } from '../../utils/db-connection';
-import { NxPluginCapabilities } from '../index';
+import { getDbConnection } from '../utils/db-connection';
+import { NxPluginCapabilities } from '../native-bindings/index';
 
 const dbOutputFolder = 'temp-db-graph-plugin-capabilities';
 

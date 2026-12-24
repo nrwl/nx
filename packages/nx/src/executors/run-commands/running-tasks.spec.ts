@@ -32,8 +32,8 @@ vi.mock('child_process', async () => ({
   spawn: () => mockSpawnQueue.shift() ?? mockSpawned,
 }));
 const mockKillProcessTreeGraceful = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock('../../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../native')>()),
+vi.mock('../../native-bindings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native-bindings')>()),
   killProcessTreeGraceful: mockKillProcessTreeGraceful,
 }));
 

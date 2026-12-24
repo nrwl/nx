@@ -9,7 +9,7 @@ import {
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { RustPseudoTerminal } from '../native';
+import { RustPseudoTerminal } from '../native-bindings';
 import {
   createPseudoTerminal,
   PseudoTerminal,

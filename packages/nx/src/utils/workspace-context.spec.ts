@@ -10,7 +10,7 @@ const mockRefresh = vi.fn();
 // The source lazy-requires ../native (CJS channel), which vi.mock cannot
 // intercept. Mutate the CJS instance directly; each test file runs in its own
 // forked process, so the mutation cannot leak to other files.
-const cjsNative = require('../native');
+const cjsNative = require('../native-bindings');
 cjsNative.WorkspaceContext = vi.fn().mockImplementation(function (
   root: string
 ) {

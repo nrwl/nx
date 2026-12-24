@@ -74,7 +74,7 @@ function killTree(
   if (child.exitCode !== null || child.signalCode !== null) return;
   try {
     const { killProcessTree } =
-      require('../native') as typeof import('../native');
+      require('../native-bindings') as typeof import('../native-bindings');
     killProcessTree(pid, signal);
   } catch {
     // No native killer in this build; on POSIX the group signal still goes out.

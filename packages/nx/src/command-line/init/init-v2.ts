@@ -40,7 +40,7 @@ import {
 } from './implementation/utils';
 import { resolveVersionWithProvenance } from '../../utils/provenance';
 import { handleImport } from '../../utils/handle-import';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 import { Agent, agentConfigWriteBlockedLines } from '../../ai/utils';
 import { isPermissionDenied } from '../../utils/permission-errors';
 import { detectAiAgent } from '../../ai/detect-ai-agent';

@@ -375,7 +375,7 @@ vi.doMock(workspaceContextPath, async () => {
  * Backstop for the native functions `tasks-runner/cache.ts` calls directly,
  * which miss the `workspace-context` net above.
  */
-const nativePath = nxSrcPath('native');
+const nativePath = nxSrcPath('native-bindings');
 vi.doMock(nativePath, async () => {
   const actual = await vi.importActual<any>(nativePath);
   const RealWorkspaceContext = actual.WorkspaceContext;

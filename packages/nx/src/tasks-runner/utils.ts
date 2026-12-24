@@ -17,7 +17,7 @@ import {
 import {
   getTransformableOutputs,
   validateOutputs as nativeValidateOutputs,
-} from '../native';
+} from '../native-bindings';
 import { isRelativePath } from '../utils/fileutils';
 import { findMatchingProjects } from '../utils/find-matching-projects';
 import { isGlobPattern } from '../utils/globs';

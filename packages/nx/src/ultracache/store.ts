@@ -5,7 +5,7 @@ import {
   UltracacheConfigurationStore,
   IS_WASM,
   type UltracacheConfigurations,
-} from '../native';
+} from '../native-bindings';
 import {
   getDbConnection,
   sharedWorkspaceDataDirectory,

@@ -10,4 +10,4 @@ export type {
   TaskTarget,
   TaskHashDetails,
   TaskUltracacheSettings,
-} from '../native';
+} from '../native-bindings';

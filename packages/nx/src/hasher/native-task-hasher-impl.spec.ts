@@ -11,7 +11,7 @@ import {
   connectToNxDb,
   HashPlanner,
   UltracacheConfigurationStore,
-} from '../native';
+} from '../native-bindings';
 import { join } from 'path';
 import type { TaskGraph, TaskGraphEdge } from '../config/task-graph';
 import {

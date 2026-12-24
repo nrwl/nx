@@ -40,7 +40,7 @@ This command:
 ## Important Notes
 
 - Always rebuild after Rust changes - TypeScript won't see updates until you rebuild
-- The generated TypeScript bindings are in `packages/nx/src/native/index.js` and `.d.ts`
+- The generated TypeScript bindings are in `packages/nx/src/native-bindings/index.js` and `.d.ts`
 - Performance-critical operations should be implemented here rather than in TypeScript
 - Use appropriate error handling - Rust panics will crash the Node.js process
 
@@ -53,7 +53,7 @@ cargo test -p nx_core   # no Node needed
 cargo test -p nx        # the napi conversions
 ```
 
-Integration tests that verify the TypeScript/Rust boundary should be written in the TypeScript test files.
+Integration tests that verify the TypeScript/Rust boundary go in `packages/nx/src/native-tests`.
 
 ## Changing the Workspace Database
 

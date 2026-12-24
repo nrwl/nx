@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import { FileLock } from '../native';
+import { FileLock } from '../native-bindings';
 import {
   homeDirIsDistinctFromSharedTmp,
   NX_HOME_TMP_DIR,

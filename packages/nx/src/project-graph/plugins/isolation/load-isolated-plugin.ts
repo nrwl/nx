@@ -1,6 +1,6 @@
 import { PluginConfiguration } from '../../../config/nx-json';
 
-import { IS_WASM, nativeExperimentEnabled } from '../../../native';
+import { IS_WASM, nativeExperimentEnabled } from '../../../native-bindings';
 import type { LoadedNxPlugin } from '../loaded-nx-plugin';
 
 import type { IsolatedNxPlugin } from './isolated-nx-plugin';

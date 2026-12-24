@@ -30,8 +30,8 @@ vi.mock('os', async () => ({
 }));
 
 const native = vi.hoisted(() => ({ wasm: false }));
-vi.mock('../../native', async () => ({
-  ...(await vi.importActual('../../native')),
+vi.mock('../../native-bindings', async () => ({
+  ...(await vi.importActual('../../native-bindings')),
   get IS_WASM() {
     return native.wasm;
   },

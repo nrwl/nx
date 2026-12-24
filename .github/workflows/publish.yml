@@ -479,15 +479,15 @@ jobs:
         with:
           name: bindings-${{ matrix.settings.target }}
           path: |
-            packages/nx/src/native/*.node
-            packages/nx/src/native/nx
-            packages/nx/src/native/nx.exe
-            packages/nx/src/native/*.wasm
-            packages/nx/src/native/fstrace.darwin.dylib
-            packages/nx/src/native/fstrace.linux.so
-            packages/nx/src/native/fstrace-linux
-            packages/nx/src/native/fstrace-*.dll
-            packages/nx/src/native/fstrace-*.exe
+            packages/nx/src/native-bindings/*.node
+            packages/nx/src/native-bindings/nx
+            packages/nx/src/native-bindings/nx.exe
+            packages/nx/src/native-bindings/*.wasm
+            packages/nx/src/native-bindings/fstrace.darwin.dylib
+            packages/nx/src/native-bindings/fstrace.linux.so
+            packages/nx/src/native-bindings/fstrace-linux
+            packages/nx/src/native-bindings/fstrace-*.dll
+            packages/nx/src/native-bindings/fstrace-*.exe
           if-no-files-found: error
 
   build-freebsd:
@@ -640,8 +640,8 @@ jobs:
         with:
           name: bindings-freebsd
           path: |
-            packages/nx/src/native/*.node
-            packages/nx/src/native/nx
+            packages/nx/src/native-bindings/*.node
+            packages/nx/src/native-bindings/nx
           if-no-files-found: error
 
   publish:

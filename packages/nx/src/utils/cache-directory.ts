@@ -386,7 +386,7 @@ export const LOCAL_DB_NAME = 'workspace';
  */
 function openLocalRepoKeyStore(root: string): RepoKeyStore | null {
   try {
-    const native: typeof import('../native') = require('../native');
+    const native: typeof import('../native-bindings') = require('../native-bindings');
     const db = native.connectToNxDb(
       workspaceDataDirectoryForWorkspace(root),
       LOCAL_DB_NAME

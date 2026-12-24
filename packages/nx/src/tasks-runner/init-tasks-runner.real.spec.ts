@@ -5,7 +5,7 @@ import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
 import type { TargetConfiguration } from '../config/workspace-json-project-json';
 import { runCommands } from '../executors/run-commands/run-commands.impl';
-import { RunningTasksService } from '../native';
+import { RunningTasksService } from '../native-bindings';
 import { getLocalDbConnection } from '../utils/db-connection';
 import type { LifeCycle } from './life-cycle';
 import { SharedRunningTask } from './running-tasks/shared-running-task';

@@ -27,8 +27,8 @@ const { cachedOutputs, nativeCache } = vi.hoisted(() => {
   return { cachedOutputs, nativeCache };
 });
 
-vi.mock('../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native')>()),
+vi.mock('../native-bindings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../native-bindings')>()),
   NxCache: vi.fn(function () {
     return nativeCache;
   }),
