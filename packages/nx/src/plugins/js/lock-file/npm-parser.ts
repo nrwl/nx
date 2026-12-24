@@ -502,30 +502,37 @@ const WORKSPACE_DEP_TYPES = [
   'peerDependencies',
 ] as const;
 
+type WorkspaceSnapshot = NpmDependencyV3 & NpmDependencyV1;
+
 function mapWorkspaceModules(
   packageJson: NormalizedPackageJson,
   rootLockFile: NpmLockFile,
   workspaceModules: Map<string, ProjectGraphProjectNode>
 ) {
-  const output: Record<string, NpmDependencyV3 & NpmDependencyV1> = {};
-  const snapshotsByName = new Map<string, NpmDependencyV3 & NpmDependencyV1>();
-  if (rootLockFile.packages) {
+  const output: Record<string, WorkspaceSnapshot> = {};
+  const snapshotsByName = new Map<string, WorkspaceSnapshot>();
+  const packages = rootLockFile.packages as
+    | Record<string, WorkspaceSnapshot>
+    | undefined;
+  if (packages) {
     // Workspace packages are keyed by their directory. npm only writes `name`
     // when it differs from the directory's basename, so also resolve names
     // through the `node_modules/<name>` links that point at each directory.
-    for (const [path, snapshot] of Object.entries(rootLockFile.packages)) {
+    for (const [path, snapshot] of Object.entries(packages)) {
       if (snapshot.name) snapshotsByName.set(snapshot.name, snapshot);
       const linkedName = getTopLevelLinkName(path, snapshot);
-      if (linkedName && !snapshotsByName.has(linkedName)) {
-        const target = rootLockFile.packages[snapshot.resolved];
+      if (linkedName && snapshot.resolved && !snapshotsByName.has(linkedName)) {
+        const target = packages[snapshot.resolved];
         if (target) snapshotsByName.set(linkedName, target);
       }
     }
   } else {
     // v1 lockfiles key every entry by package name
-    for (const [name, snapshot] of Object.entries(
-      rootLockFile.dependencies || {}
-    )) {
+    const dependencies = (rootLockFile.dependencies ?? {}) as Record<
+      string,
+      WorkspaceSnapshot
+    >;
+    for (const [name, snapshot] of Object.entries(dependencies)) {
       snapshotsByName.set(name, snapshot);
     }
   }
