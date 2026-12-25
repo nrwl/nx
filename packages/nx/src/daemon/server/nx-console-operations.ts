@@ -7,6 +7,7 @@ import {
 import { serverLogger } from '../logger';
 import { getLatestNxTmpPath } from './latest-nx';
 import { handleImport } from '../../utils/handle-import';
+import { resolveWithoutCachePollution } from '../../utils/package-json';
 
 const log = (...messageParts: unknown[]) => {
   serverLogger.log('[NX-CONSOLE]:', ...messageParts);
@@ -32,9 +33,9 @@ export async function getNxConsoleStatus({
   try {
     const tmpPath = await getLatestNxTmpPath();
 
-    const modulePath = require.resolve(
+    const modulePath = resolveWithoutCachePollution(
       'nx/src/daemon/server/nx-console-operations.js',
-      { paths: [tmpPath] }
+      [tmpPath]
     );
 
     const module = await handleImport(modulePath);
@@ -75,9 +76,9 @@ export async function handleNxConsolePreferenceAndInstall({
   try {
     const tmpPath = await getLatestNxTmpPath();
 
-    const modulePath = require.resolve(
+    const modulePath = resolveWithoutCachePollution(
       'nx/src/daemon/server/nx-console-operations.js',
-      { paths: [tmpPath] }
+      [tmpPath]
     );
 
     const module = await handleImport(modulePath);
