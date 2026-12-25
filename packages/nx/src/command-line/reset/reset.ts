@@ -7,6 +7,7 @@ import {
   cacheDir,
   cacheDirectoryForWorkspace,
   sharedDataDirectory,
+  sharedDataHome,
   workspaceDataDirectory,
 } from '../../utils/cache-directory';
 import { output } from '../../utils/output';
@@ -24,10 +25,6 @@ import {
   NxCloudClientUnavailableError,
 } from '../../nx-cloud/update-manager';
 import { removeStaleTempInstallDirectories } from '../../utils/package-manager';
-import {
-  homeDirIsDistinctFromSharedTmp,
-  NX_HOME_TMP_DIR,
-} from '../../utils/nx-tmp-dir';
 import { pruneSharedDataRoots } from '../../utils/shared-data-roots';
 
 // Wait at max 5 seconds before giving up on a failing operation.
@@ -97,8 +94,9 @@ export async function resetHandler(args: ResetCommandOptions) {
       success: 'Removed shared data of deleted workspaces',
       failure: 'Failed to remove shared data of deleted workspaces.',
       run: async () => {
-        if (NX_HOME_TMP_DIR && homeDirIsDistinctFromSharedTmp()) {
-          pruneSharedDataRoots(NX_HOME_TMP_DIR);
+        const dataHome = sharedDataHome();
+        if (dataHome) {
+          pruneSharedDataRoots(dataHome);
         }
       },
     });

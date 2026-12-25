@@ -20,6 +20,7 @@ vi.mock('./owned-private-dir', async () => {
       path: dir,
     })),
     canonicalDir: vi.fn((dir: string) => dir),
+    ensureSafeAncestry: vi.fn((dir: string) => ({ status: 'ok', path: dir })),
   };
 });
 
@@ -35,17 +36,22 @@ vi.mock('../config/nx-json', async () => ({
 }));
 
 import { createHash } from 'crypto';
-import { basename, dirname, join } from 'path';
+import { basename, dirname, join, resolve } from 'path';
 import { unlinkSync, writeFileSync } from 'fs';
 import { readNxJson } from '../config/nx-json';
 import {
   resetSharedRootCacheForTesting,
   resolveSharedDataLocation,
   sharedDataDirectory,
+  sharedDataHome,
   sharedUserDataDir,
 } from './cache-directory';
 import { NX_HOME_TMP_DIR, NX_TMP_DIR } from './nx-tmp-dir';
-import { canonicalDir, ensureOwnedPrivateDir } from './owned-private-dir';
+import {
+  canonicalDir,
+  ensureOwnedPrivateDir,
+  ensureSafeAncestry,
+} from './owned-private-dir';
 import { recordSharedDataRoot, type SharedDataKind } from './shared-data-roots';
 import { generateWorkspaceId } from './workspace-id';
 
@@ -53,6 +59,9 @@ const mockEnsureOwnedPrivateDir = ensureOwnedPrivateDir as MockedFunction<
   typeof ensureOwnedPrivateDir
 >;
 const mockCanonicalDir = canonicalDir as MockedFunction<typeof canonicalDir>;
+const mockEnsureSafeAncestry = ensureSafeAncestry as MockedFunction<
+  typeof ensureSafeAncestry
+>;
 const mockReadNxJson = readNxJson as MockedFunction<typeof readNxJson>;
 const mockWriteFileSync = writeFileSync as MockedFunction<typeof writeFileSync>;
 const mockUnlinkSync = unlinkSync as MockedFunction<typeof unlinkSync>;
@@ -102,6 +111,7 @@ describe('shared data location', () => {
     'NX_CACHE_DIRECTORY',
     'NX_WORKSPACE_DATA_DIRECTORY',
     'NX_PROJECT_GRAPH_CACHE_DIRECTORY',
+    'NX_HOME',
   ];
   const originalEnv: Record<string, string | undefined> = {};
 
@@ -121,6 +131,10 @@ describe('shared data location', () => {
       path: dir as any,
     }));
     mockCanonicalDir.mockImplementation((dir: string) => dir);
+    mockEnsureSafeAncestry.mockImplementation((dir: string) => ({
+      status: 'ok',
+      path: dir as any,
+    }));
     // Same reason: a prior row's staged nx.json would otherwise still be in
     // place and silently make this row a configured-cacheDirectory case.
     mockReadNxJson.mockImplementation(() => ({}) as any);
@@ -540,6 +554,133 @@ describe('shared data location', () => {
       expect(guarded).toContain(dirname(sharedDirFor(WORKSPACE_ID, 'cache')));
       expect(guarded).toContain(sharedDirFor(WORKSPACE_ID, 'cache'));
       expect(guarded).toContain(sharedDirFor(WORKSPACE_ID, 'workspace-data'));
+    });
+  });
+
+  describe('NX_HOME', () => {
+    const id = createHash('sha256')
+      .update(WORKSPACE_ID)
+      .digest('hex')
+      .substring(0, 16);
+    let warn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it('holds the shared data in place of ~/.nx', () => {
+      process.env.NX_HOME = '/data/nx/';
+
+      expect(sharedDataDirectory('/worktree', 'cache')).toBe(
+        join(resolve('/data/nx'), id, 'cache')
+      );
+      expect(sharedDataDirectory('/worktree', 'workspace-data')).toBe(
+        join(resolve('/data/nx'), id, 'databases')
+      );
+      expect(recordSharedDataRoot).toHaveBeenCalledWith(
+        resolve('/data/nx'),
+        id,
+        '/worktree',
+        expect.any(Function)
+      );
+      expect(mockEnsureSafeAncestry).toHaveBeenCalledWith(resolve('/data/nx'));
+      // The directory is the user's choice, so its mode is left alone.
+      const guarded = mockEnsureOwnedPrivateDir.mock.calls.map((c) => c[0]);
+      expect(guarded).not.toContain(resolve('/data/nx'));
+      expect(guarded).not.toContain(NX_HOME_TMP_DIR);
+      expect(guarded).toContain(join(resolve('/data/nx'), id));
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('keeps the value it read first for the life of the process', () => {
+      process.env.NX_HOME = '/data/nx';
+      resolveSharedDataLocation('/worktree');
+      process.env.NX_HOME = '/elsewhere/nx';
+
+      expect(sharedUserDataDir(id, 'cache')).toBe(
+        join(resolve('/data/nx'), id, 'cache')
+      );
+    });
+
+    it('treats an empty NX_HOME as unset', () => {
+      process.env.NX_HOME = '';
+
+      expect(sharedUserDirFor('/worktree', 'cache')).toBe(
+        sharedDirFor(WORKSPACE_ID, 'cache')
+      );
+    });
+
+    it('gives way to a configured cache directory', () => {
+      process.env.NX_HOME = '/data/nx';
+      process.env.NX_CACHE_DIRECTORY = '/elsewhere';
+
+      expect(resolveSharedDataLocation('/worktree')).toEqual({
+        share: 'none',
+      });
+      expect(recordSharedDataRoot).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      'data/nx',
+      '/',
+      dirname(NX_TMP_DIR),
+      join(dirname(NX_TMP_DIR), 'nx'),
+      join(NX_HOME_TMP_DIR, 'tmp'),
+    ])('keeps its own copy, not ~/.nx, when NX_HOME is %s', (value) => {
+      process.env.NX_HOME = value;
+
+      expect(resolveSharedDataLocation('/worktree')).toEqual({
+        share: 'none',
+      });
+      expect(mockEnsureOwnedPrivateDir).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(`NX_HOME directory ${value} (`)
+      );
+
+      // The verdict is kept too, so a later valid value does not apply.
+      process.env.NX_HOME = '/data/nx';
+      expect(sharedDataHome()).toBeUndefined();
+    });
+
+    it('keeps its own copy when another account can write above NX_HOME', () => {
+      process.env.NX_HOME = '/shared/nx';
+      mockEnsureSafeAncestry.mockImplementation(
+        (dir: string) =>
+          ({
+            status: 'refused',
+            refusal: { kind: 'foreign-ancestor', dir, uid: 1001 },
+          }) as any
+      );
+
+      expect(resolveSharedDataLocation('/worktree')).toEqual({
+        share: 'none',
+      });
+      expect(mockEnsureSafeAncestry).toHaveBeenCalledWith(
+        resolve('/shared/nx')
+      );
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('warns when a level under NX_HOME is refused', () => {
+      process.env.NX_HOME = '/data/nx';
+      mockEnsureOwnedPrivateDir.mockImplementation(
+        (dir: string) =>
+          ({
+            status: 'refused',
+            refusal: { kind: 'foreign-owner', dir, uid: 0 },
+          }) as any
+      );
+
+      expect(resolveSharedDataLocation('/worktree')).toEqual({
+        share: 'none',
+      });
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(`NX_HOME directory ${resolve('/data/nx')} (`)
+      );
     });
   });
 });
