@@ -46,8 +46,7 @@ fn a_batch_worker_gets_its_graphs_the_project_graph_and_its_env() {
     let dir = assert_fs::TempDir::new().unwrap();
     let sent = dir.path().join("sent");
     let script = format!(
-        r#"read -r line <&3; printf '%s\n' "$line" > {}; echo "$NX_FORKED_TASK_EXECUTOR" >> {}; echo '{{"type":2,"results":{{}}}}' >&3; cat <&3 >/dev/null"#,
-        sent.display(),
+        r#"read -r line <&3; printf '%s\n' "$line" > {0}; echo "$NX_FORKED_TASK_EXECUTOR" >> {0}; printf '%s\n' "$NX_INVOCATION_ANCESTORS" >> {0}; echo '{{"type":2,"results":{{}}}}' >&3; cat <&3 >/dev/null"#,
         sent.display()
     );
     let host = FakeHost {
@@ -91,7 +90,14 @@ fn a_batch_worker_gets_its_graphs_the_project_graph_and_its_env() {
             "fullTaskGraph": { "g": 1, "tasks": { "a": { "id": "a" }, "b": { "id": "b" } } },
         })
     );
-    assert_eq!(env, "true\n");
+    let (forked, ancestors) = env.split_once('\n').unwrap();
+    assert_eq!(forked, "true");
+    // One entry lists every task of the batch
+    let ancestors: Value = serde_json::from_str(ancestors.trim_end()).unwrap();
+    let [batch_entry] = ancestors.as_array().unwrap().as_slice() else {
+        panic!("{ancestors}");
+    };
+    assert_eq!(batch_entry["tasks"], json!({ "a": "", "b": "" }));
     assert_eq!(
         calls_of(&host, "batchStart"),
         [json!({ "executor": "exec", "count": 2, "command": "" })]

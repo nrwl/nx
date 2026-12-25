@@ -24,7 +24,6 @@ use crate::native::project_graph::types::ProjectGraph;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::TaskHasher;
-use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{
     self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
     threaded_subscribers,
@@ -83,16 +82,6 @@ fn db_connection(
 ) -> Result<Arc<Mutex<NxDbConnection>>> {
     crate::native::db::shared_db_connection(directory, db_name)
         .map_err(|e| Error::from_reason(e.to_string()))
-}
-
-/// `getInvocationAncestorPids`
-fn invocation_ancestor_pids() -> Vec<u32> {
-    std::env::var("NX_INVOCATION_ANCESTOR_PIDS")
-        .unwrap_or_default()
-        .split(',')
-        .filter_map(|pid| pid.trim().parse().ok())
-        .filter(|&pid| pid > 0)
-        .collect()
 }
 
 #[napi(object)]
@@ -450,13 +439,6 @@ impl TaskOrchestrator {
             }) as Arc<dyn TaskHashing>),
             _ => None,
         };
-        let invocation_ancestor_pids = invocation_ancestor_pids();
-        // `getInvocationRootPid`
-        let invocation_root_pid = invocation_ancestor_pids
-            .first()
-            .copied()
-            .unwrap_or_else(std::process::id);
-
         let task_io = threaded_subscribers();
         let (jobs_tx, jobs_rx) = mpsc::unbounded_channel::<Job>();
         // Weak, so the TUI does not keep the orchestrator's thread alive
@@ -504,12 +486,6 @@ impl TaskOrchestrator {
                     .expect("the task orchestrator runtime");
                 let local = tokio::task::LocalSet::new();
                 local.block_on(&runtime, async move {
-                    let tracker = TaskInvocationTracker::new(
-                        &External::new(Arc::clone(&db)),
-                        invocation_root_pid,
-                        invocation_ancestor_pids,
-                    )
-                    .ok();
                     let running_tasks =
                         RunningTasksService::new(&External::new(db))
                             .ok()
@@ -538,7 +514,6 @@ impl TaskOrchestrator {
                         config,
                         project_graph,
                         statics,
-                        tracker,
                         running_tasks,
                         task_history,
                         cache,

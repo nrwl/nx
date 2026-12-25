@@ -55,7 +55,6 @@ impl Orchestrator {
         config: OrchestratorConfig,
         project_graph: Arc<ProjectGraph>,
         statics: PerTask<TaskStatic>,
-        tracker: Option<TaskInvocationTracker>,
         running_tasks: Option<Box<dyn RunningTasksTable>>,
         task_history: NxTaskHistory,
         cache: Arc<dyn LocalCache>,
@@ -180,7 +179,8 @@ impl Orchestrator {
                 runs: Rc::clone(&runs),
                 processor,
                 loop_detector: TaskLoopDetector::new(
-                    tracker,
+                    &config.process_env,
+                    config.workspace_root.to_string_lossy().into_owned(),
                     Arc::clone(&graph),
                     Rc::clone(&statics),
                 ),
@@ -408,7 +408,6 @@ impl Orchestrator {
     // region init / run
 
     pub async fn init(self: &Rc<Self>) -> anyhow::Result<()> {
-        self.loop_detector.cleanup_stale()?;
         let calls = self.calls();
         // `init` is polled first, so JS works on it while the query runs
         let (data, schedule) = futures::join!(calls.init(), async {

@@ -860,7 +860,6 @@ module.exports.RunningTasksService = nativeBinding.RunningTasksService
 module.exports.RustPseudoTerminal = nativeBinding.RustPseudoTerminal
 module.exports.TaskDetails = nativeBinding.TaskDetails
 module.exports.TaskHasher = nativeBinding.TaskHasher
-module.exports.TaskInvocationTracker = nativeBinding.TaskInvocationTracker
 module.exports.TaskIOService = nativeBinding.TaskIOService
 module.exports.TaskIoService = nativeBinding.TaskIoService
 module.exports.TaskOrchestrator = nativeBinding.TaskOrchestrator

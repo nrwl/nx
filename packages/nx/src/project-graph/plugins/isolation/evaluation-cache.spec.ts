@@ -558,7 +558,7 @@ describe('LoadResultCache', () => {
 
   it.each([
     'NX_ANALYTICS_SESSION_ID',
-    'NX_INVOCATION_ANCESTOR_PIDS',
+    'NX_INVOCATION_ANCESTORS',
     'NX_BASE',
     'NX_HEAD',
     'NX_CI_EXECUTION_ID',

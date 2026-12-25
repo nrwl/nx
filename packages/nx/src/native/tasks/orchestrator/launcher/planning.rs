@@ -188,6 +188,7 @@ impl TaskLauncher {
             &task_env,
             &self.graph[task],
             hash,
+            &self.statics[task].overrides_hash,
             &root,
             !self.config.do_not_skip_cache,
             &self.config.process_env,

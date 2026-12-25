@@ -1430,7 +1430,7 @@ describe('task overrides hash', () => {
     );
   });
 
-  it('should not depend on the task id, which the tracker stores separately', () => {
+  it('should not depend on the task id, which findInvocationLoop compares separately', () => {
     expect(hashTaskOverrides(task('app:build', { watch: true }))).toBe(
       hashTaskOverrides(task('other:test:ci', { watch: true }))
     );
@@ -1443,7 +1443,7 @@ describe('task overrides hash', () => {
       hashTaskOverrides(task('app:build', { _: ['hello', 'hello'] })),
     ];
 
-    // Why the tracker cannot rely on the hash alone to spot this recursion.
+    // Why findInvocationLoop cannot rely on the hash alone to spot this recursion.
     expect(new Set(hashes).size).toBe(3);
   });
 });

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use super::invocation_ancestors::{self, serialize_invocation_ancestors};
 use crate::native::tasks::graph::TaskIdx;
 use crate::native::tasks::types::Task;
 use nx_dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
@@ -90,6 +91,7 @@ pub fn child_env(
     env: &TaskEnv,
     task: &Task,
     hash: Option<&str>,
+    overrides_hash: &str,
     workspace_root: &str,
     skip_nx_cache: bool,
     process_env: &ProcessEnv,
@@ -107,8 +109,12 @@ pub fn child_env(
     set("NX_WORKSPACE_ROOT", Some(workspace_root.to_string()));
     set("NX_SKIP_NX_CACHE", skip_nx_cache.then(|| "true".into()));
     set(
-        "NX_INVOCATION_ANCESTOR_PIDS",
-        Some(append_ancestor_pid(host)),
+        invocation_ancestors::ENV_KEY,
+        Some(serialize_invocation_ancestors(
+            host,
+            workspace_root,
+            [(task.id.clone(), overrides_hash.to_string())],
+        )),
     );
     set("NX_TASK_TARGET_PROJECT", Some(task.target.project.clone()));
     set("NX_TASK_TARGET_TARGET", Some(task.target.target.clone()));
@@ -169,10 +175,6 @@ pub fn batch_env(
     } else {
         res.remove("NX_SKIP_NX_CACHE");
     }
-    res.insert(
-        "NX_INVOCATION_ANCESTOR_PIDS".into(),
-        append_ancestor_pid(host),
-    );
     for key in [
         "NX_ORIGINAL_FORCE_COLOR",
         "NX_READY_SIGNAL_SOCKET",
@@ -185,7 +187,7 @@ pub fn batch_env(
 }
 
 // Windows reads env names in any case
-fn host_var<'a>(host: &'a HashMap<String, String>, key: &str) -> Option<&'a String> {
+pub(super) fn host_var<'a>(host: &'a HashMap<String, String>, key: &str) -> Option<&'a String> {
     read_env(host, key, cfg!(windows)).ok().flatten()
 }
 
@@ -198,15 +200,6 @@ fn force_color_for_child(host: &HashMap<String, String>) -> String {
             "true".into()
         }
     })
-}
-
-/// `appendAncestorPid`
-fn append_ancestor_pid(host: &HashMap<String, String>) -> String {
-    let pid = std::process::id();
-    match host_var(host, "NX_INVOCATION_ANCESTOR_PIDS").filter(|p| !p.is_empty()) {
-        Some(inherited) => format!("{inherited},{pid}"),
-        None => pid.to_string(),
-    }
 }
 
 /// What picks a task's dotenv files
@@ -396,13 +389,11 @@ mod tests {
                     .collect(),
             ))
         };
-        let pid = std::process::id();
         let env = batch_env(
             &host(&[
                 ("KEEP", "1"),
                 ("NX_ORIGINAL_FORCE_COLOR", "0"),
                 ("NX_SKIP_NX_CACHE", "true"),
-                ("NX_INVOCATION_ANCESTOR_PIDS", "7"),
                 ("NX_READY_URL", "http://x"),
             ]),
             "/ws",
@@ -414,7 +405,6 @@ mod tests {
             env.get("NX_WORKSPACE_ROOT").map(String::as_str),
             Some("/ws")
         );
-        assert_eq!(env["NX_INVOCATION_ANCESTOR_PIDS"], format!("7,{pid}"));
         for gone in [
             "NX_SKIP_NX_CACHE",
             "NX_ORIGINAL_FORCE_COLOR",
@@ -428,7 +418,6 @@ mod tests {
             env.get("NX_SKIP_NX_CACHE").map(String::as_str),
             Some("true")
         );
-        assert_eq!(env["NX_INVOCATION_ANCESTOR_PIDS"], pid.to_string());
     }
 
     // `getEnvPathsForTask`'s results
@@ -520,7 +509,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vars = [
             ("KEEP", "k"),
-            ("NX_INVOCATION_ANCESTOR_PIDS", "1,2"),
+            (
+                "NX_INVOCATION_ANCESTORS",
+                r#"[{"workspaceRoot":"/ws","tasks":{"q:build":"o"}}]"#,
+            ),
             ("NX_ORIGINAL_FORCE_COLOR", "0"),
             ("NX_SKIP_NX_CACHE", "true"),
             ("NX_TASK_TARGET_CONFIGURATION", "old"),
@@ -566,16 +558,34 @@ mod tests {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
         want.insert(
-            "NX_INVOCATION_ANCESTOR_PIDS".into(),
-            format!("1,2,{}", std::process::id()),
+            "NX_INVOCATION_ANCESTORS".into(),
+            r#"[{"workspaceRoot":"/ws","tasks":{"q:build":"o"}},{"workspaceRoot":"/ws","tasks":{"p:test":"oh"}}]"#.into(),
         );
         assert_eq!(
-            child_env(&env, &task, Some("h"), "/ws", false, &process_env, None),
+            child_env(
+                &env,
+                &task,
+                Some("h"),
+                "oh",
+                "/ws",
+                false,
+                &process_env,
+                None
+            ),
             want
         );
         want.insert("NX_SKIP_NX_CACHE".into(), "true".into());
         assert_eq!(
-            child_env(&env, &task, Some("h"), "/ws", true, &process_env, None),
+            child_env(
+                &env,
+                &task,
+                Some("h"),
+                "oh",
+                "/ws",
+                true,
+                &process_env,
+                None
+            ),
             want
         );
         // With an output path, JS keeps the output flags it was given
@@ -594,6 +604,7 @@ mod tests {
                 &env,
                 &task,
                 Some("h"),
+                "oh",
                 "/ws",
                 true,
                 &process_env,
@@ -614,7 +625,18 @@ mod tests {
             stream_output: false,
             ..output
         };
-        let kept = |output| child_env(&env, &task, Some("h"), "/ws", true, &process_env, output);
+        let kept = |output| {
+            child_env(
+                &env,
+                &task,
+                Some("h"),
+                "oh",
+                "/ws",
+                true,
+                &process_env,
+                output,
+            )
+        };
         assert_eq!(
             kept(Some(&quiet)).get("NX_STREAM_OUTPUT"),
             Some(&"1".into())
