@@ -5,6 +5,7 @@ import {
   type CatalogManager,
 } from './manager';
 import {
+  isGroupedCatalog,
   readCatalogDefinitions,
   updateCatalogVersionsInFile,
 } from './manager-utils';
@@ -50,11 +51,33 @@ export class PnpmCatalogManager implements CatalogManager {
   }
 
   getCatalogDefinitions(treeOrRoot: Tree | string): CatalogDefinitions | null {
-    return readCatalogDefinitions(
+    const definitions = readCatalogDefinitions(
       PNPM_WORKSPACE_FILENAME,
       treeOrRoot,
       this.definitionsByRoot
     );
+    if (!definitions) {
+      return definitions;
+    }
+    // The default catalog and each named catalog may use pnpm's grouped form.
+    const unwrap = (catalog: unknown) =>
+      isGroupedCatalog(catalog) ? catalog.entries : catalog;
+    const { catalog, catalogs } = definitions;
+    const anyGrouped =
+      isGroupedCatalog(catalog) ||
+      Object.values(catalogs ?? {}).some((c) => isGroupedCatalog(c));
+    if (!anyGrouped) {
+      return definitions;
+    }
+    return {
+      ...definitions,
+      ...(catalog !== undefined && { catalog: unwrap(catalog) }),
+      ...(catalogs && {
+        catalogs: Object.fromEntries(
+          Object.entries(catalogs).map(([name, c]) => [name, unwrap(c)])
+        ),
+      }),
+    } as CatalogDefinitions;
   }
 
   resolveCatalogReference(
@@ -223,6 +246,8 @@ export class PnpmCatalogManager implements CatalogManager {
       catalogName?: string;
     }>
   ): void {
-    updateCatalogVersionsInFile(PNPM_WORKSPACE_FILENAME, treeOrRoot, updates);
+    updateCatalogVersionsInFile(PNPM_WORKSPACE_FILENAME, treeOrRoot, updates, {
+      groupedCatalogs: true,
+    });
   }
 }
