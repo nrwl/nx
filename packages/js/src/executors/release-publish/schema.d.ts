@@ -2,7 +2,7 @@ export interface PublishExecutorSchema {
   packageRoot?: string;
   registry?: string;
   tag?: string;
-  otp?: number;
+  otp?: string;
   dryRun?: boolean;
   access?: 'public' | 'restricted';
   firstRelease?: boolean;
