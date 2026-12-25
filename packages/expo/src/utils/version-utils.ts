@@ -6,6 +6,44 @@ import {
 import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
 import { clean, coerce, major } from 'semver';
 import {
+  // v58 versions
+  expoV58Version,
+  expoV58SplashScreenVersion,
+  expoV58StatusBarVersion,
+  expoV58SystemUiVersion,
+  expoV58CliVersion,
+  babelPresetExpoV58Version,
+  expoV58MetroVersion,
+  expoV58MetroConfigVersion,
+  expoV58MetroRuntimeVersion,
+  jestExpoV58Version,
+  reactV58Version,
+  reactDomV58Version,
+  typesReactV58Version,
+  reactNativeV58Version,
+  metroV58Version,
+  reactNativeWebV58Version,
+  reactTestRendererV58Version,
+  reactNativeSvgV58Version,
+  // v57 versions
+  expoV57Version,
+  expoV57SplashScreenVersion,
+  expoV57StatusBarVersion,
+  expoV57SystemUiVersion,
+  expoV57CliVersion,
+  babelPresetExpoV57Version,
+  expoV57MetroVersion,
+  expoV57MetroConfigVersion,
+  expoV57MetroRuntimeVersion,
+  jestExpoV57Version,
+  reactV57Version,
+  reactDomV57Version,
+  typesReactV57Version,
+  reactNativeV57Version,
+  metroV57Version,
+  reactNativeWebV57Version,
+  reactTestRendererV57Version,
+  reactNativeSvgV57Version,
   // v56 versions
   expoV56Version,
   expoV56SplashScreenVersion,
@@ -116,104 +154,150 @@ const sharedVersions = {
   babelRuntime: babelRuntimeVersion,
 };
 
-// Per-major Expo install lanes. 56 is the latest/default; 53, 54 and 55 are
-// kept for existing workspaces. Anything outside this window routes to 56 — the
-// below-floor throw is assertSupportedExpoVersion's job, not the router's.
-const expoVersionsByMajor: Record<53 | 54 | 55 | 56, ExpoDependenciesVersions> =
-  {
-    53: {
-      expo: expoV53Version,
-      expoSplashScreen: expoV53SplashScreenVersion,
-      expoStatusBar: expoV53StatusBarVersion,
-      expoSystemUi: expoV53SystemUiVersion,
-      expoCli: expoV53CliVersion,
-      babelPresetExpo: babelPresetExpoV53Version,
-      expoMetroConfig: expoV53MetroConfigVersion,
-      expoMetroRuntime: expoV53MetroRuntimeVersion,
-      jestExpo: jestExpoV53Version,
-      react: reactV53Version,
-      reactDom: reactDomV53Version,
-      typesReact: typesReactV53Version,
-      reactNative: reactNativeV53Version,
-      metro: metroV53Version,
-      reactNativeWeb: reactNativeWebV53Version,
-      reactTestRenderer: reactTestRendererV53Version,
-      ...sharedVersions,
-    },
-    54: {
-      expo: expoV54Version,
-      expoSplashScreen: expoV54SplashScreenVersion,
-      expoStatusBar: expoV54StatusBarVersion,
-      expoSystemUi: expoV54SystemUiVersion,
-      expoCli: expoV54CliVersion,
-      babelPresetExpo: babelPresetExpoV54Version,
-      expoMetroConfig: expoV54MetroConfigVersion,
-      expoMetroRuntime: expoV54MetroRuntimeVersion,
-      jestExpo: jestExpoV54Version,
-      react: reactV54Version,
-      reactDom: reactDomV54Version,
-      typesReact: typesReactV54Version,
-      reactNative: reactNativeV54Version,
-      metro: metroV54Version,
-      reactNativeWeb: reactNativeWebV54Version,
-      reactTestRenderer: reactTestRendererV54Version,
-      ...sharedVersions,
-    },
-    55: {
-      expo: expoV55Version,
-      expoSplashScreen: expoV55SplashScreenVersion,
-      expoStatusBar: expoV55StatusBarVersion,
-      expoSystemUi: expoV55SystemUiVersion,
-      expoCli: expoV55CliVersion,
-      babelPresetExpo: babelPresetExpoV55Version,
-      expoMetro: expoV55MetroVersion,
-      expoMetroConfig: expoV55MetroConfigVersion,
-      expoMetroRuntime: expoV55MetroRuntimeVersion,
-      jestExpo: jestExpoV55Version,
-      react: reactV55Version,
-      reactDom: reactDomV55Version,
-      typesReact: typesReactV55Version,
-      reactNative: reactNativeV55Version,
-      metro: metroV55Version,
-      reactNativeWeb: reactNativeWebV55Version,
-      reactTestRenderer: reactTestRendererV55Version,
-      ...sharedVersions,
-    },
-    56: {
-      expo: expoV56Version,
-      expoSplashScreen: expoV56SplashScreenVersion,
-      expoStatusBar: expoV56StatusBarVersion,
-      expoSystemUi: expoV56SystemUiVersion,
-      expoCli: expoV56CliVersion,
-      babelPresetExpo: babelPresetExpoV56Version,
-      expoMetro: expoV56MetroVersion,
-      expoMetroConfig: expoV56MetroConfigVersion,
-      expoMetroRuntime: expoV56MetroRuntimeVersion,
-      jestExpo: jestExpoV56Version,
-      react: reactV56Version,
-      reactDom: reactDomV56Version,
-      typesReact: typesReactV56Version,
-      reactNative: reactNativeV56Version,
-      metro: metroV56Version,
-      reactNativeWeb: reactNativeWebV56Version,
-      reactTestRenderer: reactTestRendererV56Version,
-      ...sharedVersions,
-    },
-  };
+type SupportedExpoMajor = 53 | 54 | 55 | 56 | 57 | 58;
+
+// Per-major Expo install lanes. 58 is the default for new projects and 53 to 57
+// are kept for existing workspaces. Anything outside this window routes to 58.
+// Throwing below the floor is left to assertSupportedExpoVersion.
+const expoVersionsByMajor: Record<
+  SupportedExpoMajor,
+  ExpoDependenciesVersions
+> = {
+  53: {
+    expo: expoV53Version,
+    expoSplashScreen: expoV53SplashScreenVersion,
+    expoStatusBar: expoV53StatusBarVersion,
+    expoSystemUi: expoV53SystemUiVersion,
+    expoCli: expoV53CliVersion,
+    babelPresetExpo: babelPresetExpoV53Version,
+    expoMetroConfig: expoV53MetroConfigVersion,
+    expoMetroRuntime: expoV53MetroRuntimeVersion,
+    jestExpo: jestExpoV53Version,
+    react: reactV53Version,
+    reactDom: reactDomV53Version,
+    typesReact: typesReactV53Version,
+    reactNative: reactNativeV53Version,
+    metro: metroV53Version,
+    reactNativeWeb: reactNativeWebV53Version,
+    reactTestRenderer: reactTestRendererV53Version,
+    ...sharedVersions,
+  },
+  54: {
+    expo: expoV54Version,
+    expoSplashScreen: expoV54SplashScreenVersion,
+    expoStatusBar: expoV54StatusBarVersion,
+    expoSystemUi: expoV54SystemUiVersion,
+    expoCli: expoV54CliVersion,
+    babelPresetExpo: babelPresetExpoV54Version,
+    expoMetroConfig: expoV54MetroConfigVersion,
+    expoMetroRuntime: expoV54MetroRuntimeVersion,
+    jestExpo: jestExpoV54Version,
+    react: reactV54Version,
+    reactDom: reactDomV54Version,
+    typesReact: typesReactV54Version,
+    reactNative: reactNativeV54Version,
+    metro: metroV54Version,
+    reactNativeWeb: reactNativeWebV54Version,
+    reactTestRenderer: reactTestRendererV54Version,
+    ...sharedVersions,
+  },
+  55: {
+    expo: expoV55Version,
+    expoSplashScreen: expoV55SplashScreenVersion,
+    expoStatusBar: expoV55StatusBarVersion,
+    expoSystemUi: expoV55SystemUiVersion,
+    expoCli: expoV55CliVersion,
+    babelPresetExpo: babelPresetExpoV55Version,
+    expoMetro: expoV55MetroVersion,
+    expoMetroConfig: expoV55MetroConfigVersion,
+    expoMetroRuntime: expoV55MetroRuntimeVersion,
+    jestExpo: jestExpoV55Version,
+    react: reactV55Version,
+    reactDom: reactDomV55Version,
+    typesReact: typesReactV55Version,
+    reactNative: reactNativeV55Version,
+    metro: metroV55Version,
+    reactNativeWeb: reactNativeWebV55Version,
+    reactTestRenderer: reactTestRendererV55Version,
+    ...sharedVersions,
+  },
+  56: {
+    expo: expoV56Version,
+    expoSplashScreen: expoV56SplashScreenVersion,
+    expoStatusBar: expoV56StatusBarVersion,
+    expoSystemUi: expoV56SystemUiVersion,
+    expoCli: expoV56CliVersion,
+    babelPresetExpo: babelPresetExpoV56Version,
+    expoMetro: expoV56MetroVersion,
+    expoMetroConfig: expoV56MetroConfigVersion,
+    expoMetroRuntime: expoV56MetroRuntimeVersion,
+    jestExpo: jestExpoV56Version,
+    react: reactV56Version,
+    reactDom: reactDomV56Version,
+    typesReact: typesReactV56Version,
+    reactNative: reactNativeV56Version,
+    metro: metroV56Version,
+    reactNativeWeb: reactNativeWebV56Version,
+    reactTestRenderer: reactTestRendererV56Version,
+    ...sharedVersions,
+  },
+  57: {
+    expo: expoV57Version,
+    expoSplashScreen: expoV57SplashScreenVersion,
+    expoStatusBar: expoV57StatusBarVersion,
+    expoSystemUi: expoV57SystemUiVersion,
+    expoCli: expoV57CliVersion,
+    babelPresetExpo: babelPresetExpoV57Version,
+    expoMetro: expoV57MetroVersion,
+    expoMetroConfig: expoV57MetroConfigVersion,
+    expoMetroRuntime: expoV57MetroRuntimeVersion,
+    jestExpo: jestExpoV57Version,
+    react: reactV57Version,
+    reactDom: reactDomV57Version,
+    typesReact: typesReactV57Version,
+    reactNative: reactNativeV57Version,
+    metro: metroV57Version,
+    reactNativeWeb: reactNativeWebV57Version,
+    reactTestRenderer: reactTestRendererV57Version,
+    ...sharedVersions,
+    reactNativeSvg: reactNativeSvgV57Version,
+  },
+  58: {
+    expo: expoV58Version,
+    expoSplashScreen: expoV58SplashScreenVersion,
+    expoStatusBar: expoV58StatusBarVersion,
+    expoSystemUi: expoV58SystemUiVersion,
+    expoCli: expoV58CliVersion,
+    babelPresetExpo: babelPresetExpoV58Version,
+    expoMetro: expoV58MetroVersion,
+    expoMetroConfig: expoV58MetroConfigVersion,
+    expoMetroRuntime: expoV58MetroRuntimeVersion,
+    jestExpo: jestExpoV58Version,
+    react: reactV58Version,
+    reactDom: reactDomV58Version,
+    typesReact: typesReactV58Version,
+    reactNative: reactNativeV58Version,
+    metro: metroV58Version,
+    reactNativeWeb: reactNativeWebV58Version,
+    reactTestRenderer: reactTestRendererV58Version,
+    ...sharedVersions,
+    reactNativeSvg: reactNativeSvgV58Version,
+  },
+};
 
 /**
  * Get the appropriate dependency versions based on the installed Expo version.
- * Returns the matching lane for v53/v54/v55 when detected, otherwise v56
+ * Returns the matching lane for v53 to v57 when detected, otherwise v58
  * (latest).
  */
 export async function getExpoDependenciesVersionsToInstall(
   tree: Tree
 ): Promise<ExpoDependenciesVersions> {
   const installedMajor = await getInstalledExpoMajor(tree);
-  if (installedMajor === 53 || installedMajor === 54 || installedMajor === 55) {
-    return expoVersionsByMajor[installedMajor];
+  if (installedMajor !== null && installedMajor in expoVersionsByMajor) {
+    return expoVersionsByMajor[installedMajor as SupportedExpoMajor];
   }
-  return expoVersionsByMajor[56];
+  return expoVersionsByMajor[58];
 }
 
 /**
