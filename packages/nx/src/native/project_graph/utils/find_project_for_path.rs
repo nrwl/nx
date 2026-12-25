@@ -33,7 +33,7 @@ pub fn find_project_for_path<P: AsRef<Path>>(
 
 #[cfg(test)]
 mod test {
-    use crate::native::project_graph::types::Project;
+    use crate::native::project_graph::hashing::Project;
     use crate::native::project_graph::utils::{
         create_project_root_mappings, find_project_for_path,
     };

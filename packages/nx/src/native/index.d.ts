@@ -155,7 +155,7 @@ export declare class HashPlanInspector {
 
 /** Shares its state, memos included, with clones such as the native orchestrator's */
 export declare class HashPlanner {
-  constructor(nxJson: NxJson, projectGraph: ExternalObject<ProjectGraph>)
+  constructor(nxJson: NxJson, projectGraph: ExternalObject<HashingProjectGraph>)
   /**
    * `configurations` is this run's Ultracache configurations; a task with an
    * eligible entry hashes its observed reads instead of its declared
@@ -208,7 +208,7 @@ export declare class NativeDaemonClient {
    * describes this client to the daemon on its first message, so later
    * changes in this process do not need to reach it.
    */
-  constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void, onLog?: (log: NativeDaemonLog) => void)
+  constructor(options: NativeDaemonClientOptions, onConnected?: (pid: number | null) => void, onLog?: (log: EmitLog) => void)
   requestShutdown(): Promise<void>
   /** `handle` keeps the graph in Rust for `projectGraphForHashing`. */
   getProjectGraphAndSourceMaps(onProgress?: (message: string) => void): Promise<{ projectGraph: import('../config/project-graph').ProjectGraph; sourceMaps: import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps; handle: ExternalObject<DaemonProjectGraph> }>
@@ -254,6 +254,36 @@ export declare class NativeDaemonClient {
 /** One registration; `unsubscribe` ends it. */
 export declare class NativeDaemonSubscription {
   unsubscribe(): void
+}
+
+export declare class NativeIsolatedPluginClient {
+  /**
+   * Only this and `setSpawnEnv` read the environment. Both run on the JS
+   * thread, where no write to `process.env` can race the read.
+   */
+  constructor(options: NativeIsolatedPluginClientOptions, onLog?: (log: EmitLog) => void, onOutput?: (output: PluginWorkerOutput) => void, onSpawned?: (pid: number) => void)
+  /** Whether a worker is up. A hook call on a client that is not up starts one. */
+  get alive(): boolean
+  get pid(): number | null
+  load(): Promise<PluginWorkerLoadResult>
+  createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, options?: PluginHookCallOptions | undefined | null): Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>
+  createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext): Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>
+  createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext): Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>
+  preTasksExecution(context: import('../project-graph/plugins/public-api').PreTasksExecutionContext): Promise<Record<string, string> | null>
+  postTasksExecution(context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext): Promise<void>
+  /**
+   * Sends `workerEnv` to a running worker. Resolves without sending when no
+   * worker is running.
+   */
+  setWorkerEnv(workerEnv: Record<string, string>): Promise<void>
+  /**
+   * The environment the next worker starts with. Its socket directory is
+   * resolved again too, from this process's environment.
+   */
+  setSpawnEnv(env: Record<string, string>): void
+  notifyPhaseAborted(phase: string, lastCompletedHook: string): void
+  dispose(): void
+  shutdown(): void
 }
 
 export declare class NxCache {
@@ -428,7 +458,7 @@ export declare class TaskDetails {
 
 /** Shares its state, caches included, with clones such as the native orchestrator's */
 export declare class TaskHasher {
-  constructor(workspaceRoot: string, projectGraph: ExternalObject<ProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>)
+  constructor(workspaceRoot: string, projectGraph: ExternalObject<HashingProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>)
   /**
    * Hash each task's instructions using the env map keyed by `task.id`.
    * Every task in `hash_plans` must have an entry in `per_task_envs` —
@@ -509,7 +539,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<ProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
   /** Nx Cloud's latest message, for the TUI to show */
   setCloudMessage(message: string): void
   /** Starts and ends the TUI's command, for a run that failed before it started one */
@@ -760,7 +790,7 @@ export interface AffectedTaskExplanation {
   taskInputMatches: Record<string, Array<number>>
 }
 
-export declare function affectedTasks(projectGraph: ExternalObject<ProjectGraph>, hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskGraph: TaskGraph, changedFiles: Array<string>, options: AffectedTasksOptions, projectFiles?: ExternalObject<Record<string, Array<FileData>>> | undefined | null): AffectedTaskSelection
+export declare function affectedTasks(projectGraph: ExternalObject<HashingProjectGraph>, hashPlans: ExternalObject<Record<string, Array<HashInstruction>>>, taskGraph: TaskGraph, changedFiles: Array<string>, options: AffectedTasksOptions, projectFiles?: ExternalObject<Record<string, Array<FileData>>> | undefined | null): AffectedTaskSelection
 
 export interface AffectedTaskSelection {
   /** Every affected task, sorted. */
@@ -950,6 +980,20 @@ export interface ContinuousExit {
 
 export declare function copy(src: string, dest: string): number
 
+export interface CreateDependenciesPayload {
+  context: import('../project-graph/plugins/public-api').CreateDependenciesContext
+}
+
+export interface CreateMetadataPayload {
+  graph: import('../config/project-graph').ProjectGraph
+  context: import('../project-graph/plugins/public-api').CreateMetadataContext
+}
+
+export interface CreateNodesPayload {
+  configFiles: Array<string>
+  context: import('../project-graph/plugins/public-api').CreateNodesContext
+}
+
 /** The renderer a run's output style needs */
 export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
@@ -1119,11 +1163,6 @@ export interface DaemonResponses {
 /** `daemon_spawn_env` over `process.env`. */
 export declare function daemonSpawnEnv(env: NodeJS.ProcessEnv): Record<string, string>
 
-export interface DepsOutputsInput {
-  dependentTasksOutputFiles: string
-  transitive?: boolean
-}
-
 /**
  * Detects which AI agent is running and returns its name.
  * Returns None if no agent is detected or when running inside the Nx daemon.
@@ -1141,14 +1180,16 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  * Only the projects that own a changed file, one entry per file, in input
  * order. `nx release` version plans ignore implicit and config-derived touches.
  */
-export declare function directlyTouchedProjects(projectGraph: ExternalObject<ProjectGraph>, touchedFiles: Array<string>): Array<string>
+export declare function directlyTouchedProjects(projectGraph: ExternalObject<HashingProjectGraph>, touchedFiles: Array<string>): Array<string>
+
+/** A log line that the daemon or a plugin worker sent this process to print. */
+export interface EmitLog {
+  level: 'log' | 'warn' | 'error'
+  message: string
+}
 
 /** `output`'s `ensureLineStart`, decided where the queue is written */
 export declare function ensureTerminalLineStart(): void
-
-export interface EnvironmentInput {
-  env: string
-}
 
 /**
  * Canonical event dimension and metric names for GA4.
@@ -1202,10 +1243,6 @@ export interface ExecutionTimes {
 
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 
-export interface ExternalDependenciesInput {
-  externalDependencies: Array<string>
-}
-
 export interface ExternalNode {
   /**
    * The ecosystem the node belongs to, `npm` for a package the JS lock-file
@@ -1234,21 +1271,6 @@ export interface FileMap {
 export interface FileRevisions {
   base: string
   head?: string
-}
-
-export interface FileSetInput {
-  fileset: string
-  dependencies?: boolean
-  /**
-   * Hash the glob straight from disk (so gitignored/generated files count)
-   * instead of the workspace file map.
-   */
-  includeIgnored?: boolean
-  /**
-   * Keep the matched files in the hash even when the task is hashed from
-   * its ultracache recording.
-   */
-  always?: boolean
 }
 
 /** What a file watcher registration receives when files change. */
@@ -1415,6 +1437,12 @@ export interface HasherOptions {
 
 export declare function hashFile(file: string): string | null
 
+export interface HashingProjectGraph {
+  nodes: Record<string, Project>
+  dependencies: Record<string, Array<string>>
+  externalNodes: Record<string, ExternalNode>
+}
+
 /** NAPI-compatible struct for returning hash inputs to JavaScript */
 export interface HashInputs {
   /** Expanded file paths that were used as inputs */
@@ -1466,21 +1494,6 @@ export interface InputMatch {
   pattern?: string
 }
 
-export interface InputsInput {
-  input: string
-  /**
-   * With `projects`: the selected projects' dependencies' `input`, as `^input`
-   * resolves for each, instead of the projects' own files.
-   */
-  dependencies?: boolean
-  projects?: string | Array<string>
-  /**
-   * Keep the files this input resolves to in the hash even when the task
-   * is hashed from its ultracache recording.
-   */
-  always?: boolean
-}
-
 export declare function installNxConsole(): Promise<boolean>
 
 export declare function installNxConsoleForEditor(editor: SupportedEditor): Promise<boolean>
@@ -1503,6 +1516,23 @@ export declare function isAiAgent(): boolean
 export declare function isEditorInstalled(editor: SupportedEditor): Promise<boolean>
 
 /**
+ * Lets `isolation/native-isolated-plugin.ts` tell failures apart, and mark
+ * the ones that kept a worker from starting.
+ */
+export declare const enum IsolatedPluginClientErrorCode {
+  PluginWorkerExitedBeforeConnect = 'PLUGIN_WORKER_EXITED_BEFORE_CONNECT',
+  PluginWorkerConnectRefused = 'PLUGIN_WORKER_CONNECT_REFUSED',
+  PluginWorkerStartFailed = 'PLUGIN_WORKER_START_FAILED',
+  PluginWorkerExited = 'PLUGIN_WORKER_EXITED',
+  PluginWorkerFraming = 'PLUGIN_WORKER_FRAMING',
+  PluginWorkerTimeout = 'PLUGIN_WORKER_TIMEOUT',
+  PluginWorkerUnexpectedResult = 'PLUGIN_WORKER_UNEXPECTED_RESULT',
+  PluginWorkerNotConnected = 'PLUGIN_WORKER_NOT_CONNECTED',
+  PluginWorkerLifecycle = 'PLUGIN_WORKER_LIFECYCLE',
+  PluginWorkerIo = 'PLUGIN_WORKER_IO',
+}
+
+/**
  * Whether a client's value for `key` is reflected into the daemon. Required
  * settings are not: the daemon pins them itself.
  */
@@ -1518,17 +1548,6 @@ export interface JsonChange {
 export interface JsonChangeValue {
   lhs?: any
   rhs?: any
-}
-
-export interface JsonInput {
-  json: string
-  fields?: Array<string>
-  excludeFields?: Array<string>
-  /**
-   * Keep the file in the hash even when the task is hashed from its
-   * ultracache recording.
-   */
-  always?: boolean
 }
 
 export declare function killProcessesLeftRunning(): void
@@ -1577,7 +1596,7 @@ export interface Link {
  * Every branch is deterministic, and must stay so: this order reaches
  * `result.nodes` insertion order and so `nx show projects --affected`.
  */
-export declare function locateTouchedProjects(projectGraph: ExternalObject<ProjectGraph>, nxJson: NxJson, touchedFiles: Array<string>, options: AffectedOptions, jsLocators: Array<(files: string[]) => Promise<string[]>>): Promise<Array<string>>
+export declare function locateTouchedProjects(projectGraph: ExternalObject<HashingProjectGraph>, nxJson: NxJson, touchedFiles: Array<string>, options: AffectedOptions, jsLocators: Array<(files: string[]) => Promise<string[]>>): Promise<Array<string>>
 
 export declare function logDebug(message: string): void
 
@@ -1635,12 +1654,6 @@ export interface NativeDaemonClientOptions {
   nodeArgs: Array<string>
 }
 
-/** A log line the daemon pushed while a request was in flight. */
-export interface NativeDaemonLog {
-  level: 'log' | 'warn' | 'error'
-  message: string
-}
-
 export interface NativeDaemonSubscriptionEvent {
   /** `data`, `error`, `watcherFailed`, `reconnecting`, `reconnected` or `closed`. */
   kind: string
@@ -1665,6 +1678,17 @@ export interface NativeHashTasksRequest {
   cwd: string
   collectInputs?: boolean
   ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
+}
+
+export interface NativeIsolatedPluginClientOptions {
+  plugin: import('../config/nx-json').PluginConfiguration
+  /** The resolved plugin name, until the worker reports its own. */
+  name: string
+  root: string
+  pluginPath: string
+  shouldRegisterTSTranspiler: boolean
+  workspaceRoot: string
+  worker: PluginWorkerTemplate
 }
 
 export interface NewPluginCacheEntry {
@@ -1694,7 +1718,7 @@ export interface NxConsoleStatusResponse {
 
 /** Stripped version of the NxJson interface for use in rust */
 export interface NxJson {
-  namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
+  namedInputs?: Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>
   /** As written, which `resolve_max_cache_size` reads */
   maxCacheSize?: string
 }
@@ -1943,11 +1967,87 @@ export interface PluginGlobs {
   index?: number
 }
 
+export declare const enum PluginHook {
+  CreateNodes = 'createNodes',
+  CreateDependencies = 'createDependencies',
+  CreateMetadata = 'createMetadata',
+  PreTasksExecution = 'preTasksExecution',
+  PostTasksExecution = 'postTasksExecution',
+}
+
+export interface PluginHookCallOptions {
+  /**
+   * Run the hook as a phase session of its own, for when the phase's other
+   * hooks will not follow.
+   */
+  standalone?: boolean
+}
+
+export interface PluginWorkerLoadPayload {
+  plugin: import('../config/nx-json').PluginConfiguration
+  root: string
+  name: string
+  pluginPath: string
+  shouldRegisterTSTranspiler: boolean
+}
+
+/**
+ * What a plugin offers, from a successful `loadResult`. What the plugin and
+ * `nx.json` wrote is relayed.
+ */
+export interface PluginWorkerLoadResult {
+  name: string
+  include?: Array<string>
+  exclude?: Array<string>
+  createNodesPattern?: string
+  hasCreateDependencies: boolean
+  hasProcessProjectGraph: boolean
+  hasCreateMetadata: boolean
+  hasPreTasksExecution: boolean
+  hasPostTasksExecution: boolean
+}
+
+export interface PluginWorkerOutput {
+  /** `stdout` or `stderr`. */
+  stream: string
+  chunk: Buffer
+}
+
+export type PluginWorkerRequest =
+  | { type: 'load'; payload: PluginWorkerLoadPayload }
+  | { type: 'createNodes'; payload: CreateNodesPayload }
+  | { type: 'createDependencies'; payload: CreateDependenciesPayload }
+  | { type: 'createMetadata'; payload: CreateMetadataPayload }
+  | { type: 'preTasksExecution'; payload: PreTasksExecutionPayload }
+  | { type: 'postTasksExecution'; payload: PostTasksExecutionPayload }
+  | { type: 'setWorkerEnv'; payload: Record<string, string> }
+
+/**
+ * How to start a worker. The client puts each worker's socket path into
+ * `args` at `socketArg`.
+ */
+export interface PluginWorkerTemplate {
+  program: string
+  args: Array<string>
+  socketArg: number
+  cwd: string
+  /** What the first worker inherits, until `setSpawnEnv` replaces it. */
+  env: Record<string, string>
+}
+
+export interface PostTasksExecutionPayload {
+  context: import('../project-graph/plugins/task-results-stub').MaybeStubbedPostTasksExecutionContext
+}
+
 /**
  * Starts building the hasher's graph off the JS thread, for
  * `project_graph_for_hashing` to take or wait on.
  */
 export declare function prepareProjectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
+
+export interface PreTasksExecutionPayload {
+  context: import('../project-graph/plugins/public-api').PreTasksExecutionContext
+}
 
 /** Process metadata (static, doesn't change during process lifetime) */
 export interface ProcessMetadata {
@@ -1970,17 +2070,11 @@ export interface ProcessMetrics {
 
 export interface Project {
   root: string
-  namedInputs?: Record<string, Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>>
+  namedInputs?: Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>
   tags?: Array<string>
   targets: Record<string, Target>
   /** `metadata.targetGroups`' values, for the task orchestrator */
   targetGroups?: Array<Array<string>>
-}
-
-export interface ProjectGraph {
-  nodes: Record<string, Project>
-  dependencies: Record<string, Array<string>>
-  externalNodes: Record<string, ExternalNode>
 }
 
 /**
@@ -1988,7 +2082,7 @@ export interface ProjectGraph {
  * of copied from JS. `executorProjects` maps each local `@nx/*` executor
  * package to the project it loads from.
  */
-export declare function projectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): ExternalObject<ProjectGraph>
+export declare function projectGraphForHashing(graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): ExternalObject<HashingProjectGraph>
 
 /** Exactly one of `url`, `port` or `command` is set. */
 export interface ReadinessProbeConfig {
@@ -2090,10 +2184,6 @@ export interface RunOutcome {
   execution?: ExecutionTimes
   /** What the Rust life cycles' `endCommand` left for JS */
   commandEnd?: CommandEnd
-}
-
-export interface RuntimeInput {
-  runtime: string
 }
 
 /** A batch `nextBatch` hands JS, its edges keyed by task in batch order */
@@ -2244,7 +2334,7 @@ export interface SystemInfo {
 
 export interface Target {
   executor?: string
-  inputs?: Array<InputsInput | string | FileSetInput | RuntimeInput | EnvironmentInput | ExternalDependenciesInput | DepsOutputsInput | WorkingDirectoryInput | JsonInput>
+  inputs?: Array<import('../config/workspace-json-project-json').InputDefinition | string>
   outputs?: Array<string>
   options?: string
   configurations?: string
@@ -2527,7 +2617,7 @@ export declare function trackPageView(pageTitle: string, pageLocation?: string |
  * Transfer the project graph from the JS world to the Rust world, so that we can pass the project graph via memory quicker
  * This wont be needed once the project graph is created in Rust
  */
-export declare function transferProjectGraph(projectGraph: ProjectGraph): ExternalObject<ProjectGraph>
+export declare function transferProjectGraph(projectGraph: HashingProjectGraph): ExternalObject<HashingProjectGraph>
 
 export interface TuiCliArgs {
   targets?: string[] | undefined
@@ -2628,7 +2718,7 @@ export interface UltracacheReport {
   resolution: UltracacheConfigurationResolution
 }
 
-export declare function unmatchedProjectPatterns(projectGraph: ExternalObject<ProjectGraph>, patterns: Array<string>): Array<string>
+export declare function unmatchedProjectPatterns(projectGraph: ExternalObject<HashingProjectGraph>, patterns: Array<string>): Array<string>
 
 export interface UpdatedWorkspaceFiles {
   fileMap: FileMap
@@ -2640,10 +2730,6 @@ export declare function validateOutputs(outputs: Array<string>): void
 export interface WatchEvent {
   path: string
   type: EventType
-}
-
-export interface WorkingDirectoryInput {
-  workingDirectory: string
 }
 
 export interface WorkspaceContextOptions {

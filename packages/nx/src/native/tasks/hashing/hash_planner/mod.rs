@@ -1,4 +1,4 @@
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::hashing::dep_outputs::collect_continuous_dependencies;
 use crate::native::tasks::hashing::hashers::OnceCache;
 use crate::native::tasks::hashing::inputs::get_inputs;
@@ -55,7 +55,7 @@ impl std::ops::Deref for HashPlanner {
 
 pub struct HashPlannerState {
     nx_json: NxJson,
-    project_graph: Arc<ProjectGraph>,
+    project_graph: Arc<HashingProjectGraph>,
     /// Each external node mapped to its transitive project-node deps, memoized per instance.
     external_deps_mapped: OnceLock<HashMap<String, Vec<String>>>,
     external_node_names: OnceLock<OnceCache<Vec<String>>>,
@@ -90,8 +90,8 @@ impl HashPlanner {
     #[napi(constructor)]
     pub fn new(
         nx_json: NxJson,
-        #[napi(ts_arg_type = "ExternalObject<ProjectGraph>")] project_graph: &External<
-            Arc<ProjectGraph>,
+        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
+            Arc<HashingProjectGraph>,
         >,
     ) -> Self {
         Self {
@@ -526,10 +526,9 @@ fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
 #[cfg(test)]
 mod plan_memo_tests {
     use super::*;
-    use crate::native::project_graph::types::{Project, Target};
+    use crate::native::config::project::{InputDefinition, InputEntry};
+    use crate::native::project_graph::hashing::{Project, Target};
     use crate::native::test_utils::task_graph;
-    use crate::native::types::DepsOutputsInput;
-    use napi::bindgen_prelude::Either9;
 
     /// `app:build` reads `lib:build`'s outputs, so its plan embeds them.
     fn planner() -> HashPlanner {
@@ -544,19 +543,22 @@ mod plan_memo_tests {
             )]),
             ..Default::default()
         };
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes: HashMap::from([
                 (
                     "lib".into(),
-                    project("libs/lib", vec![Either9::B("{projectRoot}/**/*".into())]),
+                    project(
+                        "libs/lib",
+                        vec![InputEntry::Named("{projectRoot}/**/*".into())],
+                    ),
                 ),
                 (
                     "app".into(),
                     project(
                         "apps/app",
                         vec![
-                            Either9::B("{projectRoot}/**/*".into()),
-                            Either9::G(DepsOutputsInput {
+                            InputEntry::Named("{projectRoot}/**/*".into()),
+                            InputEntry::Definition(InputDefinition::DependentTasksOutputFiles {
                                 dependent_tasks_output_files: "**/*.js".into(),
                                 transitive: None,
                             }),
@@ -652,10 +654,9 @@ mod plan_memo_tests {
 #[cfg(test)]
 mod continuous_inputs_tests {
     use super::*;
-    use crate::native::project_graph::types::{Project, Target};
+    use crate::native::config::project::{InputDefinition, InputEntry};
+    use crate::native::project_graph::hashing::{Project, Target};
     use crate::native::test_utils::{edges_to, task_graph};
-    use crate::native::types::DepsOutputsInput;
-    use napi::bindgen_prelude::Either9;
 
     fn planner() -> HashPlanner {
         let project = |root: &str, target: &str, inputs| Project {
@@ -669,8 +670,8 @@ mod continuous_inputs_tests {
             )]),
             ..Default::default()
         };
-        let files = || Either9::B("{projectRoot}/**/*".into());
-        let graph = ProjectGraph {
+        let files = || InputEntry::Named("{projectRoot}/**/*".into());
+        let graph = HashingProjectGraph {
             nodes: HashMap::from([
                 ("e2e".into(), project("apps/e2e", "e2e", vec![files()])),
                 (
@@ -680,7 +681,7 @@ mod continuous_inputs_tests {
                         "serve",
                         vec![
                             files(),
-                            Either9::G(DepsOutputsInput {
+                            InputEntry::Definition(InputDefinition::DependentTasksOutputFiles {
                                 dependent_tasks_output_files: "**/*.js".into(),
                                 transitive: None,
                             }),

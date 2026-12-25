@@ -3,10 +3,11 @@
 //! `packages/nx/src/utils/message-pack.ts`.
 //!
 //! A payload begins with `MESSAGE_PACK_MARKER`. Every string literal takes the
-//! next index, and extension `STRING_REF_EXTENSION` repeats an earlier string
+//! next index, and extension `STRING_REF_EXTENSION` repeats a tracked string
 //! by that index. Extension `BIGINT_EXTENSION` holds a BigInt as a sign byte
-//! and little-endian 64-bit words. Writing never emits references; a reader
-//! accepts plain MessagePack.
+//! and little-endian 64-bit words. A whole payload is written with
+//! references, as the JS encoder writes it, so a JS reader decodes each
+//! string once; a fragment appended to another payload is written without.
 
 use serde::de::{
     self, DeserializeOwned, DeserializeSeed, EnumAccess, IntoDeserializer, MapAccess, SeqAccess,
@@ -16,6 +17,7 @@ use serde::ser::{self, Serialize};
 use std::fmt;
 use std::io;
 use std::marker::PhantomData;
+use xxhash_rust::xxh3::xxh3_64;
 
 use super::value::BIGINT;
 
@@ -449,21 +451,69 @@ impl<'de> VariantAccess<'de> for &mut Deserializer<'de> {
 /// Writes `value` as a marked payload.
 pub fn encode<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
     let mut out = vec![MESSAGE_PACK_MARKER];
-    write(&mut out, value)?;
+    write_message(&mut out, value)?;
     Ok(out)
 }
 
-/// Appends `value` with no marker.
+/// Appends `value` as a whole payload after its marker, repeating strings by
+/// reference.
+pub fn write_message<T: Serialize + ?Sized>(out: &mut Vec<u8>, value: &T) -> Result<(), Error> {
+    let mut strings = StringTable::default();
+    value.serialize(&mut Serializer {
+        out,
+        bigint: false,
+        strings: Some(&mut strings),
+    })
+}
+
+/// Appends `value` with no marker and no string references, so it can extend
+/// a payload written elsewhere.
 pub fn write<T: Serialize + ?Sized>(out: &mut Vec<u8>, value: &T) -> Result<(), Error> {
-    value.serialize(&mut Serializer { out, bigint: false })
+    value.serialize(&mut Serializer {
+        out,
+        bigint: false,
+        strings: None,
+    })
+}
+
+/// Strings this short are always tracked for reference.
+const SHORT_STRING_LENGTH: usize = 16;
+/// Long strings are judged in windows of this many lookups. Most are paths
+/// and hashes that never repeat, and tracking them costs more than it saves,
+/// so a window that hits under a quarter of the time stops new ones being
+/// tracked.
+const LONG_STRING_WINDOW: u32 = 4096;
+
+/// The literals written so far, and the spans of those that can be
+/// referenced.
+#[derive(Default)]
+struct StringTable {
+    literals: u32,
+    spans: hashbrown::HashTable<(u64, u32, usize, usize)>,
+    long_lookups: u32,
+    long_hits: u32,
+    skips_long_strings: bool,
+}
+
+impl StringTable {
+    fn count_long_lookup(&mut self, hit: bool) {
+        self.long_lookups += 1;
+        self.long_hits += u32::from(hit);
+        if self.long_lookups == LONG_STRING_WINDOW {
+            self.skips_long_strings = self.long_hits * 4 < LONG_STRING_WINDOW;
+            self.long_lookups = 0;
+            self.long_hits = 0;
+        }
+    }
 }
 
 /// Writes as the JS encoder does: numbers that are exact integers as
-/// integers, other numbers as doubles, and no string references.
+/// integers, other numbers as doubles.
 pub struct Serializer<'o> {
     out: &'o mut Vec<u8>,
     /// The next bytes are a BigInt's, so they become the extension.
     bigint: bool,
+    strings: Option<&'o mut StringTable>,
 }
 
 impl Serializer<'_> {
@@ -542,8 +592,45 @@ impl Serializer<'_> {
     }
 
     fn str(&mut self, s: &str) -> Result<(), Error> {
-        self.sized(s.len(), Some((0xa0, 31)), [0xd9, 0xda, 0xdb])?;
-        self.out.extend_from_slice(s.as_bytes());
+        let bytes = s.as_bytes();
+        let mut literal = None;
+        let mut hash = 0;
+        if let Some(strings) = self.strings.as_deref_mut() {
+            hash = xxh3_64(bytes);
+            let out = &*self.out;
+            let found = strings
+                .spans
+                .find(hash, |&(h, _, start, len)| {
+                    h == hash && &out[start..start + len] == bytes
+                })
+                .map(|&(_, index, ..)| index);
+            let long = bytes.len() > SHORT_STRING_LENGTH;
+            if long {
+                strings.count_long_lookup(found.is_some());
+            }
+            if let Some(index) = found {
+                return match index {
+                    0..=0xff => self.ext(STRING_REF_EXTENSION, &[index as u8]),
+                    0x100..=0xffff => self.ext(STRING_REF_EXTENSION, &(index as u16).to_be_bytes()),
+                    _ => self.ext(STRING_REF_EXTENSION, &index.to_be_bytes()),
+                };
+            }
+            let index = strings.literals;
+            strings.literals = index
+                .checked_add(1)
+                .ok_or_else(|| Error("MessagePack cannot number more than 2^32 strings".into()))?;
+            if !long || !strings.skips_long_strings {
+                literal = Some(index);
+            }
+        }
+        self.sized(bytes.len(), Some((0xa0, 31)), [0xd9, 0xda, 0xdb])?;
+        let start = self.out.len();
+        self.out.extend_from_slice(bytes);
+        if let (Some(index), Some(strings)) = (literal, self.strings.as_deref_mut()) {
+            strings
+                .spans
+                .insert_unique(hash, (hash, index, start, bytes.len()), |&(h, ..)| h);
+        }
         Ok(())
     }
 
@@ -588,6 +675,7 @@ impl Serializer<'_> {
             ser: Serializer {
                 out: &mut *self.out,
                 bigint: false,
+                strings: self.strings.as_deref_mut(),
             },
             declared: len,
             patch_at,
@@ -1359,6 +1447,51 @@ mod tests {
             decode(&marked(&[0xd4, 0x09, 0x00]), None).is_err(),
             "unknown extension"
         );
+    }
+
+    #[test]
+    fn writes_a_payload_as_the_js_encoder_does() {
+        let value = decode(&js_payload(), None).unwrap();
+        assert_eq!(encode(&value).unwrap(), js_payload());
+    }
+
+    #[test]
+    fn numbers_the_long_strings_it_stops_tracking() {
+        let unique: Vec<String> = (0..LONG_STRING_WINDOW)
+            .map(|i| format!("libs/project-{i}/src/a-file.ts"))
+            .collect();
+        let long = "libs/a-path-longer-than-sixteen-bytes";
+        let mut value: Vec<&str> = unique.iter().map(String::as_str).collect();
+        value.extend([long, "x", long, "x"]);
+        let payload = encode(&value).unwrap();
+        assert_eq!(
+            payload
+                .windows(long.len())
+                .filter(|w| *w == long.as_bytes())
+                .count(),
+            2
+        );
+        assert_eq!(deserialize::<Vec<String>>(&payload, None).unwrap(), value);
+    }
+
+    #[test]
+    fn references_a_repeated_long_string() {
+        let long = "libs/a-path-longer-than-sixteen-bytes";
+        let payload = encode(&[long, long]).unwrap();
+        assert_eq!(
+            payload
+                .windows(long.len())
+                .filter(|w| *w == long.as_bytes())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn writes_a_fragment_without_references() {
+        let mut out = vec![];
+        write(&mut out, &["a", "a"]).unwrap();
+        assert_eq!(out, [0x92, 0xa1, b'a', 0xa1, b'a']);
     }
 
     #[test]

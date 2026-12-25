@@ -44,7 +44,7 @@ fn remove_other_project_paths(
 mod test {
     use std::collections::HashMap;
 
-    use crate::native::project_graph::types::Project;
+    use crate::native::project_graph::hashing::Project;
     use crate::native::project_graph::utils::create_project_root_mappings;
 
     use super::*;

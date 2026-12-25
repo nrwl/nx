@@ -1,9 +1,12 @@
 use crate::native::affected::project_paths::ProjectRoots;
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::utils::path::normalize_js_path;
 
 /// Maps each changed file to the project that owns it.
-pub(super) fn touched_projects(graph: &ProjectGraph, touched_files: &[String]) -> Vec<String> {
+pub(super) fn touched_projects(
+    graph: &HashingProjectGraph,
+    touched_files: &[String],
+) -> Vec<String> {
     let roots = ProjectRoots::new(graph);
     touched_files
         .iter()

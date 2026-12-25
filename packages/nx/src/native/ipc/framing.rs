@@ -163,6 +163,16 @@ pub fn format_of(payload: &[u8]) -> Format {
     }
 }
 
+/// The format of a payload that is not MessagePack, for the error a peer
+/// that reads only MessagePack reports.
+pub fn foreign_format(payload: &[u8]) -> Option<&'static str> {
+    match format_of(payload) {
+        Format::MessagePack => None,
+        Format::Json => Some("JSON"),
+        Format::V8 => Some("v8-serialized"),
+    }
+}
+
 /// Whether a payload is a JSON object or a MessagePack map.
 pub fn is_map(payload: &[u8]) -> bool {
     match format_of(payload) {
@@ -211,6 +221,37 @@ pub fn deserialize_seed<'a, S: DeserializeSeed<'a>>(
             "Received a v8-serialized message, which only Node can read".into(),
         )),
     }
+}
+
+/// The first bytes of a payload, for an error message, as `describeMessage`
+/// renders them: JSON as whole characters, anything else as hex.
+pub fn describe_head(payload: &[u8], max_bytes: usize) -> String {
+    let format = format_of(payload);
+    let window = &payload[..payload.len().min(max_bytes)];
+    let (shown, text) = match format {
+        Format::Json => {
+            let valid = match std::str::from_utf8(window) {
+                Ok(text) => text,
+                Err(e) => std::str::from_utf8(&window[..e.valid_up_to()]).unwrap_or_default(),
+            };
+            (valid.len(), valid.to_string())
+        }
+        Format::MessagePack | Format::V8 => (
+            window.len(),
+            window.iter().map(|b| format!("{b:02x}")).collect(),
+        ),
+    };
+    let name = match format {
+        Format::Json => "json",
+        Format::MessagePack => "msgpack",
+        Format::V8 => "v8",
+    };
+    let elided = if shown < payload.len() {
+        format!(", first {shown} shown")
+    } else {
+        String::new()
+    };
+    format!("{name}, {} bytes{elided}\n{text}", payload.len())
 }
 
 /// The last bytes of a payload, for an error message.

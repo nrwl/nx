@@ -8,7 +8,7 @@ use hashbrown::HashSet;
 use crate::native::glob::{normalize_glob, partition_glob};
 use crate::native::{
     hasher::hash,
-    project_graph::{types::ProjectGraph, utils::create_project_root_mappings},
+    project_graph::{hashing::HashingProjectGraph, utils::create_project_root_mappings},
     tasks::types::{HashInstruction, HashPlans, InstructionFlags, InstructionPool, flag},
     types::{NapiDashMap, SharedStr, SharedStrMap},
 };
@@ -345,7 +345,7 @@ pub struct TaskHasherState {
     /// `register_prefixes`.
     ignored_index: Arc<IgnoredIndexReader>,
     workspace_root: String,
-    project_graph: Arc<ProjectGraph>,
+    project_graph: Arc<HashingProjectGraph>,
     project_file_map: Arc<HashMap<String, Vec<FileData>>>,
     all_workspace_files: Arc<Vec<FileData>>,
     ts_config: Vec<u8>,
@@ -383,8 +383,8 @@ impl TaskHasher {
     #[napi(constructor)]
     pub fn new(
         workspace_root: String,
-        #[napi(ts_arg_type = "ExternalObject<ProjectGraph>")] project_graph: &External<
-            Arc<ProjectGraph>,
+        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
+            Arc<HashingProjectGraph>,
         >,
         #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
         project_file_map: &External<Arc<ProjectFiles>>,
@@ -1620,7 +1620,7 @@ mod tests {
             .map(|project| {
                 (
                     project.to_string(),
-                    crate::native::project_graph::types::Project {
+                    crate::native::project_graph::hashing::Project {
                         root: format!("libs/{project}"),
                         ..Default::default()
                     },
@@ -1638,7 +1638,7 @@ mod tests {
             state: Arc::new(TaskHasherState {
                 ignored_index: Arc::new(ignored_index),
                 workspace_root: workspace_root.to_string_lossy().to_string(),
-                project_graph: Arc::new(ProjectGraph {
+                project_graph: Arc::new(HashingProjectGraph {
                     nodes,
                     dependencies: HashMap::new(),
                     external_nodes: HashMap::new(),
@@ -1911,7 +1911,7 @@ mod tests {
         let reader = Arc::new(IgnoredIndexReader::new(Arc::clone(&index), Arc::new(|| {})));
         let hasher = TaskHasher::new(
             root.to_string_lossy().into_owned(),
-            &External::new(Arc::new(ProjectGraph {
+            &External::new(Arc::new(HashingProjectGraph {
                 nodes: HashMap::new(),
                 dependencies: HashMap::new(),
                 external_nodes: HashMap::new(),

@@ -646,15 +646,16 @@ fn propagates_unchanged(before: &Input, after: &Input) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::types::{ExternalNode, Project, ProjectGraph, Target};
+    use crate::native::project_graph::hashing::{
+        ExternalNode, HashingProjectGraph, Project, Target,
+    };
     use crate::native::tasks::hashing::plan::InstructionIdSet;
     use crate::native::test_utils::edges_to;
     use crate::native::types::NxJson;
     use napi::bindgen_prelude::External;
 
     fn mixed_cycle_planner(with_outputs: bool) -> HashPlanner {
-        use crate::native::types::{DepsOutputsInput, JsInputs};
-        use napi::bindgen_prelude::Either9;
+        use crate::native::config::project::{InputDefinition, InputEntry};
         let edges = [
             ("app", vec!["cycle-a", "cycle-b", "branch", "leaf"]),
             ("cycle-a", vec!["cycle-b", "branch"]),
@@ -667,12 +668,15 @@ mod tests {
         let nodes = edges
             .iter()
             .map(|(name, _)| {
-                let mut prod: Vec<JsInputs> = vec![Either9::B("{projectRoot}/prod".into())];
+                let mut prod: Vec<InputEntry> =
+                    vec![InputEntry::Named("{projectRoot}/prod".into())];
                 if with_outputs && *name == "leaf" {
-                    prod.push(Either9::G(DepsOutputsInput {
-                        dependent_tasks_output_files: "**/*.js".into(),
-                        transitive: Some(true),
-                    }));
+                    prod.push(InputEntry::Definition(
+                        InputDefinition::DependentTasksOutputFiles {
+                            dependent_tasks_output_files: "**/*.js".into(),
+                            transitive: Some(true),
+                        },
+                    ));
                 }
                 (
                     name.to_string(),
@@ -680,15 +684,18 @@ mod tests {
                         root: name.to_string(),
                         named_inputs: Some(HashMap::from([
                             ("prod".into(), prod),
-                            ("spec".into(), vec![Either9::B("{projectRoot}/spec".into())]),
+                            (
+                                "spec".into(),
+                                vec![InputEntry::Named("{projectRoot}/spec".into())],
+                            ),
                         ])),
                         targets: HashMap::from([(
                             "build".into(),
                             Target {
                                 inputs: Some(vec![
-                                    Either9::B("default".into()),
-                                    Either9::B("^prod".into()),
-                                    Either9::B("^spec".into()),
+                                    InputEntry::Named("default".into()),
+                                    InputEntry::Named("^prod".into()),
+                                    InputEntry::Named("^spec".into()),
                                 ]),
                                 ..Default::default()
                             },
@@ -713,7 +720,7 @@ mod tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(ProjectGraph {
+            &External::new(Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,
                 external_nodes: HashMap::from([(
@@ -1036,7 +1043,7 @@ mod tests {
         for leaf in &leaves {
             dependencies.insert(leaf.clone(), vec![]);
         }
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes: names
                 .iter()
                 .map(|name| {
@@ -1129,7 +1136,7 @@ mod tests {
         for dep in &direct {
             dependencies.insert(dep.clone(), shared.clone());
         }
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes: HashMap::from([(
                 "app".to_string(),
                 Project {
@@ -1212,7 +1219,7 @@ mod tests {
             nodes.insert(app.to_string(), project(app.to_string()));
             dependencies.insert(app.to_string(), vec![lib(0)]);
         }
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes,
             dependencies,
             external_nodes: (0..chain)

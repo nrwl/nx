@@ -553,18 +553,21 @@ mod tests {
     /// instead of silently unlinking every producer.
     #[test]
     fn a_planned_task_output_still_names_its_producer() {
-        use crate::native::project_graph::types::{Project, ProjectGraph, Target};
+        use crate::native::config::project::{InputDefinition, InputEntry};
+        use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
         use crate::native::tasks::hashing::hash_planner::HashPlanner;
-        use crate::native::types::{DepsOutputsInput, NxJson};
-        use napi::bindgen_prelude::{Either9, External};
+        use crate::native::types::NxJson;
+        use napi::bindgen_prelude::External;
 
         let target = |reads_outputs: bool| Target {
             executor: None,
             inputs: reads_outputs.then(|| {
-                vec![Either9::G(DepsOutputsInput {
-                    dependent_tasks_output_files: "**/*.js".into(),
-                    transitive: Some(false),
-                })]
+                vec![InputEntry::Definition(
+                    InputDefinition::DependentTasksOutputFiles {
+                        dependent_tasks_output_files: "**/*.js".into(),
+                        transitive: Some(false),
+                    },
+                )]
             }),
             ..Default::default()
         };
@@ -575,7 +578,7 @@ mod tests {
             tags: None,
             targets: HashMap::from([("build".to_string(), target(reads_outputs))]),
         };
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes: HashMap::from([
                 ("app".to_string(), project("apps/app", true)),
                 ("ui".to_string(), project("libs/ui", false)),

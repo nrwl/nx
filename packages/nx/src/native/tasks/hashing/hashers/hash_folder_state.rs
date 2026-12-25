@@ -119,7 +119,7 @@ pub(crate) fn hash_folder_state_cached(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::types::Project;
+    use crate::native::project_graph::hashing::Project;
     use crate::native::project_graph::utils::create_project_root_mappings;
 
     /// Projects as (name, root, files); every file also joins the workspace list.

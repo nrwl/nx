@@ -1,6 +1,6 @@
 //! Turning a changed path into the project that owns it.
 
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::project_graph::utils::{
     ProjectRootMappings, create_project_root_mappings, find_project_for_path,
 };
@@ -11,7 +11,7 @@ pub(crate) struct ProjectRoots {
 }
 
 impl ProjectRoots {
-    pub(crate) fn new(graph: &ProjectGraph) -> Self {
+    pub(crate) fn new(graph: &HashingProjectGraph) -> Self {
         Self {
             by_root: create_project_root_mappings(&graph.nodes),
         }

@@ -3,15 +3,12 @@
 //! dropped connection reconnected and its request replayed, and file watcher
 //! and project graph listener subscriptions.
 
-use futures::FutureExt;
-use interprocess::local_socket::tokio::{RecvHalf, SendHalf, prelude::*};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tracing::{debug, trace};
 
 use super::discovery;
@@ -20,8 +17,9 @@ use super::launcher::DaemonLauncher;
 use super::messages::{DaemonEnvelope, DaemonMessage, DaemonPush, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionKind, Subscriptions};
 use super::tap::{Tap, TapSeed};
+pub(crate) use crate::native::ipc::connection::Connection;
 use crate::native::ipc::framing::{
-    Format, describe_tail, deserialize, deserialize_seed, format_of, read_frame, write_frame,
+    FrameError, describe_tail, deserialize, deserialize_seed, foreign_format,
 };
 use crate::native::ipc::message_pack;
 use crate::native::ipc::value::DaemonValue;
@@ -67,54 +65,14 @@ pub const SERVER_POLL_ATTEMPTS: u32 = 6000;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const SOCKET_REFUSED_EXIT_CODE: i32 = 78;
 
-pub(crate) struct Connection {
-    reader: BufReader<RecvHalf>,
-    writer: SendHalf,
-    socket_path: PathBuf,
-}
-
-impl Connection {
-    pub(crate) async fn open(socket_path: &Path) -> Result<Self> {
-        let (reader, writer) = discovery::dial(socket_path).await?.split();
-        Ok(Self {
-            reader: BufReader::new(reader),
-            writer,
-            socket_path: socket_path.to_path_buf(),
-        })
-    }
-
-    /// Whether the daemon closed this idle connection, or left bytes on it
-    /// that no request asked for. Either way it cannot carry a request.
-    fn is_stale(&mut self) -> bool {
-        self.reader.fill_buf().now_or_never().is_some()
-    }
-
-    pub(crate) fn into_halves(self) -> (BufReader<RecvHalf>, SendHalf) {
-        (self.reader, self.writer)
-    }
-
-    pub(crate) async fn write(&mut self, payload: &[u8]) -> Result<()> {
-        write_frame(&mut self.writer, payload)
-            .await
-            .map_err(|e| self.on_io(e.into()))
-    }
-
-    /// `Ok(None)` is the daemon closing the connection between frames.
-    pub(crate) async fn read(&mut self, max_message_size: Option<u64>) -> Result<Option<Vec<u8>>> {
-        read_frame(&mut self.reader, max_message_size)
-            .await
-            .map_err(|e| self.on_io(e.into()))
-    }
-
-    /// A reset reads as the TS client's `read ECONNRESET`; EOF mid-frame
-    /// stays a closed connection.
-    fn on_io(&self, error: DaemonClientError) -> DaemonClientError {
-        match error {
-            DaemonClientError::Io(e) if matches!(ConnectFailure::of(&e), ConnectFailure::Reset) => {
-                DaemonClientError::from_io_on(&self.socket_path, e)
-            }
-            other => other,
+/// A reset reads as the TS client's `read ECONNRESET`; EOF mid-frame stays a
+/// closed connection.
+fn on_io(connection: &Connection, error: FrameError) -> DaemonClientError {
+    match error.into() {
+        DaemonClientError::Io(e) if matches!(ConnectFailure::of(&e), ConnectFailure::Reset) => {
+            DaemonClientError::from_io_on(connection.socket_path(), e)
         }
+        other => other,
     }
 }
 
@@ -254,7 +212,11 @@ impl DaemonClient {
                 .expect("connected before the round trip");
             // A write that fails never reached the daemon, so it is safe to
             // send once more on a fresh connection.
-            if let Err(error) = connection.write(&payload).await {
+            if let Err(error) = connection
+                .write(&payload)
+                .await
+                .map_err(|e| on_io(connection, e))
+            {
                 state.connection = None;
                 if redialed {
                     return Err(error);
@@ -305,7 +267,8 @@ impl DaemonClient {
         loop {
             let frame = connection
                 .read(self.inner.options.max_message_size)
-                .await?
+                .await
+                .map_err(|e| on_io(connection, e))?
                 .ok_or(DaemonClientError::ConnectionClosed)?;
             require_message_pack(&frame)?;
             debug!(message_type, bytes = frame.len(), "daemon message in");
@@ -386,7 +349,7 @@ impl DaemonClient {
 
     async fn connect_or_start_daemon(&self) -> Result<(Connection, Option<u32>)> {
         let probe_refusal = match self.socket_path() {
-            Ok(path) => match Connection::open(&path).await {
+            Ok(path) => match discovery::dial(&path).await {
                 Ok(connection) => return Ok((connection, None)),
                 Err(error @ DaemonClientError::Connect { .. }) => Some(error),
                 Err(error) => return Err(error),
@@ -412,7 +375,7 @@ impl DaemonClient {
     /// version or mode is an error, as in `isServerAvailable`.
     pub async fn is_server_available(&self) -> Result<bool> {
         match self.socket_path() {
-            Ok(path) => Ok(Connection::open(&path).await.is_ok()),
+            Ok(path) => Ok(discovery::dial(&path).await.is_ok()),
             Err(error) if error.is_mismatch() => Err(error),
             Err(_) => Ok(false),
         }
@@ -485,7 +448,7 @@ impl DaemonClient {
                 }
                 Err(_) => continue,
             };
-            match Connection::open(&path).await {
+            match discovery::dial(&path).await {
                 Ok(connection) => return Ok(Poll::Connected(connection)),
                 Err(error) => {
                     let stop = is_permission_denied(&error);
@@ -647,10 +610,8 @@ pub(crate) fn with_envelope(message: &[u8], envelope: &DaemonEnvelope) -> Result
 /// The native client reads and writes only MessagePack, so any other frame
 /// is a peer it cannot talk to.
 pub(crate) fn require_message_pack(frame: &[u8]) -> Result<()> {
-    let format = match format_of(frame) {
-        Format::MessagePack => return Ok(()),
-        Format::Json => "JSON",
-        Format::V8 => "v8-serialized",
+    let Some(format) = foreign_format(frame) else {
+        return Ok(());
     };
     Err(DaemonClientError::Deserialize {
         message: format!(

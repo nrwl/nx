@@ -6,6 +6,7 @@ import path = require('path');
 
 import type { PluginConfiguration } from '../../../config/nx-json';
 import type { ProjectGraph } from '../../../config/project-graph';
+import type { PluginWorkerTemplate } from '../../../native';
 import {
   getDaemonClientEnvGeneration,
   getLiveClientBerryEnv,
@@ -57,6 +58,7 @@ import {
   isPluginWorkerResult,
   sendMessageOverSocket,
 } from './messaging';
+import type { IsolatedNxPlugin } from './isolated-nx-plugin';
 import {
   Hook,
   HookCallOptions,
@@ -114,7 +116,7 @@ export type LoadResultPayload = Extract<
  */
 export type WorkerFallback = (reason: unknown) => Promise<LoadedNxPlugin>;
 
-export class IsolatedPlugin implements LoadedNxPlugin {
+export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   readonly name: string;
   readonly include?: string[];
   readonly exclude?: string[];
@@ -1302,28 +1304,35 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   }
 
   private registerProcessMetrics(): void {
-    if (!this.worker?.pid) return;
-    (async () => {
-      try {
-        const { isOnDaemon } = await require(
-          require.resolve('../../../daemon/is-on-daemon')
-        );
-        if (!isOnDaemon()) {
-          const { getProcessMetricsService } = await require(
-            require.resolve('../../../tasks-runner/process-metrics-service')
-          );
-          const pid = this.worker?.pid;
-          if (!pid) return;
-          getProcessMetricsService().registerMainCliSubprocess(
-            pid,
-            `${this.name}${this.index !== undefined ? ` (${this.index})` : ''}`
-          );
-        }
-      } catch {
-        // Silently ignore - metrics collection is optional
-      }
-    })();
+    if (this.worker?.pid) {
+      registerPluginWorkerMetrics(this.worker.pid, this.name, this.index);
+    }
   }
+}
+
+export function registerPluginWorkerMetrics(
+  pid: number,
+  name: string,
+  index: number | undefined
+): void {
+  (async () => {
+    try {
+      const { isOnDaemon } = await require(
+        require.resolve('../../../daemon/is-on-daemon')
+      );
+      if (!isOnDaemon()) {
+        const { getProcessMetricsService } = await require(
+          require.resolve('../../../tasks-runner/process-metrics-service')
+        );
+        getProcessMetricsService().registerMainCliSubprocess(
+          pid,
+          `${name}${index !== undefined ? ` (${index})` : ''}`
+        );
+      }
+    } catch {
+      // Silently ignore - metrics collection is optional
+    }
+  })();
 }
 
 // --- Worker Spawning Utilities ---
@@ -1341,33 +1350,29 @@ export function getPluginWorkerSocketId(): string {
   )}`;
 }
 
-async function startPluginWorker(
+/** How to start a worker; built per spawn, since the env it inherits changes. */
+export interface PluginWorkerSpawn {
+  program: string;
+  args: string[];
+  socketId: string;
+  socketPath: string;
+  workerScript: string;
+  cwd: string;
+  env: Record<string, string>;
+}
+
+export function pluginWorkerSpawn(
   name: string,
   root: string,
   pluginPath: string,
   shouldRegisterTSTranspiler: boolean
-) {
-  performance.mark(`start-plugin-worker:${name}`);
-
-  const isWorkerTypescript = path.extname(__filename) === '.ts';
-  const workerPath = path.join(
-    __dirname,
-    isWorkerTypescript ? 'plugin-worker.ts' : 'plugin-worker.js'
+): PluginWorkerSpawn {
+  const { args, socketArg, ...template } = pluginWorkerTemplate(
+    name,
+    root,
+    pluginPath,
+    shouldRegisterTSTranspiler
   );
-
-  const env = withTrustedBerryBinFolders({
-    ...process.env,
-    ...getLiveClientBerryEnv(),
-    ...(isWorkerTypescript
-      ? {
-          SWC_NODE_PROJECT: path.join(
-            __dirname,
-            '../../../../tsconfig.lib.json'
-          ),
-        }
-      : {}),
-  });
-
   // Keep the host pid readable for diagnostics, the counter collision-free
   // within this process, and entropy for a reused pid across process runs. The
   // suffix is a base36 counter plus four random bytes: eleven characters after
@@ -1376,29 +1381,73 @@ async function startPluginWorker(
   // keeps the socket path inside the 95-character budget `assertValidSocketPath`
   // enforces.
   const socketId = getPluginWorkerSocketId();
-  const ipcPath = getPluginOsSocketPath(socketId);
+  const socketPath = getPluginOsSocketPath(socketId);
+  return {
+    ...template,
+    args: [...args.slice(0, socketArg), socketPath, ...args.slice(socketArg)],
+    socketId,
+    socketPath,
+    workerScript: pluginWorkerPath(),
+  };
+}
 
-  performance.mark(`spawn-plugin-worker:${name}`);
-  const command = {
-    command: process.execPath,
+function pluginWorkerPath(): string {
+  return path.join(
+    __dirname,
+    isWorkerTypescript() ? 'plugin-worker.ts' : 'plugin-worker.js'
+  );
+}
+
+/** The worker's environment as a spawn now would set it. */
+export function pluginWorkerEnv(): Record<string, string> {
+  return definedEnv(
+    withTrustedBerryBinFolders({
+      ...process.env,
+      ...getLiveClientBerryEnv(),
+      ...(isWorkerTypescript()
+        ? {
+            SWC_NODE_PROJECT: path.join(
+              __dirname,
+              '../../../../tsconfig.lib.json'
+            ),
+          }
+        : {}),
+    })
+  );
+}
+
+function isWorkerTypescript(): boolean {
+  return path.extname(__filename) === '.ts';
+}
+
+export function pluginWorkerTemplate(
+  name: string,
+  root: string,
+  pluginPath: string,
+  shouldRegisterTSTranspiler: boolean
+): PluginWorkerTemplate {
+  const nodeArgs = [
+    // Spawn the worker with the same resolve conditions Nx uses for plugin
+    // entries so the plugin's transitive workspace imports resolve to source.
+    ...getPluginResolveConditionNodeArgs(),
+    // swc transpiles without type-checking: ~7x faster to boot, and this is
+    // paid once per worker spawn.
+    //
+    // Resolve the register hook to an absolute path: the worker is spawned
+    // with `cwd: root` (the workspace root), and node resolves a bare
+    // `--require` specifier relative to the child's cwd. A workspace root
+    // without a hoisted `node_modules/@swc-node/register` (e.g. temp/virtual
+    // test workspaces) would otherwise fail with "Cannot find module
+    // '@swc-node/register'" and the worker would exit before connecting.
+    ...(isWorkerTypescript()
+      ? ['--require', require.resolve('@swc-node/register')]
+      : []),
+    pluginWorkerPath(),
+  ];
+  return {
+    program: process.execPath,
     args: [
-      // Spawn the worker with the same resolve conditions Nx uses for plugin
-      // entries so the plugin's transitive workspace imports resolve to source.
-      ...getPluginResolveConditionNodeArgs(),
-      // swc transpiles without type-checking: ~7x faster to boot, and this is
-      // paid once per worker spawn.
-      //
-      // Resolve the register hook to an absolute path: the worker is spawned
-      // with `cwd: root` (the workspace root), and node resolves a bare
-      // `--require` specifier relative to the child's cwd. A workspace root
-      // without a hoisted `node_modules/@swc-node/register` (e.g. temp/virtual
-      // test workspaces) would otherwise fail with "Cannot find module
-      // '@swc-node/register'" and the worker would exit before connecting.
-      ...(isWorkerTypescript
-        ? ['--require', require.resolve('@swc-node/register')]
-        : []),
-      workerPath,
-      ipcPath,
+      ...nodeArgs,
       name,
       // The host's root. The worker validates against this rather than re-resolving,
       // so the two agree by construction.
@@ -1412,21 +1461,58 @@ async function startPluginWorker(
       pluginPath,
       shouldRegisterTSTranspiler ? '1' : '0',
     ],
-    env,
+    socketArg: nodeArgs.length,
+    cwd: root,
+    env: pluginWorkerEnv(),
   };
-  const traced = traceWorkerCommand(command, socketId);
+}
+
+function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const defined: Record<string, string> = {};
+  for (const key in env) {
+    const value = env[key];
+    if (value !== undefined) {
+      defined[key] = value;
+    }
+  }
+  return defined;
+}
+
+async function startPluginWorker(
+  name: string,
+  root: string,
+  pluginPath: string,
+  shouldRegisterTSTranspiler: boolean
+) {
+  performance.mark(`start-plugin-worker:${name}`);
+
+  const spawned = pluginWorkerSpawn(
+    name,
+    root,
+    pluginPath,
+    shouldRegisterTSTranspiler
+  );
+  const { socketPath: ipcPath, cwd } = spawned;
+
+  performance.mark(`spawn-plugin-worker:${name}`);
+  const command = {
+    command: spawned.program,
+    args: spawned.args,
+    env: spawned.env,
+  };
+  const traced = traceWorkerCommand(command, spawned.socketId);
   if (traced) {
     Object.assign(traced.env, await hostValuesForTracedWorker());
   }
-  const { command: file, args, env: workerEnv } = traced ?? command;
+  const { command: file, args, env } = traced ?? command;
   const readTrace: TraceMarkers | null = traced
-    ? { logPath: traced.logPath, workerScript: workerPath }
+    ? { logPath: traced.logPath, workerScript: spawned.workerScript }
     : null;
 
   const worker = spawn(file, args, {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: workerEnv,
-    cwd: root,
+    env,
+    cwd,
     detached: true,
     shell: false,
     windowsHide: true,
@@ -1598,7 +1684,7 @@ type WorkerStartupFailureMarks = {
   [PLUGIN_WORKER_SOCKET_REFUSED]?: RefusedSocketOperation;
 };
 
-function markWorkerStartupFailure(
+export function markWorkerStartupFailure(
   error: Error & WorkerStartupFailureMarks,
   refused?: RefusedSocketOperation
 ): Error {
@@ -1724,7 +1810,7 @@ function offeredHooks(loadResult: LoadResultPayload): Hook[] {
 // line surfaces in their terminal. When the host is the direct CLI
 // there is no client to notify, so the log line goes straight to
 // stdout/stderr.
-function handlePluginWorkerNotification(
+export function handlePluginWorkerNotification(
   notification: PluginWorkerNotification
 ): void {
   if ((global as any).NX_DAEMON) {

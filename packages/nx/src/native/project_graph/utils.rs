@@ -1,4 +1,4 @@
-use crate::native::project_graph::types::Project;
+use crate::native::project_graph::hashing::Project;
 use std::collections::HashMap;
 
 mod dependents;

@@ -1,145 +1,102 @@
-use napi::Either;
-use napi::bindgen_prelude::Either9;
+use crate::native::config::project::{InputDefinition, InputEntry};
+use crate::native::config::ts_types::StringOrStrings;
 
-#[napi(object)]
-pub struct InputsInput {
-    pub input: String,
-    /// With `projects`: the selected projects' dependencies' `input`, as `^input`
-    /// resolves for each, instead of the projects' own files.
-    pub dependencies: Option<bool>,
-    pub projects: Option<Either<String, Vec<String>>>,
-    /// Keep the files this input resolves to in the hash even when the task
-    /// is hashed from its ultracache recording.
-    pub always: Option<bool>,
-}
-
-#[napi(object)]
-pub struct FileSetInput {
-    pub fileset: String,
-    pub dependencies: Option<bool>,
-    /// Hash the glob straight from disk (so gitignored/generated files count)
-    /// instead of the workspace file map.
-    pub include_ignored: Option<bool>,
-    /// Keep the matched files in the hash even when the task is hashed from
-    /// its ultracache recording.
-    pub always: Option<bool>,
-}
-
-#[napi(object)]
-pub struct RuntimeInput {
-    pub runtime: String,
-}
-
-#[napi(object)]
-pub struct EnvironmentInput {
-    pub env: String,
-}
-
-#[napi(object)]
-pub struct ExternalDependenciesInput {
-    pub external_dependencies: Vec<String>,
-}
-
-#[napi(object)]
-pub struct DepsOutputsInput {
-    pub dependent_tasks_output_files: String,
-    pub transitive: Option<bool>,
-}
-
-#[napi(object)]
-pub struct WorkingDirectoryInput {
-    pub working_directory: String,
-}
-
-#[napi(object)]
-pub struct JsonInput {
-    pub json: String,
-    pub fields: Option<Vec<String>>,
-    pub exclude_fields: Option<Vec<String>>,
-    /// Keep the file in the hash even when the task is hashed from its
-    /// ultracache recording.
-    pub always: Option<bool>,
-}
-
-pub(crate) type JsInputs = Either9<
-    InputsInput,
-    String,
-    FileSetInput,
-    RuntimeInput,
-    EnvironmentInput,
-    ExternalDependenciesInput,
-    DepsOutputsInput,
-    WorkingDirectoryInput,
-    JsonInput,
->;
-
-impl<'a> From<&'a JsInputs> for Input<'a> {
-    fn from(value: &'a JsInputs) -> Self {
+impl<'a> From<&'a InputEntry> for Input<'a> {
+    fn from(value: &'a InputEntry) -> Self {
         match value {
-            Either9::A(inputs) => {
-                if let Some(projects) = &inputs.projects {
-                    Input::Projects {
-                        input: &inputs.input,
-                        projects: match &projects {
-                            Either::A(string) => vec![string.as_ref()],
-                            Either::B(vec) => vec.iter().map(|v| v.as_ref()).collect(),
-                        },
-                        dependencies: inputs.dependencies.unwrap_or(false),
-                        always: inputs.always.unwrap_or(false),
-                    }
-                } else {
-                    Input::Inputs {
-                        input: &inputs.input,
-                        dependencies: inputs.dependencies.unwrap_or(false),
-                        always: inputs.always.unwrap_or(false),
-                    }
-                }
+            InputEntry::Named(name) => name.as_str().into(),
+            InputEntry::Definition(definition) => definition.into(),
+        }
+    }
+}
+
+impl<'a> From<&'a str> for Input<'a> {
+    fn from(value: &'a str) -> Self {
+        let Some(rest) = value.strip_prefix('^') else {
+            return Input::String(value);
+        };
+        if rest.starts_with("{projectRoot}") || rest.starts_with("{workspaceRoot}") {
+            Input::FileSet {
+                fileset: rest,
+                dependencies: true,
+                include_ignored: false,
+                always: false,
             }
-            Either9::B(string) => {
-                if let Some(rest) = string.strip_prefix('^') {
-                    // Check if this is a dependency fileset (starts with {projectRoot} or {workspaceRoot})
-                    if rest.starts_with("{projectRoot}") || rest.starts_with("{workspaceRoot}") {
-                        Input::FileSet {
-                            fileset: rest,
-                            dependencies: true,
-                            include_ignored: false,
-                            always: false,
-                        }
-                    } else {
-                        // This is a named input reference (existing behavior)
-                        Input::Inputs {
-                            input: rest,
-                            dependencies: true,
-                            always: false,
-                        }
-                    }
-                } else {
-                    Input::String(string)
-                }
+        } else {
+            Input::Inputs {
+                input: rest,
+                dependencies: true,
+                always: false,
             }
-            Either9::C(file_set) => Input::FileSet {
-                fileset: &file_set.fileset,
-                dependencies: file_set.dependencies.unwrap_or(false),
-                include_ignored: file_set.include_ignored.unwrap_or(false),
-                always: file_set.always.unwrap_or(false),
+        }
+    }
+}
+
+impl<'a> From<&'a InputDefinition> for Input<'a> {
+    fn from(value: &'a InputDefinition) -> Self {
+        match value {
+            InputDefinition::Input {
+                input,
+                projects: Some(projects),
+                dependencies,
+                always,
+            } => Input::Projects {
+                input,
+                projects: match projects {
+                    StringOrStrings::String(project) => vec![project.as_str()],
+                    StringOrStrings::Strings(projects) => {
+                        projects.iter().map(String::as_str).collect()
+                    }
+                },
+                dependencies: dependencies.unwrap_or(false),
+                always: always.unwrap_or(false),
             },
-            Either9::D(runtime) => Input::Runtime(&runtime.runtime),
-            Either9::E(environment) => Input::Environment(&environment.env),
-            Either9::F(external_dependencies) => {
-                Input::ExternalDependency(&external_dependencies.external_dependencies)
-            }
-            Either9::G(deps_outputs) => Input::DepsOutputs {
-                transitive: deps_outputs.transitive.unwrap_or(false),
-                dependent_tasks_output_files: &deps_outputs.dependent_tasks_output_files,
+            InputDefinition::Input {
+                input,
+                projects: None,
+                dependencies,
+                always,
+            } => Input::Inputs {
+                input,
+                dependencies: dependencies.unwrap_or(false),
+                always: always.unwrap_or(false),
             },
-            Either9::H(working_directory) => {
-                Input::WorkingDirectory(&working_directory.working_directory)
+            InputDefinition::Fileset {
+                fileset,
+                dependencies,
+                include_ignored,
+                always,
+            } => Input::FileSet {
+                fileset,
+                dependencies: dependencies.unwrap_or(false),
+                include_ignored: include_ignored.unwrap_or(false),
+                always: always.unwrap_or(false),
+            },
+            InputDefinition::Runtime { runtime } => Input::Runtime(runtime),
+            InputDefinition::Env { env } => Input::Environment(env),
+            InputDefinition::ExternalDependencies {
+                external_dependencies,
+            } => Input::ExternalDependency(external_dependencies),
+            InputDefinition::DependentTasksOutputFiles {
+                dependent_tasks_output_files,
+                transitive,
+            } => Input::DepsOutputs {
+                dependent_tasks_output_files,
+                transitive: transitive.unwrap_or(false),
+            },
+            InputDefinition::WorkingDirectory { working_directory } => {
+                Input::WorkingDirectory(working_directory)
             }
-            Either9::I(json_input) => Input::Json {
-                json: &json_input.json,
-                fields: json_input.fields.as_deref(),
-                exclude_fields: json_input.exclude_fields.as_deref(),
-                always: json_input.always.unwrap_or(false),
+            InputDefinition::Json {
+                json,
+                fields,
+                exclude_fields,
+                always,
+            } => Input::Json {
+                json,
+                fields: fields.as_deref(),
+                exclude_fields: exclude_fields.as_deref(),
+                always: always.unwrap_or(false),
             },
         }
     }
