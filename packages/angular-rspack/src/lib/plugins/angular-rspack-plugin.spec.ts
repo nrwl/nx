@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NormalizedAngularRspackPluginOptions } from '../models';
@@ -13,6 +15,7 @@ const {
   createJavascriptTransformerCacheMock,
   sourceFileCacheCtorMock,
   sourceFileCacheInstances,
+  workspaceRootRef,
 } = vi.hoisted(() => ({
   buildAndAnalyzeMock: vi.fn(),
   setupCompilationMock: vi.fn(),
@@ -25,7 +28,20 @@ const {
     invalidate: ReturnType<typeof vi.fn>;
     prune: ReturnType<typeof vi.fn>;
   }>,
+  workspaceRootRef: { current: '', original: '' },
 }));
+
+vi.mock('@nx/devkit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@nx/devkit')>();
+  workspaceRootRef.original = actual.workspaceRoot;
+  workspaceRootRef.current = actual.workspaceRoot;
+  return {
+    ...actual,
+    get workspaceRoot() {
+      return workspaceRootRef.current;
+    },
+  };
+});
 
 vi.mock('@nx/angular-rspack-compiler', () => ({
   buildAndAnalyze: buildAndAnalyzeMock,
@@ -714,6 +730,201 @@ describe('AngularRspackPlugin', () => {
     } finally {
       delete versions.webcontainer;
     }
+  });
+
+  describe('workspace cli.cache configuration', () => {
+    let tempWorkspaceRoot: string;
+
+    beforeEach(() => {
+      tempWorkspaceRoot = mkdtempSync(join(tmpdir(), 'angular-rspack-cache-'));
+      workspaceRootRef.current = tempWorkspaceRoot;
+    });
+
+    afterEach(() => {
+      workspaceRootRef.current = workspaceRootRef.original;
+      rmSync(tempWorkspaceRoot, { recursive: true, force: true });
+    });
+
+    it('should use custom relative cli.cache.path from nx.json', () => {
+      writeFileSync(
+        join(tempWorkspaceRoot, 'nx.json'),
+        JSON.stringify({
+          cli: {
+            cache: {
+              path: 'tmp/.angular/cache',
+            },
+          },
+        })
+      );
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+
+      const cachePath = sourceFileCacheCtorMock.mock.calls.at(-1)?.[0];
+      expect(cachePath).toMatch(
+        new RegExp(
+          `^${join(tempWorkspaceRoot, 'tmp', '.angular', 'cache').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/][^\\\\/]+[\\\\/]app[\\\\/]angular-rspack$`
+        )
+      );
+    });
+
+    it('should use custom absolute cli.cache.path from nx.json', () => {
+      const customAbsolutePath = join(tempWorkspaceRoot, 'custom-abs-cache');
+      writeFileSync(
+        join(tempWorkspaceRoot, 'nx.json'),
+        JSON.stringify({
+          cli: {
+            cache: {
+              path: customAbsolutePath,
+            },
+          },
+        })
+      );
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+
+      const cachePath = sourceFileCacheCtorMock.mock.calls.at(-1)?.[0];
+      expect(cachePath).toMatch(
+        new RegExp(
+          `^${customAbsolutePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/][^\\\\/]+[\\\\/]app[\\\\/]angular-rspack$`
+        )
+      );
+    });
+
+    it('should prefer cli.cache from angular.json over nx.json when both exist', () => {
+      writeFileSync(
+        join(tempWorkspaceRoot, 'nx.json'),
+        JSON.stringify({
+          cli: {
+            cache: {
+              path: 'from-nx-json',
+            },
+          },
+        })
+      );
+      writeFileSync(
+        join(tempWorkspaceRoot, 'angular.json'),
+        JSON.stringify({
+          cli: {
+            cache: {
+              path: 'from-angular-json',
+            },
+          },
+        })
+      );
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+
+      expect(sourceFileCacheCtorMock).toHaveBeenCalledWith(
+        expect.stringContaining(join(tempWorkspaceRoot, 'from-angular-json'))
+      );
+    });
+
+    it('should support JSONC comments and trailing commas in nx.json', () => {
+      writeFileSync(
+        join(tempWorkspaceRoot, 'nx.json'),
+        `{
+          // custom cache directory
+          "cli": {
+            "cache": {
+              "path": "tmp/jsonc-cache",
+            },
+          },
+        }`
+      );
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+
+      expect(sourceFileCacheCtorMock).toHaveBeenCalledWith(
+        expect.stringContaining(join(tempWorkspaceRoot, 'tmp', 'jsonc-cache'))
+      );
+    });
+
+    it('should fall back to .angular/cache when nx.json has no cli.cache.path or is malformed', () => {
+      writeFileSync(join(tempWorkspaceRoot, 'nx.json'), '{ invalid json');
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+
+      expect(sourceFileCacheCtorMock).toHaveBeenCalledWith(
+        expect.stringContaining(join(tempWorkspaceRoot, '.angular', 'cache'))
+      );
+
+      writeFileSync(
+        join(tempWorkspaceRoot, 'nx.json'),
+        JSON.stringify({ cli: { cache: { path: '   ' } } })
+      );
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+
+      expect(sourceFileCacheCtorMock).toHaveBeenLastCalledWith(
+        expect.stringContaining(join(tempWorkspaceRoot, '.angular', 'cache'))
+      );
+    });
+
+    it('should disable persistent cache when cli.cache.enabled is false', () => {
+      writeFileSync(
+        join(tempWorkspaceRoot, 'nx.json'),
+        JSON.stringify({
+          cli: {
+            cache: {
+              enabled: false,
+              path: 'tmp/.angular/cache',
+            },
+          },
+        })
+      );
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+
+      expect(sourceFileCacheCtorMock).toHaveBeenCalledWith(undefined);
+    });
+
+    it('should enable persistent cache in CI when cli.cache.environment is "all"', () => {
+      vi.stubEnv('CI', 'true');
+      writeFileSync(
+        join(tempWorkspaceRoot, 'nx.json'),
+        JSON.stringify({
+          cli: {
+            cache: {
+              environment: 'all',
+              path: 'tmp/.angular/cache',
+            },
+          },
+        })
+      );
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+
+      expect(sourceFileCacheCtorMock).toHaveBeenCalledWith(
+        expect.stringContaining(
+          join(tempWorkspaceRoot, 'tmp', '.angular', 'cache')
+        )
+      );
+    });
+
+    it('should respect cli.cache.environment "ci" locally and in CI', () => {
+      writeFileSync(
+        join(tempWorkspaceRoot, 'nx.json'),
+        JSON.stringify({
+          cli: {
+            cache: {
+              environment: 'ci',
+              path: 'tmp/.angular/cache',
+            },
+          },
+        })
+      );
+
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+      expect(sourceFileCacheCtorMock).toHaveBeenLastCalledWith(undefined);
+
+      vi.stubEnv('CI', 'true');
+      new AngularRspackPlugin({ ...options, projectName: 'app' });
+      expect(sourceFileCacheCtorMock).toHaveBeenLastCalledWith(
+        expect.stringContaining(
+          join(tempWorkspaceRoot, 'tmp', '.angular', 'cache')
+        )
+      );
+    });
   });
 
   it('should invalidate modified and removed files and prune removed files on rebuilds', async () => {
