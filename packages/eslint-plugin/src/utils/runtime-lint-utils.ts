@@ -699,9 +699,15 @@ export function parseExports(
     return;
   }
 
-  // parse general nested exports
+  // parse general nested exports: subpaths start with a dot, any other key is a
+  // condition of the current path
   for (const [key, value] of Object.entries(exports)) {
-    parseExports(value, projectRoot, entryPaths, key);
+    parseExports(
+      value,
+      projectRoot,
+      entryPaths,
+      key.startsWith('.') ? key : basePath
+    );
   }
 }
 
