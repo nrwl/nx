@@ -291,7 +291,8 @@ export function getPackageManagerCommand(
     yarn: () => {
       let yarnVersion: string, useBerry: boolean;
       try {
-        yarnVersion = getPackageManagerVersion('yarn', root);
+        // An unknown version is invalid semver, so `gte` throws.
+        yarnVersion = getPackageManagerVersionSafe('yarn', root) ?? '';
         useBerry = gte(yarnVersion, '2.0.0');
       } catch {
         yarnVersion = 'latest';
@@ -347,7 +348,8 @@ export function getPackageManagerCommand(
         configForm: boolean,
         scopedForm: boolean;
       try {
-        const pnpmVersion = getPackageManagerVersion('pnpm', root);
+        // An unknown version is invalid semver, so `gte` throws.
+        const pnpmVersion = getPackageManagerVersionSafe('pnpm', root) ?? '';
         modernPnpm = gte(pnpmVersion, '6.13.0');
         includeDoubleDashBeforeArgs = lt(pnpmVersion, '7.0.0');
         configForm = gte(pnpmVersion, '11.0.0');
@@ -485,7 +487,8 @@ export function getPackageManagerCommand(
         rm: 'bun rm',
         exec: 'bun',
         dlx: 'bunx',
-        run: (script: string, args?: string) => `bun run ${script} -- ${args}`,
+        run: (script: string, args?: string) =>
+          `bun run ${script}${args ? ` -- ${args}` : ''}`,
         list: 'bun pm ls',
         why: 'bun why',
         // Unlike npm, bun publish does not support a custom registryConfigKey option
@@ -1387,12 +1390,13 @@ export async function packageRegistryPack(
   }
 }
 
-// The version probe shells out when the packageManager field is absent, and
-// packageRegistryView/packageRegistryPack run in tight resolution loops.
+// The version probe shells out when the packageManager field is absent.
+// packageRegistryView/packageRegistryPack run in tight resolution loops, and
+// the daemon calls getPackageManagerCommand on every graph build.
 const packageManagerVersionCache = new Map<string, string | null>();
 /**
  * A null version is tolerated per package manager: pnpm and yarn skip bridging,
- * bun assumes a current version.
+ * bun assumes a current version. getPackageManagerCommand has its own defaults.
  */
 function getPackageManagerVersionSafe(
   packageManager: PackageManager,

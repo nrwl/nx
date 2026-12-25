@@ -5,9 +5,10 @@ import type { Mock } from 'vitest';
 import { createSerializableError } from '../../utils/serializable-error';
 import { reasonToError } from './get-plugins';
 
-// Isolation off so loadingMethod() routes to loadNxPlugin, which we mock.
+// Off by default so loadingMethod() routes to loadNxPlugin, which we mock.
+const isolation = vi.hoisted(() => ({ enabled: false }));
 vi.mock('./isolation/enabled', () => ({
-  isIsolationEnabled: () => false,
+  isIsolationEnabled: () => isolation.enabled,
 }));
 vi.mock('./isolation', () => ({
   loadIsolatedNxPlugin: vi.fn(),
@@ -125,6 +126,35 @@ describe('getPluginsSeparated', () => {
       .filter(([which]) => which === loader)
       .map(([, loads]) => loads.map(({ plugin }) => plugin));
   }
+
+  it.each([false, true])(
+    'isolates only the js plugin among the default plugins, with angular.json: %s',
+    async (hasAngularJson) => {
+      const { loadIsolatedNxPlugin } = await import('./isolation');
+      const loadIsolated = loadIsolatedNxPlugin as Mock;
+      loadIsolated.mockClear();
+      loadIsolated.mockImplementation(async (plugin) => ({ name: plugin }));
+      angularJson.exists = hasAngularJson;
+      isolation.enabled = true;
+      try {
+        await getPluginsSeparated({ plugins: ['test-a'] });
+      } finally {
+        isolation.enabled = false;
+      }
+
+      const names = (load: Mock) =>
+        load.mock.calls.map(([plugin]) =>
+          plugin.replaceAll('\\', '/').replace(/^.*\/src\//, '')
+        );
+      expect(names(loadIsolated)).toEqual(['plugins/js', 'test-a']);
+      expect(names(loadNxPlugin)).toEqual([
+        ...(hasAngularJson ? ['adapter/angular-json'] : []),
+        'plugins/package-json',
+        'plugins/project-json/build-nodes/project-json',
+      ]);
+      expect(wantedBy('default')).toEqual([[loadIsolated.mock.calls[0][0]]]);
+    }
+  );
 
   it('says which plugins it wants before each load of the specified set', async () => {
     const superseded = getPluginsSeparated({ plugins: ['test-a'] });
@@ -360,6 +390,26 @@ describe.skipIf(process.platform === 'win32')(
 
       expect(daemonHostsPluginsInProcess()).toBe(true);
       expect(process.env.PATH).toEqual([folder, '/usr/bin'].join(delimiter));
+    });
+
+    it('keeps the daemon PATH clean when only the default config plugins load in it', async () => {
+      global.NX_DAEMON = true;
+      const { loadIsolatedNxPlugin } = await import('./isolation');
+      const { loadNxPlugin } = await import('./in-process-loader');
+      for (const load of [loadIsolatedNxPlugin, loadNxPlugin] as Mock[]) {
+        load.mockImplementation(async (plugin) => ({ name: plugin }));
+      }
+      const { getOnlyDefaultPlugins } = await import('./get-plugins');
+      isolation.enabled = true;
+      try {
+        await getOnlyDefaultPlugins('/root');
+      } finally {
+        isolation.enabled = false;
+      }
+
+      expect(loadNxPlugin).toHaveBeenCalled();
+      expect(daemonHostsPluginsInProcess()).toBe(false);
+      expect(process.env.PATH).toEqual('/usr/bin');
     });
 
     it('leaves a client process PATH alone', async () => {

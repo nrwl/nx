@@ -335,7 +335,8 @@ let liveClientBerryEnv: NodeJS.ProcessEnv = {};
  * The PATH and BERRY_BIN_FOLDER of the env the daemon applied last, keeping
  * only the bin folders a connected client still carries. The daemon's own PATH
  * lacks the client's bin folders, so workers spawned for that client's request,
- * and a daemon that starts running plugins itself, take them here.
+ * and a daemon that starts running more than the default config plugins itself,
+ * take them here.
  */
 export function setLiveClientBerryEnv(env: NodeJS.ProcessEnv | undefined) {
   liveClientBerryEnv = {};
@@ -355,7 +356,7 @@ export function getLiveClientBerryEnv(): NodeJS.ProcessEnv {
 
 /**
  * Replaces the bin folders on this process's PATH with those on `env`'s PATH,
- * for a daemon that runs plugins itself rather than in workers.
+ * for a daemon that runs more than the default config plugins itself.
  */
 export function adoptBerryBinFoldersOnPath(env: NodeJS.ProcessEnv): void {
   const source = hasBerryBinFoldersOnPath(env)

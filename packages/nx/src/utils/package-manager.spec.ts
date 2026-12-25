@@ -1102,8 +1102,75 @@ describe('package-manager', () => {
       '@org:registry',
       'latest',
     ];
+    beforeEach(() => {
+      clearPackageManagerVersionCache();
+    });
+
     afterEach(() => {
       vi.restoreAllMocks();
+    });
+
+    it.each(['yarn', 'pnpm'] as const)(
+      'should check the %s version once per root',
+      (pm) => {
+        const execSync = vi
+          .spyOn(childProcess, 'execSync')
+          .mockReturnValue('10.5.0' as any);
+        vi.spyOn(fileUtils, 'readJsonFile').mockReturnValue({});
+        execSync.mockClear();
+
+        getPackageManagerCommand(pm, '/a');
+        getPackageManagerCommand(pm, '/a');
+        expect(execSync).toHaveBeenCalledTimes(1);
+
+        getPackageManagerCommand(pm, '/b');
+        expect(execSync).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it('should assume a modern package manager when its version is unknown', () => {
+      vi.spyOn(childProcess, 'execSync').mockImplementation(() => {
+        throw new Error('command not found');
+      });
+      vi.spyOn(fileUtils, 'readJsonFile').mockReturnValue({});
+
+      expect(getPackageManagerCommand('yarn')).toMatchObject({
+        preInstall: 'yarn set version latest',
+        dlx: 'yarn dlx',
+      });
+      expect(getPackageManagerCommand('pnpm').exec).toBe('pnpm exec');
+    });
+
+    it.each([
+      ['npm', 'npm run build'],
+      ['yarn', 'yarn build'],
+      ['pnpm', 'pnpm run build'],
+      ['bun', 'bun run build'],
+    ] as const)('should run a %s script without args', (pm, expected) => {
+      expect(getPackageManagerCommand(pm).run('build')).toBe(expected);
+    });
+
+    it('should run a bun script without a separator when the args are empty', () => {
+      expect(getPackageManagerCommand('bun').run('build', '')).toBe(
+        'bun run build'
+      );
+    });
+
+    it('should pass script args for bun', () => {
+      expect(getPackageManagerCommand('bun').run('build', '--watch')).toBe(
+        'bun run build -- --watch'
+      );
+    });
+
+    it.each([
+      ['6.35.1', 'pnpm run build -- --watch'],
+      ['10.5.0', 'pnpm run build --watch'],
+    ])('should pass script args for pnpm %s', (pnpmVersion, expected) => {
+      vi.spyOn(childProcess, 'execSync').mockReturnValue(pnpmVersion as any);
+      vi.spyOn(fileUtils, 'readJsonFile').mockReturnValue({});
+      expect(getPackageManagerCommand('pnpm').run('build', '--watch')).toBe(
+        expected
+      );
     });
 
     it('should return npm publish command', () => {
