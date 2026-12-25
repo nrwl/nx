@@ -1,5 +1,6 @@
 import { joinPathFragments } from '../../../utils/path';
 import {
+  getNpmLockedVersionResolver,
   getNpmLockfileDependencies,
   getNpmLockfileNodes,
   stringifyNpmLockfile,
@@ -1808,6 +1809,82 @@ describe('NPM lock file utility', () => {
 
       expect(result.packages).toHaveProperty('workspace_modules/@myorg/lib-a');
       expect(result.packages).toHaveProperty('workspace_modules/@myorg/lib-b');
+    });
+  });
+
+  describe('remote tarball dependencies', () => {
+    const tarballUrl = 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz';
+    const lockFile = {
+      name: 'repro',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': {
+          name: 'repro',
+          dependencies: { ms: '2.1.3', xlsx: tarballUrl },
+        },
+        'node_modules/ms': {
+          version: '2.1.3',
+          resolved: 'https://registry.npmjs.org/ms/-/ms-2.1.3.tgz',
+          integrity: 'sha512-ms',
+        },
+        'node_modules/xlsx': {
+          version: '0.20.3',
+          resolved: tarballUrl,
+          integrity: 'sha512-xlsx',
+          license: 'Apache-2.0',
+        },
+      },
+    };
+
+    it('should prune a dependency declared as a tarball URL', () => {
+      const content = JSON.stringify(lockFile);
+      const { nodes: externalNodes } = getNpmLockfileNodes(
+        content,
+        uniq('mock-hash')
+      );
+      const graph: ProjectGraph = {
+        nodes: {},
+        dependencies: {},
+        externalNodes,
+      };
+      const packageJson = {
+        name: 'api',
+        version: '0.0.1',
+        dependencies: { xlsx: tarballUrl, ms: '2.1.3' },
+      };
+
+      const prunedGraph = pruneProjectGraph(
+        graph,
+        packageJson,
+        '/virtual',
+        'npm',
+        getNpmLockedVersionResolver(content)
+      );
+      expect(Object.keys(prunedGraph.externalNodes).sort()).toEqual([
+        'npm:ms',
+        'npm:xlsx',
+      ]);
+
+      const result = JSON.parse(
+        stringifyNpmLockfile(prunedGraph, content, packageJson)
+      );
+      expect(result.packages['']).toEqual({
+        name: 'api',
+        version: '0.0.1',
+        dependencies: { ms: '2.1.3', xlsx: tarballUrl },
+      });
+      expect(result.packages['node_modules/xlsx']).toEqual(
+        lockFile.packages['node_modules/xlsx']
+      );
+    });
+
+    it('should not resolve a tarball URL the lockfile does not record', () => {
+      const resolve = getNpmLockedVersionResolver(JSON.stringify(lockFile));
+      expect(
+        resolve('xlsx', 'https://cdn.sheetjs.com/xlsx-0.20.2/xlsx-0.20.2.tgz')
+      ).toBeUndefined();
+      expect(resolve('ms', '2.1.3')).toBeUndefined();
     });
   });
 });
