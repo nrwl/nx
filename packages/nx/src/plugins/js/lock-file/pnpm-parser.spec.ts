@@ -862,6 +862,63 @@ snapshots:
       expect(nodes['npm:ms-a'].data.version).toBe('npm:ms@2.1.3');
       expect(nodes['npm:ms-b'].data.version).toBe('npm:ms@2.1.3');
     });
+
+    it('keeps a node for each version of an alias that is not hoisted', () => {
+      const lockFile = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      a-pkg:
+        specifier: 1.0.0
+        version: 1.0.0
+      b-pkg:
+        specifier: 1.0.0
+        version: 1.0.0
+
+packages:
+
+  a-pkg@1.0.0:
+    resolution: {integrity: sha512-ccc}
+
+  b-pkg@1.0.0:
+    resolution: {integrity: sha512-ddd}
+
+  ms@2.0.0:
+    resolution: {integrity: sha512-aaa}
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-bbb}
+
+snapshots:
+
+  a-pkg@1.0.0:
+    dependencies:
+      ms-alias: ms@2.1.3
+
+  b-pkg@1.0.0:
+    dependencies:
+      ms-alias: ms@2.0.0
+
+  ms@2.0.0: {}
+
+  ms@2.1.3: {}
+`;
+
+      const { nodes } = getPnpmLockfileNodes(
+        lockFile,
+        '__alias_multiple_versions__'
+      );
+
+      expect(nodes['npm:ms-alias@ms@2.0.0'].data.version).toBe('npm:ms@2.0.0');
+      expect(nodes['npm:ms-alias@ms@2.1.3'].data.version).toBe('npm:ms@2.1.3');
+      expect(nodes['npm:ms-alias']).toBeUndefined();
+    });
   });
 
   describe('pruning', () => {
