@@ -687,7 +687,7 @@ const LineTerminatorRE = /\r\n|[\n\r\u2028\u2029]/;
 // GitHub style PR references
 const PullRequestRE = /\([ a-z]*(#\d+)\s*\)/gm;
 // GitLab style merge request references
-const GitLabMergeRequestRE = /See merge request (?:[a-z0-9/-]+)?(![\d]+)/gim;
+const GitLabMergeRequestRE = /See merge request (?:[a-z0-9._/-]+)?(![\d]+)/gim;
 const IssueRE = /(#\d+)/gm;
 // GitHub style issue closing keywords, e.g. "Fixes #1234"
 const IssueClosingKeywordRE =
