@@ -276,6 +276,30 @@
           "alwaysAddToPackageJson": false
         }
       }
+    },
+    "24.2.0-module-federation": {
+      "version": "24.2.0-beta.5",
+      "requires": {
+        "@module-federation/enhanced": ">=0.21.0 <2.9.4"
+      },
+      "packages": {
+        "@module-federation/enhanced": {
+          "version": "^2.9.4",
+          "alwaysAddToPackageJson": false
+        },
+        "@module-federation/runtime": {
+          "version": "^2.9.4",
+          "alwaysAddToPackageJson": false
+        },
+        "@module-federation/sdk": {
+          "version": "^2.9.4",
+          "alwaysAddToPackageJson": false
+        },
+        "@module-federation/node": {
+          "version": "^2.7.54",
+          "alwaysAddToPackageJson": false
+        }
+      }
     }
   }
 }
