@@ -453,20 +453,26 @@ function buildLockFile(
         options?.onPinnedSpec
       );
     }
+    const rootResolutions =
+      packageManager === 'yarn'
+        ? readRootResolutions(workspaceRootPath)
+        : undefined;
     const prunedGraph = pruneProjectGraph(
       graph,
       packageJson,
       workspaceRootPath,
       packageManager,
       packageManager === 'yarn'
-        ? getYarnLockedVersionResolver(
-            content,
-            readRootResolutions(workspaceRootPath)
-          )
+        ? getYarnLockedVersionResolver(content, rootResolutions)
         : undefined
     );
     if (packageManager === 'yarn') {
-      return stringifyYarnLockfile(prunedGraph, content, normalizedPackageJson);
+      return stringifyYarnLockfile(
+        prunedGraph,
+        content,
+        normalizedPackageJson,
+        rootResolutions
+      );
     }
     if (packageManager === 'pnpm') {
       return stringifyPnpmLockfile(

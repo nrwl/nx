@@ -7,7 +7,7 @@ import {
   RawProjectGraphDependency,
   validateDependency,
 } from '../../../project-graph/project-graph-builder';
-import { gt, Range, satisfies, validRange } from 'semver';
+import { gt, Range, satisfies, valid, validRange } from 'semver';
 import {
   DependencyType,
   ProjectGraph,
@@ -89,16 +89,25 @@ export function getYarnLockedVersionResolver(
   lockFileContent: string,
   resolutions: Record<string, string> | undefined
 ): LockedVersionResolver {
-  const { keyMap } = getYarnLockfileNodes(
-    lockFileContent,
-    hashArray([lockFileContent]),
-    { name: '', version: '' }
-  );
-  // Other specifiers, such as an `npm:` alias, keep the version-based lookup.
-  return (packageName, range) =>
-    validRange(range) && !isResolutionTarget(resolutions, packageName)
-      ? getLockedNode(keyMap, packageName, range)?.data.version
-      : undefined;
+  let keyMap: Map<string, ProjectGraphExternalNode> | undefined;
+  return (packageName, range) => {
+    // Other specifiers, such as an `npm:` alias, keep the version-based lookup.
+    if (!validRange(range) || isResolutionTarget(resolutions, packageName)) {
+      return undefined;
+    }
+    // Built lazily, since a manifest of locked versions never needs it.
+    keyMap ??= getYarnLockfileNodes(
+      lockFileContent,
+      hashYarnLockFileContent(lockFileContent),
+      { name: '', version: '' }
+    ).keyMap;
+    return getLockedNode(keyMap, packageName, range)?.data.version;
+  };
+}
+
+// Pruning and the pruned lockfile's writer share one parse through this key.
+function hashYarnLockFileContent(lockFileContent: string): string {
+  return hashArray([lockFileContent]);
 }
 
 export function getYarnLockfileDependencies(
@@ -540,10 +549,14 @@ function getDependencies(
 export function stringifyYarnLockfile(
   graph: ProjectGraph,
   rootLockFileContent: string,
-  packageJson: NormalizedPackageJson
+  packageJson: NormalizedPackageJson,
+  rootResolutions?: Record<string, string>
 ): string {
-  const { parseSyml, stringifySyml } = require('../../../utils/yarn-syml');
-  const { __metadata, ...dependencies } = parseSyml(rootLockFileContent);
+  const { stringifySyml } = require('../../../utils/yarn-syml');
+  const { __metadata, ...dependencies } = parseLockFile(
+    rootLockFileContent,
+    hashYarnLockFileContent(rootLockFileContent)
+  );
   const isBerry = !!__metadata;
   const workspaceModules = getWorkspacePackagesFromGraph(graph);
 
@@ -552,7 +565,8 @@ export function stringifyYarnLockfile(
     getExternalNodes(graph),
     packageJson,
     workspaceModules,
-    isBerry
+    isBerry,
+    rootResolutions
   );
 
   if (isBerry) {
@@ -623,7 +637,8 @@ function mapSnapshots(
   nodes: Record<string, ProjectGraphExternalNode>,
   packageJson: NormalizedPackageJson,
   workspaceModules: Map<string, ProjectGraphProjectNode>,
-  isBerry: boolean
+  isBerry: boolean,
+  rootResolutions?: Record<string, string>
 ): Record<string, YarnDependency> {
   // map snapshot to set of keys (e.g. `eslint@^7.0.0, eslint@npm:^7.0.0`)
   const snapshotMap: Map<YarnDependency, Set<string>> = new Map();
@@ -642,6 +657,11 @@ function mapSnapshots(
   // yarn classic splits keys when parsing so we need to stich them back together
   const groupedDependencies = groupDependencies(rootDependencies, isBerry);
   const keyIndex = buildYarnKeyIndex(groupedDependencies);
+  const requestedKeys: Array<{
+    key: string;
+    version: string;
+    snapshotKeys: Set<string>;
+  }> = [];
 
   // collect snapshots and their matching keys
   Object.values(nodes).forEach((node) => {
@@ -682,12 +702,13 @@ function mapSnapshots(
         existingKeys,
         isBerry
       );
-      const requestedKey = isBerry
-        ? reverseMapBerryKey(node, requestedVersion, snapshot)
-        : `${node.data.packageName}@${requestedVersion}`;
-      if (!snapshotKeys.has(requestedKey)) {
-        snapshotKeys.add(requestedKey);
-      }
+      requestedKeys.push({
+        key: isBerry
+          ? reverseMapBerryKey(node, requestedVersion, snapshot)
+          : `${node.data.packageName}@${requestedVersion}`,
+        version: requestedVersion,
+        snapshotKeys,
+      });
     }
     const requestedResolutionsVersion = getPackageJsonVersion(
       resolutions,
@@ -724,6 +745,34 @@ function mapSnapshots(
     }
   });
 
+  // Several kept versions can satisfy a range. The key goes only on the entry
+  // the root lockfile locks it to, when that entry is kept and, in Yarn
+  // Classic, satisfies the range. Otherwise it goes on each of them. So does
+  // an exact version, which createPackageJson can write as a pin of the
+  // installed version, and the range of a package a root resolution targets,
+  // which pruning resolves without the lockfile.
+  const withheldKeys: Array<[string, Set<string>]> = [];
+  for (const { key: requestedKey, version, snapshotKeys } of requestedKeys) {
+    const packageName = extractYarnKeyName(requestedKey);
+    const lockedKeyExpr = keyIndex
+      .get(packageName)
+      ?.find((keyExpr) => keyExpr.split(', ').includes(requestedKey));
+    const locked = lockedKeyExpr && groupedDependencies[lockedKeyExpr];
+    if (
+      valid(version) ||
+      isResolutionTarget(rootResolutions, packageName) ||
+      !locked ||
+      !snapshotMap.has(locked) ||
+      // Yarn Classic ignores a locked entry outside the range and resolves
+      // the range again.
+      (!isBerry && !satisfies(locked.version, version))
+    ) {
+      snapshotKeys.add(requestedKey);
+    } else {
+      withheldKeys.push([requestedKey, snapshotKeys]);
+    }
+  }
+
   // remove keys that match version ranges that have been pruned away
   snapshotMap.forEach((snapshotValue, snapshot) => {
     for (const key of snapshotValue.values()) {
@@ -741,6 +790,14 @@ function mapSnapshots(
       }
     }
   });
+
+  // Berry cannot read an entry without keys, and Classic drops it. An entry
+  // the rule above left without any key keeps the requested key.
+  for (const [requestedKey, snapshotKeys] of withheldKeys.filter(
+    ([, keys]) => keys.size === 0
+  )) {
+    snapshotKeys.add(requestedKey);
+  }
 
   // join mapped snapshots to lock json file
   const result: Record<string, YarnDependency> = {};
