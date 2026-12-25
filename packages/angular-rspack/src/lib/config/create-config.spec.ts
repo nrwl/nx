@@ -292,7 +292,8 @@ describe('createConfig', () => {
 
   async function createSsrProjectRoot(
     ssrPackageVersion = '22.0.0',
-    rspackCoreVersion: string | null = '2.0.0'
+    rspackCoreVersion: string | null = '2.0.0',
+    zoneJsInstalled = false
   ): Promise<string> {
     const root = await mkdtemp(join(tmpdir(), 'create-config-ssr-'));
     await mkdir(join(root, 'src'), { recursive: true });
@@ -325,6 +326,19 @@ describe('createConfig', () => {
       );
       await writeFile(join(rspackPackageDir, 'index.js'), '');
     }
+    if (zoneJsInstalled) {
+      const zoneJsPackageDir = join(root, 'node_modules', 'zone.js');
+      await mkdir(zoneJsPackageDir, { recursive: true });
+      await writeFile(
+        join(zoneJsPackageDir, 'package.json'),
+        JSON.stringify({
+          name: 'zone.js',
+          version: '0.16.2',
+          main: 'index.js',
+        })
+      );
+      await writeFile(join(zoneJsPackageDir, 'index.js'), '');
+    }
     return root;
   }
 
@@ -352,6 +366,46 @@ describe('createConfig', () => {
         rule.sideEffects === true
     ) as { include?: unknown; sideEffects?: unknown }[];
   }
+
+  it('should not enable zone.js for a zoneless SSR app when the package is installed', async () => {
+    const root = await createSsrProjectRoot('22.0.0', '2.0.0', true);
+    try {
+      const configs = await _createConfig({
+        ...configBase,
+        root,
+        polyfills: [],
+        server: './src/main.server.ts',
+        ssr: { entry: './src/server.ts' },
+      });
+
+      const serverExportsRule = findServerExportsRule(configs[1]);
+      expect(serverExportsRule.options.zoneJsImport).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 10000);
+
+  it.each(['zone.js'])(
+    'should enable zone.js when %s is configured as a polyfill',
+    async (polyfill) => {
+      const root = await createSsrProjectRoot('22.0.0', '2.0.0', true);
+      try {
+        const configs = await _createConfig({
+          ...configBase,
+          root,
+          polyfills: [polyfill],
+          server: './src/main.server.ts',
+          ssr: { entry: './src/server.ts' },
+        });
+
+        const serverExportsRule = findServerExportsRule(configs[1]);
+        expect(serverExportsRule.options.zoneJsImport).toBe('zone.js/node');
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    10000
+  );
 
   it.each(['2.0.0', '1.5.0'])(
     'should wire the server entry loader with the engine manifest inputs when the project @rspack/core is %s',
