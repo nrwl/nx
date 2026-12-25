@@ -22,6 +22,7 @@ import { addProject } from './lib/add-project';
 import { createApplicationFiles } from './lib/create-application-files';
 import { addEasScripts } from './lib/add-eas-scripts';
 import { addE2e } from './lib/add-e2e';
+import { addRouterDependencies } from './lib/add-router-dependencies';
 import { Schema } from './schema';
 import { ensureDependencies } from '../../utils/ensure-dependencies';
 import { initRootBabelConfig } from '../../utils/init-root-babel-config';
@@ -61,6 +62,7 @@ export async function expoApplicationGeneratorInternal(
   tasks.push(initTask);
   if (!options.skipPackageJson) {
     tasks.push(await ensureDependencies(host, options.unitTestRunner));
+    tasks.push(await addRouterDependencies(host));
   }
   initRootBabelConfig(host);
 
