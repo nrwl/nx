@@ -54,7 +54,9 @@ pipelines:
             <% } else { %># Connect your workspace by running "nx connect" and uncomment this
             # - <%= packageManagerPreInstallPrefix %> nx-cloud start-workers
             <% } %>
-            - <% if(cypressInstallInferred){ %>CYPRESS_INSTALL_BINARY=0 <% } %><%= packageManagerInstall %>
+            - <% if(cypressInstallInferred){ %>CYPRESS_INSTALL_BINARY=0 <% } %><%= packageManagerInstall %><% if(needsCypressInstallStep){ %>
+            - <%= packageManagerPrefix %> cypress install<% } %><% if(needsPlaywrightInstallStep){ %>
+            - <%= packageManagerPrefix %> playwright install --with-deps<% } %>
 
 <% for (const command of branchCommands) { %><% if (command.comments) { %><% for (const comment of command.comments) { %>
             # <%- comment %><% } %><% } %><% if (command.command) { %>

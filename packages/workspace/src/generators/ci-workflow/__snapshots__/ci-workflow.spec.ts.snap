@@ -106,6 +106,7 @@ pipelines:
             - npx nx-cloud start-workers
 
             - npm ci
+            - npx cypress install
 
             # Prepend any command with "nx record --" to record its logs to Nx Cloud
             # - npx nx record -- echo Hello World
@@ -2243,6 +2244,7 @@ pipelines:
             # - npx nx-cloud start-workers
 
             - npm ci
+            - npx cypress install
 
             # Prepend any command with "nx record --" to record its logs to Nx Cloud
             # - npx nx record -- echo Hello World

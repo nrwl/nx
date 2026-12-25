@@ -351,6 +351,9 @@ describe('CI Workflow generator', () => {
             .join('\n')
         );
         expect(withStep).toContain(installStep);
+        expect(withStep.match(new RegExp(installStep, 'g'))).toHaveLength(
+          ci === 'bitbucket-pipelines' ? 2 : 1
+        );
       }
     );
 
