@@ -6,25 +6,25 @@ import { join } from 'path';
 // module-scope const it would otherwise close over.
 const fixtureRoot = join(tmpdir(), `nx-ensure-package-${process.pid}`);
 
-vi.mock('nx/src/devkit-exports', async () => ({
-  ...(await vi.importActual<any>('nx/src/devkit-exports')),
+vi.mock('nx/src/devkit-exports/common', async () => ({
+  ...(await vi.importActual<any>('nx/src/devkit-exports/common')),
   workspaceRoot: require('path').join(
     require('os').tmpdir(),
     `nx-ensure-package-${process.pid}`
   ),
 }));
 
-vi.mock('nx/src/devkit-internals', async () => ({
-  ...(await vi.importActual<any>('nx/src/devkit-internals')),
+vi.mock('nx/src/devkit-internals/installed-packages', async () => ({
+  ...(await vi.importActual<any>('nx/src/devkit-internals/installed-packages')),
   installPackageToTmp: vi.fn(() => {
     throw new Error('installPackageToTmp should not have been reached');
   }),
 }));
 
 // The shared vitest setup stubs ensurePackage at its source path.
-vi.unmock('./package-json');
+vi.unmock('./ensure-package');
 
-import { ensurePackage } from './package-json';
+import { ensurePackage } from './ensure-package';
 
 describe('ensurePackage resolution', () => {
   beforeAll(() => {

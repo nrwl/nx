@@ -1,37 +1,45 @@
 import {
+  AggregateCreateNodesError,
+  createNodesFromFiles,
+  type CreateNodesContext,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { quoteShellArg } from '@nx/devkit/internals/child-process';
+import { clearRequireCache } from '@nx/devkit/internals/config-files';
+import {
   calculateHashesForCreateNodes,
-  clearRequireCache,
   emitPluginWorkerLog,
   getNamedInputs,
+} from '@nx/devkit/internals/create-nodes';
+import { hashFile, hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  workspaceDataDirectory,
+  PluginCache,
+} from '@nx/devkit/internals/plugin-cache';
+import {
   getDaemonClientEnvGeneration,
   getGraphTimeDotEnvForTask,
   getEnvPathsForTask,
   hashDaemonClientEnv,
-  hashFile,
-  hashObject,
-  workspaceDataDirectory,
-  PluginCache,
-  getFilesInDirectoryUsingContext,
-  applyTestFileDirectives,
-  quoteShellArg,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/task-env';
+import { applyTestFileDirectives } from '@nx/devkit/internals/test-file-directives';
+import { getFilesInDirectoryUsingContext } from '@nx/devkit/internals/workspace-context';
 import {
-  escapeGlob,
-  AggregateCreateNodesError,
-  createNodesFromFiles,
-  type CreateNodesContext,
-  CreateNodesResultArray,
-  type CreateNodes,
   detectPackageManager,
+  escapeGlob,
   getPackageManagerCommand,
   joinPathFragments,
   normalizePath,
   type ProjectConfiguration,
   type TargetConfiguration,
   type TargetDependencyConfig,
-} from '@nx/devkit';
-import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
-import { walkTsconfigExtendsChain } from '@nx/js/internal';
+} from '@nx/devkit/common';
+import {
+  getRootTsConfigFileName,
+  walkTsconfigExtendsChain,
+} from '@nx/js/internals/tsconfig';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import { minimatch } from 'minimatch';
 import { existsSync, readdirSync } from 'node:fs';

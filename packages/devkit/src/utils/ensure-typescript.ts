@@ -1,14 +1,14 @@
+import type { TypescriptAst } from 'nx/src/devkit-internals';
 import {
   getTypescriptAst,
   requireClassicTypescript,
-  type TypescriptAst,
   useTemporaryTypescript,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/typescript';
 import {
   ensurePackage,
   errorCode,
   installToTemporaryDirectory,
-} from './package-json';
+} from './ensure-package';
 import { typescriptVersion } from './versions';
 
 /**

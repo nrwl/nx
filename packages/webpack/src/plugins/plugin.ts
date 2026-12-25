@@ -1,39 +1,46 @@
 import {
-  calculateHashesForCreateNodes,
-  getInstalledPackageVersion,
-  getNamedInputs,
-  getReadyCheckReadyWhen,
-  PluginCache,
-  hashObject,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
-import { sendsReadySignal } from '../utils/dev-server-ready-signal';
-import {
   AggregateCreateNodesError,
-  CreateNodesContext,
+  type CreateNodesContext,
   createNodesFromFiles,
-  CreateNodesResult,
-  CreateNodesResultArray,
-  CreateNodes,
+  type CreateNodesResult,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import {
+  calculateHashesForCreateNodes,
+  getNamedInputs,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getInstalledPackageVersion } from '@nx/devkit/internals/installed-packages';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
+import {
   detectPackageManager,
   getPackageManagerCommand,
   joinPathFragments,
-  PackageManager,
-  ProjectConfiguration,
-  TargetConfiguration,
-  workspaceRoot,
   normalizePath,
-} from '@nx/devkit';
-import { getLockFileName, getRootTsConfigPath } from '@nx/js';
+  type PackageManager,
+  type ProjectConfiguration,
+  type TargetConfiguration,
+  workspaceRoot,
+} from '@nx/devkit/common';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
 import {
   BUN_INSTALL_SETTINGS_INPUTS,
-  isUsingTsSolutionSetup,
   pnpmInstallSettingsInputsForInferredTarget,
   shouldIncludeBunInstallSettingsInputs,
   shouldIncludePnpmMajorRuntimeInput,
+} from '@nx/js/internals/install-settings';
+import {
+  isUsingTsSolutionSetup,
   TS_SOLUTION_SETUP_TSCONFIG_INPUT,
-  addBuildAndWatchDepsTargets,
-} from '@nx/js/internal';
+} from '@nx/js/internals/ts-solution';
+import { getRootTsConfigPath } from '@nx/js/internals/tsconfig';
+import { sendsReadySignal } from '../utils/dev-server-ready-signal';
 import { readdirSync } from 'fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'path';
 import { gte, major } from 'semver';

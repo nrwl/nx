@@ -23,7 +23,7 @@
     "jest.config.ts",
     ".eslintrc.json"
   ],
-  "include": ["*.ts", "src/**/*.ts"],
+  "include": ["*.ts", "goldens/*.ts", "internals/*.ts", "src/**/*.ts"],
   "references": [
     {
       "path": "../nx/tsconfig.lib.json"

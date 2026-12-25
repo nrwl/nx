@@ -1,5 +1,6 @@
 import type { Mock } from 'vitest';
-import { type CreateNodesContext } from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { isUsingTsSolutionSetup } from '@nx/js/internals/ts-solution';
 import { createNodes } from './router-plugin';
 import { resolveOptionalModule } from './router-plugin-utils';
 import {
@@ -7,7 +8,6 @@ import {
   resetCjsMocks,
   TempFs,
 } from '@nx/devkit/internal-testing-utils';
-import { isUsingTsSolutionSetup } from '@nx/js/internal';
 import { join } from 'path';
 import { symlinkSync } from 'fs';
 import { fileURLToPath } from 'node:url';
@@ -22,8 +22,8 @@ vi.mock('./router-plugin-utils', () => ({
   resolveOptionalModule: vi.fn((request: string) => require.resolve(request)),
 }));
 
-vi.mock('@nx/js/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/js/internal')),
+vi.mock('@nx/js/internals/ts-solution', async () => ({
+  ...(await vi.importActual<any>('@nx/js/internals/ts-solution')),
   isUsingTsSolutionSetup: vi.fn(),
 }));
 

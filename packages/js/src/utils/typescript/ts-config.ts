@@ -1,10 +1,4 @@
-import {
-  offsetFromRoot,
-  readJsonFile,
-  Tree,
-  updateJson,
-  workspaceRoot,
-} from '@nx/devkit';
+import { offsetFromRoot, readJsonFile, Tree, updateJson } from '@nx/devkit';
 import {
   getTypescriptBackend,
   readTsConfig as readTsConfigWithBackend,
@@ -16,6 +10,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import type * as ts from 'typescript';
 import { ensureTypescript } from './ensure-typescript';
 import { isFileSystemCaseSensitive } from './file-system-case';
+import { getRootTsConfigFileName, getRootTsConfigPath } from './root-ts-config';
+
+export { getRootTsConfigFileName, getRootTsConfigPath };
 
 /**
  * Reads a tsconfig with its `extends` chain applied. When the workspace's
@@ -268,26 +265,6 @@ export function getRelativePathToRootTsConfig(
   targetPath: string
 ): string {
   return offsetFromRoot(targetPath) + getRootTsConfigPathInTree(tree);
-}
-
-export function getRootTsConfigPath(): string | null {
-  const tsConfigFileName = getRootTsConfigFileName();
-
-  return tsConfigFileName ? join(workspaceRoot, tsConfigFileName) : null;
-}
-
-export function getRootTsConfigFileName(tree?: Tree): string | null {
-  for (const tsConfigName of ['tsconfig.base.json', 'tsconfig.json']) {
-    const pathExists = tree
-      ? tree.exists(tsConfigName)
-      : existsSync(join(workspaceRoot, tsConfigName));
-
-    if (pathExists) {
-      return tsConfigName;
-    }
-  }
-
-  return null;
 }
 
 export function addTsConfigPath(

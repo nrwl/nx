@@ -1,14 +1,19 @@
-import { type CreateNodesContext, type CreateNodesResultV2 } from '@nx/devkit';
+import type {
+  CreateNodesContext,
+  CreateNodesResultV2,
+} from '@nx/devkit/create-nodes';
+import { emitPluginWorkerLog } from '@nx/devkit/internals/create-nodes';
 import {
-  emitPluginWorkerLog,
   globWithWorkspaceContext,
   resetWorkspaceContext,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/workspace-context';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { createScriptNodes } from './create-script-nodes';
 
-vi.mock('@nx/devkit/internal', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@nx/devkit/internal')>()),
+vi.mock('@nx/devkit/internals/create-nodes', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('@nx/devkit/internals/create-nodes')
+  >()),
   emitPluginWorkerLog: vi.fn(),
 }));
 

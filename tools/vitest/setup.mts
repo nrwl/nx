@@ -244,16 +244,32 @@ vi.doMock('@nx/devkit', async () => ({
 }));
 
 /**
+ * devkit's `src/nx` shims `require` the nx subject files natively, which loads
+ * a second copy of nx that spec mocks never reach. Serve them from vitest's
+ * module graph so a spec mocks the subject file the shim stands in for.
+ */
+for (const kind of ['devkit-exports', 'devkit-internals']) {
+  const shimDir = path.join(realWorkspaceRoot, 'packages/devkit/src/nx', kind);
+  for (const shim of fs.readdirSync(shimDir)) {
+    const subject = shim.replace(/\.ts$/, '');
+    vi.doMock(
+      path.join(shimDir, shim),
+      () => import(`nx/src/${kind}/${subject}`)
+    );
+  }
+}
+
+/**
  * A spec's own `vi.mock('@nx/devkit')` (e.g. via `mock-project-graph`) replaces
  * the mock above and spreads the real module, so also mock `ensurePackage`
  * where it is defined; otherwise it installs packages into a temp dir.
  */
-const devkitPackageJsonPath = path.join(
+const devkitEnsurePackagePath = path.join(
   realWorkspaceRoot,
-  'packages/devkit/src/utils/package-json.ts'
+  'packages/devkit/src/utils/ensure-package.ts'
 );
-vi.doMock(devkitPackageJsonPath, async () => ({
-  ...(await vi.importActual<any>(devkitPackageJsonPath)),
+vi.doMock(devkitEnsurePackagePath, async () => ({
+  ...(await vi.importActual<any>(devkitEnsurePackagePath)),
   ensurePackage: (pkg: string) => require(pkg),
 }));
 
@@ -421,6 +437,10 @@ const tsSolutionSetupPaths = [
   path.join(
     realWorkspaceRoot,
     'packages/js/src/utils/typescript/ts-solution-setup.ts'
+  ),
+  path.join(
+    realWorkspaceRoot,
+    'packages/js/src/utils/typescript/ts-solution-detection.ts'
   ),
 ];
 for (const specifier of tsSolutionSetupPaths) {

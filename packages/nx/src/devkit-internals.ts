@@ -17,28 +17,18 @@
  *
  * See packages/devkit/CLAUDE.md.
  */
-export {
-  createTempNpmDirectory,
-  parseVersionFromPackageManagerField,
-} from './utils/package-manager';
+export { createTempNpmDirectory } from './utils/package-manager';
 export {
   getExecutorInformation,
   parseExecutor,
 } from './command-line/run/executor-utils';
-export { readNxJson as readNxJsonFromDisk } from './config/nx-json';
 export { calculateDefaultProjectName } from './config/calculate-default-project-name';
 export { retrieveProjectConfigurationsWithAngularProjects } from './project-graph/utils/retrieve-workspace-files';
-export {
-  mergeTargetConfigurations,
-  resolveCommandSyntacticSugar,
-  resolveNxTokensInOptions,
-} from './project-graph/utils/project-configuration/target-merging';
 export {
   findMatchingTargetNames,
   readProjectConfigurationsFromRootMap,
 } from './project-graph/utils/project-configuration/project-nodes-manager';
 export { findMatchingConfigFiles } from './project-graph/utils/project-configuration-utils';
-export { findMatchingProjects } from './utils/find-matching-projects';
 export {
   createTargetDefaultsResults,
   readTargetDefaultsForTarget,
@@ -68,79 +58,11 @@ export {
   validateOptsAgainstSchema,
 } from './utils/params';
 export { sortObjectByKeys } from './utils/object-sort';
-export { stripIndent } from './utils/logger';
-export {
-  readModulePackageJson,
-  installPackageToTmp,
-  installPackageToTmpAsync,
-} from './utils/package-json';
 export { splitByColons } from './utils/split-target';
-export { hashObject } from './hasher/file-hasher';
-export {
-  hashWithWorkspaceContext,
-  hashMultiGlobWithWorkspaceContext,
-} from './utils/workspace-context';
-export {
-  createProjectRootMappingsFromProjectConfigurations,
-  createProjectRootMappings,
-  findProjectForPath,
-} from './project-graph/utils/find-project-for-path';
 export { retrieveProjectConfigurations } from './project-graph/utils/retrieve-workspace-files';
 export { LoadedNxPlugin } from './project-graph/plugins/loaded-nx-plugin';
 export * from './project-graph/error-types';
-export {
-  registerTsProject,
-  loadTsFile,
-  forceRegisterEsmLoader,
-  isRequireInEsmScopeError,
-  isTsEsmNamedExportLinkageError,
-  requireWithTsconfigFallback,
-} from './plugins/js/utils/register';
-export {
-  getTypescriptBackend,
-  requireClassicTypescript,
-  unhandledTypescriptBackend,
-  useTemporaryTypescript,
-  withTypescriptApi,
-} from './plugins/js/utils/typescript-backend';
-export type { ApiTypescriptBackend } from './plugins/js/utils/typescript-backend';
-export {
-  addSyntheticLeadingComment,
-  getSyntaxErrors,
-  getTypescriptAst,
-  hasParseErrors,
-  printList,
-  printNode,
-  printNodeUpdate,
-  withSourceFileChecker,
-} from './plugins/js/utils/typescript-ast';
-export type {
-  SourceFileChecker,
-  SourceFileSymbol,
-  TypescriptAst,
-} from './plugins/js/utils/typescript-ast';
-export {
-  createTsModuleResolver,
-  parseTsConfigContent,
-  readTsConfig,
-  readTsConfigWithoutFiles,
-  transpileTypescript,
-} from './plugins/js/utils/typescript';
-export * as tsEnums from './plugins/js/utils/typescript-enums';
-export type { TsConfigHost } from './plugins/js/utils/typescript';
 export { interpolate } from './tasks-runner/utils';
-export {
-  getEnvFilesForTask,
-  getGraphTimeDotEnvForTask,
-} from './tasks-runner/task-env';
-export { getEnvPathsForTask } from './tasks-runner/task-env-paths';
-export {
-  hashDaemonClientEnv,
-  getDaemonClientEnvGeneration,
-  getAppliedDaemonClientEnv,
-  applyDaemonEnvFromClient,
-} from './daemon/client/daemon-environment';
-export { isCI } from './utils/is-ci';
 export { createCliOptions } from './utils/create-cli-options';
 export { createOverrides } from './utils/command-line-utils';
 export {
@@ -153,11 +75,8 @@ export {
   formatFilesWithOxfmt,
   oxfmtConfigFiles,
 } from './utils/formatters/oxfmt';
-export { readYamlFile } from './utils/fileutils';
 export { globalSpinner } from './utils/spinner';
-export { signalToCode } from './utils/exit-codes';
 export { handleErrors } from './utils/handle-errors';
-export { computeJsonLineNumbers } from './utils/json';
 export {
   checkCircularPath,
   circularPathHasPair,
@@ -168,8 +87,6 @@ export {
   pathExists,
 } from './project-graph/utils/project-graph-paths';
 export { handleImport } from './utils/handle-import';
-export { PluginCache, safeWriteFileCache } from './utils/plugin-cache-utils';
-export { emitPluginWorkerLog } from './project-graph/plugins/isolation/worker-streaming';
 export {
   resolveImplementation,
   resolveSchema,
@@ -184,10 +101,6 @@ export {
   checkFilesAreInputs,
   checkFilesAreOutputs,
 } from './hasher/check-task-files';
-export {
-  getCatalogManager,
-  getCatalogDependenciesFromPackageJson,
-} from './utils/catalog';
 export {
   acknowledgeBuildScripts,
   acknowledgeDeclaredBuildScripts,
@@ -217,7 +130,6 @@ export {
   isProjectGraphExternalNode,
   isProjectGraphProjectNode,
 } from './config/project-graph';
-export type { InputDefinition } from './config/workspace-json-project-json';
 export type { UnregisterCallback } from './daemon/client/daemon-client';
 export type { ChangedFile } from './daemon/message-types/messages';
 export { daemonClient } from './daemon/client';
@@ -227,25 +139,10 @@ export {
   interpolateArgsIntoCommand,
   normalizeArgs as normalizeRunCommandsArgs,
 } from './executors/run-commands/run-commands.impl';
-export { default as runCommandsSchema } from './executors/run-commands/schema.json';
-export { serializeOverridesIntoCommandLine } from './utils/serialize-overrides-into-command-line';
-export { FsTree, flushChanges } from './generators/tree';
 export { getRelativeProjectJsonSchemaPath } from './generators/utils/project-configuration';
-export { hashFile } from './hasher/file-hasher';
 export { filterUsingGlobPatterns, getTargetInputs } from './hasher/task-hasher';
-export type { JsonInput } from './native';
-export {
-  FileLock,
-  IS_WASM,
-  isAiAgent,
-  matchGlobPaths,
-  matchPluginFiles,
-  readShebangHeaders,
-  unmatchedProjectPatterns,
-} from './native';
+export { FileLock, matchPluginFiles, unmatchedProjectPatterns } from './native';
 export { transformProjectGraphForProjectMatching } from './native/transform-objects';
-export { killChildOnHostExit } from './utils/kill-child-on-host-exit';
-export { killProcessTreeGraceful } from './utils/kill-process-tree';
 export { connectToNxCloud } from './nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud';
 export type { NxCloudOnBoardingStatus } from './nx-cloud/models/onboarding-status';
 export {
@@ -254,27 +151,10 @@ export {
 } from './nx-cloud/utilities/onboarding';
 export { createNxCloudOnboardingURL } from './nx-cloud/utilities/url-shorten';
 export {
-  createLockFile,
-  generatePrunedDeployOutput,
-  hasTextBunLockfile,
-} from './plugins/js/lock-file/lock-file';
-export { getLockFileName } from './plugins/js/lock-file/lock-file-paths';
-export { readLockFileSnapshot } from './plugins/js/lock-file/lock-file-snapshot';
-export {
   createPackageJson,
   findProjectsNpmDependencies,
 } from './plugins/js/package-json/create-package-json';
-export {
-  TargetProjectLocator,
-  isBuiltinModuleImport,
-} from './plugins/js/project-graph/build-dependencies/target-project-locator';
 export { getWorkspacePackagesFromGraph } from './plugins/js/utils/get-workspace-packages-from-graph';
-export { registerTsConfigPaths } from './plugins/js/utils/register';
-export { getGlobPatternsFromPackageManagerWorkspaces } from './plugins/package-json';
-export {
-  buildPackageJsonPatterns,
-  buildPackageJsonWorkspacesMatcher,
-} from './plugins/package-json/create-nodes';
 // NOTE: distinct from @nx/devkit's public FileChange (generators/tree.ts), which
 // describes a pending Tree write ({ path, type: 'CREATE' | 'DELETE' | 'UPDATE',
 // content }). This one describes a per-file diff ({ file, getChanges }). The two
@@ -307,8 +187,6 @@ export {
   readCachedProjectConfiguration,
 } from './project-graph/project-graph';
 export { preventRecursionInGraphConstruction } from './project-graph/prevent-recursion';
-export type { ProjectRootMappings } from './project-graph/utils/find-project-for-path';
-export { createFileMapUsingProjectGraph } from './project-graph/file-map-utils';
 export type { BatchResults } from './tasks-runner/batch/batch-messages';
 export type { CachedResult, TaskWithCachedResult } from './tasks-runner/cache';
 export { RemoteCacheV2 } from './tasks-runner/default-tasks-runner';
@@ -346,10 +224,8 @@ export {
   validateOutputs,
 } from './tasks-runner/utils';
 export { getLastValueFromAsyncIterableIterator } from './utils/async-iterator';
-export { workspaceDataDirectory } from './utils/cache-directory';
 export { runNxSync } from './utils/child-process';
 export { codeFrameColumns } from './utils/code-frames';
-export { deduceDefaultBase } from './utils/default-base';
 export {
   createDirectory,
   directoryExists,
@@ -357,26 +233,8 @@ export {
   isRelativePath,
   readFileIfExisting,
 } from './utils/fileutils';
-export { getLatestCommitSha, getVcsRemoteInfo } from './utils/git-utils';
-export { combineGlobPatterns, isGlobPattern } from './utils/globs';
-export {
-  getNxRequirePaths,
-  resolveInstalledPackage,
-} from './utils/installation-directory';
-export { NX_PREFIX } from './utils/logger';
-export type {
-  CLIErrorMessageConfig,
-  CLINoteMessageConfig,
-  CLISuccessMessageConfig,
-  CLIWarnMessageConfig,
-} from './utils/output';
-export { orange } from './utils/output';
 export { getNxCloudUrl, isNxCloudUsed } from './utils/nx-cloud-utils';
 export { openUserLock } from './utils/user-lock';
-export type {
-  PackageJson,
-  PackageJsonDependencySection,
-} from './utils/package-json';
 export { readNxMigrateConfig } from './utils/package-json';
 export {
   dropEmptyPeerDependencySections,
@@ -385,27 +243,40 @@ export {
   resolveWorkspaceModuleDependency,
   warnUnshippableLocalPathSpec,
 } from './plugins/js/lock-file/pruned-output';
-export type { PackageManagerCommands } from './utils/package-manager';
-// Sourced from the leaf module rather than ./utils/plugins: the barrel index
-// pulls output.ts and core-plugins.ts into the eager closure for a function that
-// depends on neither.
-export { deriveGroupNameFromTarget } from './utils/plugins/atomizer-utils';
 export { findInstalledPlugins } from './utils/plugins/installed-plugins';
 export {
   findAllProjectNodeDependencies,
   getProjectSourceRoot,
 } from './utils/project-graph-utils';
-export { quoteShellArg } from './utils/shell-quoting';
-export type { SyncGeneratorResult } from './utils/sync-generators';
-export { SyncError } from './utils/sync-generators';
 export { nxVersion } from './utils/versions';
-export {
-  getFilesInDirectoryUsingContext,
-  globWithWorkspaceContext,
-  resetWorkspaceContext,
-  setupWorkspaceContext,
-} from './utils/workspace-context';
 export { setWorkspaceRoot, workspaceRootInner } from './utils/workspace-root';
-export { safeExecFileSync, safeSpawn } from './utils/safe-spawn';
 export { resolveStartupHost } from './tasks-runner/readiness/startup-host';
-export type { ProjectMetadata } from './config/workspace-json-project-json';
+
+export * from './devkit-internals/catalog';
+export * from './devkit-internals/child-process';
+export * from './devkit-internals/create-nodes';
+export * from './devkit-internals/environment';
+export * from './devkit-internals/file-map';
+export * from './devkit-internals/git';
+export * from './devkit-internals/globs';
+export * from './devkit-internals/hash';
+export * from './devkit-internals/installed-packages';
+export * from './devkit-internals/json';
+export * from './devkit-internals/lock-file';
+export * from './devkit-internals/lock-file-name';
+export * from './devkit-internals/logger';
+export * from './devkit-internals/nx-json';
+export * from './devkit-internals/package-json';
+export * from './devkit-internals/package-manager';
+export * from './devkit-internals/plugin-cache';
+export * from './devkit-internals/project-configuration';
+export * from './devkit-internals/project-matching';
+export * from './devkit-internals/project-roots';
+export * from './devkit-internals/run-commands';
+export * from './devkit-internals/shebang';
+export * from './devkit-internals/sync';
+export * from './devkit-internals/target-project-locator';
+export * from './devkit-internals/task-env';
+export * from './devkit-internals/tree';
+export * from './devkit-internals/typescript';
+export * from './devkit-internals/workspace-context';
