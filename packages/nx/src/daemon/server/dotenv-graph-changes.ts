@@ -42,9 +42,10 @@ export interface DotEnvChangeClassification {
  * computation is adding), so the caller queues it for replay against the next
  * graph a computation is about to serve rather than dropping it.
  *
- * Known limitation: a `.nxignore`d dotenv file never reaches this watcher (the
- * native watcher applies `.nxignore` even with `use_ignore: false`), so a warm
- * edit of one does not invalidate the graph. The cold path still resolves it:
+ * Known limitation: an edit to a `.nxignore`d dotenv file is not reported until
+ * the workspace is next walked again (the native watcher applies `.nxignore`
+ * even with `use_ignore: false`), so a warm edit of one does not invalidate the
+ * graph right away. The cold path still resolves it:
  * getGraphTimeDotEnvForTask reads dotenv from disk directly.
  */
 export function classifyDotEnvChanges(

@@ -11,7 +11,7 @@ mod parse;
 
 pub use env::{EnvVars, WithUndefined};
 pub use expand::expand;
-pub use files::{DotEnvError, DotEnvFiles, ROOT_DOT_ENV_FILES, Signature};
+pub use files::{DotEnvError, DotEnvFiles, ROOT_DOT_ENV_FILES, Signature, is_dotenv_name};
 pub use parse::parse;
 
 /// String keys in a JS object's order

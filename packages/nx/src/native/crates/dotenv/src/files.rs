@@ -185,3 +185,10 @@ impl DotEnvFiles {
 
 /// What Nx loads into its own env on start
 pub const ROOT_DOT_ENV_FILES: [&str; 3] = [".env", ".local.env", ".env.local"];
+
+/// Whether a file name is `.env`, `.env.<id>` or `.<id>.env`
+pub fn is_dotenv_name(name: &str) -> bool {
+    name == ".env"
+        || name.starts_with(".env.")
+        || (name.len() > ".env".len() + 1 && name.starts_with('.') && name.ends_with(".env"))
+}
