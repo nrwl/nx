@@ -1,0 +1,220 @@
+---
+title: Ping SAML Auth
+description: Configure SAML authentication and SCIM provisioning for Nx Cloud Enterprise with PingOne
+filter: 'type:Guides'
+---
+
+This guide uses PingOne. If you run PingFederate, the values are the same, but the screens differ. See [PingFederate](#pingfederate) at the end.
+
+## Before you start
+
+Your developer productivity engineer (DPE) provides:
+
+1. **Nx Cloud app URL** (`NX_CLOUD_APP_URL`), used for the sign-in callback and the SCIM base URL
+2. **SCIM bearer token** (a JWT), used for SCIM authentication
+3. **Organization ID** (`organization_id`), used in the access specification
+
+In PingOne, put the users who should have Nx Cloud access in a group, for example `nx-cloud-users`, and make sure each of them has an **Email Address**: PingOne doesn't provision users without one. Each user's access level (read or write) comes from a user attribute you create in [SCIM provisioning](#scim-provisioning), not from the group.
+
+## SAML setup
+
+1. Go to **Applications** > **Applications** and click **+**
+2. Enter a name, for example `Nx Cloud`, select **SAML Application** and click **Configure**
+
+   ![Add a SAML application](../../../../assets/enterprise/single-tenant/saml/ping_1.png)
+
+3. Choose **Manually Enter** and set:
+   1. **ACS URLs**: your Nx Cloud app URL, ending with `/auth-callback`
+   2. **Entity ID**: `nx-private-cloud`
+
+   ![Enter the ACS URL and entity ID](../../../../assets/enterprise/single-tenant/saml/ping_2.png)
+
+4. Click **Save**
+5. On the **Configuration** tab, click the edit icon and set:
+   1. **Sign Assertion & Response**
+   2. **Signing Algorithm**: `RSA_SHA256`
+   3. **Subject NameID Format**: `urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress`
+
+   ![Sign the assertion and the response](../../../../assets/enterprise/single-tenant/saml/ping_3.png)
+
+6. Click **Save**
+7. On the **Attributes** tab, click the edit icon and map:
+   - `saml_subject` to **Email Address** (it defaults to **User ID**)
+   - `email` to **Email Address**. Nx Cloud reads the user's email from this attribute, and sign-in fails without it.
+   - `firstName` to **Given Name**
+   - `lastName` to **Family Name**
+
+   ![Map the SAML attributes](../../../../assets/enterprise/single-tenant/saml/ping_4.png)
+
+8. Click **Save**
+9. On the **Access** tab, click the edit icon, select your Nx Cloud groups and click **Save**
+
+   ![Restrict access to the Nx Cloud groups](../../../../assets/enterprise/single-tenant/saml/ping_5.png)
+
+10. Turn the application on with the toggle at the top of the panel
+11. On the **Overview** tab, under **Connection Details**, copy the **Single Signon Service** URL. Then click **Download Signing Certificate** and select **X509 PEM (.crt)**
+
+    ![Single Signon Service URL and signing certificate download](../../../../assets/enterprise/single-tenant/saml/ping_6.png)
+
+12. Extract the certificate as a one-line string:
+    1. `awk 'NF {sub(/\r/, ""); printf "%s\\n",$0;}' <downloaded-file>.crt`
+    2. You'll send this to your DPE with the Single Signon Service URL
+
+### Check the sign-in
+
+Once your DPE has set the certificate and URL on your Nx Cloud instance:
+
+1. Open your Nx Cloud app URL and click **Sign in with SSO**
+
+   ![Nx Cloud sign-in page](../../../../assets/enterprise/single-tenant/saml/ping_7.png)
+
+2. Sign in with a PingOne user who is in one of your Nx Cloud groups
+
+   ![PingOne sign-on page](../../../../assets/enterprise/single-tenant/saml/ping_8.png)
+
+3. PingOne sends you back to Nx Cloud. Users provisioned through SCIM see your organization with the access level from their **Nx Cloud Access** value. The **Members** page shows each user as **Read** or **Full Access**
+
+   ![Members page with SCIM-provisioned users](../../../../assets/enterprise/single-tenant/saml/ping_9.png)
+
+## SCIM provisioning
+
+SCIM provisioning lets PingOne create, update and deactivate Nx Cloud users. Nx Cloud provisions users only, not groups. Each user's access comes from the `nxCloudAccessSpec` attribute that PingOne sends.
+
+### Create the connection
+
+1. Go to **Integrations** > **Provisioning**, open the **Connections** tab and click **+**
+2. Next to **Identity Store**, click **Select**
+
+   ![Choose Identity Store as the connection type](../../../../assets/enterprise/single-tenant/saml/ping_scim_1.png)
+
+3. Search for `SCIM`, select **SCIM Outbound** and click **Next**
+
+   ![Select the SCIM Outbound connection](../../../../assets/enterprise/single-tenant/saml/ping_scim_2.png)
+
+4. Enter a name, for example `Nx Cloud SCIM`, and click **Next**
+5. Under **Configure Authentication**, set:
+   1. **SCIM BASE URL**: `{NX_CLOUD_APP_URL}/v1/scim`
+   2. **Users Resource**: `/Users`
+   3. **Groups Resource**: `/Groups`
+   4. **SCIM Version**: `2.0`
+   5. **Authentication Method**: **OAuth 2 Bearer Token**
+   6. **Oauth Access Token**: your SCIM bearer token
+   7. **Auth Type Header**: **Bearer**
+
+   ![Configure the SCIM base URL and bearer token](../../../../assets/enterprise/single-tenant/saml/ping_scim_3.png)
+
+6. Click **Test Connection**. When it succeeds, the button changes to **Test Again**. Click **Next**
+
+   ![Successful connection test](../../../../assets/enterprise/single-tenant/saml/ping_scim_4.png)
+
+7. Under preferences, set:
+   1. **User Filter Expression**: `userName eq "%s"`
+   2. **User Identifier**: `userName`
+   3. **Custom Attribute Schema URNs**: leave empty
+   4. **Group Membership Handling**: **Overwrite**
+   5. Check **Enable users creation**, **Enable users updation** and **Enable users deprovision**, and turn on **Enable users disable**
+   6. **Remove Action**: **Disable**. Nx Cloud handles **Delete** the same way: it deactivates the user rather than deleting them
+
+   ![Connection preferences](../../../../assets/enterprise/single-tenant/saml/ping_scim_5.png)
+
+8. Click **Save**, then turn the connection on with the toggle at the top of the panel
+
+### Create the access attribute
+
+Each user's access level is stored in a PingOne user attribute.
+
+1. Go to **Directory** > **User Attributes** and click **+**
+2. Select **Declared** and click **Next**
+3. Set:
+   1. **Name**: `nxCloudAccess`
+   2. **Display Name**: `Nx Cloud Access`
+   3. Validation: **Enumerated Values**, with the values `read` and `write`
+4. Click **Save**
+
+   ![The nxCloudAccess attribute with the values read and write](../../../../assets/enterprise/single-tenant/saml/ping_scim_13.png)
+
+### Set each user's access level
+
+For each user in your Nx Cloud group:
+
+1. Open the user and click the edit icon on the **Profile** tab
+2. Under **Custom Attributes**, click **+ Add**, select **Nx Cloud Access** and choose `read` or `write`
+3. Click **Save**
+
+   ![Setting a user's Nx Cloud Access value](../../../../assets/enterprise/single-tenant/saml/ping_scim_14.png)
+
+A user in the group without a value isn't provisioned: Nx Cloud rejects the request, and PingOne shows a sync failure for that user. Once you set the value, PingOne provisions them.
+
+### Create the rule
+
+A rule tells PingOne which users to send and which attributes to send with them.
+
+1. Open the **Rules** tab, click **+** and select **New Rule**
+2. Keep **PingOne as Source**, select your Nx Cloud SCIM connection as the target and click **Continue**
+
+   ![Select the Nx Cloud SCIM connection as the target](../../../../assets/enterprise/single-tenant/saml/ping_scim_7.png)
+
+3. Enter a name, for example `Nx Cloud`
+4. Under **User Filter**, add the condition **Group Names** **Contains** `nx-cloud-users`. If users from several groups should get access, add a condition for each group and select **Any**
+
+   ![The rule's user filter](../../../../assets/enterprise/single-tenant/saml/ping_scim_10.png)
+
+5. Under **Attribute Mapping**, PingOne suggests some rows. Change them to:
+
+   | PingOne Directory | Nx Cloud SCIM |
+   | ----------------- | ------------- |
+   | Enabled           | `active`      |
+   | Family Name       | `familyName`  |
+   | Given Name        | `givenName`   |
+   | Email Address     | `userName`    |
+   | Email Address     | `workEmail`   |
+
+   PingOne fills `userName` from **Username** by default; change it to **Email Address**. Delete any other rows it adds, such as **Primary Phone** to `workPhone`.
+
+   ![Attribute mapping for the rule](../../../../assets/enterprise/single-tenant/saml/ping_scim_8.png)
+
+6. PingOne reads the Nx Cloud schema and adds a required `nxcloud:nxCloudAccessSpec` row. Click the gear icon next to it, enter this expression and click **Save**:
+
+   ```text
+   'nxcloud:ORGANIZATION:<organization_id>:' + nxCloudAccess
+   ```
+
+   - Replace `<organization_id>` with your Nx Cloud organization ID, and keep the single quotes
+   - Write `nxCloudAccess` without a `user.` prefix
+   - To check it, click **Test Expression**, enter `write` as the test value and check that the result ends with `:write`
+
+   ![Access specification expression built from the attribute](../../../../assets/enterprise/single-tenant/saml/ping_scim_9.png)
+
+7. Click **Save**, then turn the rule on with the toggle at the top of the panel
+
+   ![The SCIM connection with its rule](../../../../assets/enterprise/single-tenant/saml/ping_scim_6.png)
+
+### Leave group provisioning off
+
+Don't select any groups under the rule's **Groups** section. Nx Cloud doesn't provision groups, and PingOne reports a sync failure for each group you select.
+
+![Group sync failures when groups are selected](../../../../assets/enterprise/single-tenant/saml/ping_scim_11.png)
+
+### Provision users
+
+Add users to your Nx Cloud group. PingOne creates them in Nx Cloud with the access level from their **Nx Cloud Access** value, usually within a few seconds. Changes to a user's name sync the same way.
+
+![A test user in PingOne](../../../../assets/enterprise/single-tenant/saml/ping_scim_12.png)
+
+To change a user's access level, change their **Nx Cloud Access** value. PingOne updates them in Nx Cloud within a few seconds, and they stay signed in.
+
+To remove a user's access, remove them from the group, disable them or delete them in PingOne. PingOne deactivates them in Nx Cloud: their access ends, they're signed out, and their personal access tokens stop working. If you enable or add them again later, PingOne reactivates them with the access level from their **Nx Cloud Access** value.
+
+## PingFederate
+
+PingFederate uses the same values:
+
+- **SAML**: create an SP connection with the entity ID `nx-private-cloud`, the ACS URL `{NX_CLOUD_APP_URL}/auth-callback`, a signed response and assertion, and the `email`, `firstName` and `lastName` attributes.
+- **SCIM**: use outbound provisioning with the SCIM connector, the same base URL and bearer token, and `userName` as the unique user identifier. The `nxCloudAccessSpec` value has to come from your datastore, for example an LDAP attribute that holds the access specification for each user.
+
+## Information to send back to your DPE
+
+After you finish the SAML setup, send:
+
+1. **SAML Certificate**: the one-line certificate string from SAML setup step 12: `SAML_CERT=<your-cert-string>`
+2. **SAML Entry Point**: the Single Signon Service URL from SAML setup step 11: `SAML_ENTRY_POINT=<your-sso-url>`
