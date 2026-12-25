@@ -14,6 +14,7 @@ public static partial class Analyzer
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
         SortedSet<string> evaluationInputs,
+        List<string> externalDependencies,
         VariantPlan plan,
         VariantEvaluator evaluator)
     {
@@ -50,7 +51,7 @@ public static partial class Analyzer
                 Dependencies = dependencies,
                 ReferenceRoots = CollectVariantReferenceRoots(configurations.Values, projectPath, workspaceRoot),
                 Inputs = CollectVariantInputs(configurations.Values, projectPath, workspaceRoot, nxJson,
-                    directoryFilesByDir, evaluationInputs)
+                    directoryFilesByDir, evaluationInputs, externalDependencies)
             });
         }
         return variants;
@@ -269,7 +270,8 @@ public static partial class Analyzer
         string workspaceRoot,
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
-        SortedSet<string> evaluationInputs)
+        SortedSet<string> evaluationInputs,
+        List<string> externalDependencies)
     {
         var projectDirectory = Path.GetDirectoryName(projectPath)!;
         var productionInput = nxJson?.NamedInputs?.ContainsKey("production") == true ? "production" : "default";
@@ -292,7 +294,8 @@ public static partial class Analyzer
             .. sharedInputs.Distinct().Order(StringComparer.Ordinal),
             new { workingDirectory = "absolute" },
             new { dependentTasksOutputFiles = "**/*" },
-            new { env = "NUGET_PACKAGES" }
+            new { env = "NUGET_PACKAGES" },
+            new { externalDependencies }
         ];
     }
 

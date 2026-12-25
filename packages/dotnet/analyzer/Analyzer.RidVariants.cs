@@ -15,6 +15,7 @@ public static partial class Analyzer
         NxJsonConfig? nxJson,
         Dictionary<string, HashSet<string>> directoryFilesByDir,
         SortedSet<string> evaluationInputs,
+        List<string> externalDependencies,
         VariantEvaluator evaluator,
         IReadOnlyDictionary<string, List<ProjectGraphNode>> nodesByPath,
         VariantPlan plan)
@@ -101,7 +102,7 @@ public static partial class Analyzer
                             Cacheable = externalItems.Length == 0 && framework.Cacheable,
                             ReferenceRoots = CollectVariantReferenceRoots(instances, projectPath, workspaceRoot),
                             Inputs = CollectVariantInputs(instances, projectPath, workspaceRoot, nxJson,
-                                directoryFilesByDir, evaluationInputs)
+                                directoryFilesByDir, evaluationInputs, externalDependencies)
                         }
                     };
                 }).ToList()

@@ -15,6 +15,7 @@ public static partial class TargetBuilder
         string workspaceRoot,
         PluginOptions options,
         string productionInput,
+        List<string> externalDependencies,
         List<string> directoryBuildInputs)
     {
         // The configuration MSBuild evaluated the paths at; the target runs at Release.
@@ -63,6 +64,7 @@ public static partial class TargetBuilder
                         properties, projectDirectory, workspaceRoot, intermediatePath)
                 },
                 new { env = "NUGET_PACKAGES" },
+                new { externalDependencies },
                 .. directoryBuildInputs
             ],
             Outputs = new[] { publishDir }

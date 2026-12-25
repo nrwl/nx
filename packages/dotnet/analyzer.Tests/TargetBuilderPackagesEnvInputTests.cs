@@ -20,7 +20,7 @@ public class TargetBuilderPackagesEnvInputTests
             fileName: "MyProj.csproj",
             isTest: isTest,
             isExe: isExe,
-            packageRefs: new List<PackageReference>(),
+            externalDependencies: new List<string>(),
             properties: new Dictionary<string, string>(),
             projectDirectory: Path.Combine(WorkspaceRoot, "apps", "MyProj"),
             workspaceRoot: WorkspaceRoot,

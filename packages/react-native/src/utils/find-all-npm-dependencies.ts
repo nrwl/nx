@@ -18,6 +18,7 @@ export function findAllNpmDependencies(
   // autolink will warn that the package has no podspec file for iOS.
   if (node) {
     if (
+      node.type === 'npm' &&
       node.data.packageName !== '@nx/react-native' &&
       node.data.packageName !== '@nrwl/react-native' &&
       node.data.packageName !== '@nx/expo' &&

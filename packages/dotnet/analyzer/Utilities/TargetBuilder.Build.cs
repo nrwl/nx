@@ -19,6 +19,7 @@ public static partial class TargetBuilder
         string productionInput,
         string defaultConfiguration,
         string description,
+        List<string> externalDependencies,
         List<string> directoryBuildInputs)
     {
         var outputPath = GetOutputPath(properties, projectDirectory, workspaceRoot);
@@ -60,6 +61,7 @@ public static partial class TargetBuilder
                 new { workingDirectory = "absolute" },
                 new { dependentTasksOutputFiles = "**/*" },
                 new { env = "NUGET_PACKAGES" },
+                new { externalDependencies },
                 .. directoryBuildInputs
             ],
             Outputs = new[] { outputPath }
@@ -83,6 +85,7 @@ public static partial class TargetBuilder
         string workspaceRoot,
         PluginOptions options,
         string productionInput,
+        List<string> externalDependencies,
         List<string> directoryBuildInputs)
     {
         var targetName = options.BuildTargetName;
@@ -95,6 +98,7 @@ public static partial class TargetBuilder
             productionInput,
             "Debug",
             "Build the .NET project",
+            externalDependencies,
             directoryBuildInputs);
     }
 
@@ -106,6 +110,7 @@ public static partial class TargetBuilder
         string workspaceRoot,
         PluginOptions options,
         string productionInput,
+        List<string> externalDependencies,
         List<string> directoryBuildInputs)
     {
         var releaseTargetName = $"{options.BuildTargetName}:release";
@@ -118,6 +123,7 @@ public static partial class TargetBuilder
             productionInput,
             "Release",
             "Build the .NET project in Release configuration",
+            externalDependencies,
             directoryBuildInputs);
     }
 }

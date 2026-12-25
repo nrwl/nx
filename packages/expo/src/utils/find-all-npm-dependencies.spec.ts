@@ -204,3 +204,35 @@ test('findAllNpmDependencies excludes a versioned @nx/expo node and its dependen
 
   expect(findAllNpmDependencies(graph, 'myapp')).toEqual(['axios']);
 });
+
+test('findAllNpmDependencies skips external nodes that are not npm packages', () => {
+  const graph: ProjectGraph = {
+    nodes: {
+      myapp: { type: 'app', name: 'myapp', data: { root: 'myapp' } },
+      api: { type: 'app', name: 'api', data: { root: 'api' } },
+    },
+    externalNodes: {
+      'nuget:Serilog': {
+        type: 'nuget',
+        name: 'nuget:Serilog',
+        data: { version: '4.0.0', packageName: 'nuget:Serilog' },
+      },
+      'npm:axios': {
+        type: 'npm',
+        name: 'npm:axios',
+        data: { version: '1.0.0', packageName: 'axios' },
+      },
+    },
+    dependencies: {
+      myapp: [
+        { type: DependencyType.implicit, source: 'myapp', target: 'api' },
+        { type: DependencyType.static, source: 'myapp', target: 'npm:axios' },
+      ],
+      api: [
+        { type: DependencyType.static, source: 'api', target: 'nuget:Serilog' },
+      ],
+    },
+  };
+
+  expect(findAllNpmDependencies(graph, 'myapp')).toEqual(['axios']);
+});
