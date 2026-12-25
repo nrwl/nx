@@ -84,6 +84,7 @@ public sealed class EvaluatedProperties
     public string? TargetPlatformVersion => Get(nameof(TargetPlatformVersion));
     public string? RuntimeIdentifier => Get(nameof(RuntimeIdentifier));
     public string? RuntimeIdentifiers => Get(nameof(RuntimeIdentifiers));
+    public string? NETCoreSdkVersion => Get(nameof(NETCoreSdkVersion));
 
     // Tooling.
     public string? OpenApiDocumentsDirectory => Get(nameof(OpenApiDocumentsDirectory));
@@ -102,6 +103,22 @@ public sealed class EvaluatedProperties
     /// the value exists only once the project has been restored.
     /// </summary>
     public bool IsTestingPlatformApplication => IsTrue(nameof(IsTestingPlatformApplication));
+
+    /// <summary>
+    /// Puts MSTest on Microsoft.Testing.Platform rather than VSTest.
+    /// </summary>
+    public bool EnableMSTestRunner => IsTrue(nameof(EnableMSTestRunner));
+
+    /// <summary>
+    /// Routes <c>dotnet test</c> at the platform in its VSTest mode.
+    /// </summary>
+    public bool TestingPlatformDotnetTestSupport => IsTrue(nameof(TestingPlatformDotnetTestSupport));
+
+    /// <summary>
+    /// Major version of the .NET SDK evaluating the project, or 0 when unknown.
+    /// </summary>
+    public int SdkMajorVersion =>
+        int.TryParse(NETCoreSdkVersion?.Split('.')[0], out var major) ? major : 0;
 
     public bool UsesArtifactsOutput => IsTrue(nameof(UseArtifactsOutput));
     public bool IsExecutable =>

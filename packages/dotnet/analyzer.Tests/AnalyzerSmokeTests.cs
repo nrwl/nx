@@ -690,4 +690,41 @@ public class AnalyzerSmokeTests : IDisposable
                 target.GetProperty("dependsOn").GetRawText());
         }
     }
+
+    [Fact]
+    public void SplitTests_AreDiscoveredAcrossTheWorkspace()
+    {
+        var projects = new[] { "Shop.Tests", "Billing.Tests" }.Select(name =>
+        {
+            var projectFile = WriteProject(name, """
+                <IsTestProject>true</IsTestProject>
+                <EnableMSTestRunner>true</EnableMSTestRunner>
+                <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+                """);
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(projectFile)!, "CheckoutTests.cs"), $$"""
+                using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+                namespace {{name}};
+
+                [TestClass]
+                public class CheckoutTests
+                {
+                    [TestMethod]
+                    public void Pays() { }
+                }
+                """);
+            return projectFile;
+        }).ToArray();
+
+        var nodes = AnalyzeWorkspaceWithOptions(
+                """{"testCiTargetName":"test-ci","testCiGroupName":"Test (CI)"}""", projects)
+            .GetProperty("nodesByFile");
+
+        foreach (var name in new[] { "Shop.Tests", "Billing.Tests" })
+        {
+            var targets = nodes.GetProperty($"apps/{name}/{name}.csproj").GetProperty("targets");
+            Assert.True(targets.TryGetProperty($"test-ci--{name}.CheckoutTests", out _),
+                $"{name} has no split target");
+        }
+    }
 }
