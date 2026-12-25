@@ -1,6 +1,10 @@
 import { createServer, Server } from 'http';
 import { AddressInfo, connect, Socket } from 'net';
+import { createRequire } from 'module';
 import { createHttpClient, HttpError, httpRequest } from './http-client';
+
+// The CommonJS exports that http-client and undici read at call time
+const tls: typeof import('tls') = createRequire(__filename)('tls');
 
 describe('httpRequest', () => {
   let server: Server;
@@ -190,6 +194,8 @@ describe('httpRequest', () => {
 
     afterEach(async () => {
       vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+      restoreCaApi();
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => proxy.close(() => resolve()));
       vi.resetModules();
@@ -225,6 +231,118 @@ describe('httpRequest', () => {
         ]);
       }
     );
+
+    it('trusts system CAs for HTTPS origins tunneled through the proxy', async () => {
+      const { tlsConnect } = stubCaCertificates();
+      vi.stubEnv('HTTPS_PROXY', proxyUrl);
+      const { httpRequest: request } = await import('./http-client');
+      const port = (server.address() as AddressInfo).port;
+
+      // The tunnel reaches the plain HTTP server, so the handshake fails
+      // after the TLS options have been applied
+      await expect(
+        request(`https://proxy-test.invalid:${port}/text`, { timeout: 2000 })
+      ).rejects.toThrow();
+
+      expect(destinations).toEqual([`proxy-test.invalid:${port}`]);
+      expect(tlsConnect).toHaveBeenCalledWith(
+        expect.objectContaining({ ca: ['default-ca', 'system-ca'] })
+      );
+    });
+
+    it('keeps default trust through the proxy when the OS adds no CAs', async () => {
+      const { tlsConnect } = stubCaCertificates(['default-ca']);
+      vi.stubEnv('HTTPS_PROXY', proxyUrl);
+      const { httpRequest: request } = await import('./http-client');
+      const port = (server.address() as AddressInfo).port;
+
+      await expect(
+        request(`https://proxy-test.invalid:${port}/text`, { timeout: 2000 })
+      ).rejects.toThrow();
+
+      expect(tlsConnect).toHaveBeenCalled();
+      expect(tlsConnect).not.toHaveBeenCalledWith(
+        expect.objectContaining({ ca: expect.anything() })
+      );
+    });
+  });
+
+  describe('system CA certificates', () => {
+    let tlsServer: Server;
+    let tlsUrl: string;
+
+    beforeEach(async () => {
+      vi.resetModules();
+      for (const variable of [
+        'HTTP_PROXY',
+        'http_proxy',
+        'HTTPS_PROXY',
+        'https_proxy',
+        'ALL_PROXY',
+        'all_proxy',
+      ])
+        vi.stubEnv(variable, '');
+      // A plain HTTP server: requests to it over https fail the handshake
+      tlsServer = createServer();
+      await new Promise<void>((resolve) =>
+        tlsServer.listen(0, '127.0.0.1', resolve)
+      );
+      tlsUrl = `https://127.0.0.1:${(tlsServer.address() as AddressInfo).port}/`;
+    });
+
+    afterEach(async () => {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+      restoreCaApi();
+      tlsServer.closeAllConnections();
+      await new Promise((resolve) => tlsServer.close(resolve));
+      vi.resetModules();
+    });
+
+    it('adds system CAs to the default ones for direct requests', async () => {
+      const { getCACertificates, tlsConnect } = stubCaCertificates();
+      const nativeFetch = vi.spyOn(globalThis, 'fetch');
+      const { httpRequest: request } = await import('./http-client');
+
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
+
+      expect(getCACertificates).toHaveBeenCalledWith('default');
+      expect(getCACertificates).toHaveBeenCalledWith('system');
+      expect(tlsConnect).toHaveBeenCalledWith(
+        expect.objectContaining({ ca: ['default-ca', 'system-ca'] })
+      );
+      expect(nativeFetch).not.toHaveBeenCalled();
+    });
+
+    it('reads the CA certificates once per process', async () => {
+      const { getCACertificates } = stubCaCertificates();
+      const { httpRequest: request } = await import('./http-client');
+
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
+
+      expect(getCACertificates).toHaveBeenCalledTimes(2);
+    });
+
+    it('uses native fetch when the OS adds no CAs', async () => {
+      stubCaCertificates(['default-ca']);
+      const nativeFetch = vi.spyOn(globalThis, 'fetch');
+      const { httpRequest: request } = await import('./http-client');
+
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
+
+      expect(nativeFetch).toHaveBeenCalled();
+    });
+
+    it('uses native fetch when Node cannot provide system CAs', async () => {
+      delete (tls as any).getCACertificates;
+      const nativeFetch = vi.spyOn(globalThis, 'fetch');
+      const { httpRequest: request } = await import('./http-client');
+
+      await expect(request(tlsUrl, { timeout: 2000 })).rejects.toThrow();
+
+      expect(nativeFetch).toHaveBeenCalled();
+    });
   });
 
   describe('createHttpClient', () => {
@@ -261,3 +379,36 @@ describe('httpRequest', () => {
     });
   });
 });
+
+// tls.getCACertificates is missing on Node < 22.15, so it is replaced
+// directly rather than spied on, and its original descriptor restored after
+const caApiDescriptor = Object.getOwnPropertyDescriptor(
+  tls,
+  'getCACertificates'
+);
+
+function setCaApi(value: unknown) {
+  Object.defineProperty(tls, 'getCACertificates', {
+    value,
+    configurable: true,
+    enumerable: true,
+    writable: true,
+  });
+}
+
+function restoreCaApi() {
+  if (caApiDescriptor) {
+    Object.defineProperty(tls, 'getCACertificates', caApiDescriptor);
+  } else {
+    delete (tls as any).getCACertificates;
+  }
+}
+
+function stubCaCertificates(system = ['system-ca', 'default-ca']) {
+  const getCACertificates = vi.fn((type: string) =>
+    type === 'system' ? system : ['default-ca']
+  );
+  setCaApi(getCACertificates);
+  const tlsConnect = vi.spyOn(tls, 'connect');
+  return { getCACertificates, tlsConnect };
+}
