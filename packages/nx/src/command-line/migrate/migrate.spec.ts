@@ -6635,6 +6635,196 @@ module.exports = {
     });
   });
 
+  describe('generateMigrationsJsonAndUpdatePackageJson (catalog-only packages)', () => {
+    let tempFs: TempFs;
+    let root: string;
+
+    beforeEach(() => {
+      tempFs = new TempFs('nx-migrate-catalog-only');
+      root = tempFs.tempDir;
+      writeFileSync(join(root, 'nx.json'), JSON.stringify({}));
+      writeFileSync(join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+    });
+
+    afterEach(() => {
+      tempFs.cleanup();
+    });
+
+    function installRootPkg(name: string, version: string) {
+      const dir = join(root, 'node_modules', ...name.split('/'));
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'package.json'),
+        JSON.stringify({ name, version })
+      );
+    }
+
+    it('updates catalog entries for packages not listed in root package.json (default and named catalogs)', async () => {
+      installRootPkg('nx', '24.0.6');
+      installRootPkg('@nx/js', '24.0.6');
+
+      writeFileSync(
+        join(root, 'package.json'),
+        JSON.stringify(
+          {
+            name: 'w',
+            version: '0.0.0',
+            devDependencies: {
+              nx: 'catalog:',
+              '@nx/js': 'catalog:',
+            },
+          },
+          null,
+          2
+        )
+      );
+      writeFileSync(
+        join(root, 'pnpm-workspace.yaml'),
+        [
+          'packages:',
+          '  - tools/*',
+          'catalog:',
+          '  nx: 24.0.6',
+          '  "@nx/js": 24.0.6',
+          '  "@nx/devkit": 24.0.6',
+          '  "@nx/eslint-plugin": 24.0.6',
+          'catalogs:',
+          '  tooling:',
+          '    "@nx/devkit": 24.0.6',
+          '    "@nx/oxlint": 24.0.6',
+          '',
+        ].join('\n')
+      );
+
+      const warnSpy = vi.spyOn(output, 'warn').mockImplementation(() => {});
+      try {
+        const fetch = (p: string) => {
+          if (p === 'nx') {
+            return Promise.resolve({
+              version: '24.1.0',
+              packageGroup: [
+                { package: '@nx/js', version: '*' },
+                { package: '@nx/devkit', version: '*' },
+                { package: '@nx/eslint-plugin', version: '*' },
+                { package: '@nx/oxlint', version: '*' },
+                { package: '@nx/react', version: '*' },
+              ],
+            });
+          }
+          return Promise.resolve({ version: '24.1.0' });
+        };
+
+        await generateMigrationsJsonAndUpdatePackageJson(
+          root,
+          {
+            type: 'generateMigrations',
+            targetPackage: 'nx',
+            targetVersion: '24.1.0',
+            from: {},
+            to: {},
+            interactive: false,
+          },
+          fetch as any
+        );
+
+        const updatedCatalog = readFileSync(
+          join(root, 'pnpm-workspace.yaml'),
+          'utf-8'
+        );
+        expect(updatedCatalog).toContain('nx: 24.1.0');
+        expect(updatedCatalog).toContain('"@nx/js": 24.1.0');
+        expect(updatedCatalog).toContain('"@nx/devkit": 24.1.0');
+        expect(updatedCatalog).toContain('"@nx/eslint-plugin": 24.1.0');
+        expect(updatedCatalog).toContain('"@nx/oxlint": 24.1.0');
+        expect(updatedCatalog).not.toContain('24.0.6');
+        expect(updatedCatalog).not.toContain('@nx/react');
+
+        // Root package.json must not gain entries for catalog-only packages.
+        expect(
+          JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8'))
+        ).toEqual({
+          name: 'w',
+          version: '0.0.0',
+          devDependencies: {
+            nx: 'catalog:',
+            '@nx/js': 'catalog:',
+          },
+        });
+
+        // Sub-package catalog entries absent from root node_modules must not emit
+        // a false uninstalled-declared-package warning.
+        const uninstalledWarn = warnSpy.mock.calls.find((call: unknown[]) =>
+          String(
+            (call[0] as { title?: string } | undefined)?.title ?? ''
+          ).includes('could not find these declared packages installed')
+        );
+        expect(uninstalledWarn).toBeUndefined();
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('never downgrades a catalog-only entry already at a higher version', async () => {
+      installRootPkg('nx', '24.0.6');
+
+      writeFileSync(
+        join(root, 'package.json'),
+        JSON.stringify(
+          {
+            name: 'w',
+            version: '0.0.0',
+            devDependencies: {
+              nx: 'catalog:',
+            },
+          },
+          null,
+          2
+        )
+      );
+      writeFileSync(
+        join(root, 'pnpm-workspace.yaml'),
+        [
+          'packages:',
+          '  - tools/*',
+          'catalog:',
+          '  nx: 24.0.6',
+          '  "@nx/devkit": 24.2.0',
+          '',
+        ].join('\n')
+      );
+
+      const fetch = (p: string) => {
+        if (p === 'nx') {
+          return Promise.resolve({
+            version: '24.1.0',
+            packageGroup: [{ package: '@nx/devkit', version: '*' }],
+          });
+        }
+        return Promise.resolve({ version: '24.1.0' });
+      };
+
+      await generateMigrationsJsonAndUpdatePackageJson(
+        root,
+        {
+          type: 'generateMigrations',
+          targetPackage: 'nx',
+          targetVersion: '24.1.0',
+          from: {},
+          to: {},
+          interactive: false,
+        },
+        fetch as any
+      );
+
+      const updatedCatalog = readFileSync(
+        join(root, 'pnpm-workspace.yaml'),
+        'utf-8'
+      );
+      expect(updatedCatalog).toContain('nx: 24.1.0');
+      expect(updatedCatalog).toContain('"@nx/devkit": 24.2.0');
+    });
+  });
+
   describe('writePromptMigrationFiles', () => {
     let tmpRoot: string;
 
