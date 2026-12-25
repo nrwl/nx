@@ -7,12 +7,12 @@ use std::fs;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 
-use crate::native::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
-use crate::native::config::project::ProjectConfiguration;
-use crate::native::hasher::hash_array;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::project_graph::ProjectGraphExternalNode;
-use crate::native::project_graph::file_map::{FileData, FileMap};
+use crate::hasher::hash_array;
+use nx_ipc::value::DaemonValue;
+use nx_project_graph::ProjectGraphExternalNode;
+use nx_project_graph::config::nx_json::{NxJsonConfiguration, PluginConfiguration};
+use nx_project_graph::config::project::ProjectConfiguration;
+use nx_project_graph::file_map::{FileData, FileMap};
 
 pub const FILE_MAP_CACHE_VERSION: &str = "6.0";
 
@@ -64,10 +64,10 @@ pub struct CacheInputs {
 /// `hashWithWorkspaceContext(root, lockFiles)`: the matched files' paths and
 /// hashes, in path order.
 pub fn hash_lock_files(
-    files: &[crate::native::types::FileData],
+    files: &[crate::types::FileData],
     lock_files: &[String],
 ) -> anyhow::Result<String> {
-    let globs = crate::native::glob::build_glob_set(lock_files)?;
+    let globs = crate::glob::build_glob_set(lock_files)?;
     let mut hasher = xxhash_rust::xxh3::Xxh3::new();
     for file in files.iter().filter(|file| globs.is_match(&file.file)) {
         hasher.update(file.file.as_bytes());

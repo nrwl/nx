@@ -1,22 +1,21 @@
 //! Nx's terminal output under the native orchestrator, formatted as JS's
-//! `output` formats it, for `crate::native::terminal` to write
+//! `output` formats it, for `crate::terminal` to write
 
 use colored::Colorize;
-use napi_derive::napi;
 
-use crate::native::terminal::{EOL, OpenFile, Piece};
+use crate::terminal::{EOL, OpenFile, Piece};
 
-use crate::native::tasks::task_status::TaskStatus;
+use crate::tasks::task_status::TaskStatus;
 
 #[cfg(all(test, not(windows)))]
 mod corpus;
 pub mod dynamic;
 pub(super) mod output_style;
+pub mod settings;
 pub mod static_output;
 pub mod tui_summary;
 
 /// The fields of a JS `Task` the renderers read
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct OutputTask {
     pub id: String,
@@ -24,7 +23,6 @@ pub struct OutputTask {
 }
 
 /// The fields of a JS `TaskResult` the renderers read
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct OutputResult {
     pub task: OutputTask,
@@ -391,7 +389,7 @@ impl Out {
 pub(super) const LEFT_PAD: &str = "   ";
 pub(super) const SPACER: &str = "  ";
 pub(super) const EXTENDED_LEFT_PAD: &str = "      ";
-pub(super) use crate::native::tui::status_icons::{CROSS, NEXT_TRACK, SQUARE, TICK};
+pub(super) use crate::tui::status_icons::{CROSS, NEXT_TRACK, SQUARE, TICK};
 /// `output.cliName`, and what `output.formatCommand` puts before and after
 /// its argument, which a wrapper such as Lerna changes
 #[derive(Default)]
@@ -491,7 +489,7 @@ mod tests {
         assert_eq!(test_colors::strip(&colored), " NX   t");
         assert!(colored.contains("\x1b[33m"), "{colored:?}");
     }
-    use crate::native::terminal::Lines;
+    use crate::terminal::Lines;
 
     /// What `entry` writes, both streams in order, with files copied
     fn written(entry: Entry) -> String {

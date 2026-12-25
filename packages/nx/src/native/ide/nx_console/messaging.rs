@@ -16,7 +16,7 @@ use jsonrpsee::{
     proc_macros::rpc,
 };
 
-use crate::native::{
+use crate::{
     ide::nx_console::ipc_transport::IpcTransport,
     tui::{
         components::tasks_list::{TaskItem, TaskStatus},

@@ -7,15 +7,13 @@ use std::time::Instant;
 
 use indexmap::IndexSet;
 
-use napi_derive::napi;
-
 use super::{
     self as output, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
     OutputResult, OutputTask, SPACER, SQUARE, TICK, parse_status,
 };
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::terminal::{self, EOL};
-use crate::native::tui::components::tasks_list;
+use crate::tasks::task_status::TaskStatus;
+use crate::terminal::{self, EOL};
+use crate::tui::components::tasks_list;
 
 /// Tasks the orchestrator marks stopped or skipped, and the output the TUI
 /// shows, from other threads; the summary applies them before its next call,
@@ -87,7 +85,6 @@ pub struct TuiSummaryOptions {
     pub colors: bool,
 }
 
-#[napi]
 pub struct TuiSummary {
     options: TuiSummaryOptions,
     start: Instant,
@@ -109,7 +106,6 @@ pub struct TuiSummary {
     marks: SummaryStatuses,
 }
 
-#[napi]
 impl TuiSummary {
     pub fn new(options: TuiSummaryOptions) -> Self {
         Self {
@@ -134,7 +130,6 @@ impl TuiSummary {
         }
     }
 
-    #[napi]
     pub fn start_tasks(&mut self, tasks: Vec<OutputTask>) {
         self.apply_marks();
         for OutputTask { id, .. } in tasks {
@@ -144,13 +139,11 @@ impl TuiSummary {
         }
     }
 
-    #[napi]
     pub fn append_task_output(&mut self, task_id: String, output: String) {
         self.apply_marks();
         self.append(&task_id, &output);
     }
 
-    #[napi]
     pub fn print_task_terminal_output(
         &mut self,
         task: OutputTask,
@@ -169,7 +162,6 @@ impl TuiSummary {
     }
 
     /// Only stopped and skipped tasks change the summary
-    #[napi]
     pub fn set_task_status(&mut self, task_id: String, status: tasks_list::TaskStatus) {
         self.apply_marks();
         match status {
@@ -179,7 +171,6 @@ impl TuiSummary {
         }
     }
 
-    #[napi]
     pub fn end_tasks(&mut self, results: Vec<OutputResult>) {
         self.apply_marks();
         for r in results {
@@ -215,20 +206,17 @@ impl TuiSummary {
         }
     }
 
-    #[napi]
     pub fn batch_output_available(&mut self, batch_id: String, path: String) {
         self.apply_marks();
         self.batch_logs.push((batch_id, path));
     }
 
-    #[napi]
     pub fn end_command(&mut self) {
         self.apply_marks();
         self.time_taken = Some(self.elapsed());
     }
 
     /// `targets` is `formatTargetsAndProjects`' text
-    #[napi]
     pub fn print_summary(&mut self, targets: String, columns: Option<u32>) {
         self.apply_marks();
         let time = match &self.time_taken {
@@ -610,7 +598,7 @@ impl TuiSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::terminal::Piece;
+    use crate::terminal::Piece;
 
     fn tasks(ids: &[&str]) -> Vec<OutputTask> {
         ids.iter()

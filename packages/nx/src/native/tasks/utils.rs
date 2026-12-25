@@ -1,4 +1,4 @@
-use crate::native::project_graph::hashing::HashingProjectGraph;
+use crate::project_graph::hashing::HashingProjectGraph;
 use hashbrown::HashSet;
 
 pub(super) fn find_all_project_node_dependencies<'a>(

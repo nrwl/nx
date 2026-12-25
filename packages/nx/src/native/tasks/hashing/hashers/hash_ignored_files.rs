@@ -19,8 +19,8 @@ use xxhash_rust::xxh3;
 use super::disk_expansion::{
     FilesExpansion, NOTHING_TRACKED, PathIndex, Source, expand_globs, parse_group, scope_roots,
 };
-use crate::native::types::FileData;
-use crate::native::workspace::ignored_index::{IgnoredIndex, RunStage};
+use crate::types::FileData;
+use crate::workspace::ignored_index::{IgnoredIndex, RunStage};
 
 /// Folds `(path, content hash)` pairs in path order, like a fileset; a file
 /// that is gone by the time it is read is left out. `known`

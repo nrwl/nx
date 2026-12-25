@@ -18,8 +18,8 @@ use super::error::{ConnectFailure, DaemonClientError};
 use super::launcher::DaemonLauncher;
 use super::messages::{DaemonErrorCode, DaemonRequest, EmitLogLevel};
 use super::subscription::{SubscriptionCallback, SubscriptionEvent};
-use crate::native::ipc::framing::DEFAULT_MAX_MESSAGE_SIZE;
-use crate::native::ipc::value::DaemonValue;
+use nx_ipc::framing::DEFAULT_MAX_MESSAGE_SIZE;
+use nx_ipc::value::DaemonValue;
 
 const NX_VERSION: &str = "23.0.0";
 
@@ -119,8 +119,8 @@ fn watch(config: Value) -> super::messages::FileWatcherConfig {
 
 /// The native client writes MessagePack, and the daemon answers in it.
 fn read_request(stream: &mut UnixStream) -> Value {
-    let request: crate::native::ipc::value::DaemonValue =
-        crate::native::ipc::message_pack::deserialize(&read_payload(stream), None).unwrap();
+    let request: nx_ipc::value::DaemonValue =
+        nx_ipc::message_pack::deserialize(&read_payload(stream), None).unwrap();
     serde_json::to_value(request).unwrap()
 }
 
@@ -149,16 +149,12 @@ fn write_frame(stream: &mut UnixStream, payload: &[u8]) {
 
 /// A data event's MessagePack as a JSON value.
 fn decoded(data: &[u8]) -> Value {
-    let value: crate::native::ipc::value::DaemonValue =
-        crate::native::ipc::message_pack::deserialize(data, None).unwrap();
+    let value: nx_ipc::value::DaemonValue = nx_ipc::message_pack::deserialize(data, None).unwrap();
     serde_json::to_value(value).unwrap()
 }
 
 fn respond(stream: &mut UnixStream, value: Value) {
-    write_frame(
-        stream,
-        &crate::native::ipc::message_pack::encode(&value).unwrap(),
-    );
+    write_frame(stream, &nx_ipc::message_pack::encode(&value).unwrap());
 }
 
 fn glob(globs: &[&str]) -> DaemonRequest {
@@ -414,7 +410,7 @@ async fn reads_a_response_split_across_writes() {
     let fake = Fake::new();
     let server = fake.serve(vec![Box::new(|s| {
         read_request(s);
-        let payload = crate::native::ipc::message_pack::encode(&json!(["split"])).unwrap();
+        let payload = nx_ipc::message_pack::encode(&json!(["split"])).unwrap();
         let mut frame = format!("NX_MSG_{}:", payload.len()).into_bytes();
         frame.extend_from_slice(&payload);
         for byte in frame {
@@ -1189,8 +1185,8 @@ fn try_read_request(stream: &mut UnixStream) -> Option<Value> {
         .ok()?;
     let mut payload = vec![0u8; length];
     stream.read_exact(&mut payload).ok()?;
-    let request: crate::native::ipc::value::DaemonValue =
-        crate::native::ipc::message_pack::deserialize(&payload, None).ok()?;
+    let request: nx_ipc::value::DaemonValue =
+        nx_ipc::message_pack::deserialize(&payload, None).ok()?;
     serde_json::to_value(request).ok()
 }
 
@@ -1588,8 +1584,7 @@ async fn a_reply_whose_type_is_not_a_string_reaches_the_caller() {
 }
 
 fn message_pack(value: Value) -> Vec<u8> {
-    crate::native::ipc::message_pack::encode(&serde_json::from_value::<DaemonValue>(value).unwrap())
-        .unwrap()
+    nx_ipc::message_pack::encode(&serde_json::from_value::<DaemonValue>(value).unwrap()).unwrap()
 }
 
 #[tokio::test]
@@ -1650,7 +1645,7 @@ async fn decodes_with_the_size_limit_the_client_was_built_with() {
     let server = fake.serve(vec![Box::new(move |s| {
         read_payload(s);
         // ["abcdef", ref 0 x4]: 21 bytes whose references add 24.
-        let mut payload = vec![crate::native::ipc::message_pack::MESSAGE_PACK_MARKER];
+        let mut payload = vec![nx_ipc::message_pack::MESSAGE_PACK_MARKER];
         payload.extend([0x95, 0xa6, b'a', b'b', b'c', b'd', b'e', b'f']);
         for _ in 0..4 {
             payload.extend([0xd4, 0x02, 0x00]);
@@ -1679,18 +1674,11 @@ async fn a_binary_client_writes_requests_as_message_pack() {
     let (requests, record) = received();
     let server = fake.serve(vec![Box::new(move |s| {
         let payload = read_payload(s);
-        assert_eq!(
-            payload[0],
-            crate::native::ipc::message_pack::MESSAGE_PACK_MARKER
-        );
-        let request: DaemonValue =
-            crate::native::ipc::message_pack::deserialize(&payload, None).unwrap();
+        assert_eq!(payload[0], nx_ipc::message_pack::MESSAGE_PACK_MARKER);
+        let request: DaemonValue = nx_ipc::message_pack::deserialize(&payload, None).unwrap();
         record(serde_json::to_value(&request).unwrap());
         let reply: DaemonValue = serde_json::from_value(json!(["a.ts"])).unwrap();
-        write_frame(
-            s,
-            &crate::native::ipc::message_pack::encode(&reply).unwrap(),
-        );
+        write_frame(s, &nx_ipc::message_pack::encode(&reply).unwrap());
     })]);
     let files: Vec<String> = quick(DaemonClient::new(
         fake.options(),
@@ -1928,8 +1916,8 @@ async fn the_trace_log_leaves_out_the_env_plugins_inject_before_tasks() {
 
 #[tokio::test]
 async fn the_task_orchestrator_hashes_through_the_daemon_as_daemon_based_task_hasher_does() {
-    use crate::native::tasks::details::TaskDetails;
-    use crate::native::tasks::hashing::task_hashing::{DaemonHasher, TaskHashing};
+    use crate::tasks::details::TaskDetails;
+    use crate::tasks::hashing::task_hashing::{DaemonHasher, TaskHashing};
     let fake = Fake::new();
     let (requests, record) = received();
     let server = fake.serve(vec![Box::new(move |s| {
@@ -1943,15 +1931,16 @@ async fn the_task_orchestrator_hashes_through_the_daemon_as_daemon_based_task_ha
             }, { "error": "b has no inputs" }]),
         );
     })]);
-    let db = crate::native::db::shared_db_connection(fake.daemon_dir.clone(), None).unwrap();
+    let db = crate::db::shared_db_connection(fake.daemon_dir.clone(), None).unwrap();
     let graph = json!({ "tasks": { "a": { "id": "a" }, "b": { "id": "b" } }, "roots": [] });
     let hasher = DaemonHasher {
         client: fake.client(),
+        runtime: tokio::runtime::Handle::current(),
         runner_options: serde_json::from_value(json!({ "cacheDirectory": "c" })).unwrap(),
         task_graph: serde_json::from_value(graph.clone()).unwrap(),
         cwd: "/cwd".into(),
         ultracache_configurations_version: None,
-        details: TaskDetails::new(&napi::bindgen_prelude::External::new(db)).unwrap(),
+        details: TaskDetails::new(&db).unwrap(),
     };
     let envs = HashMap::from([(
         "a".to_string(),

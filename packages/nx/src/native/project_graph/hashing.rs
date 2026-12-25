@@ -1,8 +1,7 @@
-use crate::native::config::project::InputEntry;
-use crate::native::tasks::types::Task;
+use crate::tasks::types::Task;
+use nx_project_graph::config::project::InputEntry;
 use std::collections::HashMap;
 
-#[napi(object)]
 pub struct ExternalNode {
     /// The ecosystem the node belongs to, `npm` for a package the JS lock-file
     /// parsers found. Optional because a plugin may leave it unset.
@@ -12,13 +11,9 @@ pub struct ExternalNode {
     pub hash: Option<String>,
 }
 
-#[napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct Target {
     pub executor: Option<String>,
-    #[napi(
-        ts_type = "Array<import('../config/workspace-json-project-json').InputDefinition | string>"
-    )]
     pub inputs: Option<Vec<InputEntry>>,
     pub outputs: Option<Vec<String>>,
     pub options: Option<String>,
@@ -28,21 +23,14 @@ pub struct Target {
     /// The workspace project a local `@nx/*` executor loads from.
     pub executor_project: Option<String>,
     /// As written, for the task orchestrator's readiness checks
-    #[napi(
-        ts_type = "{ url: string; timeout?: number; interval?: number } | { port: number | string; host?: string; timeout?: number; interval?: number } | { command: string; timeout?: number; interval?: number } | { logMatches: string | Array<string>; timeout?: number; interval?: number } | { signal: true; timeout?: number } | null"
-    )]
     pub ready_when: Option<serde_json::Value>,
     /// `metadata.nonAtomizedTarget`, for the task orchestrator
     pub non_atomized_target: Option<String>,
 }
 
-#[napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct Project {
     pub root: String,
-    #[napi(
-        ts_type = "Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>"
-    )]
     pub named_inputs: Option<HashMap<String, Vec<InputEntry>>>,
     pub tags: Option<Vec<String>>,
     pub targets: HashMap<String, Target>,
@@ -50,7 +38,6 @@ pub struct Project {
     pub target_groups: Option<Vec<Vec<String>>>,
 }
 
-#[napi(object, object_to_js = false)]
 #[derive(Default)]
 pub struct HashingProjectGraph {
     pub nodes: HashMap<String, Project>,

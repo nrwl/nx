@@ -1,12 +1,12 @@
 //! Hashing tasks, in Rust or through the host
 
 use super::*;
-use crate::native::tasks::hashing::task_hashing::DetailsRow;
+use crate::tasks::hashing::task_hashing::DetailsRow;
 
 impl TaskProcessor {
     /// Each task that failed to hash, with its error; a whole batch's failure
     /// is the error of each task it left unhashed
-    pub(in crate::native::tasks::orchestrator) async fn hash_failures(
+    pub(in crate::tasks::orchestrator) async fn hash_failures(
         &self,
         tasks: &[TaskIdx],
         rehash: bool,
@@ -26,7 +26,7 @@ impl TaskProcessor {
 
     /// Each task that failed to hash, with its error. Fails only when the
     /// whole batch fails.
-    pub(in crate::native::tasks::orchestrator) async fn hash_tasks(
+    pub(in crate::tasks::orchestrator) async fn hash_tasks(
         &self,
         tasks: &[TaskIdx],
         rehash: bool,

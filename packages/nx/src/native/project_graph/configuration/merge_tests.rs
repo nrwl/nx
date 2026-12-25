@@ -17,10 +17,10 @@ use super::source_maps::{ConfigurationSourceMaps, SourceInformation, SourceMap};
 use super::target_merging::merge_target_configurations;
 use super::target_normalization::ProjectConfigurationError;
 use super::value::Value;
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::config::project::{ProjectConfiguration, TargetConfiguration};
-use crate::native::ipc::relayed::Relayed;
-use crate::native::plugins::public_api::CreateNodesResult;
+use crate::plugins::public_api::CreateNodesResult;
+use nx_ipc::relayed::Relayed;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::{ProjectConfiguration, TargetConfiguration};
 
 const FIXTURE: &str =
     include_str!("../../../project-graph/utils/__fixtures__/merge-create-nodes-args.json");

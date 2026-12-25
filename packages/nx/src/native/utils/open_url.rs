@@ -5,7 +5,7 @@
 //! caller can fall back to printing the URL.
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::native::utils::command::create_command;
+use crate::utils::command::create_command;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::{Command, Stdio};
 #[cfg(all(
@@ -18,25 +18,7 @@ use std::sync::OnceLock;
 /// Open `url` in the user's default browser. Returns `true` if an opener
 /// process was spawned, `false` if none could be (e.g. no `xdg-open`) or `url`
 /// isn't `http(s)`, so the caller can tell the user instead of failing
-/// silently. Never throws.
-#[cfg(not(target_arch = "wasm32"))]
-#[napi]
-pub fn open_url(url: String) -> bool {
-    open_url_native(&url)
-}
-
-/// wasm can't spawn a child process, so opening a browser is a no-op there. This
-/// stub keeps `openUrl` exported on the wasm binding, so JS callers get the
-/// documented `false` ("couldn't open") instead of a `TypeError` from calling a
-/// missing export.
-#[cfg(target_arch = "wasm32")]
-#[napi]
-pub fn open_url(_url: String) -> bool {
-    false
-}
-
-/// Rust-facing entry point (the napi wrapper just forwards a `String`). Callers
-/// inside the native crate — e.g. the TUI — use this directly.
+/// silently.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_url_native(url: &str) -> bool {
     if !is_http_url(url) {

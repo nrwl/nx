@@ -37,7 +37,7 @@ impl LifeCycle for Telemetry {
 mod tests {
     use super::super::run_information::tests::task;
     use super::*;
-    use crate::native::tasks::task_status::TaskStatus;
+    use crate::tasks::task_status::TaskStatus;
 
     #[test]
     fn counts_tasks_cache_hits_and_projects_as_task_telemetry_does() {

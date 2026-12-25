@@ -30,7 +30,7 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
     position(&log, "hashTasks custom");
 
     // `createHashDetails`: the command hash folds into the planned hash
-    let value = crate::native::hasher::hash_array(vec![
+    let value = crate::hasher::hash_array(vec![
         Some("p-unhashed".to_string()),
         Some("cmd-unhashed".to_string()),
     ]);

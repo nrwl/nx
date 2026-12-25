@@ -1,18 +1,6 @@
-use napi::bindgen_prelude::Either;
-
-/// `parseMaxCacheSize`: a number with an optional unit (KB, MB, GB). A number
-/// counts as JS's string for it, as `toString()` makes one
-#[napi]
-pub fn parse_max_cache_size(max_cache_size: Either<f64, String>) -> napi::Result<f64> {
-    let text = match max_cache_size {
-        Either::A(n) => nx_js_value::number_to_string(n),
-        Either::B(s) => s,
-    };
-    let invalid = |why: String| {
-        napi::Error::from_reason(format!(
-            "Invalid max cache size specified in nx.json: {text}{why}"
-        ))
-    };
+/// `parseMaxCacheSize`: a number with an optional unit (KB, MB, GB)
+pub fn parse_max_cache_size(text: &str) -> Result<f64, String> {
+    let invalid = |why: String| format!("Invalid max cache size specified in nx.json: {text}{why}");
     // /^(?<size>[\d|.]+)\s?((?<unit>[KMG]?B)?)$/
     let size_len = text
         .find(|c: char| !(c.is_ascii_digit() || c == '|' || c == '.'))
@@ -48,7 +36,7 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> Result<f64, String> {
-        parse_max_cache_size(Either::B(text.into())).map_err(|e| e.reason)
+        parse_max_cache_size(text)
     }
 
     #[test]
@@ -64,10 +52,6 @@ mod tests {
         assert_eq!(parse("1\u{feff}KB"), Ok(1024.0));
         assert!(parse("1\u{85}KB").is_err());
         assert_eq!(
-            parse_max_cache_size(Either::A(1024.0)).map_err(|e| e.reason),
-            Ok(1024.0)
-        );
-        assert_eq!(
             parse("1TB"),
             Err("Invalid max cache size specified in nx.json: 1TB. Must be a number followed by an optional unit (KB, MB, GB)".into())
         );
@@ -80,7 +64,7 @@ mod tests {
             Err("Invalid max cache size specified in nx.json: |1 (|1 is not a number)".into())
         );
         assert_eq!(
-            parse_max_cache_size(Either::A(-1.0)).map_err(|e| e.reason),
+            parse("-1"),
             Err("Invalid max cache size specified in nx.json: -1. Must be a number followed by an optional unit (KB, MB, GB)".into())
         );
     }
@@ -88,13 +72,12 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn resolves_nx_json_s_value_as_resolve_max_cache_size_does() {
-        use crate::native::cache::cache::resolve_max_cache_size;
+        use crate::cache::cache::resolve_max_cache_size;
         use serde_json::json;
         if std::env::var_os("NX_MAX_CACHE_SIZE").is_some() {
             return;
         }
-        let resolve =
-            |v: serde_json::Value| resolve_max_cache_size(Some(&v), "/").map_err(|e| e.reason);
+        let resolve = |v: serde_json::Value| resolve_max_cache_size(Some(&v), "/");
         assert_eq!(resolve(json!("2KB")), Ok(2048));
         assert_eq!(resolve(json!(512)), Ok(512));
         assert_eq!(resolve(json!(["10KB"])), Ok(10240));

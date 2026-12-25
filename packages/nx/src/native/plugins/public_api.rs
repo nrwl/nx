@@ -1,16 +1,16 @@
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::native::ipc::relayed::Relayed;
-use crate::native::ipc::value::DaemonValue;
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::config::project::{
+use crate::tasks::types::TaskResult;
+use nx_project_graph::ProjectGraphExternalNode;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::{
     OptionalRootProjectConfiguration, ProjectConfiguration, ProjectMetadata,
 };
-use crate::native::project_graph::ProjectGraphExternalNode;
-use crate::native::project_graph::file_map::FileMap;
-use crate::native::tasks::types::TaskResult;
+use nx_project_graph::file_map::FileMap;
 
 /// `CreateNodesContext` in project-graph/plugins/public-api.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -188,5 +188,22 @@ mod tests {
             "app": { "metadata": { "technologies": ["react"], "custom": { "a": 1 } } },
             "lib": {}
         }));
+    }
+
+    #[test]
+    fn relays_a_create_nodes_result_as_message_pack_would() {
+        use nx_ipc::message_pack::{deserialize, encode};
+        use nx_ipc::relayed::Relayed;
+        use nx_ipc::value::DaemonValue;
+
+        let relayed: Relayed<CreateNodesResult> = serde_json::from_value(json!({
+            "projects": { "a": { "root": "a", "targets": { "t": { "executor": "x" } } } },
+            "externalNodes": { "npm:x": { "type": "npm", "name": "npm:x", "data": { "version": "1", "packageName": "x" } } }
+        }))
+        .unwrap();
+        let typed: CreateNodesResult = deserialize(&encode(relayed.raw()).unwrap(), None).unwrap();
+        assert_eq!(relayed.read().unwrap(), typed);
+        let encoded: DaemonValue = deserialize(&encode(&typed).unwrap(), None).unwrap();
+        assert_eq!(*Relayed::of(&typed).unwrap().raw(), encoded);
     }
 }

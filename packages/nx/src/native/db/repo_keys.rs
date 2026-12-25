@@ -1,5 +1,4 @@
-use crate::native::db::connection::NxDbConnection;
-use napi::bindgen_prelude::External;
+use crate::db::connection::NxDbConnection;
 use rusqlite::params;
 use std::sync::{Arc, Mutex};
 
@@ -12,31 +11,22 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS repo_keys (
 );";
 
 /// A stored key, which is `null` for a workspace with no identity.
-#[napi(object)]
 pub struct StoredRepoKey {
     pub repo_key: Option<String>,
 }
 
-#[napi]
 pub struct RepoKeys {
     db: Arc<Mutex<NxDbConnection>>,
 }
 
-#[napi]
 impl RepoKeys {
-    #[napi(constructor)]
-    pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
-    ) -> anyhow::Result<Self> {
+    pub fn new(db: &Arc<Mutex<NxDbConnection>>) -> anyhow::Result<Self> {
         db.lock().unwrap().execute_batch(SCHEMA)?;
         Ok(Self { db: Arc::clone(db) })
     }
 
     /// The key stored for `workspace_root`, if it was derived from the same
     /// `fingerprint`.
-    #[napi]
     pub fn get(
         &self,
         workspace_root: String,
@@ -53,7 +43,6 @@ impl RepoKeys {
         )
     }
 
-    #[napi]
     pub fn record(
         &self,
         workspace_root: String,
@@ -75,9 +64,9 @@ mod tests {
     use rusqlite::Connection;
 
     fn repo_keys() -> RepoKeys {
-        let db = External::new(Arc::new(Mutex::new(NxDbConnection::new(
+        let db = Arc::new(Mutex::new(NxDbConnection::new(
             Connection::open_in_memory().unwrap(),
-        ))));
+        )));
         RepoKeys::new(&db).unwrap()
     }
 

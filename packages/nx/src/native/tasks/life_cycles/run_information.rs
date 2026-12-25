@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use super::{CommandEnd, EndedTask, LifeCycle, LifeCycleWrite, iso_string, truthy};
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::tasks::types::Task;
+use crate::tasks::task_status::TaskStatus;
+use crate::tasks::types::Task;
 use nx_js_value::{JsObject, JsValue};
 
 struct Recorded {
@@ -142,7 +142,7 @@ impl LifeCycle for RunInformation {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::native::tasks::types::TaskTarget;
+    use crate::tasks::types::TaskTarget;
 
     pub(crate) fn task(id: &str) -> Task {
         let (project, target) = id.split_once(':').unwrap();

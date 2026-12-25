@@ -98,7 +98,7 @@ impl Orchestrator {
     pub(super) async fn kill_batch_workers(&self) {
         let pids = self.launcher.batch_pids();
         join_all(pids.into_iter().map(|pid| {
-            crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful(
+            crate::pseudo_terminal::process_killer::kill_process_tree_graceful(
                 pid as i32, None, None,
             )
         }))

@@ -11,27 +11,26 @@ use super::registry::{
     GlobPlugin, LoadedPlugins, PendingGlob, PluginRegistry, PluginSource, RegisteredPlugin,
     RegistryError,
 };
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::config::project::ProjectConfiguration;
-use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
-use crate::native::ipc::relayed::Relayed;
-use crate::native::plugins::public_api::CreateNodesContext;
-use crate::native::project_graph::assemble::cache::hash_lock_files;
-use crate::native::project_graph::assemble::napi::{
-    CoreGraphPlugin, HostedNodes, HostedPlugin, NativeGraphInput,
-};
-use crate::native::project_graph::assemble::pipeline::{
+use crate::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
+use crate::plugins::public_api::CreateNodesContext;
+use crate::project_graph::assemble::built::NativeGraphInput;
+use crate::project_graph::assemble::cache::hash_lock_files;
+use crate::project_graph::assemble::hosted::{CoreGraphPlugin, HostedNodes, HostedPlugin};
+use crate::project_graph::assemble::pipeline::{
     FileChanges, PipelineInput, PipelineOutcome, PipelinePlugin, PreviousBuild, ResolveExecutors,
     WorkspaceSnapshot, build_project_graph_from_plugins,
 };
-use crate::native::project_graph::assemble::prefetch::PrefetchedNodes;
-use crate::native::project_graph::assemble::{GraphPlugin, OnHookSettled};
-use crate::native::project_graph::configuration::create_nodes::{
+use crate::project_graph::assemble::prefetch::PrefetchedNodes;
+use crate::project_graph::assemble::{GraphPlugin, OnHookSettled};
+use crate::project_graph::configuration::create_nodes::{
     CreateNodesResultEntry, NodesPlugin, NodesPluginRun,
 };
-use crate::native::project_graph::configuration::merge::merge_create_nodes_results;
-use crate::native::project_graph::core_plugins::{CoreContext, CoreNodesPlugin, CorePlugin};
-use crate::native::types::FileData;
+use crate::project_graph::configuration::merge::merge_create_nodes_results;
+use crate::project_graph::core_plugins::{CoreContext, CoreNodesPlugin, CorePlugin};
+use crate::types::FileData;
+use nx_ipc::relayed::Relayed;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::ProjectConfiguration;
 
 /// Why a build could not run.
 #[derive(Debug, thiserror::Error)]

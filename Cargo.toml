@@ -3,8 +3,10 @@
 resolver = '2'
 members = [
   'packages/nx',
+  'packages/nx/src/native',
   'packages/nx/src/native/crates/*',
   'packages/nx/src/native/fstrace/linux',
+  'packages/nx/cli',
 ]
 
 # swc_ecma_lexer debug-asserts on the JSX stall that release builds loop on

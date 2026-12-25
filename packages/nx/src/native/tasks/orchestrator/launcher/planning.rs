@@ -18,15 +18,15 @@ use super::super::output::paint;
 use super::super::task_env::{OutputPath, TaskEnv, TaskEnvs, child_env};
 use super::super::{AWAITED_PANIC, TaskStatic};
 use super::TaskLauncher;
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::graph::{PerTask, TaskIdx};
-use crate::native::tasks::types::Task;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::graph::{PerTask, TaskIdx};
+use crate::tasks::types::Task;
 
-pub(in crate::native::tasks::orchestrator) type SharedJson =
+pub(in crate::tasks::orchestrator) type SharedJson =
     Shared<LocalBoxFuture<'static, Result<Rc<String>, String>>>;
 
 /// What planning reads of the run, beyond its options
-pub(in crate::native::tasks::orchestrator) struct PlanSources {
+pub(in crate::tasks::orchestrator) struct PlanSources {
     pub project_graph: Arc<HashingProjectGraph>,
     pub statics: Rc<PerTask<TaskStatic>>,
     pub cache: Arc<dyn LocalCache>,
@@ -52,7 +52,7 @@ impl TaskLauncher {
 
     /// The fork `runTask` makes, or `forkProcessLegacy`'s under
     /// `NX_NATIVE_COMMAND_RUNNER=false`, and the command it logs first
-    pub(in crate::native::tasks::orchestrator) async fn plan_fork(
+    pub(in crate::tasks::orchestrator) async fn plan_fork(
         self: &Rc<Self>,
         task: TaskIdx,
         hash: Option<&str>,
@@ -279,7 +279,7 @@ impl TaskLauncher {
     /// reads. The outer `Err` is the task's env failing. The inner one fails
     /// the task once a check reads the env: what building it throws, or why
     /// Rust cannot build it.
-    pub(in crate::native::tasks::orchestrator) fn ready_when_env(
+    pub(in crate::tasks::orchestrator) fn ready_when_env(
         &self,
         task: TaskIdx,
         hash: Option<&str>,
@@ -331,10 +331,7 @@ impl TaskLauncher {
 
 /// Why a task fails where Rust cannot run it as JS would: under the
 /// experiment there is no JS fallback
-pub(in crate::native::tasks::orchestrator) fn cannot_run_message(
-    task_id: &str,
-    reason: &str,
-) -> String {
+pub(in crate::tasks::orchestrator) fn cannot_run_message(task_id: &str, reason: &str) -> String {
     format!(
         "Nx's native task orchestrator cannot run \"{task_id}\" as the JS one would: {reason}. \
          Unset NX_NATIVE_EXPERIMENT to run it."
@@ -356,15 +353,12 @@ fn thrown(message: String) -> (TaskPlan, Option<String>) {
 }
 
 /// Why [`printable_command`] gives nothing
-pub(in crate::native::tasks::orchestrator) const UNPARSED_NOT_SPREAD: &str =
+pub(in crate::tasks::orchestrator) const UNPARSED_NOT_SPREAD: &str =
     "JS spreads an __overrides_unparsed__ that is neither a string nor an array";
 
 /// `getPrintableCommandArgsForTask(task).join(' ')`, from the `overrides` in
 /// `json`; None where JS would throw
-pub(in crate::native::tasks::orchestrator) fn printable_command(
-    task: &Task,
-    json: &str,
-) -> Option<String> {
+pub(in crate::tasks::orchestrator) fn printable_command(task: &Task, json: &str) -> Option<String> {
     use nx_js_value::JsValue;
     #[derive(serde::Deserialize)]
     struct WithOverrides {
@@ -405,10 +399,7 @@ pub(in crate::native::tasks::orchestrator) fn printable_command(
 }
 
 /// What `output.logCommand(command)` writes
-pub(in crate::native::tasks::orchestrator) fn logged_command(
-    command: &str,
-    colors: bool,
-) -> String {
+pub(in crate::tasks::orchestrator) fn logged_command(command: &str, colors: bool) -> String {
     let command = command.strip_prefix("run ").unwrap_or(command);
     let command = super::super::output::format_command(command, colors);
     format!("\n{}{command}\n\n", paint("dim", "> ", colors))

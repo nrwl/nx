@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use futures::future::LocalBoxFuture;
-use napi::Either;
 
 use super::{Forwarded, RunningTask};
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::Orchestrator;
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::Orchestrator;
 
 /// The `RunningTask` a caller of `startContinuousTask` keeps: each call
 /// resolves once the handle has heard it
@@ -19,7 +19,7 @@ pub trait JsHandle {
 
 impl Orchestrator {
     /// The output of a task a JS handle stands for, in order, while JS wants it
-    pub(in crate::native::tasks::orchestrator) fn watch_continuous_output(
+    pub(in crate::tasks::orchestrator) fn watch_continuous_output(
         self: &Rc<Self>,
         task: TaskIdx,
         running: &RunningTask,
@@ -56,7 +56,7 @@ impl Orchestrator {
     pub async fn kill_continuous_task(
         self: &Rc<Self>,
         task: TaskIdx,
-        signal: Option<&Either<String, i32>>,
+        signal: Option<&ProcessSignal>,
     ) {
         self.kill(task, signal).await;
     }

@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use futures::FutureExt;
 
-use crate::native::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::running_tasks_service::TaskReadiness;
 
 use super::host::{TaskResult, TaskStatus, TuiTaskStatus};
 use super::launcher::readiness::ready_when::NormalizedReadyWhen;
 use super::launcher::readiness::{Prepared, ProbeVerdict, ReadyWait};
 use super::launcher::{JsHandle, RunningTask};
 use super::runs::{ContinuousEntry, ExitState, Flag, ReadinessError, StopReason, TaskRuns};
-use crate::native::tasks::graph::{EdgeKind, TaskIdx};
+use crate::tasks::graph::{EdgeKind, TaskIdx};
 
 use super::launcher::logged_command;
 use super::{Orchestrator, SharedUnit, logger_warn};

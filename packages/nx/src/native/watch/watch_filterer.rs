@@ -5,8 +5,8 @@ use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use std::path::PathBuf;
 use tracing::trace;
 
-use crate::native::walker::HARDCODED_IGNORE_PATTERNS;
-use crate::native::watch::types::RawWatchEvent;
+use crate::walker::HARDCODED_IGNORE_PATTERNS;
+use crate::watch::types::RawWatchEvent;
 
 #[derive(Debug)]
 pub struct WatchFilterer {

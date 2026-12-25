@@ -11,9 +11,10 @@ mod discrete;
 mod groups;
 mod hash_tasks;
 pub mod host;
+mod jobs;
 mod launcher;
 mod life_cycle;
-mod napi;
+pub mod options;
 #[allow(clippy::module_inception)]
 mod orchestrator;
 pub mod output;
@@ -25,40 +26,41 @@ mod schedule_oracle;
 mod state;
 mod task_env;
 mod task_loop_detector;
+pub mod task_orchestrator;
 mod task_reads;
 #[cfg(all(test, unix))]
 mod tests;
-mod tui;
+pub mod tui;
 mod workers;
 
 use super::graph::{EdgeKind, IndexedTaskGraph, PerTask, TaskIdx};
 use super::hashing::task_hashing::TaskHashing;
 use super::life_cycles::{CommandEnd, EndedTask, now_ms};
 use super::schedule::{BatchExecutorInfo, BatchMode, ScheduleOracle, TasksSchedule};
-use crate::native::cache::cache::{
+use crate::cache::cache::{
     CacheRestore, CachedOutputs, CachedResult, NxCache, TerminalOutputRecord,
 };
-use crate::native::cache::http_remote_cache::HttpRemoteCache;
-use crate::native::daemon::client::DaemonClient;
-use crate::native::daemon::error::DaemonClientError;
-use crate::native::daemon::messages::DaemonRequest;
-use crate::native::hasher::hash_array;
-use crate::native::metrics::collector::TaskProcessRegistrar;
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::project_graph::utils::count_dependents;
-pub use crate::native::tasks::batch_graph::BatchGraph;
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::tasks::task_history::NxTaskHistory;
-use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
-use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
-use crate::native::tasks::types::Task;
-use crate::native::workspace::outputs_tracking::{OutputFile, TaskOutputs};
+use crate::cache::http_remote_cache::HttpRemoteCache;
+use crate::daemon::client::DaemonClient;
+use crate::daemon::messages::DaemonRequest;
+use crate::hasher::hash_array;
+use crate::metrics::collector::TaskProcessRegistrar;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::project_graph::utils::count_dependents;
+pub use crate::tasks::batch_graph::BatchGraph;
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::task_history::NxTaskHistory;
+use crate::tasks::task_invocation_tracker::TaskInvocationTracker;
+use crate::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate};
+use crate::tasks::types::Task;
+use crate::workspace::outputs_tracking::{OutputFile, TaskOutputs};
 use anyhow::anyhow;
 use background::{AWAITED_PANIC, BackgroundJobs, panic_message};
 use batch::Batches;
 use caching::*;
 pub use caching::{
-    LocalCache, OutputsDaemon, RemoteCache, RemoteCacheSource, db_cache_enabled, logger_warn,
+    LocalCache, OnRuntime, OutputsDaemon, RemoteCache, RemoteCacheError, RemoteCacheSource,
+    db_cache_enabled, logger_warn,
 };
 pub use continuous::StartOutcome;
 use continuous::{ContinuousTasks, gate};
@@ -70,11 +72,12 @@ use host::{
     CachedTask, HashedTask, Host, HostCalls, PostRun, PrintedTask, RemoteCacheKind, StatusUpdate,
     TaskResult, TaskStatus, TaskTimes, TuiTaskStatus,
 };
+pub use launcher::log_matcher::LogMatcher;
 pub use launcher::readiness::{
-    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadyWait, ReadyWhenInputs,
-    SharedCheck,
+    LaunchCheck, ProbeVerdict, ProducerReadyWhen, ProducerWait, ReadinessProbe,
+    ReadinessProbeConfig, ReadyWait, ReadyWhenInputs, SharedCheck,
 };
-pub use launcher::{BatchWorker, LivePids, RunningTasksTable, kill_live_pids};
+pub use launcher::{BatchWorker, JsHandle, LivePids, RunningTasksTable, kill_live_pids};
 use launcher::{LaunchConfig, PlanSources, TaskLauncher, printable_command};
 use life_cycle::{CompositeLifeCycle, JsEnd, LifeCycle, Printed, TasksEnded};
 pub use orchestrator::*;

@@ -1,5 +1,5 @@
-use crate::native::hasher::hash;
-use crate::native::tasks::types::CwdMode;
+use crate::hasher::hash;
+use crate::tasks::types::CwdMode;
 use std::path::Path;
 
 pub fn hash_cwd(workspace_root: &Path, cwd: &Path, mode: CwdMode) -> String {

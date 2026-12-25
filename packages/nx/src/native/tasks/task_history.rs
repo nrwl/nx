@@ -1,6 +1,5 @@
-use crate::native::db::connection::NxDbConnection;
-use crate::native::tasks::types::TaskTarget;
-use napi::bindgen_prelude::External;
+use crate::db::connection::NxDbConnection;
+use crate::tasks::types::TaskTarget;
 use rusqlite::{params, types::Value};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -54,7 +53,6 @@ const ESTIMATED_TASK_TIMINGS: &str = "
         GROUP BY target_string
 ";
 
-#[napi(object)]
 pub struct TaskRun {
     pub hash: String,
     pub status: String,
@@ -63,23 +61,15 @@ pub struct TaskRun {
     pub end: i64,
 }
 
-#[napi]
 pub struct NxTaskHistory {
     db: Arc<Mutex<NxDbConnection>>,
 }
 
-#[napi]
 impl NxTaskHistory {
-    #[napi(constructor)]
-    pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<
-            Arc<Mutex<NxDbConnection>>,
-        >,
-    ) -> anyhow::Result<Self> {
+    pub fn new(db: &Arc<Mutex<NxDbConnection>>) -> anyhow::Result<Self> {
         Ok(Self { db: Arc::clone(db) })
     }
 
-    #[napi]
     pub fn record_task_runs(&self, task_runs: Vec<TaskRun>) -> anyhow::Result<()> {
         trace!("Recording task runs");
         self.db.lock().unwrap().transaction(|conn| {
@@ -117,7 +107,6 @@ impl NxTaskHistory {
         Ok(())
     }
 
-    #[napi]
     pub fn get_flaky_tasks(&self, hashes: Vec<String>) -> anyhow::Result<Vec<String>> {
         let values = Rc::new(
             hashes
@@ -135,7 +124,6 @@ impl NxTaskHistory {
             .collect()
     }
 
-    #[napi]
     pub fn get_estimated_task_timings(
         &self,
         targets: Vec<TaskTarget>,
@@ -207,14 +195,14 @@ pub(crate) fn test_history(timings: &[(&str, f64)]) -> NxTaskHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::db::initialize::initialize_db;
-    use crate::native::tasks::details::{HashedTask, TaskDetails};
+    use crate::db::initialize::initialize_db;
+    use crate::tasks::details::{HashedTask, TaskDetails};
     use std::path::Path;
 
-    type Db = External<Arc<Mutex<NxDbConnection>>>;
+    type Db = Arc<Mutex<NxDbConnection>>;
 
     fn open(path: &Path) -> Db {
-        External::new(Arc::new(Mutex::new(initialize_db(path).unwrap())))
+        Arc::new(Mutex::new(initialize_db(path).unwrap()))
     }
 
     fn query_plan(db: &Db, sql: &str, values: &[&str]) -> Vec<String> {
@@ -254,7 +242,7 @@ mod tests {
                     .collect(),
             )
             .unwrap();
-        let mut history = NxTaskHistory::new(&db).unwrap();
+        let history = NxTaskHistory::new(&db).unwrap();
         history
             .record_task_runs(
                 runs.iter()
@@ -374,7 +362,7 @@ mod tests {
             ("h3", "success", 7),
             ("h4", "success", 3),
         ];
-        let mut history = NxTaskHistory::new(&db).unwrap();
+        let history = NxTaskHistory::new(&db).unwrap();
         history
             .record_task_runs(
                 runs.iter()

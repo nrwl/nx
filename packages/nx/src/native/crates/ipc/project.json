@@ -1,0 +1,7 @@
+{
+  "name": "nx_ipc",
+  "$schema": "../../../../../../node_modules/nx/schemas/project-schema.json",
+  "targets": {
+    "test-native": {}
+  }
+}

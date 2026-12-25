@@ -1,6 +1,6 @@
 mod find_matching_projects;
 mod get_mod_time;
-mod host;
+pub mod host;
 pub mod json;
 pub mod json_diff;
 pub mod native_experiment;

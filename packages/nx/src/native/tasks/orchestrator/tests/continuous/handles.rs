@@ -120,7 +120,7 @@ fn a_handle_kills_its_server_with_the_signal_it_gives() {
     let host = run_initiating_server(host, false, async |host, o| {
         logged(host, "publishReadiness serve").await;
         let serve = o.task_idx("serve").unwrap();
-        o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
+        o.kill_continuous_task(serve, Some(&ProcessSignal::Name("SIGINT".into())))
             .await;
         o.continuous_task_exit_handled(serve).await;
         position(&host.log.borrow(), "endTasks serve");
@@ -141,7 +141,7 @@ fn a_kill_between_commands_ends_with_the_code_of_its_signal() {
     let host = run_handled_server(host, async |host, o, serve| {
         logged(host, "publishReadiness serve").await;
         tokio::time::sleep(Duration::from_millis(200)).await;
-        o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
+        o.kill_continuous_task(serve, Some(&ProcessSignal::Name("SIGINT".into())))
             .await;
     });
     let [exit] = handle_exits(&host).try_into().unwrap();
@@ -182,7 +182,7 @@ fn a_handle_keeps_what_a_run_commands_ready_when_leaves_running() {
             "its exit was handled with its command running"
         );
         // As `RunningNodeProcess.kill` waits for the exit
-        o.kill_continuous_task(serve, Some(&Either::A("SIGINT".into())))
+        o.kill_continuous_task(serve, Some(&ProcessSignal::Name("SIGINT".into())))
             .await;
         let pid = std::fs::read_to_string(&pid_file).unwrap();
         let pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());

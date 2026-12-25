@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::native::ide::nx_console::messaging::NxConsoleMessageConnection;
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::{
+use crate::ide::nx_console::messaging::NxConsoleMessageConnection;
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::{
     pseudo_terminal::pseudo_terminal::PtyHandles,
     tasks::types::{Task, TaskResult},
 };
@@ -20,10 +20,9 @@ use super::pty::PtyInstance;
 use super::tui;
 use super::tui_core::TuiCore;
 use super::tui_state::TuiState;
-#[cfg(not(test))]
 use super::tui_state::{DoneCallback, ForcedShutdownCallback};
 use super::utils::write_output_to_pty;
-use crate::native::utils::time::current_timestamp_millis;
+use crate::utils::time::current_timestamp_millis;
 
 /// Common trait for both full-screen and inline TUI implementations
 ///
@@ -351,9 +350,6 @@ pub trait TuiApp: Send {
     }
 
     // === Callback Management ===
-    //
-    // These methods are only available in non-test builds because they use
-    // NAPI ThreadsafeFunction which requires Node.js runtime symbols.
 
     /// Set the callback to be invoked when all tasks are complete
     ///
@@ -361,8 +357,7 @@ pub trait TuiApp: Send {
     ///
     /// # Arguments
     ///
-    /// * `callback` - The threadsafe callback function
-    #[cfg(not(test))]
+    /// * `callback` - The callback function
     fn set_done_callback(&mut self, callback: DoneCallback) {
         self.state().lock().set_done_callback(callback);
     }
@@ -373,8 +368,7 @@ pub trait TuiApp: Send {
     ///
     /// # Arguments
     ///
-    /// * `callback` - The threadsafe callback function
-    #[cfg(not(test))]
+    /// * `callback` - The callback function
     fn set_forced_shutdown_callback(&mut self, callback: ForcedShutdownCallback) {
         self.state().lock().set_forced_shutdown_callback(callback);
     }

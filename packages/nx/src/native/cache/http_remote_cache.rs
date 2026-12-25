@@ -34,7 +34,6 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 /// largest realistic artifact is what keeps a slow-but-healthy upload alive.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
-#[napi]
 pub struct HttpRemoteCache {
     /// Separate clients because `read_timeout` is only configurable per-client,
     /// and uploads need a far larger budget than downloads.
@@ -43,9 +42,8 @@ pub struct HttpRemoteCache {
     url: String,
 }
 
-#[napi]
 impl HttpRemoteCache {
-    #[napi(constructor)]
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self::with_read_timeouts(
             env::var("NX_SELF_HOSTED_REMOTE_CACHE_SERVER")
@@ -118,12 +116,11 @@ impl HttpRemoteCache {
         }
     }
 
-    #[napi]
     pub async fn retrieve(
         &self,
         hash: String,
         cache_directory: PathBuf,
-    ) -> napi::Result<Option<CachedResult>> {
+    ) -> Result<Option<CachedResult>, HttpRemoteCacheErrors> {
         let span = tracing::trace_span!("retrieve", hash = %hash);
         self.retrieve_inner(hash, cache_directory)
             .instrument(span)
@@ -134,7 +131,7 @@ impl HttpRemoteCache {
         &self,
         hash: String,
         cache_directory: PathBuf,
-    ) -> napi::Result<Option<CachedResult>> {
+    ) -> Result<Option<CachedResult>, HttpRemoteCacheErrors> {
         let url: String = format!("{}/v1/cache/{}", self.url, hash);
         let response = self
             .download_client
@@ -157,21 +154,21 @@ impl HttpRemoteCache {
                         ))
                     }
                     StatusCode::NOT_FOUND => Ok(None),
-                    _ => Err(convert_response_to_error(resp).await.into()),
+                    _ => Err(convert_response_to_error(resp).await),
                 }
             }
-            Err(e) => Err(convert_request_error(&e, false).into()),
+            Err(e) => Err(convert_request_error(&e, false)),
         }
     }
 
-    #[napi]
+    /// An `HttpRemoteCacheErrors` failure stays downcastable from the result.
     pub async fn store(
         &self,
         hash: String,
         cache_directory: PathBuf,
         terminal_output: String,
         code: u32,
-    ) -> napi::Result<bool> {
+    ) -> anyhow::Result<bool> {
         let span = tracing::trace_span!("store", hash = %hash);
         self.store_inner(hash, cache_directory, terminal_output, code)
             .instrument(span)
@@ -184,7 +181,7 @@ impl HttpRemoteCache {
         cache_directory: PathBuf,
         terminal_output: String,
         code: u32,
-    ) -> napi::Result<bool> {
+    ) -> anyhow::Result<bool> {
         // We can change the creation of the tar in a future version without
         // worrying about breaking existing user cache's, because when the
         // user updates their task's hashes will be changed... so users
@@ -241,7 +238,7 @@ impl HttpRemoteCache {
             .body(buffer) // Convert the bytes to a Vec<u8> for the request body
             .send()
             .await
-            .map_err(|e| napi::Error::from(convert_request_error(&e, true)))?;
+            .map_err(|e| convert_request_error(&e, true))?;
 
         match response.status() {
             StatusCode::OK => Ok(true),
@@ -898,11 +895,10 @@ mod test {
             .await
             .expect("retrieve must not block on a silent server")
             .expect_err("a silent server is not a cache hit");
-        assert_eq!(err.status, napi::Status::GenericFailure, "{}", err.reason);
+        assert!(!err.is_fatal(), "{err}");
         assert!(
-            err.reason.starts_with("Timed out downloading"),
-            "{}",
-            err.reason
+            err.to_string().starts_with("Timed out downloading"),
+            "{err}"
         );
 
         let err = tokio::time::timeout(
@@ -912,12 +908,11 @@ mod test {
         .await
         .expect("store must not block on a silent server")
         .expect_err("a silent server did not acknowledge the upload");
-        assert_eq!(err.status, napi::Status::GenericFailure, "{}", err.reason);
-        assert!(
-            err.reason.starts_with("Timed out uploading"),
-            "{}",
-            err.reason
-        );
+        let err = err
+            .downcast::<HttpRemoteCacheErrors>()
+            .expect("a timeout is classified");
+        assert!(!err.is_fatal(), "{err}");
+        assert!(err.to_string().starts_with("Timed out uploading"), "{err}");
     }
 
     #[test]

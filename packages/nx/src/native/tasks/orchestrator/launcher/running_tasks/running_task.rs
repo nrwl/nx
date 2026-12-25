@@ -6,20 +6,18 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use futures::future::LocalBoxFuture;
-use napi::Either;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::super::log_matcher::LogMatcher;
 use super::CLOSE_AFTER_KILL;
 use super::child::signal_code;
-use crate::native::pseudo_terminal::process_killer::{
-    kill_process_tree_graceful, normalize_signal,
-};
-use crate::native::tasks::orchestrator::command_planning::TaskPlan;
-use crate::native::tasks::orchestrator::host::RunOutcome;
+use crate::pseudo_terminal::process_killer::{kill_process_tree_graceful, normalize_signal};
+use crate::tasks::orchestrator::command_planning::TaskPlan;
+use crate::tasks::orchestrator::host::RunOutcome;
 
-pub(in crate::native::tasks::orchestrator) struct RunningTask {
+pub(in crate::tasks::orchestrator) struct RunningTask {
     /// The commands running now, each until it is reaped, and whether it was signaled
     pub(super) pids: RefCell<HashMap<u32, bool>>,
     /// How many commands are still read: past its exit, until its pipes close
@@ -38,7 +36,7 @@ pub(in crate::native::tasks::orchestrator) struct RunningTask {
     /// receiver that settles once all reached JS
     output_watch: RefCell<Option<(OutputSender, oneshot::Receiver<()>)>>,
     /// Whether that output is sent on to JS, where a handle may read it
-    pub(in crate::native::tasks::orchestrator) output_wanted: Cell<bool>,
+    pub(in crate::tasks::orchestrator) output_wanted: Cell<bool>,
     /// Its run, until `results` starts it
     run: RefCell<Option<Run>>,
     printed_by_host: bool,
@@ -50,7 +48,7 @@ type Run = Box<dyn FnOnce(Rc<RunningTask>) -> LocalBoxFuture<'static, anyhow::Re
 type OutputSender = mpsc::UnboundedSender<Forwarded>;
 type OutputChunks = mpsc::UnboundedReceiver<Forwarded>;
 
-pub(in crate::native::tasks::orchestrator) enum Forwarded {
+pub(in crate::tasks::orchestrator) enum Forwarded {
     /// A chunk, and whether it is a command header
     Chunk(String, bool),
     /// Settles once the chunks before it reached JS
@@ -107,7 +105,7 @@ impl RunningTask {
     }
 
     /// `getResults`, which its one caller awaits. The run starts at the first poll.
-    pub(in crate::native::tasks::orchestrator) async fn results(
+    pub(in crate::tasks::orchestrator) async fn results(
         self: &Rc<Self>,
     ) -> anyhow::Result<RunOutcome> {
         let run = self.run.borrow_mut().take();
@@ -116,17 +114,17 @@ impl RunningTask {
     }
 
     /// See `TaskPlan::printed_by_host`
-    pub(in crate::native::tasks::orchestrator) fn printed_by_host(&self) -> bool {
+    pub(in crate::tasks::orchestrator) fn printed_by_host(&self) -> bool {
         self.printed_by_host
     }
 
     /// Whether it is a fork that writes its own output file
-    pub(in crate::native::tasks::orchestrator) fn writes_own_output(&self) -> bool {
+    pub(in crate::tasks::orchestrator) fn writes_own_output(&self) -> bool {
         self.writes_own_output
     }
 
     /// Settles once the output tapped here shows every pattern
-    pub(in crate::native::tasks::orchestrator) fn watch_log(
+    pub(in crate::tasks::orchestrator) fn watch_log(
         &self,
         patterns: Vec<String>,
     ) -> oneshot::Receiver<()> {
@@ -169,13 +167,13 @@ impl RunningTask {
         }
     }
 
-    pub(in crate::native::tasks::orchestrator) fn has_js_handle(&self) -> bool {
+    pub(in crate::tasks::orchestrator) fn has_js_handle(&self) -> bool {
         self.output_watch.borrow().is_some()
     }
 
     /// The chunks for a JS handle, and a sender to settle once all reached
     /// JS; `None` if it is already watched
-    pub(in crate::native::tasks::orchestrator) fn watch_output(
+    pub(in crate::tasks::orchestrator) fn watch_output(
         &self,
     ) -> Option<(OutputChunks, oneshot::Sender<()>)> {
         let mut watch = self.output_watch.borrow_mut();
@@ -198,7 +196,7 @@ impl RunningTask {
     }
 
     /// Once the output a JS handle reads so far has reached it
-    pub(in crate::native::tasks::orchestrator) async fn output_flushed(&self) {
+    pub(in crate::tasks::orchestrator) async fn output_flushed(&self) {
         let (flushed_tx, flushed) = oneshot::channel();
         let sent = match &*self.output_watch.borrow() {
             Some((sender, _)) => sender.send(Forwarded::Flush(flushed_tx)).is_ok(),
@@ -210,7 +208,7 @@ impl RunningTask {
     }
 
     /// Once the output a JS handle reads has reached it, and no more goes on
-    pub(in crate::native::tasks::orchestrator) async fn output_drained(&self) {
+    pub(in crate::tasks::orchestrator) async fn output_drained(&self) {
         let watch = self.output_watch.borrow_mut().take();
         if let Some((sender, drained)) = watch {
             drop(sender);
@@ -219,15 +217,15 @@ impl RunningTask {
     }
 
     /// Records a kill, `signal ?? 'SIGTERM'` as JS keeps it; the signal to send
-    pub(in crate::native::tasks::orchestrator) fn mark_killed(
+    pub(in crate::tasks::orchestrator) fn mark_killed(
         &self,
-        signal: Option<&Either<String, i32>>,
+        signal: Option<&ProcessSignal>,
     ) -> &'static str {
         let sent = normalize_signal(signal).unwrap_or("SIGTERM");
         let code = match signal {
             None => signal_code("SIGTERM"),
-            Some(Either::A(name)) => signal_code(name),
-            Some(Either::B(_)) => 128,
+            Some(ProcessSignal::Name(name)) => signal_code(name),
+            Some(ProcessSignal::Number(_)) => 128,
         };
         self.kill.set(Some((sent, code)));
         sent
@@ -242,7 +240,7 @@ impl RunningTask {
         self.kill.get().map(|(signal, _)| signal)
     }
 
-    pub(in crate::native::tasks::orchestrator) async fn wait_started(&self) {
+    pub(in crate::tasks::orchestrator) async fn wait_started(&self) {
         let _ = self.started.subscribe().wait_for(|started| *started).await;
     }
 
@@ -253,12 +251,12 @@ impl RunningTask {
     }
 
     /// Whether a command is still running or read, as after a `readyWhen` match
-    pub(in crate::native::tasks::orchestrator) fn commands_left(&self) -> bool {
+    pub(in crate::tasks::orchestrator) fn commands_left(&self) -> bool {
         *self.watched.borrow() > 0 || !self.pids.borrow().is_empty()
     }
 
     /// Once no command is left
-    pub(in crate::native::tasks::orchestrator) async fn commands_gone(&self) {
+    pub(in crate::tasks::orchestrator) async fn commands_gone(&self) {
         let mut watched = self.watched.subscribe();
         let _ = watched.wait_for(|_| !self.commands_left()).await;
     }
@@ -277,10 +275,7 @@ impl RunningTask {
     }
 
     /// `RunningNodeProcess.kill`: `signal` to the tree, then wait briefly for the end
-    pub(in crate::native::tasks::orchestrator) async fn kill(
-        &self,
-        signal: Option<&Either<String, i32>>,
-    ) {
+    pub(in crate::tasks::orchestrator) async fn kill(&self, signal: Option<&ProcessSignal>) {
         let signal = self.mark_killed(signal);
         let running: Vec<u32> = self.pids.borrow().keys().copied().collect();
         let pids = match self.resignals.get() {
@@ -288,7 +283,7 @@ impl RunningTask {
             false => self.first_signals(running),
         };
         futures::future::join_all(pids.into_iter().map(|pid| {
-            kill_process_tree_graceful(pid as i32, Some(Either::A(signal.into())), None)
+            kill_process_tree_graceful(pid as i32, Some(ProcessSignal::Name(signal.into())), None)
         }))
         .await;
         let mut done = self.done.subscribe();
@@ -303,8 +298,8 @@ impl RunningTask {
 #[cfg(test)]
 mod tests {
     use super::RunningTask;
-    use crate::native::tasks::orchestrator::command_planning::TaskPlan;
-    use napi::Either;
+    use crate::pseudo_terminal::process_killer::ProcessSignal;
+    use crate::tasks::orchestrator::command_planning::TaskPlan;
 
     fn handle() -> RunningTask {
         RunningTask::new(TaskPlan::Noop, |_, _| unreachable!())
@@ -313,7 +308,7 @@ mod tests {
     #[test]
     fn a_kill_keeps_the_code_js_gives_its_signal() {
         let handle = handle();
-        let name = |s: &str| Some(Either::A(s.to_string()));
+        let name = |s: &str| Some(ProcessSignal::Name(s.to_string()));
         for (signal, sent, code) in [
             (None, "SIGTERM", 143),
             (name("SIGHUP"), "SIGHUP", 129),
@@ -321,7 +316,7 @@ mod tests {
             (name("SIGQUIT"), "SIGQUIT", 131),
             (name("SIGTERM"), "SIGTERM", 143),
             (name("SIGKILL"), "SIGKILL", 128),
-            (Some(Either::B(2)), "SIGINT", 128),
+            (Some(ProcessSignal::Number(2)), "SIGINT", 128),
         ] {
             assert_eq!(handle.mark_killed(signal.as_ref()), sent);
             assert_eq!(handle.killed_code(), Some(code), "{signal:?}");

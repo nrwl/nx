@@ -14,7 +14,7 @@ use super::target_merging::{
 };
 use super::utils::{is_truthy, js_to_string};
 use super::value::{Object, Value, js_insert};
-use crate::native::config::project::{
+use nx_project_graph::config::project::{
     ProjectConfiguration, TargetConfiguration, TargetUltracacheSettings,
 };
 

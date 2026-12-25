@@ -189,7 +189,7 @@ process.exit(ranBefore ? 0 : 1);`
             env: {
               NX_DAEMON: 'false',
               NAPI_RS_FORCE_WASI: 'error',
-              NX_NATIVE_LOGGING: 'nx::native::db=trace',
+              NX_NATIVE_LOGGING: 'nx_core::db=trace',
             },
             timeout: 120_000,
           }

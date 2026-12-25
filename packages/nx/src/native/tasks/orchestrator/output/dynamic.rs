@@ -5,15 +5,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use napi_derive::napi;
-
 use super::{
     self as output, CROSS, ELLIPSIS, EXTENDED_LEFT_PAD, FAILED_TO_PRINT, LEFT_PAD, NEXT_TRACK, Out,
     OutputResult, OutputTask, SPACER, TICK, parse_status,
 };
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::terminal::{self, EOL};
-use crate::native::tui::status_icons::THROBBER_CHARS;
+use crate::tasks::task_status::TaskStatus;
+use crate::terminal::{self, EOL};
+use crate::tui::status_icons::THROBBER_CHARS;
 
 const ARROW_RIGHT: &str = "\u{2192}";
 
@@ -87,7 +85,6 @@ pub(super) struct State {
     stopped_by_signal: bool,
 }
 
-#[napi]
 pub struct DynamicOutput(Arc<Mutex<State>>);
 
 /// `prettyTime` of an elapsed time, with no smallest unit
@@ -110,7 +107,6 @@ pub(super) fn pretty_time(elapsed: Duration) -> String {
         .unwrap_or_default()
 }
 
-#[napi]
 impl DynamicOutput {
     pub fn new(options: DynamicOutputOptions) -> Self {
         let index = options
@@ -149,7 +145,6 @@ impl DynamicOutput {
 
     /// What `startCommand` writes, and whether rendering is done, as run-many's
     /// is with no projects. JS calls it once its own writes are out
-    #[napi]
     pub fn write_start(&self) -> bool {
         let mut state = self.lock();
         let mut out = state.out();
@@ -159,13 +154,11 @@ impl DynamicOutput {
     }
 
     /// Where JS builds its renderer, after `getRunner`, which this predates
-    #[napi]
     pub fn start_clock(&self) {
         self.lock().start = Instant::now();
     }
 
     /// What `endCommand` writes; JS calls it once its own writes are out
-    #[napi]
     pub fn write_end(&self) {
         let mut state = self.lock();
         state.ticking = false;
@@ -178,7 +171,6 @@ impl DynamicOutput {
         terminal::send(out.pieces);
     }
 
-    #[napi]
     pub fn start_tasks(&self, tasks: Vec<OutputTask>) {
         let mut state = self.lock();
         let mut out = state.out();
@@ -205,7 +197,6 @@ impl DynamicOutput {
         }
     }
 
-    #[napi]
     pub fn print_task_terminal_output(
         &self,
         task: OutputTask,
@@ -227,7 +218,6 @@ impl DynamicOutput {
         }
     }
 
-    #[napi]
     pub fn end_tasks(&self, results: Vec<OutputResult>) {
         let mut state = self.lock();
         let mut out = state.out();
@@ -242,18 +232,15 @@ impl DynamicOutput {
         terminal::send(out.pieces);
     }
 
-    #[napi]
     pub fn set_columns(&self, columns: Option<u32>) {
         self.lock().options.columns = columns;
     }
 
     /// `clearInterval`, for an exit or the end of rendering
-    #[napi]
     pub fn stop(&self) {
         self.lock().ticking = false;
     }
 
-    #[napi]
     pub fn stop_by_signal(&self) {
         let mut state = self.lock();
         state.stopped_by_signal = true;

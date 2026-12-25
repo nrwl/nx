@@ -1,17 +1,13 @@
-use crate::native::glob::escape_glob_literal;
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::hashing::dep_outputs::get_dep_output;
-use crate::native::tasks::hashing::hashers::{
-    OnceCache, parse_group, scope_roots, validate_files_globs,
-};
-use crate::native::tasks::hashing::inputs::{
-    SplitInputs, expand_single_project_inputs, get_named_inputs,
-};
-use crate::native::tasks::hashing::plan::{Plan, PlanBuilder};
-use crate::native::tasks::types::{CwdMode, HashInstruction, JsonFileSetInput, Task, TaskGraph};
-use crate::native::tasks::utils;
-use crate::native::types::Input;
-use crate::native::utils::{MatchRules, find_matching_projects, find_unmatched_patterns};
+use crate::glob::escape_glob_literal;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::hashing::dep_outputs::get_dep_output;
+use crate::tasks::hashing::hashers::{OnceCache, parse_group, scope_roots, validate_files_globs};
+use crate::tasks::hashing::inputs::{SplitInputs, expand_single_project_inputs, get_named_inputs};
+use crate::tasks::hashing::plan::{Plan, PlanBuilder};
+use crate::tasks::types::{CwdMode, HashInstruction, JsonFileSetInput, Task, TaskGraph};
+use crate::tasks::utils;
+use crate::types::Input;
+use crate::utils::{MatchRules, find_matching_projects, find_unmatched_patterns};
 use itertools::Itertools;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -565,8 +561,8 @@ impl HashPlanner {
 
     /// An `always` input is kept on purpose, so a pattern that selects nothing
     /// is a mistake (a typo, a renamed project) rather than an empty selection.
-    /// napi hands JavaScript only an `anyhow` error's outermost context, so the
-    /// task id goes in the message itself.
+    /// JavaScript sees only an `anyhow` error's outermost context, so the task
+    /// id goes in the message itself.
     fn ensure_every_pattern_matches(
         &self,
         task_id: &str,
@@ -696,10 +692,9 @@ pub(super) fn find_external_dependency_node_names<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::hashing::{ExternalNode, Project, Target};
-    use crate::native::tasks::hashing::hashers::FileSet;
-    use crate::native::types::NxJson;
-    use napi::bindgen_prelude::External;
+    use crate::project_graph::hashing::{ExternalNode, Project, Target};
+    use crate::tasks::hashing::hashers::FileSet;
+    use crate::types::NxJson;
 
     #[test]
     fn token_resolution_escapes_the_substituted_root_and_name() {
@@ -809,8 +804,8 @@ mod tests {
 
     #[test]
     fn external_dependencies_input_hashes_every_version_without_a_bare_registry_node() {
-        use crate::native::config::project::{InputDefinition, InputEntry};
-        use crate::native::test_utils::task_graph;
+        use crate::test_utils::task_graph;
+        use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
         for with_link in [false, true] {
             let mut nodes = vec![
@@ -854,7 +849,7 @@ mod tests {
                     named_inputs: None,
                     max_cache_size: None,
                 },
-                &External::new(Arc::new(graph)),
+                &Arc::new(graph),
             );
             let plans = planner
                 .get_plans_materialized(
@@ -881,9 +876,9 @@ mod tests {
 
     #[test]
     fn another_projects_input_carries_its_externals_env_and_runtime() {
-        use crate::native::config::project::{InputDefinition, InputEntry};
-        use crate::native::config::ts_types::StringOrStrings;
-        use crate::native::test_utils::task_graph;
+        use crate::test_utils::task_graph;
+        use nx_project_graph::config::project::{InputDefinition, InputEntry};
+        use nx_project_graph::config::ts_types::StringOrStrings;
 
         let caret = || InputEntry::Named("^probeext".to_string());
         let selected_project = || {
@@ -970,7 +965,7 @@ mod tests {
                     named_inputs: None,
                     max_cache_size: None,
                 },
-                &External::new(Arc::new(graph)),
+                &Arc::new(graph),
             );
             let plans = planner
                 .get_plans_materialized(
@@ -1003,13 +998,10 @@ mod tests {
 #[cfg(test)]
 mod nested_project_tests {
     use super::*;
-    use crate::native::config::project::{InputDefinition, InputEntry};
-    use crate::native::project_graph::hashing::{Project, Target};
-    use crate::native::test_utils::{
-        excluding_unstable_files, including_unstable_files, task_graph,
-    };
-    use crate::native::types::NxJson;
-    use napi::bindgen_prelude::External;
+    use crate::project_graph::hashing::{Project, Target};
+    use crate::test_utils::{excluding_unstable_files, including_unstable_files, task_graph};
+    use crate::types::NxJson;
+    use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
     /// `gradle` holds `batch-runner`; only `gradle:build` declares inputs.
     fn planner() -> HashPlanner {
@@ -1062,7 +1054,7 @@ mod nested_project_tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(graph)),
+            &Arc::new(graph),
         )
     }
 
@@ -1118,7 +1110,7 @@ mod nested_project_tests {
 
     #[test]
     fn a_recorded_read_naming_a_project_root_belongs_to_that_project() {
-        use crate::native::test_utils::ultracache_configurations;
+        use crate::test_utils::ultracache_configurations;
 
         let (_dir, configurations) = ultracache_configurations(&[(
             "gradle:build",
@@ -1169,8 +1161,8 @@ mod nested_project_tests {
 
     #[test]
     fn a_recording_hashes_a_nested_project_only_through_its_own_globs() {
-        use crate::native::tasks::hashing::hashers::{Source, expand_globs};
-        use crate::native::test_utils::ultracache_configurations;
+        use crate::tasks::hashing::hashers::{Source, expand_globs};
+        use crate::test_utils::ultracache_configurations;
         use assert_fs::TempDir;
         use assert_fs::prelude::*;
 

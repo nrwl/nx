@@ -1,7 +1,7 @@
 //! The JS side of the orchestrator. The run loop decides; the host does the
 //! work only JS can, such as hashing, the JS remote caches and the JS life cycles.
 
-pub use crate::native::tasks::task_status::TaskStatus;
+pub use crate::tasks::task_status::TaskStatus;
 use std::collections::HashMap;
 
 use futures::future::LocalBoxFuture;
@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 
 use super::life_cycle::Printed;
 use super::output::Entry;
-use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
-use crate::native::tasks::types::Task;
-pub use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
-use crate::native::tui::lifecycle::PerformanceSummaryPayload;
+use crate::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
+use crate::tasks::types::Task;
+pub use crate::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
+use crate::tui::lifecycle::PerformanceSummaryPayload;
 
 pub trait Host {
     /// One host operation, named by `kind`, with a JSON payload and result
@@ -65,26 +65,6 @@ pub struct TaskResult {
     pub code: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub terminal_output: Option<String>,
-}
-
-#[napi_derive::napi(object)]
-pub struct OrchestratorTaskResult {
-    pub task_id: String,
-    #[napi(ts_type = "string")]
-    pub status: String,
-    pub code: i32,
-    pub terminal_output: Option<String>,
-}
-
-impl From<TaskResult> for OrchestratorTaskResult {
-    fn from(r: TaskResult) -> Self {
-        Self {
-            task_id: r.task_id,
-            status: r.status.as_str().into(),
-            code: r.code,
-            terminal_output: r.terminal_output,
-        }
-    }
 }
 
 /// A task Rust hashed: what `createHashDetails` would put on the task
@@ -172,8 +152,8 @@ pub struct EdgePayload {
     pub inputs: Option<bool>,
 }
 
-impl From<&crate::native::tasks::types::TaskGraphEdge> for EdgePayload {
-    fn from(e: &crate::native::tasks::types::TaskGraphEdge) -> Self {
+impl From<&crate::tasks::types::TaskGraphEdge> for EdgePayload {
+    fn from(e: &crate::tasks::types::TaskGraphEdge) -> Self {
         Self {
             id: e.id.clone(),
             wait_for: e.wait_for.clone(),

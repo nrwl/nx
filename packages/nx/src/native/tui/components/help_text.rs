@@ -6,8 +6,8 @@ use ratatui::{
     widgets::Widget,
 };
 
-use crate::native::tui::components::nx_paragraph::NxParagraph;
-use crate::native::tui::theme::THEME;
+use crate::tui::components::nx_paragraph::NxParagraph;
+use crate::tui::theme::THEME;
 
 /// Columns between adjacent help items.
 const ITEM_SEPARATOR: &str = "  ";

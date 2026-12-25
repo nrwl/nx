@@ -13,9 +13,9 @@ use tracing::{debug, trace};
 
 use super::dependency_closure::walk_dependencies;
 use super::plan_ids::referenced_ids;
-use crate::native::glob::{normalize_glob, parse_glob, partition_glob};
-use crate::native::tasks::hashing::hashers::{Positive, ProjectScope};
-use crate::native::tasks::types::{HashInstruction, HashPlans, TaskGraph};
+use crate::glob::{normalize_glob, parse_glob, partition_glob};
+use crate::tasks::hashing::hashers::{Positive, ProjectScope};
+use crate::tasks::types::{HashInstruction, HashPlans, TaskGraph};
 
 /// Consumer task id -> the upstream task ids whose declared outputs it reads.
 /// Searched over the whole dependency closure: `TaskOutput` does not keep its
@@ -65,8 +65,8 @@ fn producers_by_consumer(
                 consumer,
                 &plan
                     .only(
-                        crate::native::tasks::hashing::plan::kind::DISK
-                            | crate::native::tasks::hashing::plan::kind::OUTPUT,
+                        crate::tasks::hashing::plan::kind::DISK
+                            | crate::tasks::hashing::plan::kind::OUTPUT,
                     )
                     .ids(),
                 reads,
@@ -262,8 +262,8 @@ pub(super) fn is_path_prefix(prefix: &str, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::Task;
-    use crate::native::test_utils::{edges_to, hash_plans, strings, task_graph};
+    use crate::tasks::types::Task;
+    use crate::test_utils::{edges_to, hash_plans, strings, task_graph};
     use std::sync::Arc;
 
     fn edges(
@@ -553,11 +553,10 @@ mod tests {
     /// instead of silently unlinking every producer.
     #[test]
     fn a_planned_task_output_still_names_its_producer() {
-        use crate::native::config::project::{InputDefinition, InputEntry};
-        use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
-        use crate::native::tasks::hashing::hash_planner::HashPlanner;
-        use crate::native::types::NxJson;
-        use napi::bindgen_prelude::External;
+        use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
+        use crate::tasks::hashing::hash_planner::HashPlanner;
+        use crate::types::NxJson;
+        use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
         let target = |reads_outputs: bool| Target {
             executor: None,
@@ -608,7 +607,7 @@ mod tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(graph)),
+            &Arc::new(graph),
         );
         let plans = planner
             .get_plans_internal(vec!["app:build", "ui:build"], &graph_of_tasks(), None, &[])

@@ -4,18 +4,17 @@
 
 use std::collections::BTreeMap;
 
-use napi::bindgen_prelude::Either3;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::super::napi::build_output;
 use super::dynamic::DynamicOutput;
+use super::settings::{RunOutput, build_output};
 use super::static_output::TerminalOutput;
 use super::test_colors;
 use super::tui_summary::TuiSummary;
-use crate::native::terminal::{Lines, capture};
-use crate::native::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
+use crate::terminal::{Lines, capture};
+use crate::tui::components::tasks_list::TaskStatus as TuiTaskStatus;
 
 #[derive(Deserialize)]
 struct Call {
@@ -81,7 +80,7 @@ impl Call {
                 "printTaskTerminalOutput" => {
                     r.print_task_terminal_output(self.arg(0), self.arg(1), self.arg(2))
                 }
-                // JS sends the napi enum's number
+                // JS sends the enum's number
                 "setTaskStatus" => r.set_task_status(
                     self.arg(0),
                     match self.arg::<u32>(1) {
@@ -105,9 +104,9 @@ fn written(calls: &[Call]) -> Vec<(String, String)> {
     let new = &calls[0];
     assert_eq!(new.op, "createOutput");
     let mut renderer = match build_output(new.arg(0), new.arg(1)).unwrap() {
-        Either3::A(output) => Renderer::Static(Box::new(output)),
-        Either3::B(output) => Renderer::Dynamic(output),
-        Either3::C(output) => Renderer::Tui(Box::new(output)),
+        RunOutput::Static(output) => Renderer::Static(Box::new(output)),
+        RunOutput::Dynamic(output) => Renderer::Dynamic(output),
+        RunOutput::Tui(output) => Renderer::Tui(Box::new(output)),
     };
     let pieces = capture::sent(|| {
         for call in &calls[1..] {

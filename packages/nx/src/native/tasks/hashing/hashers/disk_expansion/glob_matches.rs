@@ -7,7 +7,7 @@ use anyhow::Result;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::native::walker::PathPredicate;
+use crate::walker::PathPredicate;
 
 /// Paths sorted by workspace-relative path, by id.
 pub(crate) trait SortedPaths {

@@ -4,7 +4,6 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
-use napi::bindgen_prelude::{External, JsObjectValue, Object};
 use rayon::prelude::*;
 use rusqlite::{params, types::Value};
 use tracing::debug;
@@ -15,47 +14,60 @@ use super::{
     UltracacheConfigurationImportOptions, UltracacheConfigurationResolution,
     UltracacheConfigurations, files,
 };
-use crate::native::db::connection::NxDbConnection;
-use crate::native::utils::time::current_timestamp_millis;
+use crate::db::connection::NxDbConnection;
+use crate::utils::time::current_timestamp_millis;
 
 pub type Db = Arc<Mutex<NxDbConnection>>;
 
-/// The workspace database's Ultracache configurations, pinned by commit and fetch time.
-#[napi]
 #[derive(Clone)]
 pub struct UltracacheConfigurationStore {
     db: Db,
 }
 
-fn invalid_response(error: impl std::fmt::Display) -> napi::Error<String> {
-    napi::Error::new(
-        "INVALID_RESPONSE".into(),
-        format!("Nx Cloud returned unreadable Ultracache configurations: {error}"),
-    )
+/// `status` is the error code JS sees: `STORE_UNAVAILABLE`, `INVALID_RESPONSE`
+/// or `WRITE_FAILED`.
+#[derive(Debug)]
+pub struct StoreError {
+    pub status: &'static str,
+    pub reason: String,
 }
 
-#[napi]
+impl StoreError {
+    pub fn invalid_response(error: impl std::fmt::Display) -> Self {
+        Self {
+            status: "INVALID_RESPONSE",
+            reason: format!("Nx Cloud returned unreadable Ultracache configurations: {error}"),
+        }
+    }
+
+    fn write_failed(error: impl std::fmt::Display) -> Self {
+        Self {
+            status: "WRITE_FAILED",
+            reason: error.to_string(),
+        }
+    }
+}
+
 impl UltracacheConfigurationStore {
-    #[napi(constructor)]
-    pub fn new(
-        #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] db: &External<Db>,
-    ) -> napi::Result<Self, String> {
+    pub fn new(db: &Db) -> Result<Self, StoreError> {
         // Existing workspace databases acquire the new tables on first use.
         db.lock()
             .unwrap()
             .execute_batch(SCHEMA)
-            .map_err(|err| napi::Error::new("STORE_UNAVAILABLE".into(), err.to_string()))?;
+            .map_err(|err| StoreError {
+                status: "STORE_UNAVAILABLE",
+                reason: err.to_string(),
+            })?;
         Ok(Self { db: Arc::clone(db) })
     }
 
-    /// Compatibility with consumers of the original native JSON importer.
-    #[napi(js_name = "import")]
     pub fn import_set(
         &self,
         options: UltracacheConfigurationImportOptions,
-    ) -> napi::Result<UltracacheConfigurations, String> {
+    ) -> Result<UltracacheConfigurations, StoreError> {
         let entries: HashMap<String, LegacyEntry> =
-            serde_json::from_str(&options.configurations_json).map_err(invalid_response)?;
+            serde_json::from_str(&options.configurations_json)
+                .map_err(StoreError::invalid_response)?;
         let mut set = CompactSet::default();
         for (id, entry) in entries {
             set.add_legacy(id, entry.inputs, entry.include_unstable_files);
@@ -64,74 +76,41 @@ impl UltracacheConfigurationStore {
         self.publish(options.requested_commit, set, None)
     }
 
-    /// Imports the older Cloud API one JS property at a time.
-    #[napi]
+    /// Each task's inputs and `includeUnstableFiles`, in the order the older
+    /// Cloud API listed them.
     pub fn import_entries(
         &self,
         requested_commit: String,
-        #[napi(
-            ts_arg_type = "Readonly<Record<string, { commit: string; inputs: readonly string[]; includeUnstableFiles?: boolean }>>"
-        )]
-        configurations: Object<'_>,
-    ) -> napi::Result<UltracacheConfigurations, String> {
+        entries: Vec<(String, Vec<String>, Option<bool>)>,
+    ) -> Result<UltracacheConfigurations, StoreError> {
         let mut set = CompactSet::default();
-        for id in Object::keys(&configurations).map_err(invalid_response)? {
-            if !configurations
-                .has_own_property(&id)
-                .map_err(invalid_response)?
-            {
-                continue;
-            }
-            let entry = configurations
-                .get::<Object>(&id)
-                .map_err(invalid_response)?
-                .ok_or_else(|| invalid_response("missing task configuration"))?;
-            entry
-                .get::<String>("commit")
-                .map_err(invalid_response)?
-                .ok_or_else(|| invalid_response("missing commit"))?;
-            let inputs = entry
-                .get::<Vec<String>>("inputs")
-                .map_err(invalid_response)?
-                .ok_or_else(|| invalid_response("missing inputs"))?;
-            let include_unstable_files = entry
-                .get::<Option<bool>>("includeUnstableFiles")
-                .map_err(invalid_response)?
-                .flatten();
+        for (id, inputs, include_unstable_files) in entries {
             set.add_legacy(id, inputs, include_unstable_files);
         }
         self.publish(requested_commit, set, None)
     }
 
-    /// Verifies and imports the immutable manifest and its referenced objects,
-    /// unless `get` already returns the set this manifest stored.
-    #[napi]
     pub fn import_files(
         &self,
         requested_commit: String,
         manifest_path: PathBuf,
         files_directory: PathBuf,
-    ) -> napi::Result<UltracacheConfigurations, String> {
-        let manifest = files::read_manifest(&manifest_path).map_err(invalid_response)?;
+    ) -> Result<UltracacheConfigurations, StoreError> {
+        let manifest =
+            files::read_manifest(&manifest_path).map_err(StoreError::invalid_response)?;
         if let Some(stored) = self.stored_bundle(&requested_commit, &manifest.sha) {
             return Ok(stored);
         }
-        let set = files::read(&manifest, &files_directory).map_err(invalid_response)?;
+        let set = files::read(&manifest, &files_directory).map_err(StoreError::invalid_response)?;
         self.publish(requested_commit, set, Some(&manifest.sha))
     }
 
-    /// The newest stored set for this commit, reading only its summary. A set
-    /// in the second half of its retention is not returned, so a run that
-    /// starts from this has the other half before a publish deletes its set.
-    #[napi]
     pub fn get(&self, commit: String) -> Option<UltracacheConfigurations> {
         let fresh = current_timestamp_millis() - RETENTION_MILLIS / 2;
         self.open(commit, None)
             .filter(|stored| stored.resolution_ref().fetched_at >= fresh)
     }
 
-    /// The exact version handed to the worker by its coordinator.
-    #[napi]
     pub fn get_version(&self, commit: String, fetched_at: i64) -> Option<UltracacheConfigurations> {
         self.open(commit, Some(fetched_at))
     }
@@ -235,8 +214,8 @@ impl UltracacheConfigurationStore {
         commit: String,
         set: CompactSet,
         manifest_sha: Option<&str>,
-    ) -> napi::Result<UltracacheConfigurations, String> {
-        let start = crate::native::profiler::start();
+    ) -> Result<UltracacheConfigurations, StoreError> {
+        let start = crate::profiler::start();
         let tasks = set.tasks.len() as u32;
         // A page can also describe recorded outputs and other tasks in the workspace.
         // Persist only the strings this snapshot needs for hashing.
@@ -298,8 +277,8 @@ impl UltracacheConfigurationStore {
                 conn.execute(delete, [expired])?;
             }
             Ok((version, fetched_at))
-        }).map_err(|err| napi::Error::new("WRITE_FAILED".into(), err.to_string()))?;
-        crate::native::profiler::record("ultracache::publish", start);
+        }).map_err(StoreError::write_failed)?;
+        crate::profiler::record("ultracache::publish", start);
         Ok(UltracacheConfigurations::new(
             UltracacheConfigurationResolution {
                 requested_commit: commit,

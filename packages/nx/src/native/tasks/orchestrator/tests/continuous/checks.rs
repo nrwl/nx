@@ -504,7 +504,7 @@ fn a_server_s_check_reads_its_env_file_only_as_js_builds_it() {
             .unwrap()
     });
     assert!(
-        matches!(&start, crate::native::tasks::orchestrator::StartOutcome::Noop(output) if output.contains(&enoent)),
+        matches!(&start, crate::tasks::orchestrator::StartOutcome::Noop(output) if output.contains(&enoent)),
         "{:#?}",
         host.log.borrow()
     );

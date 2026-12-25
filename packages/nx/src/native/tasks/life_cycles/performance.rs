@@ -4,12 +4,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use napi_derive::napi;
-
 use super::{EndedTask, LifeCycle};
-use crate::native::tasks::graph::{EdgeKind, IndexedTaskGraph};
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::tasks::types::TaskGraphEdge;
+use crate::tasks::graph::{EdgeKind, IndexedTaskGraph};
+use crate::tasks::task_status::TaskStatus;
+use crate::tasks::types::TaskGraphEdge;
 
 /// Gap (ms) still counted as the same pre-dispatch hashing phase
 const PRE_DISPATCH_HASH_GAP: f64 = 1000.0;
@@ -27,7 +25,6 @@ struct Timing {
 }
 
 /// What JS knows of the run's environment, which the summary reads
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct PerformanceEnv {
     /// The `hash*` measures JS made, as absolute `[start, end]` epoch ms
@@ -40,7 +37,6 @@ pub struct PerformanceEnv {
     pub cores: f64,
 }
 
-#[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct TaskDurationRow {
@@ -49,7 +45,6 @@ pub struct TaskDurationRow {
 }
 
 /// JS's `PerformanceSummary`, from `performance-analysis.ts`
-#[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct PerformanceSummary {
@@ -64,7 +59,6 @@ pub struct PerformanceSummary {
     pub coordinator_overhead: f64,
     pub parallel: f64,
     pub cores: f64,
-    #[napi(js_name = "isCI")]
     #[cfg_attr(test, serde(rename = "isCI"))]
     pub is_ci: bool,
     pub can_distribute: bool,
@@ -629,9 +623,9 @@ mod tests {
     use serde::Deserialize;
 
     use super::*;
-    use crate::native::tasks::graph::TaskIdx;
-    use crate::native::tasks::types::TaskGraphEdge;
-    use crate::native::tasks::types::{Task, TaskTarget};
+    use crate::tasks::graph::TaskIdx;
+    use crate::tasks::types::TaskGraphEdge;
+    use crate::tasks::types::{Task, TaskTarget};
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]

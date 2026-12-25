@@ -1,7 +1,12 @@
 //! The caches a run reads and writes: the local one, the remote ones, and
 //! the daemon's record of which outputs are on disk
 
+use std::future::Future;
+
+use tokio::runtime::Handle;
+
 use super::*;
+use crate::cache::errors::HttpRemoteCacheErrors;
 
 /// The local cache: `NxCache`, shared with JS. Its calls block, so they run
 /// off this thread.
@@ -39,9 +44,8 @@ pub trait LocalCache: Send + Sync {
     fn files_in_sync(&self) -> anyhow::Result<bool>;
     /// `batchOutputPathForKey`: where a batch's worker log is captured
     fn batch_output_path(&self, key: &str) -> String {
-        let dir = crate::native::cache::cache::batch_outputs_path(std::path::Path::new(
-            &self.cache_directory(),
-        ));
+        let dir =
+            crate::cache::cache::batch_outputs_path(std::path::Path::new(&self.cache_directory()));
         dir.join(format!("{key}.log"))
             .to_string_lossy()
             .into_owned()
@@ -128,7 +132,7 @@ impl LocalCache for NxCache {
     fn finish_run(&self) -> anyhow::Result<()> {
         self.remove_old_cache_records()?;
         // Batch workers write these logs whichever cache is active
-        crate::native::cache::cache::sweep_batch_outputs(self.cache_directory.clone().into())
+        crate::cache::cache::sweep_batch_outputs(self.cache_directory.clone().into())
     }
 }
 
@@ -137,20 +141,62 @@ fn pin_holder() -> String {
     format!("nx:{}", std::process::id())
 }
 
+/// Why a remote cache call failed: a fatal error stops the run or fails the
+/// task, and any other only warns
+#[derive(Debug, Clone)]
+pub struct RemoteCacheError {
+    pub fatal: bool,
+    pub message: String,
+}
+
+impl RemoteCacheError {
+    pub fn fatal(message: impl Into<String>) -> Self {
+        Self {
+            fatal: true,
+            message: message.into(),
+        }
+    }
+
+    pub fn recoverable(message: impl Into<String>) -> Self {
+        Self {
+            fatal: false,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<HttpRemoteCacheErrors> for RemoteCacheError {
+    fn from(error: HttpRemoteCacheErrors) -> Self {
+        Self {
+            fatal: error.is_fatal(),
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<anyhow::Error> for RemoteCacheError {
+    fn from(error: anyhow::Error) -> Self {
+        match error.downcast::<HttpRemoteCacheErrors>() {
+            Ok(error) => error.into(),
+            Err(error) => Self::recoverable(error.to_string()),
+        }
+    }
+}
+
 /// A remote cache: the self-hosted HTTP one, or one only JS can load
 pub trait RemoteCache {
     fn retrieve(
         &self,
         hash: String,
         cache_directory: String,
-    ) -> LocalBoxFuture<'static, ::napi::Result<Option<CachedResult>>>;
+    ) -> LocalBoxFuture<'static, Result<Option<CachedResult>, RemoteCacheError>>;
     fn store(
         &self,
         hash: String,
         cache_directory: String,
         terminal_output: String,
         code: u32,
-    ) -> LocalBoxFuture<'static, ::napi::Result<bool>>;
+    ) -> LocalBoxFuture<'static, Result<bool, RemoteCacheError>>;
 }
 
 pub type RemoteCacheSource = Box<dyn Fn() -> Rc<dyn RemoteCache>>;
@@ -168,56 +214,73 @@ pub trait OutputsDaemon {
     ) -> LocalBoxFuture<'static, anyhow::Result<()>>;
 }
 
-impl OutputsDaemon for DaemonClient {
+/// A client whose calls run on a multi-thread runtime that outlives this run's
+pub struct OnRuntime<T> {
+    pub inner: T,
+    pub runtime: Handle,
+}
+
+impl<T> OnRuntime<T> {
+    /// Runs `work` there; `dropped` is the error if it never finishes
+    fn run<R: Send + 'static, E: Send + 'static>(
+        &self,
+        work: impl Future<Output = Result<R, E>> + Send + 'static,
+        dropped: impl FnOnce() -> E + 'static,
+    ) -> LocalBoxFuture<'static, Result<R, E>> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.runtime.spawn(async move {
+            let _ = tx.send(work.await);
+        });
+        async move { rx.await.unwrap_or_else(|_| Err(dropped())) }.boxed_local()
+    }
+}
+
+fn dropped_daemon_request() -> anyhow::Error {
+    anyhow!("The daemon request was dropped")
+}
+
+/// The client's connection outlives this run's runtime
+impl OutputsDaemon for OnRuntime<DaemonClient> {
     fn outputs_match(
         &self,
         data: Vec<TaskOutputs>,
     ) -> LocalBoxFuture<'static, anyhow::Result<Vec<bool>>> {
-        let client = self.clone();
-        on_daemon_runtime(async move {
+        let client = self.inner.clone();
+        let request = async move {
             let request = DaemonRequest::OutputsHashesMatchBatch { data };
-            client.request(request, None).await
-        })
+            Ok(client.request(request, None).await?)
+        };
+        self.run(request, dropped_daemon_request)
     }
 
     fn record_outputs(
         &self,
         data: Vec<TaskOutputs>,
     ) -> LocalBoxFuture<'static, anyhow::Result<()>> {
-        let client = self.clone();
-        on_daemon_runtime(async move {
+        let client = self.inner.clone();
+        let request = async move {
             let request = DaemonRequest::RecordOutputsHashBatch { data };
-            client.request_raw(request, None).await.map(drop)
-        })
+            client.request_raw(request, None).await?;
+            Ok(())
+        };
+        self.run(request, dropped_daemon_request)
     }
 }
 
-/// On napi's runtime: the client's connection outlives this run's
-fn on_daemon_runtime<T: Send + 'static>(
-    request: impl std::future::Future<Output = Result<T, DaemonClientError>> + Send + 'static,
-) -> LocalBoxFuture<'static, anyhow::Result<T>> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    ::napi::bindgen_prelude::spawn(async move {
-        let _ = tx.send(request.await);
-    });
-    async move {
-        let sent = rx.await;
-        Ok(sent.map_err(|_| anyhow!("The daemon request was dropped"))??)
-    }
-    .boxed_local()
+fn dropped_remote_cache_call() -> RemoteCacheError {
+    RemoteCacheError::recoverable("The remote cache call was dropped")
 }
 
-/// On napi's multi-thread runtime, as packing and unpacking block
-impl RemoteCache for Arc<HttpRemoteCache> {
+/// Packing and unpacking block, so they need the multi-thread runtime
+impl RemoteCache for OnRuntime<Arc<HttpRemoteCache>> {
     fn retrieve(
         &self,
         hash: String,
         cache_directory: String,
-    ) -> LocalBoxFuture<'static, ::napi::Result<Option<CachedResult>>> {
-        let http = Arc::clone(self);
-        on_napi_runtime(async move {
-            HttpRemoteCache::retrieve(&http, hash, cache_directory.into()).await
-        })
+    ) -> LocalBoxFuture<'static, Result<Option<CachedResult>, RemoteCacheError>> {
+        let http = Arc::clone(&self.inner);
+        let call = async move { Ok(http.retrieve(hash, cache_directory.into()).await?) };
+        self.run(call, dropped_remote_cache_call)
     }
 
     fn store(
@@ -226,38 +289,23 @@ impl RemoteCache for Arc<HttpRemoteCache> {
         cache_directory: String,
         terminal_output: String,
         code: u32,
-    ) -> LocalBoxFuture<'static, ::napi::Result<bool>> {
-        let http = Arc::clone(self);
-        on_napi_runtime(async move {
-            HttpRemoteCache::store(&http, hash, cache_directory.into(), terminal_output, code).await
-        })
+    ) -> LocalBoxFuture<'static, Result<bool, RemoteCacheError>> {
+        let http = Arc::clone(&self.inner);
+        let call = async move {
+            let directory = cache_directory.into();
+            Ok(http.store(hash, directory, terminal_output, code).await?)
+        };
+        self.run(call, dropped_remote_cache_call)
     }
-}
-
-pub(in crate::native::tasks::orchestrator) fn on_napi_runtime<T: Send + 'static>(
-    work: impl std::future::Future<Output = ::napi::Result<T>> + Send + 'static,
-) -> LocalBoxFuture<'static, ::napi::Result<T>> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    ::napi::bindgen_prelude::spawn(async move {
-        let _ = tx.send(work.await);
-    });
-    async move {
-        rx.await.unwrap_or_else(|_| {
-            Err(::napi::Error::from_reason(
-                "The remote cache call was dropped",
-            ))
-        })
-    }
-    .boxed_local()
 }
 
 /// Where local misses are fetched from and new entries uploaded to
-pub(in crate::native::tasks::orchestrator) type Remote = Rc<dyn RemoteCache>;
+pub(in crate::tasks::orchestrator) type Remote = Rc<dyn RemoteCache>;
 
 /// Nx Cloud and the npm-package caches, which JS loads. JS answers a failure
 /// it degrades with `error`, and throws one `handleRemoteCacheError` rethrows
-pub(in crate::native::tasks::orchestrator) struct JsRemoteCache(
-    pub(in crate::native::tasks::orchestrator) Rc<dyn Host>,
+pub(in crate::tasks::orchestrator) struct JsRemoteCache(
+    pub(in crate::tasks::orchestrator) Rc<dyn Host>,
 );
 
 #[derive(Deserialize)]
@@ -283,18 +331,18 @@ impl JsRemoteCache {
         &self,
         kind: &'static str,
         payload: Value,
-    ) -> LocalBoxFuture<'static, ::napi::Result<Option<JsCachedResult>>> {
+    ) -> LocalBoxFuture<'static, Result<Option<JsCachedResult>, RemoteCacheError>> {
         let host = Rc::clone(&self.0);
         async move {
             let reply = host
                 .call(kind, payload)
                 .await
-                // `remote_cache_failed` passes InvalidArg on as fatal
-                .map_err(|e| ::napi::Error::new(::napi::Status::InvalidArg, format!("{e:#}")))?;
+                // `remote_cache_failed` passes a fatal error on
+                .map_err(|e| RemoteCacheError::fatal(format!("{e:#}")))?;
             let reply: JsRemoteReply = serde_json::from_value(reply)
-                .map_err(|e| ::napi::Error::new(::napi::Status::InvalidArg, e.to_string()))?;
+                .map_err(|e| RemoteCacheError::fatal(e.to_string()))?;
             match reply.error {
-                Some(message) => Err(::napi::Error::from_reason(message)),
+                Some(message) => Err(RemoteCacheError::recoverable(message)),
                 None => Ok(reply.hit),
             }
         }
@@ -307,7 +355,7 @@ impl RemoteCache for JsRemoteCache {
         &self,
         hash: String,
         cache_directory: String,
-    ) -> LocalBoxFuture<'static, ::napi::Result<Option<CachedResult>>> {
+    ) -> LocalBoxFuture<'static, Result<Option<CachedResult>, RemoteCacheError>> {
         let payload = json!({ "hash": hash, "cacheDirectory": cache_directory });
         self.call("remoteCacheRetrieve", payload)
             .map_ok(|hit| {
@@ -327,7 +375,7 @@ impl RemoteCache for JsRemoteCache {
         cache_directory: String,
         terminal_output: String,
         code: u32,
-    ) -> LocalBoxFuture<'static, ::napi::Result<bool>> {
+    ) -> LocalBoxFuture<'static, Result<bool, RemoteCacheError>> {
         let payload = json!({
             "hash": hash,
             "cacheDirectory": cache_directory,

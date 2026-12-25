@@ -1,4 +1,4 @@
-use crate::native::project_graph::utils::{ProjectRootMappings, normalize_project_root};
+use crate::project_graph::utils::{ProjectRootMappings, normalize_project_root};
 use std::path::Path;
 
 pub fn find_project_for_path<P: AsRef<Path>>(
@@ -33,10 +33,8 @@ pub fn find_project_for_path<P: AsRef<Path>>(
 
 #[cfg(test)]
 mod test {
-    use crate::native::project_graph::hashing::Project;
-    use crate::native::project_graph::utils::{
-        create_project_root_mappings, find_project_for_path,
-    };
+    use crate::project_graph::hashing::Project;
+    use crate::project_graph::utils::{create_project_root_mappings, find_project_for_path};
     use std::collections::HashMap;
 
     #[test]

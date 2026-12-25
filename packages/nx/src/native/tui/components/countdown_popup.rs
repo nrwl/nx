@@ -12,9 +12,9 @@ use ratatui::{
 use std::any::Any;
 use std::time::{Duration, Instant};
 
-use crate::native::tui::lifecycle::{Link as SummaryLink, PerformanceSummaryPayload};
-use crate::native::tui::theme::THEME;
-use crate::native::tui::utils::{format_duration, pluralize};
+use crate::tui::lifecycle::{Link as SummaryLink, PerformanceSummaryPayload};
+use crate::tui::theme::THEME;
+use crate::tui::utils::{format_duration, pluralize};
 
 use super::link::{Link, LinkRegistry};
 use super::nx_paragraph::{NxLine, NxParagraph, NxSpan, NxText};
@@ -679,7 +679,7 @@ impl Component for CountdownPopup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tui::lifecycle::{CacheStat, Link};
+    use crate::tui::lifecycle::{CacheStat, Link};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 

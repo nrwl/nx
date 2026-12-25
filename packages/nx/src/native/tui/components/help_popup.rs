@@ -1,7 +1,7 @@
 use super::{Component, Frame, ModalPopup};
-use crate::native::ide::detection::{SupportedEditor, get_current_editor};
-use crate::native::tui::action::Action;
-use crate::native::tui::components::nx_paragraph::NxParagraph;
+use crate::ide::detection::{SupportedEditor, get_current_editor};
+use crate::tui::action::Action;
+use crate::tui::components::nx_paragraph::NxParagraph;
 use color_eyre::eyre::Result;
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
@@ -14,7 +14,7 @@ use ratatui::{
 use std::any::Any;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::native::tui::theme::THEME;
+use crate::tui::theme::THEME;
 
 #[derive(Default)]
 pub struct HelpPopup {

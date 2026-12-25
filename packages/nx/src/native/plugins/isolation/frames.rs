@@ -7,13 +7,11 @@ use super::error::{Failure, IsolatedPluginClientError};
 use super::lifecycle::PluginHook;
 use super::messages::{EMIT_LOG, HookOutcome, PluginWorkerLoadResult, ResultFrame, is_result_type};
 use super::worker::Answer;
-use crate::native::daemon::messages::EmitLog;
-use crate::native::ipc::framing::{
-    FrameError, describe_head, deserialize, deserialize_seed, foreign_format,
-};
-use crate::native::ipc::message_pack;
-use crate::native::ipc::relayed::Relayed;
-use crate::native::ipc::value::DaemonValue;
+use crate::daemon::messages::EmitLog;
+use nx_ipc::framing::{FrameError, describe_head, deserialize, deserialize_seed, foreign_format};
+use nx_ipc::message_pack;
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
 
 /// A frame from the worker, as the client acts on it.
 pub(super) enum Incoming {

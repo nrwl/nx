@@ -46,7 +46,7 @@ pub(super) fn log_to(host: &Rc<FakeHost>) {
 
 /// What `f` warned of through `logger_warn`, a line each
 pub(super) fn warned<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
-    use crate::native::terminal::{Piece, capture};
+    use crate::terminal::{Piece, capture};
     let mut out = None;
     let pieces = capture::sent(|| out = Some(f()));
     let warned = pieces

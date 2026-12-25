@@ -1,8 +1,8 @@
-use crate::native::tasks::hashing::hashers::OnceCache;
-use crate::native::tasks::hashing::inputs::get_inputs_for_dependency_group;
-use crate::native::tasks::hashing::plan::{Plan, PlanBuilder};
-use crate::native::tasks::types::{HashInstruction, Task, TaskGraph};
-use crate::native::types::Input;
+use crate::tasks::hashing::hashers::OnceCache;
+use crate::tasks::hashing::inputs::get_inputs_for_dependency_group;
+use crate::tasks::hashing::plan::{Plan, PlanBuilder};
+use crate::tasks::types::{HashInstruction, Task, TaskGraph};
+use crate::types::Input;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -646,16 +646,13 @@ fn propagates_unchanged(before: &Input, after: &Input) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::hashing::{
-        ExternalNode, HashingProjectGraph, Project, Target,
-    };
-    use crate::native::tasks::hashing::plan::InstructionIdSet;
-    use crate::native::test_utils::edges_to;
-    use crate::native::types::NxJson;
-    use napi::bindgen_prelude::External;
+    use crate::project_graph::hashing::{ExternalNode, HashingProjectGraph, Project, Target};
+    use crate::tasks::hashing::plan::InstructionIdSet;
+    use crate::test_utils::edges_to;
+    use crate::types::NxJson;
 
     fn mixed_cycle_planner(with_outputs: bool) -> HashPlanner {
-        use crate::native::config::project::{InputDefinition, InputEntry};
+        use nx_project_graph::config::project::{InputDefinition, InputEntry};
         let edges = [
             ("app", vec!["cycle-a", "cycle-b", "branch", "leaf"]),
             ("cycle-a", vec!["cycle-b", "branch"]),
@@ -721,7 +718,7 @@ mod tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(HashingProjectGraph {
+            &Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,
                 external_nodes: HashMap::from([(
@@ -733,7 +730,7 @@ mod tests {
                         hash: None,
                     },
                 )]),
-            })),
+            }),
         )
     }
 
@@ -1066,7 +1063,7 @@ mod tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(graph)),
+            &Arc::new(graph),
         );
         let subtree = planner
             .memoized_dep_subtree(
@@ -1175,7 +1172,7 @@ mod tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(graph)),
+            &Arc::new(graph),
         );
         let task = Task::new("app", "build");
         let task_graph = TaskGraph {
@@ -1242,7 +1239,7 @@ mod tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(graph)),
+            &Arc::new(graph),
         );
         let (a, b) = (Task::new("a", "build"), Task::new("b", "build"));
         let task_graph = TaskGraph {

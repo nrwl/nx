@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 use super::error::{Failure, IsolatedPluginClientError};
 use super::lifecycle::PluginHook;
 use super::messages::HookOutcome;
-use crate::native::ipc::framing::write_frame;
+use nx_ipc::framing::write_frame;
 
 pub(super) type Reply = Result<(String, Answer), Failure>;
 

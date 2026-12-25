@@ -2,19 +2,18 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use napi::bindgen_prelude::External;
 use rayon::prelude::*;
 use tracing::trace;
 
-use crate::native::types::FileData;
-use crate::native::workspace::ignored_index::IgnoredIndexReader;
-use crate::native::workspace::types::{FileLocation, NxWorkspaceFiles, NxWorkspaceFilesExternals};
+use crate::types::FileData;
+use crate::workspace::ignored_index::IgnoredIndexReader;
+use crate::workspace::types::{FileLocation, NxWorkspaceFiles, NxWorkspaceFilesExternals};
 
 pub(crate) fn get_files(
     project_root_map: HashMap<String, String>,
     files: Vec<FileData>,
     ignored_index: Arc<IgnoredIndexReader>,
-) -> napi::Result<NxWorkspaceFiles> {
+) -> anyhow::Result<NxWorkspaceFiles> {
     if files.is_empty() {
         return Ok(Default::default());
     };
@@ -70,9 +69,9 @@ pub(crate) fn get_files(
         project_files.par_sort();
     }
 
-    let project_files_external = External::new(Arc::new(project_file_map.clone()));
-    let global_files_external = External::new(Arc::new(global_files.clone()));
-    let all_workspace_files = External::new(Arc::new(files));
+    let project_files_external = Arc::new(project_file_map.clone());
+    let global_files_external = Arc::new(global_files.clone());
+    let all_workspace_files = Arc::new(files);
     Ok(NxWorkspaceFiles {
         project_file_map,
         global_files,
@@ -80,7 +79,7 @@ pub(crate) fn get_files(
             project_files: project_files_external,
             global_files: global_files_external,
             all_workspace_files,
-            ignored_index: External::new(ignored_index),
+            ignored_index,
         }),
     })
 }

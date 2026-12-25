@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use anyhow::{Result, bail};
 use dashmap::DashMap;
 
-use crate::native::glob::{
+use crate::glob::{
     NxGlobSet, build_converted_glob_set, build_glob_set, converted_globs, fileset_patterns,
     normalize_glob, partition_glob, partition_unsigned,
 };

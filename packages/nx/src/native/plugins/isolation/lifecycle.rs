@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-#[napi(string_enum = "camelCase")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::EnumString)]
 #[strum(serialize_all = "camelCase")]
 pub enum PluginHook {

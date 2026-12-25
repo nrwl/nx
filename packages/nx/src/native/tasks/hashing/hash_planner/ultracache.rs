@@ -1,9 +1,9 @@
-use crate::native::glob::{NxGlobSet, NxGlobSetBuilder};
-use crate::native::tasks::hashing::plan::{Plan, PlanBuilder, kind};
-use crate::native::tasks::hashing::recorded_globs::RecordedGlobs;
-use crate::native::tasks::hashing::ultracache_eligibility::{self, UltracacheTask};
-use crate::native::tasks::types::{HashInstruction, InstructionPool, Task, TaskGraph};
-use crate::native::types::Input;
+use crate::glob::{NxGlobSet, NxGlobSetBuilder};
+use crate::tasks::hashing::plan::{Plan, PlanBuilder, kind};
+use crate::tasks::hashing::recorded_globs::RecordedGlobs;
+use crate::tasks::hashing::ultracache_eligibility::{self, UltracacheTask};
+use crate::tasks::types::{HashInstruction, InstructionPool, Task, TaskGraph};
+use crate::types::Input;
 use std::sync::OnceLock;
 
 use super::deferral::{upstream_output_roots, walk_root};
@@ -273,15 +273,14 @@ pub(super) fn retained_inputs<'a>(inputs: &[Input<'a>]) -> Vec<Input<'a>> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod always_tests {
     use super::*;
-    use crate::native::config::project::{InputDefinition, InputEntry};
-    use crate::native::config::ts_types::StringOrStrings;
-    use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
-    use crate::native::test_utils::{
+    use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
+    use crate::test_utils::{
         UltracacheImport, excluding_unstable_files, including_unstable_files, task_graph,
         ultracache_configurations, ultracache_configurations_imported,
     };
-    use crate::native::types::NxJson;
-    use napi::bindgen_prelude::External;
+    use crate::types::NxJson;
+    use nx_project_graph::config::project::{InputDefinition, InputEntry};
+    use nx_project_graph::config::ts_types::StringOrStrings;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -391,11 +390,11 @@ mod always_tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(HashingProjectGraph {
+            &Arc::new(HashingProjectGraph {
                 nodes,
                 dependencies,
                 external_nodes: HashMap::new(),
-            })),
+            }),
         )
     }
 
@@ -544,7 +543,7 @@ mod always_tests {
         let configurations = configurations.with_folder_state(true);
         let mut graph = task_graph(&[("e2e:e2e", &[]), ("e2e:lint", &[])], &[]);
         graph.tasks.get_mut("e2e:lint").unwrap().ultracache =
-            Some(crate::native::config::project::TaskUltracacheSettings {
+            Some(nx_project_graph::config::project::TaskUltracacheSettings {
                 exclude_folder_state_hash: Some(true),
                 ..Default::default()
             });

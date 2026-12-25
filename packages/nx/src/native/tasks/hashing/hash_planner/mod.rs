@@ -1,17 +1,14 @@
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::hashing::dep_outputs::collect_continuous_dependencies;
-use crate::native::tasks::hashing::hashers::OnceCache;
-use crate::native::tasks::hashing::inputs::get_inputs;
-use crate::native::tasks::hashing::plan_memo::PlanMemo;
-use crate::native::tasks::hashing::ultracache_eligibility::{
-    self, EligibilityInputs, UltracacheEligibilityOptions,
-};
-use crate::native::tasks::types::{
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::hashing::dep_outputs::collect_continuous_dependencies;
+use crate::tasks::hashing::hashers::OnceCache;
+use crate::tasks::hashing::inputs::get_inputs;
+use crate::tasks::hashing::plan_memo::PlanMemo;
+use crate::tasks::hashing::ultracache_eligibility::{self, EligibilityInputs};
+use crate::tasks::types::{
     ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, TaskGraph,
 };
-use crate::native::types::NxJson;
-use crate::native::ultracache::UltracacheConfigurations;
-use napi::bindgen_prelude::{ClassInstance, External};
+use crate::types::NxJson;
+use crate::ultracache::UltracacheConfigurations;
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
@@ -39,7 +36,6 @@ pub(super) const ROOT_TSCONFIG_FILES: [&str; 2] = ["tsconfig.base.json", "tsconf
 pub(super) const ALWAYS_ON_FILES: [&str; 3] = ["nx.json", ".gitignore", ".nxignore"];
 
 /// Shares its state, memos included, with clones such as the native orchestrator's
-#[napi]
 #[derive(Clone)]
 pub struct HashPlanner {
     state: Arc<HashPlannerState>,
@@ -85,15 +81,8 @@ pub struct HashPlannerState {
     plan_memo: PlanMemo,
 }
 
-#[napi]
 impl HashPlanner {
-    #[napi(constructor)]
-    pub fn new(
-        nx_json: NxJson,
-        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
-            Arc<HashingProjectGraph>,
-        >,
-    ) -> Self {
+    pub fn new(nx_json: NxJson, project_graph: &Arc<HashingProjectGraph>) -> Self {
         Self {
             state: Arc::new(HashPlannerState {
                 nx_json,
@@ -384,23 +373,20 @@ impl HashPlanner {
             );
         }
 
-        crate::native::profiler::record_ms(
+        crate::profiler::record_ms(
             "hash_planner::setup_external_deps",
             setup_duration.as_secs_f64() * 1000.0,
         );
-        crate::native::profiler::record_ms(
+        crate::profiler::record_ms(
             "hash_planner::parallel_planning",
             parallel_duration.as_secs_f64() * 1000.0,
         );
-        crate::native::profiler::record_ms(
-            "hash_planner::total",
-            total_duration.as_secs_f64() * 1000.0,
-        );
+        crate::profiler::record_ms("hash_planner::total", total_duration.as_secs_f64() * 1000.0);
 
         let plans = memo.finish(planned, &task_ids);
         let deferral_start = std::time::Instant::now();
         let deferred = deferred_tasks(&plans, pool, task_graph);
-        crate::native::profiler::record_ms(
+        crate::profiler::record_ms(
             "hash_planner::deferral",
             deferral_start.elapsed().as_secs_f64() * 1000.0,
         );
@@ -442,77 +428,6 @@ impl HashPlanner {
             })
             .collect())
     }
-
-    /// `configurations` is this run's Ultracache configurations; a task with an
-    /// eligible entry hashes its observed reads instead of its declared
-    /// filesets, except `always` ones.
-    /// `options` carries the task ids decided in JS, where executors and
-    /// target configuration are resolved.
-    #[napi(ts_return_type = "Record<string, string[]>")]
-    pub fn get_plans(
-        &self,
-        task_ids: Vec<String>,
-        task_graph: TaskGraph,
-        configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
-        options: Option<UltracacheEligibilityOptions>,
-    ) -> anyhow::Result<HashMap<String, Vec<HashInstruction>>> {
-        let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
-        let options = options.unwrap_or_default();
-        self.get_plans_materialized(
-            task_ids,
-            task_graph,
-            configurations.as_deref(),
-            options.custom_hasher_task_ids.as_deref().unwrap_or(&[]),
-        )
-    }
-
-    /// `task_graph` is a `taskGraphReference`, so a graph planned against many
-    /// times crosses N-API once
-    #[napi(ts_return_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-    pub fn get_plans_reference(
-        &self,
-        task_ids: Vec<String>,
-        #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
-        configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
-        options: Option<UltracacheEligibilityOptions>,
-    ) -> anyhow::Result<External<HashPlans>> {
-        let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
-        let options = options.unwrap_or_default();
-        let plans = self.get_plans_internal(
-            task_ids,
-            task_graph,
-            configurations.as_deref(),
-            options.custom_hasher_task_ids.as_deref().unwrap_or(&[]),
-        )?;
-        Ok(External::new(plans))
-    }
-
-    /// `getPlansReference`, with each task that fails to plan kept for
-    /// `hashPlansSettled` to report instead of failing the rest
-    #[napi(ts_return_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-    pub fn get_plans_reference_settled(
-        &self,
-        task_ids: Vec<String>,
-        #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
-        configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
-        options: Option<UltracacheEligibilityOptions>,
-    ) -> External<HashPlans> {
-        let task_ids: Vec<&str> = task_ids.iter().map(|s| s.as_str()).collect();
-        let options = options.unwrap_or_default();
-        External::new(self.get_plans_settled(
-            task_ids,
-            task_graph,
-            configurations.as_deref(),
-            options.custom_hasher_task_ids.as_deref().unwrap_or(&[]),
-        ))
-    }
-}
-
-/// A graph converted once, for `getPlansReference`. Its structure must not
-/// change afterwards, as `pruneTaskGraph` already assumes.
-#[napi(ts_return_type = "ExternalObject<TaskGraph>")]
-pub fn task_graph_reference(task_graph: TaskGraph) -> External<TaskGraph> {
-    External::new(task_graph)
 }
 
 fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
@@ -526,9 +441,9 @@ fn hashes_all_externals(instructions: Option<&[HashInstruction]>) -> bool {
 #[cfg(test)]
 mod plan_memo_tests {
     use super::*;
-    use crate::native::config::project::{InputDefinition, InputEntry};
-    use crate::native::project_graph::hashing::{Project, Target};
-    use crate::native::test_utils::task_graph;
+    use crate::project_graph::hashing::{Project, Target};
+    use crate::test_utils::task_graph;
+    use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
     /// `app:build` reads `lib:build`'s outputs, so its plan embeds them.
     fn planner() -> HashPlanner {
@@ -578,7 +493,7 @@ mod plan_memo_tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(graph)),
+            &Arc::new(graph),
         )
     }
 
@@ -655,9 +570,9 @@ mod plan_memo_tests {
 #[cfg(test)]
 mod continuous_inputs_tests {
     use super::*;
-    use crate::native::config::project::{InputDefinition, InputEntry};
-    use crate::native::project_graph::hashing::{Project, Target};
-    use crate::native::test_utils::{edges_to, task_graph};
+    use crate::project_graph::hashing::{Project, Target};
+    use crate::test_utils::{edges_to, task_graph};
+    use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
     fn planner() -> HashPlanner {
         let project = |root: &str, target: &str, inputs| Project {
@@ -704,7 +619,7 @@ mod continuous_inputs_tests {
                 named_inputs: None,
                 max_cache_size: None,
             },
-            &External::new(Arc::new(graph)),
+            &Arc::new(graph),
         )
     }
 

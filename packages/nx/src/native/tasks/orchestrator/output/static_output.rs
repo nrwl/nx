@@ -5,13 +5,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use napi_derive::napi;
-
 use super::{CROSS, Out, OutputResult, OutputTask, parse_status};
-use crate::native::tasks::task_status::TaskStatus;
-use crate::native::terminal;
+use crate::tasks::task_status::TaskStatus;
+use crate::terminal;
 
-#[napi(object)]
 #[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct TerminalTask {
     pub id: String,
@@ -78,7 +75,6 @@ fn last_lines(text: &str, count: usize) -> Vec<String> {
         .collect()
 }
 
-#[napi]
 pub struct TerminalOutput {
     style: Style,
     tasks: Vec<TerminalTask>,
@@ -106,18 +102,15 @@ fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-#[napi]
 impl TerminalOutput {
-    pub fn new(options: TerminalOutputOptions) -> napi::Result<Self> {
+    pub fn new(options: TerminalOutputOptions) -> anyhow::Result<Self> {
         let style = match options.style.as_str() {
             "runOne" => Style::RunOne,
             "runMany" => Style::RunMany,
             "summary" => Style::Summary,
             "invokeRunner" => Style::InvokeRunner,
             other => {
-                return Err(napi::Error::from_reason(format!(
-                    "Unknown terminal output style: {other}"
-                )));
+                anyhow::bail!("Unknown terminal output style: {other}");
             }
         };
         let index = options
@@ -151,7 +144,6 @@ impl TerminalOutput {
     }
 
     /// What `startCommand` writes; JS calls it once its own writes are out
-    #[napi]
     pub fn write_start(&self, columns: Option<u32>) {
         let mut out = Out::new(self.colors);
         self.write_start_to(&mut out, &self.targets, columns);
@@ -159,14 +151,12 @@ impl TerminalOutput {
     }
 
     /// What `endCommand` writes; JS calls it once its own writes are out
-    #[napi]
     pub fn write_end(&self, columns: Option<u32>) {
         let mut out = Out::new(self.colors);
         self.write_end_to(&mut out, &self.targets, columns);
         terminal::send(out.pieces);
     }
 
-    #[napi]
     pub fn end_tasks(&mut self, results: Vec<OutputResult>) {
         for r in results {
             let Some(&task) = self.index.get(&r.task.id) else {
@@ -210,7 +200,6 @@ impl TerminalOutput {
         }
     }
 
-    #[napi]
     pub fn print_task_terminal_output(
         &mut self,
         task: OutputTask,
@@ -228,12 +217,10 @@ impl TerminalOutput {
         terminal::send(out.pieces);
     }
 
-    #[napi]
     pub fn set_cloud_link(&mut self, label: String, url: String) {
         self.cloud_link = Some((label, url));
     }
 
-    #[napi]
     pub fn batch_output_available(&mut self, batch_id: String, path: String) {
         self.batch_logs.push((batch_id, path));
     }
@@ -527,7 +514,7 @@ impl TerminalOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::terminal::{EOL, Piece};
+    use crate::terminal::{EOL, Piece};
 
     fn output(style: &str, ids: &[&str]) -> TerminalOutput {
         TerminalOutput::new(TerminalOutputOptions {

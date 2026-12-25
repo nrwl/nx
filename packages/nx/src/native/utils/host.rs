@@ -1,13 +1,9 @@
 //! What WASI cannot tell the WASM binding about its process and machine, or
-//! do for it. Node can, so the binding asks it, or keeps a Node function to
-//! call later, while it registers.
+//! do for it. Node can, so the binding asks it, or hands over a Node-backed
+//! function to call later, while it registers. The answers are kept here.
 
 #[cfg(target_arch = "wasm32")]
-use napi::bindgen_prelude::FnArgs;
-#[cfg(target_arch = "wasm32")]
 use nx_child_process::{Command, Output};
-#[cfg(target_arch = "wasm32")]
-use std::collections::HashMap;
 #[cfg(target_arch = "wasm32")]
 use std::io;
 use std::path::PathBuf;
@@ -22,36 +18,19 @@ static TEMP_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 static HOST_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 #[cfg(target_arch = "wasm32")]
 static PLATFORM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-/// A JS function can only be called on the thread that loaded the binding.
-/// Never dropped, since a release during shutdown can run after the env is gone.
+
+/// Node's check for whether a pid is running. `None` off the JS thread that
+/// loaded the binding.
 #[cfg(target_arch = "wasm32")]
-type NodeFunction<Args, Return> = std::cell::OnceCell<(
-    napi::sys::napi_env,
-    std::mem::ManuallyDrop<napi::bindgen_prelude::FunctionRef<Args, Return>>,
-)>;
-/// `[file, args, shell, cwd, env]`
+pub type IsProcessAlive = fn(u32) -> Option<bool>;
+/// Node's `spawnSync`. `None` off the JS thread that loaded the binding.
 #[cfg(target_arch = "wasm32")]
-type SpawnArgs = FnArgs<(
-    String,
-    Vec<String>,
-    bool,
-    Option<String>,
-    HashMap<String, String>,
-)>;
+pub type SpawnOnJsThread = fn(&Command) -> Option<io::Result<Output>>;
+
 #[cfg(target_arch = "wasm32")]
-type SpawnResult = (
-    Option<String>,
-    Option<i32>,
-    Option<napi::bindgen_prelude::Buffer>,
-    Option<napi::bindgen_prelude::Buffer>,
-);
+static IS_PROCESS_ALIVE: std::sync::OnceLock<IsProcessAlive> = std::sync::OnceLock::new();
 #[cfg(target_arch = "wasm32")]
-thread_local! {
-    /// Node's check for whether a pid is running.
-    static IS_PROCESS_ALIVE: NodeFunction<u32, bool> = const { std::cell::OnceCell::new() };
-    /// Node's `spawnSync`, returning `[error, code, stdout, stderr]`.
-    static SPAWN_SYNC: NodeFunction<SpawnArgs, SpawnResult> = const { std::cell::OnceCell::new() };
-}
+static SPAWN_ON_JS_THREAD: std::sync::OnceLock<SpawnOnJsThread> = std::sync::OnceLock::new();
 
 #[cfg(target_arch = "wasm32")]
 struct CommandRequest {
@@ -63,61 +42,40 @@ struct CommandRequest {
 #[cfg(target_arch = "wasm32")]
 static COMMAND_REQUESTS: Mutex<Option<mpsc::Sender<CommandRequest>>> = Mutex::new(None);
 
+/// Keeps the pid Node reported
 #[cfg(target_arch = "wasm32")]
-#[napi(module_exports)]
-pub fn read_host_from_node(
-    _exports: napi::bindgen_prelude::Object,
-    env: napi::Env,
-) -> napi::Result<()> {
-    // An error here would fail the binding's load; the getters fall back instead.
-    let _ = read_host(&env);
-    Ok(())
+pub fn set_process_id(pid: u32) {
+    let _ = PROCESS_ID.set(pid);
+}
+
+/// Keeps Node's `os.tmpdir()`
+#[cfg(target_arch = "wasm32")]
+pub fn set_os_temp_dir(dir: PathBuf) {
+    let _ = TEMP_DIR.set(dir);
+}
+
+/// Keeps Node's `os.hostname()`
+#[cfg(target_arch = "wasm32")]
+pub fn set_host_name(name: String) {
+    let _ = HOST_NAME.set(name);
+}
+
+/// Keeps Node's `process.platform`
+#[cfg(target_arch = "wasm32")]
+pub fn set_host_platform(platform: String) {
+    let _ = PLATFORM.set(platform);
 }
 
 #[cfg(target_arch = "wasm32")]
-fn read_host(env: &napi::Env) -> napi::Result<()> {
-    use napi::bindgen_prelude::{Function, JsObjectValue, Object};
-    let process: Object = env.get_global()?.get_named_property("process")?;
-    let _ = PROCESS_ID.set(process.get_named_property("pid")?);
-    let _ = PLATFORM.set(process.get_named_property("platform")?);
-    let get_builtin_module: Function<&str, Object> =
-        process.get_named_property("getBuiltinModule")?;
-    let os = get_builtin_module.call("os")?;
-    let tmpdir: Function<(), String> = os.get_named_property("tmpdir")?;
-    let _ = TEMP_DIR.set(PathBuf::from(tmpdir.call(())?));
-    let hostname: Function<(), String> = os.get_named_property("hostname")?;
-    let _ = HOST_NAME.set(hostname.call(())?);
-    // EPERM means the process exists but belongs to another user.
-    let is_process_alive: Function<u32, bool> = env.run_script(
-        "(pid) => { try { return process.kill(pid, 0) } catch (e) { return e.code === 'EPERM' } }",
-    )?;
-    let is_process_alive = std::mem::ManuallyDrop::new(is_process_alive.create_ref()?);
-    IS_PROCESS_ALIVE.with(|cell| {
-        let _ = cell.set((env.raw(), is_process_alive));
-    });
-    let spawn_sync: Function<SpawnArgs, SpawnResult> = env.run_script(
-        r#"(file, args, shell, cwd, env) => {
-          try {
-            const r = process.getBuiltinModule('child_process').spawnSync(file, args, {
-              stdio: ['ignore', 'pipe', 'pipe'],
-              windowsHide: true,
-              shell,
-              cwd: cwd ?? undefined,
-              env: { ...process.env, ...env },
-            });
-            if (r.error) throw r.error;
-            return [null, r.status, r.stdout, r.stderr];
-          } catch (e) {
-            return [String(e?.message ?? e), null, null, null];
-          }
-        }"#,
-    )?;
-    let spawn_sync = std::mem::ManuallyDrop::new(spawn_sync.create_ref()?);
-    SPAWN_SYNC.with(|cell| {
-        let _ = cell.set((env.raw(), spawn_sync));
-    });
+pub fn set_is_process_alive(is_process_alive: IsProcessAlive) {
+    let _ = IS_PROCESS_ALIVE.set(is_process_alive);
+}
+
+/// Starts every process through Node from here on
+#[cfg(target_arch = "wasm32")]
+pub fn set_spawn_on_js_thread(spawn: SpawnOnJsThread) {
+    let _ = SPAWN_ON_JS_THREAD.set(spawn);
     nx_child_process::set_wasm_runner(spawn_through_node);
-    Ok(())
 }
 
 /// Runs `command` through Node on the JS thread: right here when this is that
@@ -152,33 +110,7 @@ fn spawn_through_node(command: &Command) -> io::Result<Output> {
 /// `None` off the JS thread that loaded the binding
 #[cfg(target_arch = "wasm32")]
 fn spawn_sync_here(command: &Command) -> Option<io::Result<Output>> {
-    SPAWN_SYNC.with(|cell| {
-        let (env, spawn_sync) = cell.get()?;
-        let env = napi::Env::from_raw(*env);
-        let args = (
-            command.get_program().to_string(),
-            command.get_args().to_vec(),
-            command.is_shell(),
-            command
-                .get_current_dir()
-                .map(|dir| dir.to_string_lossy().into_owned()),
-            command.get_envs().iter().cloned().collect(),
-        );
-        let result = spawn_sync
-            .borrow_back(&env)
-            .and_then(|f| f.call(args.into()))
-            .map_err(io::Error::other);
-        Some(
-            result.and_then(|(error, code, stdout, stderr)| match error {
-                Some(error) => Err(io::Error::other(error)),
-                None => Ok(Output {
-                    code,
-                    stdout: stdout.map(Vec::from).unwrap_or_default(),
-                    stderr: stderr.map(Vec::from).unwrap_or_default(),
-                }),
-            }),
-        )
-    })
+    SPAWN_ON_JS_THREAD.get()?(command)
 }
 
 /// Runs `work` in the thread pool while this thread, the JS thread, runs the
@@ -235,11 +167,7 @@ pub fn process_id() -> u32 {
 /// the JS thread that loaded the binding.
 #[cfg(target_arch = "wasm32")]
 pub fn process_is_alive(pid: u32) -> Option<bool> {
-    IS_PROCESS_ALIVE.with(|cell| {
-        let (env, is_process_alive) = cell.get()?;
-        let env = napi::Env::from_raw(*env);
-        is_process_alive.borrow_back(&env).ok()?.call(pid).ok()
-    })
+    IS_PROCESS_ALIVE.get()?(pid)
 }
 
 /// Node's `process.platform`, since a WASM build's target OS is always WASI.

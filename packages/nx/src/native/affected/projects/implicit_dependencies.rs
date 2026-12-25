@@ -1,14 +1,13 @@
-use napi::bindgen_prelude::*;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
 
 use super::locators::all_project_names;
-use crate::native::config::project::{InputDefinition, InputEntry};
-use crate::native::glob::normalize_glob;
-use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
-use crate::native::tasks::hashing::hashers::FileSet;
-use crate::native::types::NxJson;
+use crate::glob::normalize_glob;
+use crate::project_graph::hashing::{HashingProjectGraph, Project, Target};
+use crate::tasks::hashing::hashers::FileSet;
+use crate::types::NxJson;
+use nx_project_graph::config::project::{InputDefinition, InputEntry};
 
 /// What a matched implicit pattern marks affected.
 enum Implicit<'a> {
@@ -22,7 +21,7 @@ pub(super) fn implicitly_touched_projects(
     graph: &HashingProjectGraph,
     nx_json: &NxJson,
     touched_files: &[String],
-) -> Result<Vec<String>> {
+) -> anyhow::Result<Vec<String>> {
     // BTreeMap so the scan, and its logs, run in a stable order.
     let mut implicits: std::collections::BTreeMap<&str, Implicit> = Default::default();
     implicits.insert("nx.json", Implicit::AllProjects);
@@ -159,7 +158,7 @@ fn collect_filesets<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::{files, graph, project};
+    use crate::test_utils::{files, graph, project};
 
     fn string_inputs(values: &[&str]) -> Vec<InputEntry> {
         values
