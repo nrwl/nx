@@ -1,5 +1,6 @@
 import type { Tree } from '@nx/devkit';
 import { formatFiles, generateFiles, joinPathFragments } from '@nx/devkit';
+import { dirname } from 'path';
 import { assertSupportedAngularVersion } from '../../utils/assert-supported-angular-version';
 import { getComponentProps } from '../utils/storybook-ast/storybook-inputs';
 import type { ComponentStoryGeneratorOptions } from './schema';
@@ -32,6 +33,9 @@ export async function componentStoryGenerator(
     componentFileName: componentFileName,
     componentName: componentName,
     componentNameSimple: componentFileName.replace('.component', ''),
+    storybookFramework: usesAngularVite(tree, destinationDir)
+      ? '@storybook/angular-vite'
+      : '@storybook/angular',
     interactionTests: options.interactionTests,
     props: props.filter((p) => typeof p.defaultValue !== 'undefined'),
     tmpl: '',
@@ -39,6 +43,25 @@ export async function componentStoryGenerator(
 
   if (!options.skipFormat) {
     await formatFiles(tree);
+  }
+}
+
+function usesAngularVite(tree: Tree, dir: string): boolean {
+  while (true) {
+    const configDir = joinPathFragments(dir, '.storybook');
+    const mainConfig = tree
+      .children(configDir)
+      .find((f) => /^main\.[cm]?[jt]s$/.test(f));
+    if (mainConfig) {
+      return (
+        tree.read(joinPathFragments(configDir, mainConfig), 'utf-8') ?? ''
+      ).includes('@storybook/angular-vite');
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      return false;
+    }
+    dir = parent;
   }
 }
 
