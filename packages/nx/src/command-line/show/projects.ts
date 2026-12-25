@@ -101,9 +101,8 @@ export async function showProjectsHandler(
         await output.drain();
         return;
       }
-      const { taskGraph, initiatingTaskIds } = affectedTasks.taskSelection;
       const owning = new Set(
-        initiatingTaskIds.map((id) => taskGraph.tasks[id].target.project)
+        runCommandModule().requestedProjects(affectedTasks.taskSelection)
       );
       // The graph selection ran against: with the daemon on, the daemon's, not `graph`.
       graph = {

@@ -69,6 +69,8 @@ Nx selects a task when your change touches one of its inputs, not by the task hi
 
 **`dependsOn` alone doesn't make a task affected.** `app:build` depends on `ui:build`, but a change affects `app:build` only through its own inputs, such as `^production`, or the `ui` build output read through [`dependentTasksOutputFiles`](/docs/reference/inputs#outputs-of-dependent-tasks) or an [`includeIgnored`](/docs/reference/inputs#gitignored-files) fileset. An edge that only orders the two tasks doesn't carry the change across.
 
+**An `nx:noop` target gives way to the tasks it depends on.** A target that only groups other tasks, such as the `e2e-ci` target of [split e2e tests](/docs/kb/split-e2e-tasks), has no work of its own. Nx ignores its inputs, checks the inputs of each task in the group, and runs the affected ones.
+
 **Declare inputs and outputs, even for tasks you don't cache.** Nx selects tasks from them. If `app:test` lists only `{projectRoot}/**/*`, a change to the `ui` source doesn't select it, even though `app` imports `ui`. If `ui:build` writes to `dist` without listing it in `outputs`, a `app:build` that reads that folder isn't selected when the `ui` build changes.
 
 **[Sync generators](/docs/concepts/sync-generators) that change files during a run don't update the selection.** Nx selects tasks before syncing, so run `nx sync` first, or run the command again after a sync applies changes.

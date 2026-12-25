@@ -765,6 +765,18 @@ export declare function affectedTasks(projectGraph: ExternalObject<ProjectGraph>
 export interface AffectedTaskSelection {
   /** Every affected task, sorted. */
   affected: Array<string>
+  /**
+   * The requested tasks `affected` came from, sorted. Differs from it only
+   * where an `nx:noop` gave way to its dependencies.
+   */
+  requested: Array<string>
+  /**
+   * Every `nx:noop` that gave way to a task in `affected`, sorted. Includes
+   * ones reached through another noop, which `requested` leaves out.
+   */
+  replacedNoops: Array<string>
+  /** How many tasks `affected` was chosen from. */
+  candidateCount: number
   /** `affected` plus everything it depends on, sorted: what a run keeps. */
   required: Array<string>
   /** Why the change reached each task. Only when `explain` was asked for. */
@@ -798,15 +810,21 @@ export interface AffectedTasksOptions {
    */
   changedExternalTypes: Array<string>
   /**
-   * Projects `--exclude` names. Their tasks are dropped from the selection
-   * after the walk, so they still carry a change to the tasks reading them.
+   * Projects `--exclude` names. Their tasks do not count as requested, but
+   * still carry a change to the tasks reading them, and can be selected as
+   * the dependencies of a requested `nx:noop`.
    */
   excludedProjects: Array<string>
   /**
    * The targets the command asked for. The graph also holds what they depend
-   * on, which carries a change but is only ever run as a dependency.
+   * on, which carries a change but is selected only in place of an `nx:noop`.
    */
   targets: Array<string>
+  /**
+   * Whether a requested `nx:noop` task gives way to its dependencies, which
+   * are then selected by their own inputs. Off when dependencies do not run.
+   */
+  expandNoops: boolean
   /**
    * Where a field-filtered JSON input's file is read at both ends of the diff.
    * Unset, as for `--files`, such a file counts as changed whole.

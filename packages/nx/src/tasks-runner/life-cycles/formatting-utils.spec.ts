@@ -50,7 +50,7 @@ describe('formatTargetsAndProjects', () => {
     expect(
       formatTargetsAndProjects(
         ['myproject'],
-        ['lint', 'build', 'test'],
+        ['build'],
         [
           {
             id: 'myproject:build',
@@ -70,7 +70,7 @@ describe('formatTargetsAndProjects', () => {
     expect(
       formatTargetsAndProjects(
         ['myproject'],
-        ['lint', 'build', 'test'],
+        ['lint'],
         [
           {
             id: 'myproject:lint',
@@ -92,7 +92,7 @@ describe('formatTargetsAndProjects', () => {
     expect(
       formatTargetsAndProjects(
         ['myproject'],
-        ['lint', 'build', 'test'],
+        ['build', 'test'],
         [
           {
             id: 'myproject:build',
@@ -125,8 +125,8 @@ describe('formatTargetsAndProjects', () => {
     );
     expect(
       formatTargetsAndProjects(
-        ['myproject', 'myproject2'],
-        ['lint', 'build', 'test'],
+        ['myproject'],
+        ['lint'],
         [
           {
             id: 'myproject:lint',
@@ -145,8 +145,8 @@ describe('formatTargetsAndProjects', () => {
 
     expect(
       formatTargetsAndProjects(
-        ['myproject', 'myproject2'],
-        ['lint', 'build', 'test'],
+        ['myproject2'],
+        ['lint'],
         [
           {
             id: 'myproject2:lint',
@@ -168,7 +168,7 @@ describe('formatTargetsAndProjects', () => {
     expect(
       formatTargetsAndProjects(
         ['myproject', 'myproject2'],
-        ['lint', 'build', 'test'],
+        ['build'],
         [
           {
             id: 'myproject:build',
@@ -199,7 +199,7 @@ describe('formatTargetsAndProjects', () => {
     expect(
       formatTargetsAndProjects(
         ['myproject', 'myproject2'],
-        ['lint', 'build', 'test'],
+        ['lint'],
         [
           {
             id: 'myproject:lint',
@@ -230,7 +230,7 @@ describe('formatTargetsAndProjects', () => {
     expect(
       formatTargetsAndProjects(
         ['myproject', 'myproject2'],
-        ['lint', 'build', 'test'],
+        ['lint', 'build'],
         [
           {
             id: 'myproject:lint',
@@ -264,8 +264,8 @@ describe('formatTargetsAndProjects', () => {
   it('should handle dependent tasks', () => {
     expect(
       formatTargetsAndProjects(
-        ['myproject', 'myproject2'],
-        ['lint', 'build', 'test'],
+        ['myproject'],
+        ['build'],
         [
           {
             id: 'myproject:build',
@@ -300,7 +300,7 @@ describe('formatTargetsAndProjects', () => {
     expect(
       formatTargetsAndProjects(
         ['myproject', 'myproject2'],
-        ['lint', 'build', 'test'],
+        ['lint'],
         [
           {
             id: 'myproject:lint',
@@ -346,7 +346,7 @@ describe('formatTargetsAndProjects', () => {
     expect(
       formatTargetsAndProjects(
         ['myproject', 'myproject2'],
-        ['lint', 'build', 'test'],
+        ['lint', 'build'],
         [
           {
             id: 'myproject:lint',
