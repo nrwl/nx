@@ -1,10 +1,10 @@
-use napi::bindgen_prelude::{BigInt64Array, Uint8Array};
 use rayon::prelude::*;
+use std::path::Path;
 
 /// The positions of the paths whose `stat` is not the one recorded, or whose
 /// absence is not. A recorded stat is `<inode>:<size>:<mtime>:<ctime>` with
 /// times in nanoseconds, where the ctime is `-` for a hardlinked file, and
-/// `-` alone records an absent path. Off Unix every position is returned.
+/// `-` alone records an absent path.
 #[napi]
 pub fn changed_stats(paths: Vec<String>, recorded: Vec<String>) -> Vec<u32> {
     paths
@@ -12,68 +12,40 @@ pub fn changed_stats(paths: Vec<String>, recorded: Vec<String>) -> Vec<u32> {
         .zip(&recorded)
         .with_min_len(64)
         .enumerate()
-        .filter(|(_, (path, recorded))| stat_of(path).as_deref() != Some(recorded.as_str()))
+        .filter(|(_, (path, recorded))| stat_of(path) != **recorded)
         .map(|(i, _)| i as u32)
         .collect()
 }
 
-/// What `stat` reports for a batch of paths, by position.
-#[napi(object)]
-pub struct PathStats {
-    /// 0 for an absent path, 1 for a file, 2 for a directory and 3 for the rest.
-    pub kinds: Uint8Array,
-    /// As `changedStats` takes them.
-    pub stats: Vec<String>,
-    pub mtimes: BigInt64Array,
-    /// 0 for a hardlinked file, whose ctime other links to it move.
-    pub ctimes: BigInt64Array,
-}
-
-/// Stats every path, or with `follow_links` off the links themselves. `null` off
-/// Unix.
-#[napi]
-pub fn stat_paths(paths: Vec<String>, follow_links: bool) -> Option<PathStats> {
-    if !cfg!(unix) {
-        return None;
-    }
-    let seen: Vec<Seen> = paths
-        .par_iter()
-        .with_min_len(64)
-        .map(|path| see(path, follow_links).unwrap_or_default())
-        .collect();
-    Some(PathStats {
-        kinds: seen.iter().map(|s| s.kind).collect::<Vec<_>>().into(),
-        mtimes: seen.iter().map(|s| s.mtime).collect::<Vec<_>>().into(),
-        ctimes: seen
-            .iter()
-            .map(|s| s.ctime.unwrap_or(0))
-            .collect::<Vec<_>>()
-            .into(),
-        stats: seen.iter().map(Seen::describe).collect(),
-    })
-}
-
-#[derive(Default)]
-struct Seen {
-    kind: u8,
-    ino: u64,
-    size: u64,
-    mtime: i64,
-    ctime: Option<i64>,
+/// What `stat` reports for a path that exists.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub is_file: bool,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub ino: u64,
+    pub size: u64,
+    /// Times are in nanoseconds.
+    pub mtime: i64,
+    /// The ctime of the inode, which every link to it moves.
+    pub changed: i64,
+    /// `None` for a hardlinked file. Its ctime moves whenever any link to it is
+    /// added or removed, as pnpm does with its store on every install. Its own
+    /// writes still move its mtime.
+    pub ctime: Option<i64>,
 }
 
 impl Seen {
-    fn describe(&self) -> String {
-        if self.kind == 0 {
-            return "-".to_string();
-        }
+    /// As `changed_stats` takes it.
+    pub fn describe(&self) -> String {
         let ctime = self.ctime.map_or("-".to_string(), |ns| ns.to_string());
         format!("{}:{}:{}:{ctime}", self.ino, self.size, self.mtime)
     }
 }
 
+/// Stats a path, or with `follow_links` off the link itself.
 #[cfg(unix)]
-fn see(path: &str, follow_links: bool) -> Option<Seen> {
+pub fn see(path: &Path, follow_links: bool) -> Option<Seen> {
     use std::os::unix::fs::MetadataExt;
 
     let stat = if follow_links {
@@ -83,35 +55,97 @@ fn see(path: &str, follow_links: bool) -> Option<Seen> {
     }
     .ok()?;
     let ns = |secs: i64, nanos: i64| secs.saturating_mul(1_000_000_000).saturating_add(nanos);
+    let changed = ns(stat.ctime(), stat.ctime_nsec());
     let hardlinked = stat.is_file() && stat.nlink() > 1;
     Some(Seen {
-        kind: if stat.is_file() {
-            1
-        } else if stat.is_dir() {
-            2
-        } else {
-            3
-        },
+        is_file: stat.is_file(),
+        is_dir: stat.is_dir(),
+        is_symlink: stat.is_symlink(),
         ino: stat.ino(),
         size: stat.size(),
         mtime: ns(stat.mtime(), stat.mtime_nsec()),
-        ctime: (!hardlinked).then(|| ns(stat.ctime(), stat.ctime_nsec())),
+        changed,
+        ctime: (!hardlinked).then_some(changed),
     })
 }
 
-#[cfg(not(unix))]
-fn see(_path: &str, _follow_links: bool) -> Option<Seen> {
+/// Reads what Node's `stat` does, since `std` does not expose the change time.
+#[cfg(windows)]
+pub fn see(path: &Path, follow_links: bool) -> Option<Seen> {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use winapi::um::fileapi::{
+        BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, GetFileInformationByHandle,
+    };
+    use winapi::um::minwinbase::FileBasicInfo;
+    use winapi::um::winbase::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, GetFileInformationByHandleEx,
+    };
+    use winapi::um::winnt::FILE_READ_ATTRIBUTES;
+
+    /// 100ns ticks between 1601, where file times start, and 1970.
+    const EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+
+    let is_symlink = !follow_links
+        && std::fs::symlink_metadata(path)
+            .ok()?
+            .file_type()
+            .is_symlink();
+    let link_flag = if is_symlink {
+        FILE_FLAG_OPEN_REPARSE_POINT
+    } else {
+        0
+    };
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | link_flag)
+        .open(path)
+        .ok()?;
+    let handle = file.as_raw_handle().cast();
+    // SAFETY: both structs are plain data, and `handle` stays open until the end.
+    let (info, basic) = unsafe {
+        let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
+        let mut basic: FILE_BASIC_INFO = std::mem::zeroed();
+        if GetFileInformationByHandle(handle, &mut info) == 0
+            || GetFileInformationByHandleEx(
+                handle,
+                FileBasicInfo,
+                (&raw mut basic).cast(),
+                size_of::<FILE_BASIC_INFO>() as u32,
+            ) == 0
+        {
+            return None;
+        }
+        (info, basic)
+    };
+    let metadata = file.metadata().ok()?;
+    let is_dir = metadata.is_dir() && !is_symlink;
+    let is_file = !is_dir && !is_symlink;
+    // SAFETY: a `LARGE_INTEGER` is valid as its 64-bit part.
+    let ns = |ticks: &winapi::shared::ntdef::LARGE_INTEGER| unsafe {
+        (*ticks.QuadPart() - EPOCH_TICKS).saturating_mul(100)
+    };
+    let changed = ns(&basic.ChangeTime);
+    Some(Seen {
+        is_file,
+        is_dir,
+        is_symlink,
+        ino: u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+        size: if is_dir { 0 } else { metadata.len() },
+        mtime: ns(&basic.LastWriteTime),
+        changed,
+        ctime: (!(is_file && info.nNumberOfLinks > 1)).then_some(changed),
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn see(_path: &Path, _follow_links: bool) -> Option<Seen> {
     None
 }
 
-#[cfg(unix)]
-fn stat_of(path: &str) -> Option<String> {
-    Some(see(path, true).unwrap_or_default().describe())
-}
-
-#[cfg(not(unix))]
-fn stat_of(_path: &str) -> Option<String> {
-    None
+fn stat_of(path: &str) -> String {
+    see(Path::new(path), true).map_or("-".to_string(), |seen| seen.describe())
 }
 
 #[cfg(all(test, unix))]
@@ -130,7 +164,7 @@ mod tests {
         let paths = ["same", "edited", "removed", "added", "absent"]
             .map(at)
             .to_vec();
-        let recorded: Vec<String> = paths.iter().map(|p| stat_of(p).unwrap()).collect();
+        let recorded: Vec<String> = paths.iter().map(|p| stat_of(p)).collect();
         assert!(changed_stats(paths.clone(), recorded.clone()).is_empty());
 
         write(at("edited"), "longer than before").unwrap();
@@ -141,22 +175,16 @@ mod tests {
     }
 
     #[test]
-    fn stats_each_path_or_the_link_itself() {
+    fn stats_the_target_or_the_link_itself() {
         let temp = TempDir::new().unwrap();
-        let at = |name: &str| temp.path().join(name).to_string_lossy().into_owned();
+        let at = |name: &str| temp.path().join(name);
         write(at("file"), "abc").unwrap();
-        std::fs::create_dir(at("dir")).unwrap();
         std::os::unix::fs::symlink(at("file"), at("link")).unwrap();
-        let paths = ["file", "dir", "link", "absent"].map(at).to_vec();
 
-        let followed = stat_paths(paths.clone(), true).unwrap();
-        assert_eq!(followed.kinds.to_vec(), [1, 2, 1, 0]);
-        assert_eq!(followed.stats[2], followed.stats[0]);
-        assert!(changed_stats(paths.clone(), followed.stats).is_empty());
-        assert_eq!(
-            stat_paths(paths, false).unwrap().kinds.to_vec(),
-            [1, 2, 3, 0]
-        );
+        assert_eq!(see(&at("link"), true), see(&at("file"), true));
+        let link = see(&at("link"), false).unwrap();
+        assert!(link.is_symlink && !link.is_file);
+        assert_eq!(see(&at("absent"), false), None);
     }
 
     #[test]
@@ -165,7 +193,7 @@ mod tests {
         let file = temp.path().join("file").to_string_lossy().into_owned();
         write(&file, "").unwrap();
         hard_link(&file, temp.path().join("first")).unwrap();
-        let recorded = stat_of(&file).unwrap();
+        let recorded = stat_of(&file);
         hard_link(&file, temp.path().join("second")).unwrap();
 
         assert!(recorded.ends_with(":-"));

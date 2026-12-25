@@ -22,6 +22,7 @@ vi.mock('../../../utils/cache-directory', () => ({
   sharedDataDirectory: () => dataDir,
 }));
 
+import { CallTrace } from '../../../native';
 import { removeDbConnections } from '../../../utils/db-connection';
 import { CreateNodesCache, startStamp } from './evaluation-cache';
 
@@ -53,12 +54,12 @@ describe('a call that probed the home directory', () => {
       context,
       [],
       {
-        reads: [],
-        listings: [],
-        probes: [probe],
-        writes: [],
-        spawned: false,
-        loaded: [],
+        trace: new CallTrace({
+          reads: [],
+          listings: [],
+          probes: [probe],
+          writes: [],
+        }),
         env: { names: [], all: false },
       },
       startedNs,

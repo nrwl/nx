@@ -15,7 +15,7 @@ pub fn path_kinds(paths: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn path_kind(path: &Path) -> String {
+pub(crate) fn path_kind(path: &Path) -> String {
     let Ok(own) = symlink_metadata(path) else {
         return "-".to_string();
     };

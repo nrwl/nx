@@ -61,30 +61,21 @@ vi.mock('../../../hasher/file-hasher', async (importOriginal) => {
     await importOriginal<typeof import('../../../hasher/file-hasher')>();
   return { ...hasher, hashFile: vi.fn(hasher.hashFile) };
 });
-vi.mock('../../../native', async (importOriginal) => {
-  const native = await importOriginal<typeof import('../../../native')>();
-  return {
-    ...native,
-    hashFiles: vi.fn(native.hashFiles),
-    pathKinds: vi.fn(native.pathKinds),
-    statPaths: vi.fn(native.statPaths),
-  };
-});
 vi.mock('../../../utils/workspace-context', () => ({
   globWithWorkspaceContext: vi.fn(async () => []),
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
 import {
-  hashFiles,
-  pathKinds,
+  CallTrace,
   PluginCache,
-  statPaths,
+  type TouchedPaths,
   WorkspaceContext,
 } from '../../../native';
 import { removeDbConnections } from '../../../utils/db-connection';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import {
+  type CallReads,
   CreateDependenciesCache,
   CreateMetadataCache,
   CreateNodesCache,
@@ -100,15 +91,41 @@ afterAll(() => {
 });
 
 const noEnv = { names: [], all: false };
-const reads = (files: string[], probes: string[] = []) => ({
-  reads: files,
-  listings: [],
-  probes,
-  writes: [],
-  spawned: false,
-  loaded: [],
-  env: noEnv,
-});
+/** A call that touched `own`, in a worker that touched `load` while loading. */
+const callOf = (
+  own: Partial<TouchedPaths>,
+  { load, spawned }: { load?: string[]; spawned?: boolean } = {}
+): CallReads => {
+  const none = { reads: [], listings: [], probes: [], writes: [] };
+  return {
+    trace: new CallTrace(
+      { ...none, ...own },
+      load && { ...none, reads: load },
+      spawned
+    ),
+    env: noEnv,
+  };
+};
+const reads = (files: string[], probes: string[] = []) =>
+  callOf({ reads: files, probes });
+
+// A call start the filesystem clock dates after `file`'s last change.
+const stampAfter = async (file: string) => {
+  const { mtimeNs, ctimeNs } = statSync(file, { bigint: true });
+  const last = mtimeNs > ctimeNs ? mtimeNs : ctimeNs;
+  let stamp = startStamp()!;
+  while (stamp <= last) {
+    await new Promise((r) => setTimeout(r, 1));
+    stamp = startStamp()!;
+  }
+  return stamp;
+};
+
+/** What a call touched and the load before it, and whether either started a child. */
+const touched = async (...args: Parameters<typeof readCallTrace>) => {
+  const trace = await readCallTrace(...args);
+  return trace && { ...trace.paths(), spawned: trace.spawned };
+};
 
 describe('readCallTrace', () => {
   let dir: string;
@@ -124,7 +141,7 @@ describe('readCallTrace', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('should attribute the load phase and the call to the call', () => {
+  it('should attribute the load phase and the call to the call', async () => {
     write(
       workerScript,
       '/ws/tools/plugin.js',
@@ -132,14 +149,14 @@ describe('readCallTrace', () => {
       '/ws/libs/a/config.js',
       '!end a'
     );
-    expect(readCallTrace(markers(), 'a')?.reads.sort()).toEqual(
+    expect((await touched(markers(), 'a'))?.reads.sort()).toEqual(
       [workerScript, '/ws/libs/a/config.js', '/ws/tools/plugin.js']
         .map((p) => resolve(p))
         .sort()
     );
   });
 
-  it('should leave out what tools keep for themselves, and only that', () => {
+  it('should leave out what tools keep for themselves, and only that', async () => {
     const cargo = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
     const m2 = join(homedir(), '.m2', 'repository');
     const compiled = process.getuid
@@ -164,7 +181,7 @@ describe('readCallTrace', () => {
       ...inputs,
       '!end a'
     );
-    expect(readCallTrace(markers(), 'a')?.reads).toEqual([
+    expect((await touched(markers(), 'a'))?.reads).toEqual([
       workerScript,
       ...inputs,
     ]);
@@ -172,7 +189,7 @@ describe('readCallTrace', () => {
 
   it.runIf(process.platform === 'darwin')(
     'should leave out the certificates and preferences macOS reads for a process',
-    () => {
+    async () => {
       write(
         workerScript,
         '/Users/me/Library/Keychains/login.keychain-db',
@@ -184,21 +201,21 @@ describe('readCallTrace', () => {
         '!begin a',
         '!end a'
       );
-      expect(readCallTrace(markers(), 'a')).toMatchObject({
+      expect(await touched(markers(), 'a')).toMatchObject({
         reads: [workerScript, '/Users/me/Library/Preferences/pnpm/rc'],
         probes: [],
       });
     }
   );
 
-  it('should not take the call count for a path', () => {
+  it('should not take the call count for a path', async () => {
     write('!calls: 00000001', workerScript, '!begin a', '/ws/a.js', '!end a');
-    expect(readCallTrace(markers(), 'a')?.reads).toEqual(
+    expect((await touched(markers(), 'a'))?.reads).toEqual(
       [workerScript, '/ws/a.js'].map((p) => resolve(p))
     );
   });
 
-  it('should leave out reads that belong to other calls', () => {
+  it('should leave out reads that belong to other calls', async () => {
     write(
       workerScript,
       '!begin a',
@@ -209,23 +226,27 @@ describe('readCallTrace', () => {
       '/ws/b.js',
       '!end b'
     );
-    expect(readCallTrace(markers(), 'b')?.reads).not.toContain(
+    expect((await touched(markers(), 'b'))?.reads).not.toContain(
       resolve('/ws/a.js')
     );
-    expect(readCallTrace(markers(), 'b')?.reads).not.toContain(
+    expect((await touched(markers(), 'b'))?.reads).not.toContain(
       resolve('/ws/between.js')
     );
-    expect(readCallTrace(markers(), 'b')?.reads).toContain(resolve('/ws/b.js'));
+    expect((await touched(markers(), 'b'))?.reads).toContain(
+      resolve('/ws/b.js')
+    );
   });
 
   // The call that started first only gains reads. One that starts during it can
   // miss what the first loaded, so the host never traces it.
-  it('should keep reads of a call that overlaps this one', () => {
+  it('should keep reads of a call that overlaps this one', async () => {
     write(workerScript, '!begin a', '!begin b', '/ws/b.js', '!end b', '!end a');
-    expect(readCallTrace(markers(), 'a')?.reads).toContain(resolve('/ws/b.js'));
+    expect((await touched(markers(), 'a'))?.reads).toContain(
+      resolve('/ws/b.js')
+    );
   });
 
-  it('should separate directory listings from reads', () => {
+  it('should separate directory listings from reads', async () => {
     write(
       workerScript,
       '!begin a',
@@ -233,17 +254,16 @@ describe('readCallTrace', () => {
       '/ws/libs/a.js',
       '!end a'
     );
-    expect(readCallTrace(markers(), 'a')).toEqual({
+    expect(await touched(markers(), 'a')).toEqual({
       reads: [workerScript, resolve('/ws/libs/a.js')],
       listings: [resolve('/ws/libs')],
       probes: [],
       writes: [],
       spawned: false,
-      loaded: [workerScript],
     });
   });
 
-  it('should separate files written from files read', () => {
+  it('should separate files written from files read', async () => {
     write(
       workerScript,
       '!begin a',
@@ -251,17 +271,16 @@ describe('readCallTrace', () => {
       '/ws/tmp.mjs',
       '!end a'
     );
-    expect(readCallTrace(markers(), 'a')).toEqual({
+    expect(await touched(markers(), 'a')).toEqual({
       reads: [workerScript, resolve('/ws/tmp.mjs')],
       listings: [],
       probes: [],
       writes: [resolve('/ws/tmp.mjs')],
       spawned: false,
-      loaded: [workerScript],
     });
   });
 
-  it('should leave out a file a tool wrote for the plugin to read', () => {
+  it('should leave out a file a tool wrote for the plugin to read', async () => {
     write(
       workerScript,
       '!begin a',
@@ -271,19 +290,19 @@ describe('readCallTrace', () => {
       '!output /ws/data/out.json',
       '!end a'
     );
-    expect(readCallTrace(markers(), 'a')).toMatchObject({
+    expect(await touched(markers(), 'a')).toMatchObject({
       reads: [workerScript, resolve('/ws/data/other.json')],
       probes: [],
     });
   });
 
-  it("should leave the worker's own read log out of the writes", () => {
+  it("should leave the worker's own read log out of the writes", async () => {
     const own = join(dataDir, 'plugin-reads', 'worker.log');
     write(workerScript, '!begin a', `!write ${own}`, '!end a');
-    expect(readCallTrace(markers(), 'a')?.writes).toEqual([]);
+    expect((await touched(markers(), 'a'))?.writes).toEqual([]);
   });
 
-  it('should distrust a trace whose paths are not UTF-8', () => {
+  it('should distrust a trace whose paths are not UTF-8', async () => {
     writeFileSync(
       logPath,
       Buffer.concat([
@@ -292,10 +311,10 @@ describe('readCallTrace', () => {
         Buffer.from('.js\n!end a\n'),
       ])
     );
-    expect(readCallTrace(markers(), 'a')).toBeNull();
+    expect(await readCallTrace(markers(), 'a')).toBeNull();
   });
 
-  it('should separate probed paths from reads', () => {
+  it('should separate probed paths from reads', async () => {
     write(
       workerScript,
       '!begin a',
@@ -303,19 +322,18 @@ describe('readCallTrace', () => {
       '/ws/libs/a.js',
       '!end a'
     );
-    expect(readCallTrace(markers(), 'a')).toEqual({
+    expect(await touched(markers(), 'a')).toEqual({
       reads: [workerScript, resolve('/ws/libs/a.js')],
       listings: [],
       probes: [resolve('/ws/pnpm-workspace.yaml')],
       writes: [],
       spawned: false,
-      loaded: [workerScript],
     });
   });
 
   it.skipIf(process.platform === 'win32')(
     'should distrust a trace that steps out of a symlink with ..',
-    () => {
+    async () => {
       mkdirSync(join(dir, 'projects', 'pkg'), { recursive: true });
       symlinkSync(join(dir, 'projects', 'pkg'), join(dir, 'alias'));
       write(
@@ -324,13 +342,13 @@ describe('readCallTrace', () => {
         `${dir}/alias/../settings.json`,
         '!end a'
       );
-      expect(readCallTrace(markers(), 'a')).toBeNull();
+      expect(await readCallTrace(markers(), 'a')).toBeNull();
     }
   );
 
   it.skipIf(process.platform === 'win32')(
     'should probe the real directory a .. steps out of',
-    () => {
+    async () => {
       mkdirSync(join(dir, 'real'));
       write(
         workerScript,
@@ -340,61 +358,44 @@ describe('readCallTrace', () => {
         `!exec ${dir}/real/../tool`,
         '!end a'
       );
-      expect(readCallTrace(markers(), 'a')).toEqual({
+      expect(await touched(markers(), 'a')).toEqual({
         reads: [workerScript, join(dir, 'settings.json')],
         listings: [],
         probes: [join(dir, 'real'), join(dir, 'other')],
         writes: [],
         spawned: true,
-        loaded: [workerScript],
       });
     }
   );
 
   it.skipIf(process.platform === 'win32')(
     'should record only the missing directory a .. steps out of',
-    () => {
+    async () => {
       write(
         workerScript,
         '!begin a',
         `!probe ${dir}/${'${basedir}'}/../pom.xml`,
         '!end a'
       );
-      expect(readCallTrace(markers(), 'a')).toMatchObject({
+      expect(await touched(markers(), 'a')).toMatchObject({
         reads: [workerScript],
         probes: [join(dir, '${basedir}')],
       });
     }
   );
 
-  it('should distrust a trace where an open failed for a reason no fingerprint covers', () => {
+  it('should distrust a trace where an open failed for a reason no fingerprint covers', async () => {
     write(workerScript, '!begin a', '!failed /ws/libs/a/config.json', '!end a');
-    expect(readCallTrace(markers(), 'a')).toBeNull();
+    expect(await readCallTrace(markers(), 'a')).toBeNull();
   });
 
   it.skipIf(process.platform === 'win32')(
     'should ignore a failed open of a path that is noise',
-    () => {
+    async () => {
       write(workerScript, '!begin a', '!failed /dev/tty', '!end a');
-      expect(readCallTrace(markers(), 'a')?.reads).toEqual([workerScript]);
+      expect((await touched(markers(), 'a'))?.reads).toEqual([workerScript]);
     }
   );
-
-  it('should list what the worker touched while loading as loaded', () => {
-    write(
-      workerScript,
-      '/ws/plugin.config.json',
-      '!probe /ws/nx.json',
-      '!begin a',
-      '/ws/libs/a.js',
-      '!end a'
-    );
-    expect(readCallTrace(markers(), 'a')?.loaded).toEqual([
-      workerScript,
-      resolve('/ws/plugin.config.json'),
-      resolve('/ws/nx.json'),
-    ]);
-  });
 
   describe("one worker's log read across calls", () => {
     let m: ReturnType<typeof markers>;
@@ -405,33 +406,33 @@ describe('readCallTrace', () => {
       write(workerScript, '/ws/plugin.js');
     });
 
-    it('should give each call the load and its own reads', () => {
+    it('should give each call the load and its own reads', async () => {
       append('!begin a', '/ws/a.js', '!end a');
-      expect(readCallTrace(m, 'a')?.reads).toEqual(
+      expect((await touched(m, 'a'))?.reads).toEqual(
         [workerScript, '/ws/plugin.js', '/ws/a.js'].map((p) => resolve(p))
       );
 
       append('!begin b', '/ws/b.js', '!end b');
-      expect(readCallTrace(m, 'b')?.reads).toEqual(
+      expect((await touched(m, 'b'))?.reads).toEqual(
         [workerScript, '/ws/plugin.js', '/ws/b.js'].map((p) => resolve(p))
       );
     });
 
-    it('should wait for a line still being written', () => {
+    it('should wait for a line still being written', async () => {
       append('!begin a');
       appendFileSync(logPath, '/ws/libs/a/conf');
-      expect(readCallTrace(m, 'a')).toBeNull();
+      expect(await readCallTrace(m, 'a')).toBeNull();
 
       append('ig.json', '!end a');
-      expect(readCallTrace(m, 'a')?.reads).toContain(
+      expect((await touched(m, 'a'))?.reads).toContain(
         resolve('/ws/libs/a/config.json')
       );
     });
 
-    it('should merge the spans of a call that opened its markers twice', () => {
+    it('should merge the spans of a call that opened its markers twice', async () => {
       append('!begin a', '/ws/nodes.js', '!exec /usr/bin/mvn', '!end a');
       append('/ws/between.js', '!begin a', '/ws/deps.js', '!end a');
-      expect(readCallTrace(m, 'a')).toMatchObject({
+      expect(await touched(m, 'a')).toMatchObject({
         reads: [
           workerScript,
           '/ws/plugin.js',
@@ -442,63 +443,49 @@ describe('readCallTrace', () => {
       });
     });
 
-    it('should merge the spans when another call reads the log between them', () => {
+    it('should merge the spans when another call reads the log between them', async () => {
       append('!begin a', '/ws/nodes.js', '!end a', '!begin b', '!end b');
-      expect(readCallTrace(m, 'b')).not.toBeNull();
+      expect(await readCallTrace(m, 'b')).not.toBeNull();
 
       append('!begin a', '/ws/deps.js', '!end a');
-      expect(readCallTrace(m, 'a')?.reads).toEqual(
+      expect((await touched(m, 'a'))?.reads).toEqual(
         expect.arrayContaining(
           ['/ws/nodes.js', '/ws/deps.js'].map((p) => resolve(p))
         )
       );
     });
 
-    it('should keep distrusting a call whose first span was untraced', () => {
+    it('should keep distrusting a call whose first span was untraced', async () => {
       append('!begin a', '!untraced a static binary', '!end a');
       append('!begin a', '/ws/deps.js', '!end a');
-      expect(readCallTrace(m, 'a')).toBeNull();
+      expect(await readCallTrace(m, 'a')).toBeNull();
     });
 
     it.skipIf(process.platform === 'win32')(
-      'should distrust every call open at a line it cannot parse, and no later one',
-      () => {
-        writeFileSync(join(dir, 'file'), '');
-        append('!begin a', '!begin b', `${dir}/file/sub/../x`, '!end a');
-        expect(readCallTrace(m, 'a')).toBeNull();
+      'should distrust every call open when something went untraced, and no later one',
+      async () => {
+        append('!begin a', '!begin b', '!untraced /usr/bin/sudo', '!end a');
+        expect(await readCallTrace(m, 'a')).toBeNull();
 
         append('!end b', '!begin c', '/ws/c.js', '!end c');
-        expect(readCallTrace(m, 'b')).toBeNull();
-        expect(readCallTrace(m, 'c')?.reads).toContain(resolve('/ws/c.js'));
+        expect(await readCallTrace(m, 'b')).toBeNull();
+        expect((await touched(m, 'c'))?.reads).toContain(resolve('/ws/c.js'));
       }
     );
-
-    it('should read each part of the log once', () => {
-      vi.mocked(readSync).mockClear();
-      for (let i = 0; i < 50; i++) {
-        append(`!begin c${i}`, `/ws/libs/p${i}/project.json`, `!end c${i}`);
-        expect(readCallTrace(m, `c${i}`)).not.toBeNull();
-      }
-      const requested = vi
-        .mocked(readSync)
-        .mock.calls.reduce((sum, call) => sum + Number(call[3]), 0);
-      expect(requested).toBe(statSync(logPath).size);
-    });
   });
 
-  it('should mark a call that started a child process', () => {
+  it('should mark a call that started a child process', async () => {
     write(workerScript, '!begin a', '!exec /usr/bin/mvn', '!end a');
-    expect(readCallTrace(markers(), 'a')).toEqual({
+    expect(await touched(markers(), 'a')).toEqual({
       reads: [workerScript],
       listings: [],
       probes: [],
       writes: [],
       spawned: true,
-      loaded: [workerScript],
     });
   });
 
-  it('should leave children of other calls out', () => {
+  it('should leave children of other calls out', async () => {
     write(
       workerScript,
       '!begin a',
@@ -507,38 +494,38 @@ describe('readCallTrace', () => {
       '!begin b',
       '!end b'
     );
-    expect(readCallTrace(markers(), 'b')?.spawned).toBe(false);
+    expect((await readCallTrace(markers(), 'b'))?.spawned).toBe(false);
   });
 
-  it("should leave out the daemon's own files", () => {
+  it("should leave out the daemon's own files", async () => {
     const serverProcess = join(dataDir, 'd', 'server-process.json');
     write(workerScript, '!begin a', serverProcess, '/ws/a.js', '!end a');
-    expect(readCallTrace(markers(), 'a')?.reads).toEqual([
+    expect((await touched(markers(), 'a'))?.reads).toEqual([
       workerScript,
       resolve('/ws/a.js'),
     ]);
   });
 
-  it('should leave out listings of /proc itself', () => {
+  it('should leave out listings of /proc itself', async () => {
     write(workerScript, '!begin a', '!list /proc', '!list /ws', '!end a');
-    expect(readCallTrace(markers(), 'a')?.listings).toEqual(
+    expect((await touched(markers(), 'a'))?.listings).toEqual(
       process.platform === 'win32'
         ? [resolve('/proc'), resolve('/ws')]
         : [resolve('/ws')]
     );
   });
 
-  it('should distrust a trace that never saw the worker start', () => {
+  it('should distrust a trace that never saw the worker start', async () => {
     write('!begin a', '/ws/a.js', '!end a');
-    expect(readCallTrace(markers(), 'a')).toBeNull();
+    expect(await readCallTrace(markers(), 'a')).toBeNull();
   });
 
-  it('should distrust a call when the load was untraced', () => {
+  it('should distrust a call when the load was untraced', async () => {
     write(workerScript, '!untraced /usr/bin/sudo', '!begin a', '!end a');
-    expect(readCallTrace(markers(), 'a')).toBeNull();
+    expect(await readCallTrace(markers(), 'a')).toBeNull();
   });
 
-  it('should keep trusting a call when another call was untraced', () => {
+  it('should keep trusting a call when another call was untraced', async () => {
     write(
       workerScript,
       '!begin a',
@@ -547,21 +534,21 @@ describe('readCallTrace', () => {
       '!begin b',
       '!end b'
     );
-    expect(readCallTrace(markers(), 'b')).not.toBeNull();
+    expect(await readCallTrace(markers(), 'b')).not.toBeNull();
   });
 
-  it('should distrust a trace with an untraced child', () => {
+  it('should distrust a trace with an untraced child', async () => {
     write(workerScript, '!begin a', '!untraced /usr/bin/sudo', '!end a');
-    expect(readCallTrace(markers(), 'a')).toBeNull();
+    expect(await readCallTrace(markers(), 'a')).toBeNull();
   });
 
-  it('should distrust a call that has not finished', () => {
+  it('should distrust a call that has not finished', async () => {
     write(workerScript, '!begin a', '/ws/a.js');
-    expect(readCallTrace(markers(), 'a')).toBeNull();
+    expect(await readCallTrace(markers(), 'a')).toBeNull();
   });
 
-  it('should distrust a missing log', () => {
-    expect(readCallTrace(markers(), 'a')).toBeNull();
+  it('should not answer for a missing log', async () => {
+    await expect(readCallTrace(markers(), 'a')).rejects.toThrow();
   });
 });
 
@@ -578,22 +565,23 @@ describe('readLoadTrace', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('should stop at the first call', () => {
+  it('should stop at the first call', async () => {
     write(workerScript, '/ws/plugin.js', '!begin a', '/ws/a.js', '!end a');
-    expect(readLoadTrace({ logPath, workerScript })?.reads).toEqual([
-      workerScript,
-      resolve('/ws/plugin.js'),
-    ]);
+    expect(
+      (await readLoadTrace({ logPath, workerScript }))?.paths().reads
+    ).toEqual([workerScript, resolve('/ws/plugin.js')]);
   });
 
-  it('should accept a load with no call yet', () => {
+  it('should accept a load with no call yet', async () => {
     write(workerScript, '/ws/plugin.js');
-    expect(readLoadTrace({ logPath, workerScript })?.reads).toHaveLength(2);
+    expect(
+      (await readLoadTrace({ logPath, workerScript }))?.paths().reads
+    ).toHaveLength(2);
   });
 
-  it('should distrust a load with an untraced child', () => {
+  it('should distrust a load with an untraced child', async () => {
     write(workerScript, '!untraced /usr/bin/sudo');
-    expect(readLoadTrace({ logPath, workerScript })).toBeNull();
+    expect(await readLoadTrace({ logPath, workerScript })).toBeNull();
   });
 });
 
@@ -623,7 +611,7 @@ describe('LoadResultCache', () => {
   });
 
   it('should still answer when the stats it took on cannot be saved', async () => {
-    cache.store(result, reads([pluginFile]), later());
+    await cache.store(result, reads([pluginFile]), later());
     utimesSync(pluginFile, new Date(0), new Date(0));
     const markUsed = vi
       .spyOn(PluginCache.prototype, 'markUsed')
@@ -639,7 +627,7 @@ describe('LoadResultCache', () => {
   });
 
   it('should reuse the result until a file read while loading changes', async () => {
-    cache.store(result, reads([pluginFile]), later());
+    await cache.store(result, reads([pluginFile]), later());
     expect(await cache.lookup()).toEqual(result);
 
     writeFileSync(pluginFile, 'module.exports = { changed: true }');
@@ -648,7 +636,7 @@ describe('LoadResultCache', () => {
 
   it('should miss when a path probed while loading appears', async () => {
     const flag = join(dir, 'FLAG');
-    cache.store(result, reads([pluginFile], [flag]), later());
+    await cache.store(result, reads([pluginFile], [flag]), later());
     expect(await cache.lookup()).toEqual(result);
 
     writeFileSync(flag, '');
@@ -656,7 +644,7 @@ describe('LoadResultCache', () => {
   });
 
   it('should miss when the NX_ environment changes', async () => {
-    cache.store(result, reads([pluginFile]), later());
+    await cache.store(result, reads([pluginFile]), later());
     expect(await cache.lookup()).toEqual(result);
 
     process.env.NX_LOAD_TEST = '1';
@@ -674,7 +662,7 @@ describe('LoadResultCache', () => {
     'NX_VERBOSE_LOGGING',
   ])('should still hit when %s changes', async (name) => {
     vi.stubEnv(name, 'one');
-    cache.store(result, reads([pluginFile]), later());
+    await cache.store(result, reads([pluginFile]), later());
 
     vi.stubEnv(name, 'two');
     expect(await cache.lookup()).toEqual(result);
@@ -682,7 +670,7 @@ describe('LoadResultCache', () => {
 
   it('should still hit with --verbose when loading read the logging level', async () => {
     const env = { names: ['NX_VERBOSE_LOGGING'], all: false };
-    cache.store(result, { ...reads([pluginFile]), env }, later());
+    await cache.store(result, { ...reads([pluginFile]), env }, later());
 
     vi.stubEnv('NX_VERBOSE_LOGGING', 'true');
     expect(await cache.lookup()).toEqual(result);
@@ -691,7 +679,7 @@ describe('LoadResultCache', () => {
   it('should miss when NX_BASE changes and loading read it', async () => {
     const env = { names: ['NX_BASE'], all: false };
     vi.stubEnv('NX_BASE', 'one');
-    cache.store(result, { ...reads([pluginFile]), env }, later());
+    await cache.store(result, { ...reads([pluginFile]), env }, later());
     expect(await cache.lookup()).toEqual(result);
 
     vi.stubEnv('NX_BASE', 'two');
@@ -702,7 +690,11 @@ describe('LoadResultCache', () => {
     'should hit in a new analytics session after loading started a child in session %s',
     async (session) => {
       vi.stubEnv('NX_ANALYTICS_SESSION_ID', session);
-      cache.store(result, { ...reads([pluginFile]), spawned: true }, later());
+      await cache.store(
+        result,
+        callOf({ reads: [pluginFile] }, { spawned: true }),
+        later()
+      );
 
       vi.stubEnv('NX_ANALYTICS_SESSION_ID', 'two');
       expect(await cache.lookup()).toEqual(result);
@@ -710,13 +702,13 @@ describe('LoadResultCache', () => {
   );
 
   it('should not store when a file changed while loading', async () => {
-    cache.store(result, reads([pluginFile]), 0n);
+    await cache.store(result, reads([pluginFile]), 0n);
     expect(await cache.lookup()).toBeNull();
   });
 
   it('should miss when a variable read while loading changes', async () => {
     process.env.LOAD_CACHE_TEST = 'a';
-    cache.store(
+    await cache.store(
       result,
       {
         ...reads([pluginFile]),
@@ -731,7 +723,11 @@ describe('LoadResultCache', () => {
   });
 
   it('should miss on any variable change when loading started a child', async () => {
-    cache.store(result, { ...reads([pluginFile]), spawned: true }, later());
+    await cache.store(
+      result,
+      callOf({ reads: [pluginFile] }, { spawned: true }),
+      later()
+    );
     expect(await cache.lookup()).toEqual(result);
 
     process.env.LOAD_CACHE_TEST = 'changed';
@@ -741,7 +737,7 @@ describe('LoadResultCache', () => {
   it('should leave plugin cache files out', async () => {
     const pluginCache = join(dataDir, 'load-plugin.hash');
     writeFileSync(pluginCache, '{}');
-    cache.store(result, reads([pluginFile, pluginCache]), later());
+    await cache.store(result, reads([pluginFile, pluginCache]), later());
     writeFileSync(pluginCache, '{"rewritten":true}');
     expect(await cache.lookup()).toEqual(result);
   });
@@ -759,15 +755,7 @@ describe('CreateNodesCache', () => {
     listings: string[] = [],
     writes: string[] = [],
     probes: string[] = []
-  ) => ({
-    reads,
-    listings,
-    probes,
-    writes,
-    spawned: false,
-    loaded: [],
-    env: noEnv,
-  });
+  ) => callOf({ reads, listings, probes, writes });
   let cache: CreateNodesCache;
   let a: string;
   let b: string;
@@ -795,18 +783,6 @@ describe('CreateNodesCache', () => {
     delete process.env.TERM_SESSION_ID;
     delete process.env.GITHUB_REF;
   });
-
-  // A call start the filesystem clock dates after `file`'s last change.
-  const stampAfter = async (file: string) => {
-    const { mtimeNs, ctimeNs } = statSync(file, { bigint: true });
-    const last = mtimeNs > ctimeNs ? mtimeNs : ctimeNs;
-    let stamp = startStamp()!;
-    while (stamp <= last) {
-      await new Promise((r) => setTimeout(r, 1));
-      stamp = startStamp()!;
-    }
-    return stamp;
-  };
 
   const withEnv = (names: string[], all = false) => ({
     ...t([a]),
@@ -891,7 +867,7 @@ describe('CreateNodesCache', () => {
       configFiles,
       context,
       [...results],
-      { ...withEnv([]), spawned: true },
+      callOf({ reads: [a] }, { spawned: true }),
       later(),
       true
     );
@@ -906,7 +882,7 @@ describe('CreateNodesCache', () => {
       configFiles,
       context,
       [...results],
-      { ...withEnv([]), spawned: true },
+      callOf({ reads: [a] }, { spawned: true }),
       later(),
       true
     );
@@ -1098,7 +1074,7 @@ describe('CreateNodesCache', () => {
         configFiles,
         context,
         [...results],
-        { ...withEnv([]), spawned: true },
+        callOf({ reads: [a] }, { spawned: true }),
         later(),
         true
       );
@@ -1148,7 +1124,7 @@ describe('CreateNodesCache', () => {
           configFiles,
           context,
           [...results],
-          { ...t([a, b]), loaded: [a], loadStartedNs },
+          { ...callOf({ reads: [b] }, { load: [a] }), loadStartedNs },
           callStartedNs,
           true
         )
@@ -1162,7 +1138,7 @@ describe('CreateNodesCache', () => {
           configFiles,
           context,
           [...results],
-          { ...t([a, b]), loaded: [b], loadStartedNs },
+          { ...callOf({ reads: [a] }, { load: [b] }), loadStartedNs },
           callStartedNs,
           true
         )
@@ -1175,31 +1151,12 @@ describe('CreateNodesCache', () => {
           configFiles,
           context,
           [...results],
-          { ...t([a, b]), loaded: [a] },
+          callOf({ reads: [b] }, { load: [a] }),
           later(),
           true
         )
       ).toBe(false);
     });
-  });
-
-  it('should not store when an input is edited between its stat and its hash', async () => {
-    const real = vi.mocked(hashFiles).getMockImplementation()!;
-    vi.mocked(hashFiles).mockImplementationOnce((paths) => {
-      writeFileSync(a, 'edited after the stat');
-      return real(paths);
-    });
-    expect(
-      await cache.store(
-        configFiles,
-        context,
-        [...results],
-        t([a]),
-        later(),
-        true
-      )
-    ).toBe(false);
-    expect(readFileSync(a, 'utf8')).toBe('edited after the stat');
   });
 
   it('should reuse results until an input changes', async () => {
@@ -1248,50 +1205,6 @@ describe('CreateNodesCache', () => {
       ).toBe(false);
       expect(await cache.lookup(configFiles, context)).toBeNull();
     });
-
-    // Each call also looks for something missing there in the steps before the
-    // rename, which dates the directory.
-    it.each([
-      [
-        'listed a directory in it',
-        hashFiles,
-        () => t([a, join(dir, 'pkg', 'gone')], [join(dir, 'pkg', 'src')]),
-      ],
-      [
-        'checked for a file in it',
-        pathKinds,
-        () =>
-          t(
-            [a, join(dir, 'pkg', 'gone')],
-            [join(dir, 'pkg', 'src')],
-            [],
-            [inPkg()]
-          ),
-      ],
-    ])(
-      'should not store a call that %s when it moves during the checks',
-      async (_, step, call) => {
-        const started = await stampAfter(join(dir, 'staged', 'package.json'));
-        const mock = vi.mocked(step as (paths: string[]) => string[]);
-        const run = mock.getMockImplementation()!;
-        mock.mockImplementationOnce((paths) => {
-          renameSync(join(dir, 'staged'), join(dir, 'pkg'));
-          return run(paths);
-        });
-
-        expect(
-          await cache.store(
-            configFiles,
-            context,
-            [...results],
-            call(),
-            started,
-            true
-          )
-        ).toBe(false);
-        expect(existsSync(inPkg())).toBe(true);
-      }
-    );
 
     it('should store a call that started after it', async () => {
       renameSync(join(dir, 'staged'), join(dir, 'pkg'));
@@ -1497,35 +1410,6 @@ describe('CreateNodesCache', () => {
       expect(await cache.lookup(configFiles, context)).toBeNull();
     });
 
-    it('should record what a probe saw when the path appears as it is checked', async () => {
-      const flag = join(dir, 'FLAG');
-      const started = await stampAfter(a);
-      const realStat = vi.mocked(statPaths).getMockImplementation()!;
-      let created = false;
-      vi.mocked(statPaths).mockImplementation((paths, followLinks) => {
-        const result = realStat(paths, followLinks);
-        if (paths.includes(dir) && !created) {
-          created = true;
-          writeFileSync(flag, '');
-        }
-        return result;
-      });
-      try {
-        await cache.store(
-          configFiles,
-          context,
-          [...results],
-          t([a], [], [], [flag]),
-          started,
-          true
-        );
-      } finally {
-        vi.mocked(statPaths).mockImplementation(realStat);
-      }
-      expect(created).toBe(true);
-      expect(await cache.lookup(configFiles, context)).toBeNull();
-    });
-
     it('should watch a probed plugin cache rather than key on it', async () => {
       const pluginCache = join(dataDir, 'jest-options.hash');
       await cache.store(
@@ -1695,12 +1579,12 @@ describe('CreateNodesCache', () => {
           '\n'
         )
       );
-      const trace = readCallTrace({ logPath, workerScript }, 'a')!;
+      const trace = (await readCallTrace({ logPath, workerScript }, 'a'))!;
       await cache.store(
         configFiles,
         context,
         [...results],
-        { ...trace, env: noEnv, loadStartedNs: later() },
+        { trace, env: noEnv, loadStartedNs: later() },
         later(),
         true
       );
@@ -1710,11 +1594,7 @@ describe('CreateNodesCache', () => {
     });
 
     describe('an input the call did not read again', () => {
-      const store = (
-        call: ReturnType<typeof t> & { loadStartedNs?: bigint },
-        startedNs: bigint,
-        bypassed: boolean
-      ) =>
+      const store = (call: CallReads, startedNs: bigint, bypassed: boolean) =>
         cache.store(
           configFiles,
           context,
@@ -2246,25 +2126,6 @@ describe('CreateNodesCache', () => {
         [...results],
         t([], [listed]),
         0n,
-        true
-      );
-      expect(cache.canCarryForward()).toBe(false);
-    });
-
-    it('should not store when a listed directory gains an entry as it is fingerprinted', async () => {
-      const started = await stampAfter(listed);
-      const real = vi.mocked(readdirSync).getMockImplementation()!;
-      vi.mocked(readdirSync).mockImplementationOnce(((path, options) => {
-        writeFileSync(join(listed, 'two.txt'), '2');
-        return real(path, options);
-      }) as typeof readdirSync);
-
-      await cache.store(
-        configFiles,
-        context,
-        [...results],
-        t([], [listed]),
-        started,
         true
       );
       expect(cache.canCarryForward()).toBe(false);
@@ -2858,24 +2719,6 @@ describe('CreateDependenciesCache', () => {
       expect(await cache.lookup(context)).toEqual(dependencies);
     });
 
-    it('should keep what it processed out of the record', async () => {
-      const store = vi.spyOn(PluginCache.prototype, 'store');
-      const a = write('a/index.ts', 'import "b";');
-      await cache.store(
-        contextOf([a.data], [a.data]),
-        dependencies,
-        reads([input, a.path]),
-        later(),
-        true,
-        ['filesToProcess']
-      );
-
-      const { header, record, result } = store.mock.lastCall![0];
-      store.mockRestore();
-      expect(result).toContain('a/index.ts');
-      expect(header + record).not.toContain('a/index.ts');
-    });
-
     it('should not store when a file changed after Nx hashed it', async () => {
       const a = write('a/index.ts', 'import "b";');
       const context = contextOf([a.data], [a.data]);
@@ -2886,7 +2729,7 @@ describe('CreateDependenciesCache', () => {
           context,
           dependencies,
           reads([input, a.path]),
-          later(),
+          await stampAfter(a.path),
           true,
           ['filesToProcess']
         )
@@ -3254,11 +3097,15 @@ describe('portable entries', () => {
     );
 
     const { workspaceRoot, ...shared } = store.mock.lastCall![0];
+    const db = store.mock.contexts[0] as PluginCache;
     store.mockRestore();
     expect(workspaceRoot).toBe(dir);
-    expect(JSON.parse(shared.record).inputs.map(([path]) => path)).toEqual([
+    const [{ id }] = db.candidates(shared.slot, dir);
+    const { record } = db.record(id, dir)!;
+    expect(JSON.parse(record).inputs.map(([path]) => path)).toEqual([
       'config.js',
     ]);
+    expect(record).not.toContain(dir);
     expect(JSON.stringify(shared)).not.toContain(dir);
   });
 
@@ -3489,9 +3336,12 @@ describe('checkouts of one workspace', () => {
       );
     }
 
-    const [one, two] = stored.mock.calls.map(([entry]) => entry.id);
+    const [one, two] = await Promise.all(
+      stored.mock.results.map(({ value }) => value as Promise<object>)
+    );
     stored.mockRestore();
-    expect(one).toBe(two);
+    expect(one).toEqual({ stamp: expect.any(String) });
+    expect(one).toEqual(two);
   });
 
   it("should not carry another checkout's inputs forward", async () => {

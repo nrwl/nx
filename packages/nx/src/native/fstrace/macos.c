@@ -16,6 +16,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
+#include <os/lock.h>
 #include <paths.h>
 #include <spawn.h>
 #include <stdarg.h>
@@ -73,16 +74,62 @@ static void map_calls(void) {
   if (page != MAP_FAILED) g_calls = (const _Atomic uint64_t *)page + 1;
 }
 
+// The plugin worker, which starts with $FSTRACE_BUFFER set, keeps its lines here and writes them
+// when it opens the log, as it does to mark where a call begins and ends. Any other process
+// writes each line as it comes, since one that is killed would lose what it kept.
+static struct {
+  pid_t owner;
+  const char *log;
+  os_unfair_lock lock;
+  size_t len;
+  char lines[1 << 16];
+} g_buffer = {.lock = OS_UNFAIR_LOCK_INIT};
+
+static int buffers(void) { return g_buffer.owner && g_buffer.owner == getpid(); }
+
+// Call with the lock held. A failed write leaves the log short, so it says so.
+static void write_buffer(void) {
+  static const char LOST[] = "!untraced the log could not be written\n";
+  if (g_buffer.len && write(g_log, g_buffer.lines, g_buffer.len) != (ssize_t)g_buffer.len)
+    write(g_log, LOST, sizeof LOST - 1);
+  g_buffer.len = 0;
+}
+
+static int emit(const char *line, size_t n) {
+  // Never waits for the lock: a signal handler may have interrupted its holder.
+  if (n > sizeof g_buffer.lines || !buffers() || !os_unfair_lock_trylock(&g_buffer.lock))
+    return write(g_log, line, n) == (ssize_t)n;
+  if (g_buffer.len + n > sizeof g_buffer.lines) write_buffer();
+  memcpy(g_buffer.lines + g_buffer.len, line, n);
+  g_buffer.len += n;
+  os_unfair_lock_unlock(&g_buffer.lock);
+  return 1;
+}
+
+// Before the log is opened, so what is appended next follows every line kept so far.
+static void flush_before_opening(const char *path) {
+  if (!buffers() || !path || strcmp(path, g_buffer.log) != 0) return;
+  int saved = errno;
+  os_unfair_lock_lock(&g_buffer.lock);
+  write_buffer();
+  os_unfair_lock_unlock(&g_buffer.lock);
+  errno = saved;
+}
+
 // Appends a complete line unless this process already logged it during the current call. The
 // line is remembered only once written, so racing threads can repeat it but not lose it.
 static void write_once(const char *line, size_t n) {
   if (!g_calls) {
-    write(g_log, line, n);
+    emit(line, n);
     return;
   }
   uint64_t key = 0xcbf29ce484222325u ^ atomic_load_explicit(g_calls, memory_order_relaxed);
-  for (size_t i = 0; i < n; i++) key = (key ^ (uint8_t)line[i]) * 0x100000001b3u;
-  key ^= key >> 32;
+  for (size_t i = 0; i < n; i += sizeof key) {
+    uint64_t word = 0;
+    memcpy(&word, line + i, n - i < sizeof word ? n - i : sizeof word);
+    key = (key ^ word) * 0x9e3779b97f4a7c15u;
+    key ^= key >> 32;
+  }
   if (!key) key = 1;
   _Atomic uint64_t *slot = &g_seen[key % SEEN_SLOTS];
   for (size_t i = 0; i < SEEN_PROBES; i++) {
@@ -94,7 +141,7 @@ static void write_once(const char *line, size_t n) {
       break;
     }
   }
-  if (write(g_log, line, n) == (ssize_t)n) atomic_store_explicit(slot, key, memory_order_relaxed);
+  if (emit(line, n)) atomic_store_explicit(slot, key, memory_order_relaxed);
 }
 
 static const char UNRECORDABLE[] = "!untraced a path the log cannot hold\n";
@@ -119,11 +166,15 @@ static int logging(void) {
 static void write_line(const char *prefix, const char *path) {
   if (!logging() || !path) return;
   char buf[PATH_MAX * 2 + 32];
-  int n = snprintf(buf, sizeof buf, "%s%s\n", prefix, path);
-  if (n <= 0 || (size_t)n >= sizeof buf || strpbrk(path, "\r\n"))
+  size_t before = strlen(prefix), n = strlen(path);
+  if (before + n >= sizeof buf || memchr(path, '\n', n) || memchr(path, '\r', n)) {
     write_once(UNRECORDABLE, sizeof UNRECORDABLE - 1);
-  else
-    write_once(buf, (size_t)n);
+    return;
+  }
+  memcpy(buf, prefix, before);
+  memcpy(buf + before, path, n);
+  buf[before + n] = '\n';
+  write_once(buf, before + n + 1);
 }
 
 static void record_as(const char *prefix, int dirfd, const char *path) {
@@ -581,6 +632,7 @@ static int my_open(const char *path, int flags, ...) {
     mode = va_arg(ap, int);
     va_end(ap);
   }
+  flush_before_opening(path);
   int fd = open(path, flags, mode);
   record_open(fd, AT_FDCWD, path, flags);
   return fd;
@@ -741,8 +793,13 @@ __attribute__((constructor)) static void init(void) {
       }
       g_log = fd;
       map_calls();
+      if (getenv("FSTRACE_BUFFER")) {
+        g_buffer.log = strdup(out);
+        g_buffer.owner = g_buffer.log ? getpid() : 0;
+      }
     }
   }
+  unsetenv("FSTRACE_BUFFER");
   g_sip_dir = validated_sip_dir(getenv("FSTRACE_SIP_DIR"));
 
   char exe[PATH_MAX];
@@ -752,6 +809,8 @@ __attribute__((constructor)) static void init(void) {
   if (_NSGetExecutablePath(exe, &size) == 0 && !(dlen && strncmp(exe, g_sip_dir, dlen) == 0))
     record(AT_FDCWD, exe);
 }
+
+__attribute__((destructor)) static void flush_at_exit(void) { flush_before_opening(g_buffer.log); }
 
 typedef struct {
   const void *replacement;

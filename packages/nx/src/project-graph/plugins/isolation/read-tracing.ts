@@ -276,6 +276,8 @@ export function traceWorkerCommand(
       env.DYLD_INSERT_LIBRARIES = [tracer, worker.env.DYLD_INSERT_LIBRARIES]
         .filter(Boolean)
         .join(':');
+      // The worker opens the log when the host is about to read it.
+      env.FSTRACE_BUFFER = '1';
       const sipDir = ensureSipCopyDir();
       if (sipDir) {
         env.FSTRACE_SIP_DIR = sipDir;

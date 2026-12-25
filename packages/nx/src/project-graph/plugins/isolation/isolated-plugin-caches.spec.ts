@@ -1,3 +1,4 @@
+import { CallTrace } from '../../../native';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'child_process';
@@ -53,14 +54,14 @@ vi.mock('../../../daemon/socket-utils', () => ({
 }));
 
 vi.mock('./evaluation-cache', async (importOriginal) => {
-  const trace = {
+  const { CallTrace } =
+    await vi.importActual<typeof import('../../../native')>('../../../native');
+  const trace = new CallTrace({
     reads: [],
     listings: [],
     probes: [],
     writes: [],
-    spawned: false,
-    loaded: [],
-  };
+  });
   class UnstoredCounter {
     private unstored = 0;
     isUnstorable() {
@@ -81,8 +82,8 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('./evaluation-cache')>()),
     startStamp: () => ++mocks.stamp,
-    readLoadTrace: () => trace,
-    readCallTrace: () => (mocks.callTraced ? trace : null),
+    readLoadTrace: async () => trace,
+    readCallTrace: async () => (mocks.callTraced ? trace : null),
     LoadResultCache: class {
       lookup() {
         return null;
@@ -218,7 +219,7 @@ describe('IsolatedPlugin caches', () => {
     const plugin = await IsolatedPlugin.load('test-plugin', '/root');
     (plugin as any).flushLoadStore();
 
-    expect(mocks.loadStore).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(mocks.loadStore).toHaveBeenCalledTimes(1));
     expect(plugin.name).toBe('test-plugin');
   });
 
@@ -248,7 +249,7 @@ describe('IsolatedPlugin caches', () => {
     const unused = await IsolatedPlugin.load('test-plugin', '/root');
     vi.mocked((IsolatedPlugin.prototype as any).shutdown).mockRestore();
     unused.shutdown();
-    expect(mocks.loadStore).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(mocks.loadStore).toHaveBeenCalledTimes(2));
   });
 
   it("checks a call's load-time reads against when the worker started loading", async () => {
@@ -395,16 +396,17 @@ describe('IsolatedPlugin caches', () => {
         .mockResolvedValue(undefined);
       mocks.evaluationStore.mockResolvedValue(true);
       mocks.carry = false;
+      const withEarlier = vi.spyOn(CallTrace.prototype, 'withEarlier');
       await call(plugin);
+      expect(withEarlier).not.toHaveBeenCalled();
 
       const sent = await call(plugin);
 
       expect(restart).not.toHaveBeenCalled();
       expect(sent.bypassPluginCaches).toBe(true);
-      const [, , , firstCall] = mocks.evaluationStore.mock.calls[0];
-      const [, , , secondCall] = mocks.evaluationStore.mock.calls[1];
-      expect([...secondCall.earlier.keys()]).toEqual(
-        expect.arrayContaining(firstCall.reads)
+      const [, , , firstCall, startedNs] = mocks.evaluationStore.mock.calls[0];
+      await vi.waitFor(() =>
+        expect(withEarlier.mock.calls).toEqual([[firstCall.trace, startedNs]])
       );
     });
 

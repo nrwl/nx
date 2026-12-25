@@ -50,6 +50,21 @@ function markTrace(
   }
 }
 
+/**
+ * Has the tracer write the lines it still holds, which it does when this process
+ * opens the log, or reports that it could not.
+ */
+export function flushTrace(): boolean {
+  const logPath = process.env.FSTRACE_OUT;
+  if (!logPath) return true;
+  try {
+    closeSync(openSync(logPath, constants.O_WRONLY));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** What a tool's answer depended on, absolute or relative to the workspace root. */
 export interface ReportedInputs {
   /** Files it read, and paths it only checked, whether or not they exist. */

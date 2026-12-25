@@ -1079,7 +1079,7 @@ describe('IsolatedPlugin', () => {
 
       const plugin = await IsolatedPlugin.load('test-plugin', '/root');
 
-      expect(spawn).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
       plugin.shutdown();
     });
 
@@ -1099,7 +1099,7 @@ describe('IsolatedPlugin', () => {
 
       const plugin = await IsolatedPlugin.load('test-plugin', '/root');
 
-      expect(spawn).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
       plugin.shutdown();
     });
 

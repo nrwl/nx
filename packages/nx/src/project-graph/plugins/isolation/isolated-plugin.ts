@@ -86,6 +86,7 @@ import {
   removeReadLog,
   traceWorkerCommand,
 } from './read-tracing';
+import { soon, trackRecording } from './recordings';
 
 const PLUGIN_TIMEOUT_HINT_TEXT =
   'As a last resort, you can set NX_PLUGIN_NO_TIMEOUTS=true to bypass this timeout.';
@@ -116,6 +117,9 @@ export type LoadResultPayload = Extract<
  * reason given and that is worth degrading for, or rethrows the reason.
  */
 export type WorkerFallback = (reason: unknown) => Promise<LoadedNxPlugin>;
+
+/** Loads whose plugin is not set up yet. They settle without rejecting. */
+const loadsInProgress = new Set<Promise<void>>();
 
 export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   readonly name: string;
@@ -222,7 +226,11 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
   private startedCalls = 0;
   private loadCache: LoadResultCache<LoadResultPayload> | null = null;
   /** Stores what the worker answered when it loaded, once that delays no call. */
-  private storeLoad: (() => void) | null = null;
+  private storeLoad: (() => Promise<void>) | null = null;
+  /** Settles once `readTrace` is dropped if the worker loaded untraced. */
+  private loadChecked: Promise<void> | null = null;
+  /** The last call being stored, which the next one may build on. */
+  private recording: Promise<void> | null = null;
   /** The hooks this instance was set up with before its worker started. */
   private expectedHooks: { hooks: string; declared: boolean } | null = null;
   private exitHandler:
@@ -242,6 +250,8 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     fallBack?: WorkerFallback
   ): Promise<IsolatedPlugin> {
     const moduleName = typeof plugin === 'string' ? plugin : plugin.plugin;
+    // A plugin in the workspace resolves only once others have loaded, so what
+    // waits for the loads in progress must not wait for this.
     const { name, pluginPath, shouldRegisterTSTranspiler } =
       await resolveNxPlugin(moduleName, root, getNxRequirePaths(root));
 
@@ -255,41 +265,51 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
       fallBack
     );
 
+    const loading = instance.loadOrReuse(moduleName);
+    const settled = loading.catch(() => {});
+    loadsInProgress.add(settled);
+    settled.then(() => loadsInProgress.delete(settled));
+    await loading;
+    return instance;
+  }
+
+  private async loadOrReuse(moduleName: string): Promise<void> {
     if (isReadTracingEnabled()) {
-      instance.loadCache = new LoadResultCache(name, index, plugin, pluginPath);
+      const { name, index, plugin, pluginPath, root } = this;
+      this.loadCache = new LoadResultCache(name, index, plugin, pluginPath);
       const declared = readDeclaredManifest(
         plugin,
         moduleName,
         pluginPath,
         root
       );
-      const known = declared ?? (await instance.loadCache.lookup());
+      const known = declared ?? (await this.loadCache.lookup());
       if (known) {
-        instance.expectedHooks = {
+        this.expectedHooks = {
           hooks: describeHooks(known),
           declared: !!declared,
         };
-        instance.setupHooks(known);
-        instance.startEarly(known);
-        return instance;
+        this.setupHooks(known);
+        this.startEarly(known);
+        return;
       }
     }
 
     try {
-      instance.setupHooks(await instance.spawnAndConnect());
-      return instance;
+      this.setupHooks(await this.spawnAndConnect());
     } catch (e) {
       // A timed-out worker is still running, and the caller is about to drop this instance.
-      instance.shutdown();
+      this.shutdown();
       throw e;
     }
   }
 
   /**
    * Starts the worker of a plugin with nothing cached to answer a graph hook
-   * from, so plugins load together instead of each when it is first called.
+   * from, so plugins load together instead of each when it is first called. The
+   * loads in progress go first, because the build waits for those.
    */
-  private startEarly(known: LoadResultPayload): void {
+  private async startEarly(known: LoadResultPayload): Promise<void> {
     const args = [this.name, this.index, this.plugin, this.pluginPath] as const;
     const missesNodes =
       !!known.createNodesPattern && !new CreateNodesCache(...args).hasEntry();
@@ -300,11 +320,17 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         new CreateDependenciesCache(...args).hasEntry()
       );
     if (!missesNodes && !missesDependencies) return;
-    this.ensureAlive().catch((e) => {
+    // Waits a tick, by which this load and others that need no worker are done.
+    await new Promise(setImmediate);
+    await Promise.all(loadsInProgress);
+    if (this._released) return;
+    try {
+      await this.ensureAlive();
+    } catch (e) {
       logger.verbose(
         `[isolated-plugin] could not start "${this.name}" early: ${e}`
       );
-    });
+    }
   }
 
   private constructor(
@@ -387,21 +413,19 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         })
     );
     this.checkExpectedHooks(loadResult);
-    const trace = readTrace && readLoadTrace(readTrace);
-    // Every call's trace includes the load, so a worker whose load went
-    // untraced, as on a kernel the tracer cannot use, runs as if untraced.
-    if (readTrace && !trace) {
-      logger.verbose(
-        `[isolated-plugin] "${this.name}" loaded untraced, so its hook results are not cached`
-      );
-      this.dropReadTrace();
-    }
+    const loadTrace = readTrace && readLoadTrace(readTrace).catch(() => null);
+    if (loadTrace) this.loadChecked = this.checkLoadTrace(readTrace, loadTrace);
     const { loadCache } = this;
-    if (loadCache && trace && envReads && startedNs) {
-      this.storeLoad = () => {
-        if (!this.envHeldSince(envGeneration)) return;
+    if (loadCache && loadTrace && envReads && startedNs) {
+      this.storeLoad = async () => {
         try {
-          loadCache.store(loadResult, { ...trace, env: envReads }, startedNs);
+          const trace = await loadTrace;
+          if (!trace || !this.envHeldSince(envGeneration)) return;
+          await loadCache.store(
+            loadResult,
+            { trace, env: envReads, loadStartedNs: startedNs },
+            startedNs
+          );
         } catch (e) {
           logger.verbose(
             `[isolated-plugin] could not cache the load result for "${this.name}": ${e}`
@@ -412,10 +436,25 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     return loadResult;
   }
 
+  /**
+   * Every call's trace includes the load, so a worker whose load went untraced,
+   * as on a kernel the tracer cannot use, runs as if untraced.
+   */
+  private async checkLoadTrace(
+    readTrace: TraceMarkers,
+    loadTrace: Promise<unknown>
+  ): Promise<void> {
+    if ((await loadTrace) || this.readTrace !== readTrace) return;
+    logger.verbose(
+      `[isolated-plugin] "${this.name}" loaded untraced, so its hook results are not cached`
+    );
+    this.dropReadTrace();
+  }
+
   private flushLoadStore(): void {
     const store = this.storeLoad;
     this.storeLoad = null;
-    store?.();
+    if (store) trackRecording(store());
   }
 
   /** Reports a plugin whose worker registers other hooks than it was set up with. */
@@ -622,8 +661,9 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
       lifecycle.wrapHook(
         hook,
         async (...args: TArgs) => {
-          // Awaited only when there is a lookup, so a call without one reaches
+          // Awaited only when there is one, so a call without either reaches
           // ensureAlive in the same tick, as a concurrent setWorkerEnv expects.
+          if (this.recording) await soon(this.recording);
           const lookup = cached?.(...args);
           const hit = lookup && (await lookup);
           if (hit) {
@@ -978,6 +1018,8 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         ) => Promise<boolean>)
       | null
   ): Promise<Extract<R, { success: true }>> {
+    if (this.recording) await soon(this.recording);
+    await this.loadChecked;
     const latestCreateNodes = this.latestCreateNodes;
     // With no inputs to carry forward, the call's reads must be complete. They
     // are when the worker has answered no other call, or when what it read for
@@ -1011,7 +1053,7 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
     const startedNs = readTrace ? startStamp() : null;
     const bypassPluginCaches = !!startedNs && firstEntry;
     const envGeneration = getDaemonClientEnvGeneration();
-    let stored = false;
+    let recording: Promise<boolean> | null = null;
     let recorded: CallReads | null = null;
     try {
       const answer = send({ traceId, bypassPluginCaches });
@@ -1048,57 +1090,72 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
         startedNs &&
         ok.envReads
       ) {
-        try {
-          const trace = readCallTrace(readTrace, traceId);
-          if (trace) {
-            recorded = {
-              ...trace,
-              env: ok.envReads,
-              loadStartedNs: this.loadStartedNs ?? undefined,
-            };
-            stored = await store(
-              ok,
-              firstEntry && earlierCalls
-                ? withEarlierCalls(recorded, earlierCalls)
-                : recorded,
-              startedNs,
-              bypassPluginCaches
-            );
-          } else {
+        const { envReads } = ok;
+        const loadStartedNs = this.loadStartedNs ?? undefined;
+        const record = async () => {
+          try {
+            const trace = await readCallTrace(readTrace, traceId);
+            if (trace) {
+              recorded = { trace, env: envReads, loadStartedNs };
+              return await store(
+                ok,
+                firstEntry && earlierCalls
+                  ? withEarlierCalls(recorded, earlierCalls)
+                  : recorded,
+                startedNs,
+                bypassPluginCaches
+              );
+            }
             logger.verbose(
               `[isolated-plugin] not caching ${hook} results for "${this.name}": the read trace is incomplete`
             );
-          }
-        } catch (e) {
-          logger.verbose(
-            `[isolated-plugin] could not cache ${hook} results for "${this.name}": ${e}`
-          );
-        }
-        if (bypassPluginCaches && !stored) {
-          cache.recordUnstored(!recorded);
-          if (cache.isUnstorable()) {
+          } catch (e) {
             logger.verbose(
-              `[isolated-plugin] not caching ${hook} for "${this.name}" for a while: a fresh worker could not record it`
+              `[isolated-plugin] could not cache ${hook} results for "${this.name}": ${e}`
             );
           }
-        }
+          return false;
+        };
+        recording = record().then((stored) => {
+          if (bypassPluginCaches && !stored) {
+            cache.recordUnstored(!recorded);
+            if (cache.isUnstorable()) {
+              logger.verbose(
+                `[isolated-plugin] not caching ${hook} for "${this.name}" for a while: a fresh worker could not record it`
+              );
+            }
+          }
+          return stored;
+        });
       }
       return ok;
     } finally {
-      // The call may have filled the plugin's caches with results whose reads
-      // the entry does not hold. With the cache off, nothing may open its
-      // database. `canCarryForward` notices caches that were rewritten.
-      if (!stored && isReadTracingEnabled()) cache.forget();
       if (!traceId) this.workerRanUntraced = true;
-      this.recordedCalls =
-        recorded &&
-        startedNs &&
-        stored &&
-        bypassPluginCaches &&
-        this.recordedCalls
-          ? [...this.recordedCalls, { call: recorded, startedNs }]
-          : null;
+      const settle = (stored: boolean) => {
+        // The call may have filled the plugin's caches with results whose reads
+        // the entry does not hold. With the cache off, nothing may open its
+        // database. `canCarryForward` notices caches that were rewritten.
+        if (!stored && isReadTracingEnabled()) cache.forget();
+        this.recordedCalls =
+          recorded &&
+          startedNs &&
+          stored &&
+          bypassPluginCaches &&
+          this.recordedCalls
+            ? [...this.recordedCalls, { call: recorded, startedNs }]
+            : null;
+      };
+      if (recording) this.recordInBackground(recording.then(settle));
+      else settle(false);
     }
+  }
+
+  /** Lets the hook answer now. This plugin's next call waits for `work`. */
+  private recordInBackground(work: Promise<void>): void {
+    const recording: Promise<void> = trackRecording(work).then(() => {
+      if (this.recording === recording) this.recording = null;
+    });
+    this.recording = recording;
   }
 
   /**

@@ -52,22 +52,12 @@ vi.mock('./read-tracing', async (importOriginal) => ({
 vi.mock('./evaluation-cache', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./evaluation-cache')>()),
   startStamp: () => 1n,
-  readLoadTrace: () =>
-    mocks.loadTraced
-      ? {
-          reads: [],
-          listings: [],
-          probes: [],
-          writes: [],
-          spawned: false,
-          loaded: [],
-        }
-      : null,
+  readLoadTrace: async () => (mocks.loadTraced ? {} : null),
   LoadResultCache: class {
     lookup() {
       return null;
     }
-    store() {}
+    async store() {}
   },
 }));
 

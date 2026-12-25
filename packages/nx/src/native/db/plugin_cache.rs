@@ -1,5 +1,8 @@
 use crate::native::db::connection::NxDbConnection;
-use napi::bindgen_prelude::External;
+use crate::native::hasher::hash_array;
+use crate::native::plugins::recording::{CallTrace, RecordingDirs, RecordingOptions, record_call};
+use napi::Env;
+use napi::bindgen_prelude::{External, PromiseRaw};
 use rusqlite::{Row, params};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -74,26 +77,36 @@ pub struct PluginCacheRecord {
 #[napi(object)]
 pub struct PluginCacheBaseline {
     pub id: String,
-    pub key: String,
     pub header: String,
     pub record: String,
-    pub stats: Option<String>,
     pub plugin_caches: String,
 }
 
 #[napi(object)]
 pub struct NewPluginCacheEntry {
-    pub id: String,
     pub slot: String,
     pub key: String,
     /// The only checkout the result holds in, when it names that checkout.
     pub only_root: Option<String>,
     pub header: String,
-    pub record: String,
+    /// A JSON object of what the record holds besides the paths.
+    pub extra: String,
     pub result: String,
     pub workspace_root: String,
-    pub stats: String,
     pub plugin_caches: String,
+}
+
+/// The stamp of an entry that was stored, or why it was not.
+#[napi(object)]
+pub struct StoredPluginEntry {
+    pub stamp: Option<String>,
+    pub refused: Option<String>,
+}
+
+/// Names what an entry holds, so a result derived from it can key on it.
+#[napi]
+pub fn plugin_entry_stamp(key: String, record: String) -> String {
+    hash_array(vec![Some(key), Some(record)])
 }
 
 #[napi]
@@ -187,29 +200,68 @@ impl PluginCache {
         workspace_root: String,
     ) -> anyhow::Result<Option<PluginCacheBaseline>> {
         self.db.lock().unwrap().query_row(
-            "SELECT e.id, e.key, e.header, e.record, s.stats, b.plugin_caches
+            "SELECT e.id, e.header, e.record, b.plugin_caches
              FROM plugin_cache_baselines b
              JOIN plugin_cache_entries e ON e.id = b.entry_id
-             LEFT JOIN plugin_cache_stats s ON s.entry_id = e.id AND s.workspace_root = b.workspace_root
              WHERE b.slot = ?1 AND b.workspace_root = ?2",
             params![slot, workspace_root],
             |row| {
                 Ok(PluginCacheBaseline {
                     id: row.get(0)?,
-                    key: row.get(1)?,
-                    header: row.get(2)?,
-                    record: row.get(3)?,
-                    stats: row.get(4)?,
-                    plugin_caches: row.get(5)?,
+                    header: row.get(1)?,
+                    record: row.get(2)?,
+                    plugin_caches: row.get(3)?,
                 })
             },
         )
     }
 
-    /// Stores an entry and makes it the checkout's baseline.
-    #[napi]
-    pub fn store(&self, entry: NewPluginCacheEntry) -> anyhow::Result<()> {
-        self.store_at(&entry, now())
+    /// Fingerprints what the call that gave the entry touched and stores it, off this
+    /// thread, as the checkout's baseline. `finishRecordings` waits for it.
+    #[napi(ts_return_type = "Promise<StoredPluginEntry>")]
+    pub fn store<'env>(
+        &self,
+        env: &'env Env,
+        entry: NewPluginCacheEntry,
+        trace: &CallTrace,
+        options: RecordingOptions,
+        dirs: RecordingDirs,
+    ) -> napi::Result<PromiseRaw<'env, StoredPluginEntry>> {
+        let db = Arc::clone(&self.db);
+        let (in_flight, recorded) = record_call(trace, options, dirs)?;
+        env.spawn_future(async move {
+            let _in_flight = in_flight;
+            let recorded = recorded
+                .await
+                .map_err(|_| napi::Error::from_reason("the plugin recorder stopped"))?;
+            if let Some(refused) = recorded.refused() {
+                return Ok(StoredPluginEntry {
+                    stamp: None,
+                    refused: Some(refused.to_string()),
+                });
+            }
+            tokio::task::spawn_blocking(move || {
+                let mut entry = entry;
+                entry.result = recorded.with_processed(entry.result)?;
+                let record = recorded.record(&entry.extra);
+                let stamp = plugin_entry_stamp(entry.key.clone(), record.clone());
+                // The result counts, because it lists the files each checkout processed.
+                let id = hash_array(vec![
+                    Some(entry.slot.clone()),
+                    Some(stamp.clone()),
+                    Some(entry.only_root.clone().unwrap_or_default()),
+                    Some(entry.result.clone()),
+                ]);
+                store_at(&db, &id, &record, recorded.stats(), &entry, now())?;
+                Ok(StoredPluginEntry {
+                    stamp: Some(stamp),
+                    refused: None,
+                })
+            })
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(|e: anyhow::Error| e.into())
+        })
     }
 
     /// Whether this checkout's last attempts could not be stored, too recently to
@@ -313,54 +365,61 @@ impl PluginCache {
         }
         Ok(())
     }
+}
 
-    fn store_at(&self, entry: &NewPluginCacheEntry, now: i64) -> anyhow::Result<()> {
-        self.db.lock().unwrap().transaction_immediate(|tx| {
-            // An upsert, because replacing the row would cascade to the stats
-            // and baselines of other checkouts.
-            tx.execute(
-                "INSERT INTO plugin_cache_entries (id, slot, key, only_root, header, record, result, used_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT (id) DO UPDATE SET key = excluded.key, only_root = excluded.only_root,
-                   header = excluded.header, record = excluded.record, result = excluded.result,
-                   used_at = excluded.used_at",
-                params![
-                    entry.id,
-                    entry.slot,
-                    entry.key,
-                    entry.only_root,
-                    entry.header,
-                    entry.record,
-                    entry.result,
-                    now
-                ],
-            )?;
-            tx.execute(
-                "INSERT OR REPLACE INTO plugin_cache_stats (entry_id, workspace_root, stats) VALUES (?1, ?2, ?3)",
-                params![entry.id, entry.workspace_root, entry.stats],
-            )?;
-            tx.execute(
-                "INSERT OR REPLACE INTO plugin_cache_baselines (slot, workspace_root, entry_id, plugin_caches)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![entry.slot, entry.workspace_root, entry.id, entry.plugin_caches],
-            )?;
-            tx.execute(
-                "DELETE FROM plugin_cache_failures WHERE slot = ?1 AND workspace_root = ?2",
-                params![entry.slot, entry.workspace_root],
-            )?;
-            tx.execute(
-                "DELETE FROM plugin_cache_entries WHERE used_at < ?1",
-                params![now - MAX_UNUSED_SECS],
-            )?;
-            tx.execute(
-                "DELETE FROM plugin_cache_entries WHERE slot = ?1 AND id != ?2 AND id NOT IN (
-                   SELECT id FROM plugin_cache_entries WHERE slot = ?1
-                   ORDER BY used_at DESC, rowid DESC LIMIT ?3)",
-                params![entry.slot, entry.id, MAX_ENTRIES_PER_SLOT],
-            )?;
-            Ok(())
-        })
-    }
+fn store_at(
+    db: &Mutex<NxDbConnection>,
+    id: &str,
+    record: &str,
+    stats: &str,
+    entry: &NewPluginCacheEntry,
+    now: i64,
+) -> anyhow::Result<()> {
+    db.lock().unwrap().transaction_immediate(|tx| {
+        // An upsert, because replacing the row would cascade to the stats
+        // and baselines of other checkouts.
+        tx.execute(
+            "INSERT INTO plugin_cache_entries (id, slot, key, only_root, header, record, result, used_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (id) DO UPDATE SET key = excluded.key, only_root = excluded.only_root,
+               header = excluded.header, record = excluded.record, result = excluded.result,
+               used_at = excluded.used_at",
+            params![
+                id,
+                entry.slot,
+                entry.key,
+                entry.only_root,
+                entry.header,
+                record,
+                entry.result,
+                now
+            ],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO plugin_cache_stats (entry_id, workspace_root, stats) VALUES (?1, ?2, ?3)",
+            params![id, entry.workspace_root, stats],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO plugin_cache_baselines (slot, workspace_root, entry_id, plugin_caches)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![entry.slot, entry.workspace_root, id, entry.plugin_caches],
+        )?;
+        tx.execute(
+            "DELETE FROM plugin_cache_failures WHERE slot = ?1 AND workspace_root = ?2",
+            params![entry.slot, entry.workspace_root],
+        )?;
+        tx.execute(
+            "DELETE FROM plugin_cache_entries WHERE used_at < ?1",
+            params![now - MAX_UNUSED_SECS],
+        )?;
+        tx.execute(
+            "DELETE FROM plugin_cache_entries WHERE slot = ?1 AND id != ?2 AND id NOT IN (
+               SELECT id FROM plugin_cache_entries WHERE slot = ?1
+               ORDER BY used_at DESC, rowid DESC LIMIT ?3)",
+            params![entry.slot, id, MAX_ENTRIES_PER_SLOT],
+        )?;
+        Ok(())
+    })
 }
 
 fn now() -> i64 {
@@ -381,19 +440,24 @@ mod tests {
         PluginCache::new(&db).unwrap()
     }
 
-    fn entry(id: &str, workspace_root: &str) -> NewPluginCacheEntry {
-        NewPluginCacheEntry {
-            id: id.into(),
+    /// An entry's id and the rest of it.
+    fn entry(id: &str, workspace_root: &str) -> (String, NewPluginCacheEntry) {
+        let entry = NewPluginCacheEntry {
             slot: "slot".into(),
             key: "key".into(),
             only_root: None,
             header: "{}".into(),
-            record: format!("record {id}"),
+            extra: "{}".into(),
             result: format!("result {id}"),
             workspace_root: workspace_root.into(),
-            stats: format!("stats {workspace_root}"),
             plugin_caches: "[]".into(),
-        }
+        };
+        (id.into(), entry)
+    }
+
+    fn store(cache: &PluginCache, (id, entry): (String, NewPluginCacheEntry), now: i64) {
+        let stats = format!("stats {}", entry.workspace_root);
+        store_at(&cache.db, &id, &format!("record {id}"), &stats, &entry, now).unwrap();
     }
 
     fn ids(cache: &PluginCache, workspace_root: &str) -> Vec<String> {
@@ -415,7 +479,7 @@ mod tests {
     #[test]
     fn shares_entries_but_not_stats_or_baselines() {
         let cache = cache();
-        cache.store(entry("one", "/a")).unwrap();
+        store(&cache, entry("one", "/a"), now());
 
         assert_eq!(ids(&cache, "/b"), ["one"]);
         let record = cache.record("one".into(), "/b".into()).unwrap().unwrap();
@@ -428,8 +492,8 @@ mod tests {
     #[test]
     fn storing_an_entry_again_keeps_what_other_checkouts_recorded() {
         let cache = cache();
-        cache.store(entry("one", "/a")).unwrap();
-        cache.store(entry("one", "/b")).unwrap();
+        store(&cache, entry("one", "/a"), now());
+        store(&cache, entry("one", "/b"), now());
 
         assert_eq!(baseline(&cache, "/a").as_deref(), Some("one"));
         let record = cache.record("one".into(), "/a".into()).unwrap().unwrap();
@@ -439,12 +503,17 @@ mod tests {
     #[test]
     fn keeps_an_entry_that_names_a_checkout_to_it() {
         let cache = cache();
-        cache
-            .store(NewPluginCacheEntry {
-                only_root: Some("/a".into()),
-                ..entry("one", "/a")
-            })
-            .unwrap();
+        store(
+            &cache,
+            (
+                "one".into(),
+                NewPluginCacheEntry {
+                    only_root: Some("/a".into()),
+                    ..entry("one", "/a").1
+                },
+            ),
+            now(),
+        );
 
         assert_eq!(ids(&cache, "/a"), ["one"]);
         assert!(ids(&cache, "/b").is_empty());
@@ -453,8 +522,8 @@ mod tests {
     #[test]
     fn offers_the_entries_a_checkout_used_first() {
         let cache = cache();
-        cache.store_at(&entry("old", "/a"), 100).unwrap();
-        cache.store_at(&entry("new", "/b"), 200).unwrap();
+        store(&cache, entry("old", "/a"), 100);
+        store(&cache, entry("new", "/b"), 200);
 
         assert_eq!(ids(&cache, "/a"), ["old", "new"]);
         assert_eq!(ids(&cache, "/c"), ["new", "old"]);
@@ -463,8 +532,8 @@ mod tests {
     #[test]
     fn forgetting_a_baseline_leaves_entries_and_other_checkouts() {
         let cache = cache();
-        cache.store(entry("one", "/a")).unwrap();
-        cache.store(entry("one", "/b")).unwrap();
+        store(&cache, entry("one", "/a"), now());
+        store(&cache, entry("one", "/b"), now());
         cache.forget_baseline("slot".into(), "/a".into()).unwrap();
 
         assert_eq!(baseline(&cache, "/a"), None);
@@ -476,13 +545,11 @@ mod tests {
     fn evicts_the_least_recently_used_entry_with_its_baselines() {
         let cache = cache();
         for i in 0..MAX_ENTRIES_PER_SLOT {
-            cache
-                .store_at(&entry(&i.to_string(), &format!("/{i}")), i)
-                .unwrap();
+            store(&cache, entry(&i.to_string(), &format!("/{i}")), i);
         }
         let later = USED_AT_PRECISION_SECS + 100;
         cache.mark_used_at("0", "/0", None, later).unwrap();
-        cache.store_at(&entry("next", "/next"), later).unwrap();
+        store(&cache, entry("next", "/next"), later);
 
         let kept = ids(&cache, "/other");
         assert_eq!(kept.len() as i64, MAX_ENTRIES_PER_SLOT);
@@ -494,16 +561,18 @@ mod tests {
     #[test]
     fn evicts_entries_of_any_slot_that_went_unused() {
         let cache = cache();
-        cache.store_at(&entry("one", "/a"), 0).unwrap();
-        cache
-            .store_at(
-                &NewPluginCacheEntry {
+        store(&cache, entry("one", "/a"), 0);
+        store(
+            &cache,
+            (
+                "two".into(),
+                NewPluginCacheEntry {
                     slot: "other".into(),
-                    ..entry("two", "/a")
+                    ..entry("two", "/a").1
                 },
-                MAX_UNUSED_SECS + 1,
-            )
-            .unwrap();
+            ),
+            MAX_UNUSED_SECS + 1,
+        );
 
         assert!(ids(&cache, "/a").is_empty());
     }
@@ -522,7 +591,7 @@ mod tests {
             (true, true, false)
         );
 
-        cache.store(entry("id", "/a")).unwrap();
+        store(&cache, entry("id", "/a"), now());
         assert_eq!((holds_off("/a"), holds_off("/b")), (false, true));
     }
 
