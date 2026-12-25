@@ -71,9 +71,24 @@ function group(
 }
 
 function releaseGraphFor(
-  groups: { group: ReleaseGroupWithName; filtered: string[] }[],
+  groups: {
+    group: ReleaseGroupWithName;
+    filtered: string[];
+    dependents?: string[];
+  }[],
   addedForDependents: string[] = []
 ) {
+  const selected = new Set(
+    groups.flatMap(({ group, filtered }) =>
+      addedForDependents.includes(group.name) ? [] : filtered
+    )
+  );
+  const toProcess = new Set(
+    groups.flatMap(({ filtered, dependents = [] }) => [
+      ...filtered,
+      ...dependents,
+    ])
+  );
   return {
     releaseGroups: groups.map(({ group }) => group),
     sortedReleaseGroups: groups.map(({ group }) => group.name),
@@ -81,6 +96,8 @@ function releaseGraphFor(
       groups.map(({ group, filtered }) => [group, new Set(filtered)])
     ),
     releaseGroupsAddedForDependents: new Set(addedForDependents),
+    isProjectToProcess: (name: string) => toProcess.has(name),
+    getOriginallyFilteredProjects: () => selected,
     filterLog: null,
   } as unknown as ReleaseGraph;
 }
@@ -189,6 +206,17 @@ describe('releasePublish', () => {
     expect(publishedProjects()).toEqual([['c'], ['b']]);
   });
 
+  it('should publish the dependents in the same group when filtering by projects', async () => {
+    await releasePublish({
+      projects: ['c'],
+      releaseGraph: releaseGraphFor([
+        { group: groupA, filtered: ['c'], dependents: ['a'] },
+      ]),
+    });
+
+    expect(publishedProjects()).toEqual([['a', 'c']]);
+  });
+
   it('should publish every project of every group when no filter is applied', async () => {
     await releasePublish({
       releaseGraph: releaseGraphFor([
@@ -235,6 +263,19 @@ describe('releasePublish', () => {
       });
 
       expect(publishedProjects()).toEqual([['c']]);
+    });
+
+    it('should skip the private dependents in the same group when filtering by projects', async () => {
+      const mixed = group('mixed', ['b', 'app-1', 'e']);
+
+      await releasePublish({
+        projects: ['b'],
+        releaseGraph: releaseGraphFor([
+          { group: mixed, filtered: ['b'], dependents: ['app-1'] },
+        ]),
+      });
+
+      expect(publishedProjects()).toEqual([['b']]);
     });
 
     it('should publish only the publishable dependents of a group pulled in by updateDependents', async () => {
