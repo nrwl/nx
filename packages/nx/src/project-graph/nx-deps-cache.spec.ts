@@ -311,25 +311,26 @@ describe('nx deps utils', () => {
       });
     });
 
-    it('should handle cases when new projects are added', () => {
-      const r = extractCachedFileData(
-        {
-          nonProjectFiles: [],
-          projectFileMap: {
-            mylib: [
-              {
-                file: 'index.ts',
-                hash: 'hash1',
-              },
-            ],
-            secondlib: [
-              {
-                file: 'index.ts',
-                hash: 'hash2',
-              },
-            ],
-          },
+    it('should reprocess every file when a project is added', () => {
+      const fileMap = {
+        nonProjectFiles: [],
+        projectFileMap: {
+          mylib: [
+            {
+              file: 'index.ts',
+              hash: 'hash1',
+            },
+          ],
+          secondlib: [
+            {
+              file: 'index.ts',
+              hash: 'hash2',
+            },
+          ],
         },
+      };
+      const r = extractCachedFileData(
+        fileMap,
         createCache({
           fileMap: {
             nonProjectFiles: [],
@@ -344,27 +345,10 @@ describe('nx deps utils', () => {
           },
         })
       );
-      expect(r.filesToProcess).toEqual({
-        projectFileMap: {
-          secondlib: [
-            {
-              file: 'index.ts',
-              hash: 'hash2',
-            },
-          ],
-        },
-        nonProjectFiles: [],
-      });
+      expect(r.filesToProcess).toEqual(fileMap);
       expect(r.cachedFileData).toEqual({
         nonProjectFiles: {},
-        projectFileMap: {
-          mylib: {
-            'index.ts': {
-              file: 'index.ts',
-              hash: 'hash1',
-            },
-          },
-        },
+        projectFileMap: {},
       });
     });
 
