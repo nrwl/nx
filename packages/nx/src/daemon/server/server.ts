@@ -6,7 +6,11 @@ import { join } from 'path';
 import { startAnalytics } from '../../analytics';
 import { coerceToError } from '../../project-graph/error-types';
 import { hashArray } from '../../hasher/file-hasher';
-import { hashFile, nativeExperimentEnabled } from '../../native';
+import {
+  hashFile,
+  nativeExperimentEnabled,
+  startDaemonLogRotation,
+} from '../../native';
 import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,
@@ -21,6 +25,7 @@ import { getDaemonProcessIdSync, writeDaemonJsonProcessCache } from '../cache';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';
 import { getInstalledNxVersion } from '../../utils/installed-nx-version';
 import { serverLogger } from '../logger';
+import { DAEMON_OUTPUT_LOG_FILE } from '../tmp-dir';
 import {
   assertNotForeignWorkspaceMessage,
   isDaemonMessage,
@@ -773,6 +778,8 @@ function tryParsePayload(data: Buffer) {
 }
 
 export async function startServer(): Promise<Server> {
+  startDaemonLogRotation(DAEMON_OUTPUT_LOG_FILE);
+
   // The workspace context owns the daemon's one watch and starts it before
   // it scans, so a file written during boot is visible to one or the other.
   if (!isWatchingWorkspaceContext()) {
