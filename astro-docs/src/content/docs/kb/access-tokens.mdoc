@@ -8,8 +8,20 @@ topics:
   - 'Continuous integration'
 ---
 
-The permissions and membership define what developers can access on [nx.app](https://cloud.nx.app?utm_source=nx-docs&utm_medium=website&utm_campaign=nx-cloud-signup&utm_content=access-tokens), but they don't affect what happens when you run Nx commands in CI. To manage that, you need to provision CI access tokens in your [workspace settings](https://cloud.nx.app/go/workspace/settings/access), under the `Access Control` tab.
-Learn more about [cache security best practices](/docs/kb/cache-security).
+Your Nx Cloud membership controls your access on [nx.app](https://cloud.nx.app?utm_source=nx-docs&utm_medium=website&utm_campaign=nx-cloud-signup&utm_content=access-tokens).
+CI runs use separate permissions.
+
+## When you need a CI access token
+
+Nx Cloud CI supplies a token automatically.
+If you use GitHub Actions or another CI provider and your workspace defaults to `read-only` access,
+set `NX_CLOUD_ACCESS_TOKEN` to a `read-write` token on protected branches.
+
+Without a `read-write` token, these runs read the shared cache but write results only to an isolated cache.
+Other pipelines can't reuse those results.
+
+Check your [workspace's default access level](/docs/kb/cache-security#have-developers-log-in-for-fine-grained-access-control)
+and create tokens under **Access Control** in your [workspace settings](https://cloud.nx.app/go/workspace/settings/access).
 
 {% aside type="tip" title="Quickest path: use recommended settings" %}
 The **Access Control** tab in your Nx Cloud workspace has a **Use recommended settings** button that generates the right CI access tokens, requires developer logins for cache reads, etc.
