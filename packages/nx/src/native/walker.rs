@@ -13,6 +13,8 @@ use crate::native::utils::{
 };
 use walkdir::WalkDir;
 
+pub(crate) mod unignored;
+
 #[derive(PartialEq, Debug, Ord, PartialOrd, Eq, Clone)]
 pub struct NxFile {
     pub full_path: String,
@@ -151,34 +153,44 @@ where
 
     let entries = walker.build();
 
-    entries.filter_map(move |entry| {
-        let Ok(dir_entry) = entry else {
-            return None;
-        };
+    let mut ignore_files = Vec::new();
+    let mut files: Vec<NxFile> = entries
+        .filter_map(|entry| {
+            let Ok(dir_entry) = entry else {
+                return None;
+            };
 
-        if dir_entry.file_type().is_some_and(|d| d.is_dir()) {
-            return None;
-        }
+            if dir_entry.file_type().is_some_and(|d| d.is_dir()) {
+                if use_ignores && let Ok(dir) = dir_entry.path().strip_prefix(&directory) {
+                    ignore_files.extend(ignore_files_in(dir_entry.path(), dir));
+                }
+                return None;
+            }
 
-        let Ok(file_path) = dir_entry.path().strip_prefix(&directory) else {
-            return None;
-        };
+            let Ok(file_path) = dir_entry.path().strip_prefix(&directory) else {
+                return None;
+            };
 
-        let Ok(metadata) = dir_entry.metadata() else {
-            return None;
-        };
+            let Ok(metadata) = dir_entry.metadata() else {
+                return None;
+            };
 
-        if !is_hashable_file(&metadata.file_type()) {
-            return None;
-        }
+            if !is_hashable_file(&metadata.file_type()) {
+                return None;
+            }
 
-        Some(NxFile {
-            full_path: String::from(dir_entry.path().to_string_lossy()),
-            normalized_path: file_path.to_normalized_string(),
-            mod_time: get_mod_time(&metadata),
-            metadata_key: get_metadata_key(&metadata),
+            Some(NxFile {
+                full_path: String::from(dir_entry.path().to_string_lossy()),
+                normalized_path: file_path.to_normalized_string(),
+                mod_time: get_mod_time(&metadata),
+                metadata_key: get_metadata_key(&metadata),
+            })
         })
-    })
+        .collect();
+    if use_ignores {
+        files.extend(unignored::find_unignored(&directory, &files, &ignore_files).files);
+    }
+    files.into_iter()
 }
 
 /// Walk the directory and ignore files from .gitignore and .nxignore
@@ -187,7 +199,7 @@ pub fn nx_walker<P>(directory: P, use_ignores: bool) -> impl Iterator<Item = NxF
 where
     P: AsRef<Path>,
 {
-    walk_and_find_ignore_files(directory.as_ref(), use_ignores, false)
+    walk_and_find_ignore_files(directory.as_ref(), use_ignores)
         .0
         .into_iter()
 }
@@ -200,15 +212,11 @@ pub fn nx_walker_with_ignore_files<P>(directory: P) -> (Vec<NxFile>, Vec<PathBuf
 where
     P: AsRef<Path>,
 {
-    walk_and_find_ignore_files(directory.as_ref(), true, true)
+    walk_and_find_ignore_files(directory.as_ref(), true)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn walk_and_find_ignore_files(
-    directory: &Path,
-    use_ignores: bool,
-    collect_ignore_files: bool,
-) -> (Vec<NxFile>, Vec<PathBuf>) {
+fn walk_and_find_ignore_files(directory: &Path, use_ignores: bool) -> (Vec<NxFile>, Vec<PathBuf>) {
     use std::thread::available_parallelism;
 
     use crossbeam_channel::unbounded;
@@ -235,11 +243,9 @@ fn walk_and_find_ignore_files(
             };
 
             if dir_entry.file_type().is_some_and(|d| d.is_dir()) {
-                if collect_ignore_files && let Ok(dir) = dir_entry.path().strip_prefix(directory) {
-                    for name in IGNORE_FILE_NAMES {
-                        if dir_entry.path().join(name).is_file() {
-                            ignore_files.lock().push(dir.join(name));
-                        }
+                if use_ignores && let Ok(dir) = dir_entry.path().strip_prefix(directory) {
+                    for file in ignore_files_in(dir_entry.path(), dir) {
+                        ignore_files.lock().push(file);
                     }
                 }
                 return Continue;
@@ -272,7 +278,14 @@ fn walk_and_find_ignore_files(
     trace!("walked in {:?}", now.elapsed());
 
     drop(sender);
-    (receiver.into_iter().collect(), ignore_files.into_inner())
+    let mut files: Vec<NxFile> = receiver.into_iter().collect();
+    let mut ignore_files = ignore_files.into_inner();
+    if use_ignores {
+        let unignored = unignored::find_unignored(directory, &files, &ignore_files);
+        files.extend(unignored.files);
+        ignore_files.extend(unignored.ignore_files);
+    }
+    (files, ignore_files)
 }
 
 /// Returns true when the entry should be hashed as a workspace file.
@@ -320,6 +333,14 @@ pub fn get_hardcoded_ignore_patterns() -> Vec<String> {
 
 /// The per-directory files a walk reads ignore rules from.
 pub(crate) const IGNORE_FILE_NAMES: [&str; 2] = [".gitignore", ".nxignore"];
+
+/// The ignore files `dir` holds, named under `relative`.
+fn ignore_files_in(dir: &Path, relative: &Path) -> impl Iterator<Item = PathBuf> {
+    IGNORE_FILE_NAMES
+        .iter()
+        .filter(move |name| dir.join(name).is_file())
+        .map(move |name| relative.join(name))
+}
 
 pub(crate) fn create_walker<P>(directory: P, use_ignores: bool) -> WalkBuilder
 where
@@ -920,6 +941,203 @@ nested/child-two/
             "the shallower .nxignore should outrank the deeper .gitignore negation, got: {:?}",
             files
         );
+    }
+
+    fn walked_names(temp: &TempDir) -> Vec<String> {
+        let mut files: Vec<_> = nx_walker(temp.path(), true)
+            .map(|f| f.normalized_path)
+            .filter(|f| !IGNORE_FILE_NAMES.iter().any(|name| f.ends_with(name)))
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn write_files(temp: &TempDir, files: &[(&str, &str)]) {
+        for (path, content) in files {
+            temp.child(path).write_str(content).unwrap();
+        }
+    }
+
+    #[test]
+    fn nxignore_unignores_a_directory_inside_a_gitignored_one() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dir\n.angular/cache\n"),
+                (
+                    ".nxignore",
+                    "!dir/subdir\n!/.angular/cache/*/angular-webpack/\n",
+                ),
+                ("dir/no.txt", ""),
+                ("dir/other/no.txt", ""),
+                ("dir/subdir/a.txt", ""),
+                ("dir/subdir/deep/b.txt", ""),
+                ("dir/subdir/node_modules/no.txt", ""),
+                (".angular/cache/16.2.0/angular-webpack/c.txt", ""),
+                (".angular/cache/16.2.0/babel/no.txt", ""),
+                ("src/main.ts", ""),
+            ],
+        );
+        assert_eq!(
+            walked_names(&temp),
+            vec![
+                ".angular/cache/16.2.0/angular-webpack/c.txt",
+                "dir/subdir/a.txt",
+                "dir/subdir/deep/b.txt",
+                "src/main.ts",
+            ]
+        );
+    }
+
+    #[test]
+    fn ignore_rules_still_apply_inside_an_unignored_directory() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dir\n*.log\n"),
+                (".nxignore", "!dir/subdir\ndir/subdir/private\n"),
+                ("dir/subdir/.gitignore", "dist\n"),
+                ("dir/subdir/a.txt", ""),
+                ("dir/subdir/no.log", ""),
+                ("dir/subdir/dist/no.txt", ""),
+                ("dir/subdir/private/no.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["dir/subdir/a.txt"]);
+
+        let (_, ignore_files) = nx_walker_with_ignore_files(temp.path());
+        assert!(ignore_files.contains(&PathBuf::from("dir/subdir/.gitignore")));
+    }
+
+    #[test]
+    fn a_nested_nxignore_unignores_inside_a_gitignored_directory() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dist\n"),
+                ("libs/a/.nxignore", "!dist/gen\n"),
+                ("libs/a/dist/gen/a.txt", ""),
+                ("libs/a/dist/no.txt", ""),
+                ("libs/b/dist/gen/no.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["libs/a/dist/gen/a.txt"]);
+    }
+
+    #[test]
+    fn ignore_files_inside_an_ignored_directory_do_not_count() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dist\n"),
+                (".nxignore", "!dist/generated\n"),
+                ("dist/.gitignore", "*\n"),
+                ("dist/.nxignore", "!evil\n"),
+                ("dist/evil/project.json", ""),
+                ("dist/generated/a.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["dist/generated/a.txt"]);
+
+        let (_, ignore_files) = nx_walker_with_ignore_files(temp.path());
+        assert!(!ignore_files.iter().any(|file| file.starts_with("dist")));
+    }
+
+    #[test]
+    fn a_gitignored_nested_nxignore_still_unignores() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dist\n.nxignore\n"),
+                ("libs/a/.nxignore", "!dist/gen\n"),
+                ("libs/a/dist/gen/a.txt", ""),
+                ("libs/a/dist/no.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["libs/a/dist/gen/a.txt"]);
+    }
+
+    #[test]
+    fn nxignore_unignores_what_a_parent_gitignore_or_git_exclude_ignores() {
+        for ignored_by in [".gitignore", "ws/.git/info/exclude"] {
+            let temp = TempDir::new().unwrap();
+            write_files(
+                &temp,
+                &[
+                    (".git/HEAD", ""),
+                    (ignored_by, "dist\n"),
+                    ("ws/.nxignore", "!dist/gen\n"),
+                    ("ws/dist/gen/a.txt", ""),
+                    ("ws/dist/no.txt", ""),
+                ],
+            );
+            let listed: Vec<_> = nx_walker(temp.path().join("ws"), true)
+                .map(|file| file.normalized_path)
+                .filter(|path| path.starts_with("dist"))
+                .collect();
+            assert_eq!(listed, vec!["dist/gen/a.txt"], "{ignored_by}");
+        }
+    }
+
+    #[test]
+    fn a_negation_is_not_followed_past_a_double_star() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dist\n"),
+                (".nxignore", "!libs/**/dist/gen\n"),
+                ("libs/a/a.txt", ""),
+                ("libs/a/dist/gen/no.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["libs/a/a.txt"]);
+    }
+
+    #[test]
+    fn a_file_both_passes_reach_is_listed_once() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "/ws/dist\n"),
+                ("ws/.nxignore", "!dist/gen\n"),
+                ("ws/dist/gen/a.txt", ""),
+            ],
+        );
+        let listed = nx_walker(temp.path().join("ws"), true)
+            .filter(|file| file.normalized_path == "dist/gen/a.txt")
+            .count();
+        assert_eq!(listed, 1);
+    }
+
+    #[test]
+    fn a_negation_of_a_tracked_directory_lists_its_files_once() {
+        let temp = TempDir::new().unwrap();
+        write_files(
+            &temp,
+            &[
+                (".git/HEAD", ""),
+                (".gitignore", "dist\n"),
+                (".nxignore", "!libs/a\nout\n!out/keep\n"),
+                ("libs/a/a.txt", ""),
+                ("libs/a/dist/no.txt", ""),
+                ("out/keep/no.txt", ""),
+            ],
+        );
+        assert_eq!(walked_names(&temp), vec!["libs/a/a.txt"]);
     }
 
     #[test]
