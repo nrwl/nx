@@ -4,6 +4,7 @@ import {
   getPnpmLockfileDependencies,
   stringifyPnpmLockfile,
 } from './pnpm-parser';
+import { createLockFile, generatePrunedDeployOutput } from './lock-file';
 import {
   ProjectGraph,
   type ProjectGraphExternalNode,
@@ -5772,6 +5773,240 @@ snapshots:
 
       expect(pruned).toContain('auth0-legacy: auth0@4.37.1');
       expect(pruned).toMatch(/^ {2}auth0@4\.37\.1:/m);
+    });
+  });
+
+  describe('locked versions per importer', () => {
+    // app declares ms ^2.0.0 and is locked to 2.0.0, while 2.1.3 is also
+    // installed for the root, the other project and `other`
+    const lockFile = `lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      kind-of:
+        specifier: ^6.0.0
+        version: 6.0.2
+      ms:
+        specifier: 2.1.3
+        version: 2.1.3
+
+  apps/app:
+    dependencies:
+      ms:
+        specifier: ^2.0.0
+        version: 2.0.0
+      other:
+        specifier: 1.0.0
+        version: 1.0.0
+      peered:
+        specifier: ^1.0.0
+        version: 1.0.0(ms@2.0.0)
+      tagged:
+        specifier: latest
+        version: 1.0.0
+
+  apps/second:
+    dependencies:
+      kind-of:
+        specifier: 6.0.3
+        version: 6.0.3
+      peered:
+        specifier: 1.1.0
+        version: 1.1.0(ms@2.0.0)
+      tagged:
+        specifier: 1.1.0
+        version: 1.1.0
+
+  apps/third:
+    dependencies:
+      ms:
+        specifier: 2.1.3
+        version: 2.1.3
+      peered:
+        specifier: 1.0.0
+        version: 1.0.0(ms@2.1.3)
+
+packages:
+
+  kind-of@6.0.2:
+    resolution: {integrity: sha512-kind-of-6.0.2}
+
+  kind-of@6.0.3:
+    resolution: {integrity: sha512-kind-of-6.0.3}
+
+  ms@2.0.0:
+    resolution: {integrity: sha512-ms-2.0.0}
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-ms-2.1.3}
+
+  other@1.0.0:
+    resolution: {integrity: sha512-other}
+
+  peered@1.0.0:
+    resolution: {integrity: sha512-peered-1.0.0}
+    peerDependencies:
+      ms: '*'
+
+  peered@1.1.0:
+    resolution: {integrity: sha512-peered-1.1.0}
+    peerDependencies:
+      ms: '*'
+
+  tagged@1.0.0:
+    resolution: {integrity: sha512-tagged-1.0.0}
+
+  tagged@1.1.0:
+    resolution: {integrity: sha512-tagged-1.1.0}
+
+snapshots:
+
+  kind-of@6.0.2: {}
+
+  kind-of@6.0.3: {}
+
+  ms@2.0.0: {}
+
+  ms@2.1.3: {}
+
+  other@1.0.0:
+    dependencies:
+      ms: 2.1.3
+
+  peered@1.0.0(ms@2.1.3):
+    dependencies:
+      ms: 2.1.3
+
+  peered@1.0.0(ms@2.0.0):
+    dependencies:
+      ms: 2.0.0
+
+  peered@1.1.0(ms@2.0.0):
+    dependencies:
+      ms: 2.0.0
+
+  tagged@1.0.0: {}
+
+  tagged@1.1.0: {}
+`;
+
+    let graph: ProjectGraph;
+
+    beforeEach(() => {
+      vol.fromJSON(
+        {
+          'node_modules/.modules.yaml': 'hoistedDependencies: {}\n',
+          'pnpm-lock.yaml': lockFile,
+        },
+        '/root'
+      );
+      const { nodes: externalNodes, keyMap } = getPnpmLockfileNodes(
+        lockFile,
+        '__locked_per_importer__'
+      );
+      const builder = new ProjectGraphBuilder({
+        nodes: {
+          app: {
+            name: 'app',
+            type: 'app',
+            data: {
+              root: 'apps/app',
+              metadata: { js: { packageName: '@proj/app' } },
+            },
+          },
+        },
+        dependencies: {},
+        externalNodes,
+      });
+      const ctx: CreateDependenciesContext = {
+        projects: {},
+        externalNodes,
+        fileMap: { nonProjectFiles: [], projectFileMap: {} },
+        filesToProcess: { nonProjectFiles: [], projectFileMap: {} },
+        nxJsonConfiguration: null,
+        workspaceRoot: '/virtual',
+      };
+      for (const dep of getPnpmLockfileDependencies(
+        lockFile,
+        '__locked_per_importer__',
+        ctx,
+        keyMap
+      )) {
+        builder.addDependency(dep.source, dep.target, dep.type);
+      }
+      graph = builder.getUpdatedProjectGraph();
+    });
+
+    function prune(dependencies: Record<string, string>) {
+      const emitted = new Map<string, string>();
+      generatePrunedDeployOutput(
+        { name: '@proj/app', version: '0.0.1', dependencies },
+        graph,
+        'apps/app',
+        {
+          packageManager: 'pnpm',
+          workspaceRoot: '/root',
+          emit: (path, content) => emitted.set(path, String(content)),
+        }
+      );
+      return readImporter(emitted.get('pnpm-lock.yaml'));
+    }
+
+    function readImporter(content: string) {
+      const { importers } = require('@zkochan/js-yaml').load(content);
+      expect(Object.keys(importers)).toEqual(['.']);
+      return Object.fromEntries(
+        Object.entries<{ version: string }>(importers['.'].dependencies).map(
+          ([name, { version }]) => [name, version]
+        )
+      );
+    }
+
+    it('should pin what the project importer locks, not the highest match', () => {
+      expect(
+        prune({ ms: '^2.0.0', peered: '^1.0.0', tagged: 'latest' })
+      ).toEqual({ ms: '2.0.0', peered: '1.0.0(ms@2.0.0)', tagged: '1.0.0' });
+    });
+
+    it.each(['^1.0.0', '1.0.0'])(
+      'should write the peer variant the project locks for %s',
+      (range) => {
+        expect(prune({ ms: '^2.0.0', peered: range })).toEqual({
+          ms: '2.0.0',
+          peered: '1.0.0(ms@2.0.0)',
+        });
+      }
+    );
+
+    it('should keep the locked version when another one is also needed', () => {
+      expect(prune({ ms: '^2.0.0', other: '1.0.0' })).toEqual({
+        ms: '2.0.0',
+        other: '1.0.0',
+      });
+    });
+
+    it('should find the importer by package name in createLockFile', () => {
+      const result = createLockFile(
+        {
+          name: '@proj/app',
+          version: '0.0.1',
+          dependencies: { ms: '^2.0.0' },
+        },
+        graph,
+        'pnpm'
+      );
+
+      expect(readImporter(result)).toEqual({ ms: '2.0.0' });
+    });
+
+    it('should use the root version for a dependency the project does not list', () => {
+      expect(prune({ 'kind-of': '^6.0.0' })).toEqual({ 'kind-of': '6.0.2' });
+    });
+
+    it('should take the highest match when the locked version is out of range', () => {
+      expect(prune({ ms: '^2.1.0' })).toEqual({ ms: '2.1.3' });
     });
   });
 });
