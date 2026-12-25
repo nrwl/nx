@@ -3,14 +3,14 @@ using System.Diagnostics;
 namespace MsbuildAnalyzer.Utilities;
 
 /// <summary>
-/// Performance logging utility that writes timing information to stderr when NX_PERF_LOGGING=true.
+/// Performance logging utility that writes timing information to stderr when NX_PERF_LOGGING is on.
 /// Follows Nx performance logging conventions.
 /// </summary>
 public class PerfLogger : IDisposable
 {
     private readonly string _operationName;
     private readonly Stopwatch _stopwatch;
-    private static readonly bool _isEnabled = Environment.GetEnvironmentVariable("NX_PERF_LOGGING") == "true";
+    private static readonly bool _isEnabled = Environment.GetEnvironmentVariable("NX_PERF_LOGGING") is not (null or "" or "false" or "0");
 
     private PerfLogger(string operationName)
     {
