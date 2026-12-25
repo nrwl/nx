@@ -35,11 +35,17 @@ with the cache.
 Set their access under **Logged in users** in the
 [workspace settings](https://cloud.nx.app/go/workspace/settings/access) of the Nx Cloud UI.
 
-You can strengthen your workspace security further by revoking all access to the cache for
-unauthenticated users.
-This is done by changing the **Default access level** in the same settings.
-By default this is set to `read-write`, but you can change it to `read-only` to limit access or
-`none` to prevent all access.
+The **Default access level** applies to runs without a login or token.
+New workspaces start with `read-write` access if you connect a private repository through your Git
+provider during setup.
+Public repositories start with `read-only` access.
+The same applies if you use `nx connect` or `create-nx-workspace` without connecting a private
+repository during setup.
+Existing workspaces keep their settings.
+
+With `read-only` access, local runs can read the shared cache but can't write to it without `nx login`.
+For CI, see [when you need a CI access token](/docs/kb/access-tokens#when-you-need-a-ci-access-token).
+To block cache access without a login or token, set **Default access level** to `none`.
 
 ### Avoid using CI access tokens in `nx.json`
 
