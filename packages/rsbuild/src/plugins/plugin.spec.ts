@@ -172,6 +172,9 @@ describe('@nx/rsbuild', () => {
                     "dependsOn": [
                       "build-deps",
                     ],
+                    "readyWhen": {
+                      "signal": true,
+                    },
                   },
                 },
               },

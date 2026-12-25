@@ -70,6 +70,9 @@ exports[`@nx/rollup/plugin > non-root project > should create nodes 1`] = `
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
@@ -149,6 +152,9 @@ exports[`@nx/rollup/plugin > non-root project > should create nodes 2`] = `
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
@@ -227,6 +233,9 @@ exports[`@nx/rollup/plugin > root project > should create nodes 1`] = `
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },
@@ -305,6 +314,9 @@ exports[`@nx/rollup/plugin > root project > should create nodes 2`] = `
               "dependsOn": [
                 "build-deps",
               ],
+              "readyWhen": {
+                "signal": true,
+              },
             },
           },
         },

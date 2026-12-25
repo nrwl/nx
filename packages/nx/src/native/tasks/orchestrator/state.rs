@@ -72,6 +72,8 @@ pub struct OrchestratorConfig {
     pub producer_ready_whens: HashMap<String, ProducerReadyWhen>,
     /// Producers anything in the full graph waits on (`hasReadyWaiter`)
     pub waited_producers: HashSet<String>,
+    /// Tasks a continuous edge in the full graph points to (`isContinuousDependency`)
+    pub continuous_dependencies: HashSet<String>,
     /// Producers in `ready_producers` whose check may report a URL
     pub ready_url_producers: HashSet<String>,
     /// Children this thread spawned, shared with the JS thread's exit hook

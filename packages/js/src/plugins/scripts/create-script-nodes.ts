@@ -18,6 +18,7 @@ import {
 import { basename, dirname, extname, join, posix } from 'node:path';
 import { getShebangLine, parseShebang, type Shebang } from './shebang';
 import { parseTargetName } from './target-name';
+import { nxVersion } from '../../utils/versions';
 
 export interface ScriptPluginOptions {
   /** Runs claimed scripts in watch mode as continuous targets. Defaults to `true`. */
@@ -32,6 +33,8 @@ export interface ScriptPluginDefinition<T extends ScriptPluginOptions> {
   claims(shebang: Shebang): boolean;
   /** `file` is relative to the target's cwd. */
   command(file: string, shebang: Shebang, watch: boolean): string;
+  /** Extra configuration for the targets that run in watch mode. */
+  watchTarget?(options: T | undefined): Partial<TargetConfiguration>;
   /** Targets not tied to a shebang; claimed scripts win on name clashes. */
   extraTargets?(
     projectRoot: string,
@@ -68,7 +71,8 @@ export function createScriptNodes<T extends ScriptPluginOptions>(
       const cache = new PluginCache<ScriptTargets>(
         join(
           workspaceDataDirectory,
-          `${definition.cacheName}-${hashObject(options ?? {})}.hash`
+          // Targets change between versions without the project's files changing.
+          `${definition.cacheName}-${hashObject([options ?? {}, nxVersion])}.hash`
         )
       );
       try {
@@ -96,7 +100,7 @@ export function createScriptNodes<T extends ScriptPluginOptions>(
                 context.workspaceRoot,
                 projectRoot,
                 scripts,
-                options?.watch !== false
+                options
               ),
             });
           }
@@ -207,7 +211,7 @@ function createTargets<T extends ScriptPluginOptions>(
   workspaceRoot: string,
   projectRoot: string,
   scripts: string[],
-  watch: boolean
+  options: T | undefined
 ): ScriptTargets {
   const claimed: ClaimedScript[] = [];
   for (const { file, header } of readShebangHeaders(workspaceRoot, scripts)) {
@@ -241,7 +245,7 @@ function createTargets<T extends ScriptPluginOptions>(
       ((baseNameCounts.get(baseName) ?? 0) > 1
         ? withoutExtension(script.relativePath)
         : baseName);
-    targets[name] = createTarget(definition, projectRoot, script, watch);
+    targets[name] = createTarget(definition, projectRoot, script, options);
   }
   return targets;
 }
@@ -250,8 +254,9 @@ function createTarget<T extends ScriptPluginOptions>(
   definition: ScriptPluginDefinition<T>,
   projectRoot: string,
   { path, relativePath, shebang }: ClaimedScript,
-  watch: boolean
+  options: T | undefined
 ): TargetConfiguration {
+  const watch = options?.watch !== false;
   return {
     command: definition.command(
       quoteShellArg(posix.relative(projectRoot, path)),
@@ -260,7 +265,7 @@ function createTarget<T extends ScriptPluginOptions>(
     ),
     options: { cwd: projectRoot },
     cache: false,
-    ...(watch && { continuous: true }),
+    ...(watch && { continuous: true, ...definition.watchTarget?.(options) }),
     metadata: {
       technologies: [definition.technology],
       description: `Runs ${relativePath}`,

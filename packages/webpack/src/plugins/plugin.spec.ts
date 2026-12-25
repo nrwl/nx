@@ -297,6 +297,9 @@ describe('@nx/webpack/plugin', () => {
                     "dependsOn": [
                       "build-deps",
                     ],
+                    "readyWhen": {
+                      "signal": true,
+                    },
                   },
                 },
               },

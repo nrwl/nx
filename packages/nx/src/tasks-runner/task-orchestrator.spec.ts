@@ -2200,6 +2200,19 @@ describe('TaskOrchestrator', () => {
     });
   });
 
+  it('marks a continuous dependency even when an agent starts it as an initiating task', () => {
+    const orchestrator: any = Object.create(TaskOrchestrator.prototype);
+    orchestrator.fullTaskGraph = {
+      continuousDependencies: {
+        'e2e:e2e': [{ id: 'app:serve', waitFor: 'started' }],
+        'app:serve': [],
+      },
+    };
+
+    expect(orchestrator.isContinuousDependency('app:serve')).toBe(true);
+    expect(orchestrator.isContinuousDependency('e2e:e2e')).toBe(false);
+  });
+
   describe('continuous task exit', () => {
     function createOrchestrator({
       initiating,
@@ -2920,6 +2933,7 @@ describe('TaskOrchestrator', () => {
       const waiting = orchestrator.waitForReadyDependencies(e2e);
       await orchestrator.startContinuousTask(serve, 1);
       await expect(settled(waiting)).resolves.toBe('pending');
+      expect(producerEnv.NX_CONTINUOUS_DEPENDENCY).toBe('true');
 
       const client = new PseudoIPCClient(producerEnv.NX_READY_SIGNAL_SOCKET);
       onTestFinished(() => client.close());

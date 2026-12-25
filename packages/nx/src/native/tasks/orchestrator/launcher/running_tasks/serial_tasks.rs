@@ -86,7 +86,8 @@ impl TaskLauncher {
                     .await?
             };
             if code != 0 {
-                if !lone_pty {
+                // A command Nx stopped did not fail
+                if !lone_pty && handle.kill_signal().is_none() {
                     let warning = non_zero_warning(command);
                     self.emit(&warning, true, quiet, &mut output).await?;
                 }

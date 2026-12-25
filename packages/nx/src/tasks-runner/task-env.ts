@@ -12,6 +12,9 @@ import { Task } from '../config/task-graph';
 import { workspaceRoot } from '../utils/workspace-root';
 import { getEnvPathsForTask } from './task-env-paths';
 
+// Set on the env of a continuous task that another task in the run depends on
+export const CONTINUOUS_DEPENDENCY_ENV = 'NX_CONTINUOUS_DEPENDENCY';
+
 /**
  * Resolves the FORCE_COLOR value for forked child processes.
  *
@@ -63,6 +66,7 @@ export function getEnvVariablesForBatchProcess(
   delete res[READY_SIGNAL_SOCKET_ENV];
   delete res[READY_SIGNAL_TASK_ENV];
   delete res[READY_URL_ENV];
+  delete res[CONTINUOUS_DEPENDENCY_ENV];
   return res;
 }
 
@@ -207,6 +211,7 @@ export function getEnvVariablesForTask(
   delete res[READY_SIGNAL_SOCKET_ENV];
   delete res[READY_SIGNAL_TASK_ENV];
   delete res[READY_URL_ENV];
+  delete res[CONTINUOUS_DEPENDENCY_ENV];
   return res;
 }
 

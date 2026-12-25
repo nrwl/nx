@@ -420,9 +420,12 @@ impl TaskLauncher {
         let mut terminal_output = outputs.join("\r\n");
         let code = match failed {
             Some(index) => {
-                let warning = non_zero_warning(&plan.commands[index]);
-                self.emit(&warning, true, quiet, &mut terminal_output)
-                    .await?;
+                // A command Nx stopped did not fail
+                if handle.kill_signal().is_none() {
+                    let warning = non_zero_warning(&plan.commands[index]);
+                    self.emit(&warning, true, quiet, &mut terminal_output)
+                        .await?;
+                }
                 1
             }
             None => 0,
@@ -480,7 +483,7 @@ impl TaskLauncher {
                 None => anyhow::bail!("a command's watcher stopped"),
             };
             if let Some((index, code, mut output)) = settled {
-                if code != 0 {
+                if code != 0 && handle.kill_signal().is_none() {
                     let warning = non_zero_warning(&plan.commands[index]);
                     self.emit(&warning, true, quiet, &mut output).await?;
                 }

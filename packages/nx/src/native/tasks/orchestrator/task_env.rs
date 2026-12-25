@@ -148,6 +148,7 @@ pub fn child_env(
         "NX_READY_SIGNAL_SOCKET",
         "NX_READY_SIGNAL_TASK",
         "NX_READY_URL",
+        "NX_CONTINUOUS_DEPENDENCY",
     ] {
         res.remove(key);
     }
@@ -178,6 +179,7 @@ pub fn batch_env(
         "NX_READY_SIGNAL_SOCKET",
         "NX_READY_SIGNAL_TASK",
         "NX_READY_URL",
+        "NX_CONTINUOUS_DEPENDENCY",
     ] {
         res.remove(key);
     }
@@ -404,6 +406,7 @@ mod tests {
                 ("NX_SKIP_NX_CACHE", "true"),
                 ("NX_INVOCATION_ANCESTOR_PIDS", "7"),
                 ("NX_READY_URL", "http://x"),
+                ("NX_CONTINUOUS_DEPENDENCY", "true"),
             ]),
             "/ws",
             false,
@@ -419,6 +422,7 @@ mod tests {
             "NX_SKIP_NX_CACHE",
             "NX_ORIGINAL_FORCE_COLOR",
             "NX_READY_URL",
+            "NX_CONTINUOUS_DEPENDENCY",
         ] {
             assert!(!env.contains_key(gone), "{gone}");
         }
@@ -528,6 +532,7 @@ mod tests {
             ("NX_READY_SIGNAL_SOCKET", "/s"),
             ("NX_READY_SIGNAL_TASK", "a:serve"),
             ("NX_READY_URL", "http://x"),
+            ("NX_CONTINUOUS_DEPENDENCY", "true"),
         ];
         let process_env = ProcessEnv(Arc::new(
             vars.iter()

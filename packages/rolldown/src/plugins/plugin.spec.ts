@@ -130,6 +130,21 @@ export default defineConfig([
                       "{workspaceRoot}/apps/api/dist/cjs",
                     ],
                   },
+                  "build-deps": {
+                    "dependsOn": [
+                      "^build",
+                    ],
+                  },
+                  "watch-deps": {
+                    "command": "npx nx watch --projects api --includeDependencies -- npx nx build-deps api",
+                    "continuous": true,
+                    "dependsOn": [
+                      "build-deps",
+                    ],
+                    "readyWhen": {
+                      "signal": true,
+                    },
+                  },
                 },
               },
             },
@@ -153,7 +168,11 @@ export default defineConfig([
     );
 
     const targets = nodes[0][1].projects['libs/util'].targets;
-    expect(Object.keys(targets)).toEqual(['bundle']);
+    expect(Object.keys(targets)).toEqual([
+      'bundle',
+      'build-deps',
+      'watch-deps',
+    ]);
     expect(targets.bundle.command).toBe('rolldown -c rolldown.config.mjs');
     expect(targets.bundle.dependsOn).toEqual(['^bundle']);
     expect(targets.bundle.outputs).toEqual(['{workspaceRoot}/libs/util/dist']);
