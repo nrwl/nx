@@ -1204,7 +1204,7 @@ You can also remove a dependency as follows:
 {
   "name": "mylib",
   "nx": {
-    "implicitDependencies": ["!anotherlib"] # regardless of what Nx thinks, "mylib" doesn't depend on "anotherlib"
+    "implicitDependencies": ["!anotherlib"] // regardless of what Nx thinks, "mylib" doesn't depend on "anotherlib"
   }
 }
 ```
@@ -1216,7 +1216,7 @@ You can also remove a dependency as follows:
 // project.json
 {
   "root": "libs/mylib",
-  "implicitDependencies": ["!anotherlib"] # regardless of what Nx thinks, "mylib" doesn't depend on "anotherlib"
+  "implicitDependencies": ["!anotherlib"] // regardless of what Nx thinks, "mylib" doesn't depend on "anotherlib"
 }
 ```
 
@@ -1233,7 +1233,7 @@ An implicit dependency could also be a glob pattern:
 {
   "name": "mylib",
   "nx": {
-    "implicitDependencies": ["shop-*"] # "mylib" depends on all projects beginning with "shop-"
+    "implicitDependencies": ["shop-*"] // "mylib" depends on all projects beginning with "shop-"
   }
 }
 ```
@@ -1245,7 +1245,7 @@ An implicit dependency could also be a glob pattern:
 // project.json
 {
   "root": "libs/mylib",
-  "implicitDependencies": ["shop-*"] # "mylib" depends on all projects beginning with "shop-"
+  "implicitDependencies": ["shop-*"] // "mylib" depends on all projects beginning with "shop-"
 }
 ```
 
