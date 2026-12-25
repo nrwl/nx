@@ -5,6 +5,7 @@ import {
   DaemonErrorCode,
   nativeExperimentEnabled,
   NativeDaemonClient as NativeBinding,
+  type NativeDaemonLaunch,
   type NativeDaemonSubscription,
   type NativeDaemonSubscriptionEvent,
   type NativeHashTasksRequest,
@@ -22,6 +23,7 @@ import { getPluginResolveConditionNodeArgs } from '../../plugins/js/utils/typesc
 import { adoptDaemonProjectGraph } from '../../native/transform-objects';
 import { preventRecursionInGraphConstruction } from '../../project-graph/prevent-recursion';
 import type { ConfigurationSourceMaps } from '../../project-graph/utils/project-configuration/source-maps';
+import { sharedWorkspaceDataDirectory } from '../../utils/db-connection';
 import { isSandbox } from '../../utils/is-sandbox';
 import { output } from '../../utils/output';
 import type {
@@ -38,6 +40,11 @@ import type {
   UltracacheConfigurationVersion,
 } from '../message-types/messages';
 import { sandboxSocketHint } from '../sandbox-socket-hint';
+import { existsSync } from 'fs';
+import {
+  cacheDirectoryForWorkspace,
+  workspaceDataDirectoryForWorkspace,
+} from '../../utils/cache-directory';
 import { join } from 'path';
 import {
   daemonPermissionException,
@@ -69,6 +76,35 @@ interface GraphSubscription {
 }
 
 /**
+ * How to start the Rust daemon: the `nx` binary beside the native binding.
+ * Without one the client starts the TS server.
+ */
+function nativeDaemonLaunch(): NativeDaemonLaunch | undefined {
+  const binary = join(
+    __dirname,
+    '../../native',
+    process.platform === 'win32' ? 'nx.exe' : 'nx'
+  );
+  if (!existsSync(binary)) {
+    return undefined;
+  }
+  let installedNxPackageJson: string | undefined;
+  try {
+    installedNxPackageJson = require.resolve('nx/package.json', {
+      paths: [workspaceRoot],
+    });
+  } catch {}
+  return {
+    binary,
+    jsHostScript: join(__dirname, '../server/js-host/start.js'),
+    workspaceDataDirectory: workspaceDataDirectoryForWorkspace(workspaceRoot),
+    dbDirectory: sharedWorkspaceDataDirectory(workspaceRoot),
+    cacheDirectory: cacheDirectoryForWorkspace(workspaceRoot),
+    installedNxPackageJson,
+  };
+}
+
+/**
  * The daemon client behind `NX_NATIVE_EXPERIMENT`: each method calls its
  * counterpart on the Rust client (`native/daemon`). Arguments and results cross
  * the binding as JS values; only the socket carries a serialized form.
@@ -85,6 +121,9 @@ export class NativeDaemonClient implements DaemonClient {
         nxVersion,
         isPluginWorker: !!global.NX_PLUGIN_WORKER,
         daemonScript: join(__dirname, '../server/start.js'),
+        nativeDaemon: global.NX_PLUGIN_WORKER
+          ? undefined
+          : nativeDaemonLaunch(),
         // A plugin worker never starts a daemon.
         nodeArgs: global.NX_PLUGIN_WORKER
           ? []

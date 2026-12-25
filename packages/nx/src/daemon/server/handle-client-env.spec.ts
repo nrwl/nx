@@ -15,7 +15,11 @@ import {
   getLiveClientBerryEnv,
 } from '../client/daemon-environment';
 import { serverLogger } from '../logger';
-import { handleClientEnv, _setEnvForwardTimeoutMs } from './handle-client-env';
+import {
+  handleClientEnv,
+  onForwardEnvToDaemon,
+  _setEnvForwardTimeoutMs,
+} from './handle-client-env';
 import {
   invalidateGraphCache,
   noteCacheDirectoryMayHaveMoved,
@@ -129,6 +133,40 @@ describe('handleClientEnv', () => {
     expect(serverLogger.log).toHaveBeenCalledWith(
       expect.stringContaining('graph identity is unchanged')
     );
+  });
+
+  it('hands the env to the daemon when it runs the plugin workers', async () => {
+    const firstBerry = '/tmp/xfs-aaa';
+    const secondBerry = '/tmp/xfs-bbb';
+    (getAppliedDaemonClientEnv as Mock).mockReturnValue({
+      sequence: 1,
+      env: {
+        BERRY_BIN_FOLDER: firstBerry,
+        PATH: [firstBerry, '/usr/bin'].join(delimiter),
+      },
+    });
+    (applyDaemonEnvFromClient as Mock).mockReturnValue([
+      'BERRY_BIN_FOLDER',
+      'PATH',
+    ]);
+    const setWorkerEnv = vi.fn().mockResolvedValue(undefined);
+    (getPluginsIfLoadedOrLoading as Mock).mockReturnValue(
+      Promise.resolve([{ name: 'a', setWorkerEnv }])
+    );
+
+    const forward = vi.fn();
+    onForwardEnvToDaemon(forward);
+
+    await handleClientEnv({
+      BERRY_BIN_FOLDER: secondBerry,
+      PATH: [secondBerry, '/usr/bin'].join(delimiter),
+    });
+
+    onForwardEnvToDaemon(undefined);
+    expect(forward).toHaveBeenCalledWith({
+      PATH: [secondBerry, '/usr/bin'].join(delimiter),
+    });
+    expect(setWorkerEnv).not.toHaveBeenCalled();
   });
 
   it('keeps the cached graph when a package manager launched the next client', async () => {

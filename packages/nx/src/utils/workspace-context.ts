@@ -243,6 +243,17 @@ export function updateFilesInContext(
   return workspaceContext?.incrementalUpdate(updatedFiles, deletedFiles);
 }
 
+/**
+ * Applies changes another process's watcher already hashed, for a context
+ * that does not watch.
+ */
+export function applyWorkspaceChanges(
+  workspaceRoot: string,
+  batch: ChangeBatch
+) {
+  ensureContextAvailable(workspaceRoot).applyChangeBatch(batch);
+}
+
 export async function getAllFileDataInContext(workspaceRoot: string) {
   if (isOnDaemon() || !daemonClient.enabled()) {
     const context = await ensureFilesReady(workspaceRoot);
