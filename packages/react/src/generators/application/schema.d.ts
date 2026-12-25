@@ -36,7 +36,7 @@ export interface Schema {
   port?: number;
 }
 
-export interface NormalizedSchema<T extends Schema = Schema> extends T {
+export type NormalizedSchema<T extends Schema = Schema> = T & {
   // `normalizeOptions` always resolves this, so it is no longer optional.
   linter: LinterType;
   projectName: string;
@@ -50,4 +50,4 @@ export interface NormalizedSchema<T extends Schema = Schema> extends T {
   unitTestRunner: 'jest' | 'vitest' | 'none';
   names: ReturnType<typeof names>;
   isUsingTsSolutionConfig?: boolean;
-}
+};

@@ -12,7 +12,7 @@ import { normalizeLinterOption, isUsingTsSolutionSetup } from '@nx/js/internal';
 
 export async function normalizeOptions<T extends Schema = Schema>(
   host: Tree,
-  options: Schema
+  options: T
 ): Promise<NormalizedSchema<T>> {
   await ensureRootProjectName(options, 'application');
   const {
@@ -50,7 +50,7 @@ export async function normalizeOptions<T extends Schema = Schema>(
   }
   options.useReactRouter = options.routing ? options.useReactRouter : false;
 
-  const normalized: NormalizedSchema = {
+  const normalized: NormalizedSchema<T> = {
     ...options,
     projectName: appProjectName,
     appProjectRoot,

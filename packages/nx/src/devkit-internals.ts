@@ -104,6 +104,7 @@ export {
   withTypescriptApi,
 } from './plugins/js/utils/typescript-backend';
 export type { ApiTypescriptBackend } from './plugins/js/utils/typescript-backend';
+export type { ApiTypes } from './plugins/js/utils/typescript-api-types';
 export {
   addSyntheticLeadingComment,
   getSyntaxErrors,
@@ -128,6 +129,11 @@ export {
 } from './plugins/js/utils/typescript';
 export * as tsEnums from './plugins/js/utils/typescript-enums';
 export type { TsConfigHost } from './plugins/js/utils/typescript';
+export type {
+  ClassicTypescript,
+  IfClassicTypescript,
+} from './plugins/js/utils/classic-typescript';
+export type * as tsTypes from './plugins/js/utils/typescript-types';
 export { interpolate } from './tasks-runner/utils';
 export {
   getEnvFilesForTask,
