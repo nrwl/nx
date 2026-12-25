@@ -680,7 +680,7 @@ function parseCoAuthoredByLine(line: string): GitCommitAuthor | null {
 // https://www.conventionalcommits.org/en/v1.0.0/
 // https://regex101.com/r/FSfNvA/1
 const ConventionalCommitRegex =
-  /^(?<type>[^\s():!]+)(?:\s*\((?<scope>.+)\))?(?<breaking>!)?: (?<description>.+)$/u;
+  /^(?<type>[^\s():!]+)(?:\s*\((?<scope>.+?)\))?(?<breaking>!)?: (?<description>.+)$/u;
 const BreakingChangeTokenRE = /BREAKING[ -]CHANGE:/;
 const CoAuthoredByRE = /co-authored-by:/i;
 const LineTerminatorRE = /\r\n|[\n\r\u2028\u2029]/;
