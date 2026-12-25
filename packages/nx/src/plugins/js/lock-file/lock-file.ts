@@ -74,9 +74,13 @@ import {
 import {
   getPnpmLockfileDependencies,
   getPnpmLockfileNodes,
+  getPnpmLockedVersionResolver,
   stringifyPnpmLockfile,
 } from './pnpm-parser';
-import { pruneProjectGraph } from './project-graph-pruning';
+import {
+  type LockedVersionResolver,
+  pruneProjectGraph,
+} from './project-graph-pruning';
 import { normalizePackageJson } from './utils/package-json';
 import {
   getYarnLockfileDependencies,
@@ -453,17 +457,26 @@ function buildLockFile(
         options?.onPinnedSpec
       );
     }
+    let resolveLockedVersion: LockedVersionResolver | undefined;
+    if (packageManager === 'yarn') {
+      resolveLockedVersion = getYarnLockedVersionResolver(
+        content,
+        readRootResolutions(workspaceRootPath)
+      );
+    } else if (packageManager === 'pnpm') {
+      resolveLockedVersion = getPnpmLockedVersionResolver(
+        content,
+        graph,
+        packageJson.name,
+        options?.projectRoot
+      );
+    }
     const prunedGraph = pruneProjectGraph(
       graph,
       packageJson,
       workspaceRootPath,
       packageManager,
-      packageManager === 'yarn'
-        ? getYarnLockedVersionResolver(
-            content,
-            readRootResolutions(workspaceRootPath)
-          )
-        : undefined
+      resolveLockedVersion
     );
     if (packageManager === 'yarn') {
       return stringifyYarnLockfile(prunedGraph, content, normalizedPackageJson);

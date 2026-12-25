@@ -41,16 +41,18 @@ import {
 } from './pruned-output';
 import {
   findLocalPathNode,
+  findLockedNode,
   findNodeMatchingVersion,
   getExternalNodes,
   isLocalPathSpecifier,
+  type LockedVersionResolver,
 } from './project-graph-pruning';
 import { isAbsolute, join, posix, relative, sep } from 'path';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { logger } from '../../../utils/logger';
 import { getWorkspacePackagesFromGraph } from '../utils/get-workspace-packages-from-graph';
-import { satisfies, validRange } from 'semver';
+import { satisfies, valid, validRange } from 'semver';
 
 // The dep types walked when pulling a copied module's own workspace deps into
 // the pruned lockfile: production sections only, since a dependency's
@@ -750,6 +752,65 @@ function parseBaseVersion(rawVersion: string, isV5: boolean): string {
   return isV5 ? rawVersion.split('_')[0] : rawVersion.split('(')[0];
 }
 
+// Without a project root, the project is the one the manifest names, else the root
+function getImporterRoot(
+  projectRoot: string | undefined,
+  manifestName: string,
+  workspacePackages: ReturnType<typeof getWorkspacePackagesFromGraph>
+): string {
+  return projectRoot ?? workspacePackages.get(manifestName)?.data.root ?? '.';
+}
+
+// pnpm lists a dependency in one section only, whichever the manifest repeats
+function getImporterRef(
+  importer: ProjectSnapshot | undefined,
+  packageName: string
+): string | undefined {
+  return (
+    importer?.dependencies?.[packageName] ??
+    importer?.optionalDependencies?.[packageName] ??
+    importer?.devDependencies?.[packageName]
+  );
+}
+
+/**
+ * pnpm locks a version per importer, so read the project's own. A dependency it
+ * does not list keeps the version-based lookup.
+ */
+export function getPnpmLockedVersionResolver(
+  lockFileContent: string,
+  graph: ProjectGraph,
+  manifestName: string,
+  projectRoot: string | undefined
+): LockedVersionResolver {
+  let data: Lockfile;
+  let importer: ProjectSnapshot | undefined;
+  return (packageName, range) => {
+    if (!data) {
+      data = parsePnpmLockFile(lockFileContent, hashArray([lockFileContent]));
+      importer =
+        data.importers[
+          getImporterRoot(
+            projectRoot,
+            manifestName,
+            getWorkspacePackagesFromGraph(graph)
+          )
+        ];
+    }
+    const ref = getImporterRef(importer, packageName);
+    if (!ref) {
+      return undefined;
+    }
+    // Aliases, links, tarballs and git refs are not versions
+    const version = parseBaseVersion(ref, isV5Syntax(data));
+    // A dist-tag such as `latest` only matches the specifier it was locked for
+    const matches = validRange(range)
+      ? satisfies(version, range)
+      : importer?.specifiers?.[packageName] === range;
+    return valid(version) && matches ? version : undefined;
+  };
+}
+
 export function stringifyPnpmLockfile(
   graph: ProjectGraph,
   rootLockFileContent: string,
@@ -839,7 +900,13 @@ export function stringifyPnpmLockfile(
       workspaceModules,
       +lockfileVersion,
       workspaceRoot,
-      projectRoot
+      projectRoot,
+      getPnpmLockedVersionResolver(
+        rootLockFileContent,
+        graph,
+        packageJson.name,
+        projectRoot
+      )
     );
   const snapshots = mapSnapshots(
     packages,
@@ -1346,9 +1413,14 @@ function mapRootSnapshot(
   workspaceModules: ReturnType<typeof getWorkspacePackagesFromGraph>,
   lockfileVersion: number,
   workspaceRoot: string,
-  projectRoot: string | undefined
+  projectRoot: string | undefined,
+  resolveLockedVersion: LockedVersionResolver
 ) {
   const catalogManager = getCatalogManager(workspaceRoot);
+  const projectImporter =
+    rootImporters[
+      getImporterRoot(projectRoot, packageJson.name, workspaceModules)
+    ];
   const snapshot: ProjectSnapshot & Record<string, ResolvedDependencies> = {
     specifiers: {},
   };
@@ -1453,7 +1525,12 @@ function mapRootSnapshot(
             (externalNodes[`npm:${packageName}`] &&
             externalNodes[`npm:${packageName}`].data.version === version
               ? externalNodes[`npm:${packageName}`]
-              : findNodeMatchingVersion(graph, packageName, version));
+              : findLockedNode(
+                  graph,
+                  packageName,
+                  version,
+                  resolveLockedVersion
+                ) || findNodeMatchingVersion(graph, packageName, version));
           // findLocalPathNode matches a `file:` dependency that the lookups
           // above miss, such as one relocated into the output
           if (!node && isLocalPathSpecifier(version)) {
@@ -1473,13 +1550,18 @@ function mapRootSnapshot(
           // leave the ref pointing at no entry in the packages section.
           const aliased =
             lockfileVersion >= 9 && node.data.packageName !== packageName;
-          snapshot[section][packageName] = findOriginalKeys(
+          const refs = findOriginalKeys(
             packages,
             packageIndex,
             node,
             lockfileVersion,
             { returnFullKey: aliased }
-          )[0][0];
+          ).map(([ref]) => ref);
+          // A version has one ref per set of peers, and the project's own is
+          // the one whose peers match the versions it locks
+          const lockedRef = getImporterRef(projectImporter, packageName);
+          snapshot[section][packageName] =
+            refs.find((ref) => ref === lockedRef) ?? refs[0];
         }
       });
     }
