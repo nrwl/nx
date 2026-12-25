@@ -104,4 +104,40 @@ describe('@nx/gradle/plugin/nodes', () => {
     );
     expect(results).toMatchSnapshot();
   });
+
+  it('should use forward slashes in inferred inputs and outputs on Windows', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    gradleReport.nodes['proj'] = {
+      root: 'proj',
+      targets: {
+        compileJava: {
+          inputs: [
+            '{projectRoot}\\build.gradle',
+            { fileset: '{projectRoot}\\src\\main\\java/**/*' },
+            { env: 'FOO' },
+          ],
+          outputs: ['{workspaceRoot}\\tmp\\proj\\classes\\java\\main'],
+        },
+      },
+    } as any;
+    gradleReport.buildFileByProjectRoot = { proj: 'proj/build.gradle' };
+    try {
+      const [[, result]] = await createNodesFunction(
+        ['proj/build.gradle'],
+        { buildTargetName: 'build' },
+        context
+      );
+      expect(result.projects!['proj'].targets!['compileJava']).toEqual({
+        inputs: [
+          '{projectRoot}/build.gradle',
+          { fileset: '{projectRoot}/src/main/java/**/*' },
+          { env: 'FOO' },
+        ],
+        outputs: ['{workspaceRoot}/tmp/proj/classes/java/main'],
+      });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
 });
