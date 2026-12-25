@@ -5,8 +5,9 @@ export default [
   ...baseConfig,
   { ignores: ['dist'] },
   {
-    // The TypeScript step loads the classic compiler.
-    files: ['src/plugins/with-nx/with-nx.ts'],
+    // The TypeScript step and the OXC declarations plugin load the classic
+    // compiler.
+    files: ['src/plugins/with-nx/with-nx.ts', 'oxc-declarations.ts'],
     rules: {
       '@nx/workspace-no-runtime-typescript-import': 'off',
     },
