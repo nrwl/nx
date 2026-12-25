@@ -11,7 +11,7 @@ use crate::native::tasks::hashing::plan::{Plan, PlanBuilder};
 use crate::native::tasks::types::{CwdMode, HashInstruction, JsonFileSetInput, Task, TaskGraph};
 use crate::native::tasks::utils;
 use crate::native::types::Input;
-use crate::native::utils::{find_matching_projects, find_unmatched_patterns};
+use crate::native::utils::{MatchRules, find_matching_projects, find_unmatched_patterns};
 use itertools::Itertools;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -510,7 +510,8 @@ impl HashPlanner {
             if *always_input {
                 self.ensure_every_pattern_matches(&task.id, input, projects)?;
             }
-            let projects = find_matching_projects(projects, &self.project_graph)?;
+            let projects =
+                find_matching_projects(projects, self.project_graph.as_ref(), MatchRules::Hasher)?;
             for project in projects {
                 if *dependencies {
                     // Resolved as the project's own `^input`. The propagated input never
@@ -839,6 +840,7 @@ mod tests {
                             inputs: Some(vec![InputEntry::Definition(
                                 InputDefinition::ExternalDependencies {
                                     external_dependencies: vec!["is-number".into()],
+                                    rest: Default::default(),
                                 },
                             )]),
                             ..Default::default()
@@ -890,12 +892,14 @@ mod tests {
                 dependencies: None,
                 projects: Some(StringOrStrings::Strings(vec!["lib".into()])),
                 always: None,
+                rest: Default::default(),
             })
         };
         let deps_outputs = || {
             InputEntry::Definition(InputDefinition::DependentTasksOutputFiles {
                 dependent_tasks_output_files: "**/*.js".into(),
                 transitive: None,
+                rest: Default::default(),
             })
         };
         // No project has an edge to the package, so only the declaration names it.
@@ -920,6 +924,7 @@ mod tests {
             let no_externals = || {
                 InputEntry::Definition(InputDefinition::ExternalDependencies {
                     external_dependencies: vec![],
+                    rest: Default::default(),
                 })
             };
             graph.nodes.insert(
@@ -934,12 +939,15 @@ mod tests {
             let mut probeext: Vec<InputEntry> = vec![
                 InputEntry::Definition(InputDefinition::ExternalDependencies {
                     external_dependencies: vec!["probe-pkg".into()],
+                    rest: Default::default(),
                 }),
                 InputEntry::Definition(InputDefinition::Env {
                     env: "PROBE_ENV".into(),
+                    rest: Default::default(),
                 }),
                 InputEntry::Definition(InputDefinition::Runtime {
                     runtime: "echo probe".into(),
+                    rest: Default::default(),
                 }),
             ];
             probeext.extend(lib_extra_input);
@@ -1022,6 +1030,7 @@ mod nested_project_tests {
                 dependencies: None,
                 include_ignored: Some(true),
                 always: None,
+                rest: Default::default(),
             })
         };
         let graph = HashingProjectGraph {

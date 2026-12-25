@@ -9,6 +9,7 @@ import {
   ProjectGraphError,
 } from '../../project-graph/error-types';
 import { cleanupPlugins } from '../../project-graph/plugins/get-plugins';
+import { disposeNativeProjectGraphEngine } from '../../project-graph/native-project-graph-engine';
 import { writeMessage } from '../../utils/consume-messages-from-socket';
 import { cleanupLatestNx } from './latest-nx';
 import { flushAnalytics } from '../../analytics';
@@ -126,6 +127,7 @@ async function runShutdown(
 
     deleteDaemonJsonProcessCache();
     cleanupPlugins();
+    disposeNativeProjectGraphEngine();
 
     // Clean up shared latest Nx installation. This must be awaited: the
     // `process.exit` below drops pending work instead of draining it.

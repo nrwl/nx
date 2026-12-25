@@ -5,12 +5,17 @@ import { delimiter, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'child_process';
 import { setLiveClientBerryEnv } from '../../../daemon/client/daemon-environment';
+import { isDaemonDisabledForThisProcess } from '../../../daemon/tmp-dir';
 import { waitForSocketConnection } from '../../../utils/wait-for-socket-connection';
 import { IsolatedPlugin } from './isolated-plugin';
 
 vi.mock('child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('child_process')>()),
   spawn: vi.fn(),
+}));
+vi.mock('../../../daemon/tmp-dir', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../daemon/tmp-dir')>()),
+  isDaemonDisabledForThisProcess: vi.fn(() => false),
 }));
 vi.mock('../../../daemon/socket-utils', () => ({
   getPluginOsSocketPath: vi.fn(() => '/mock/socket/path'),
@@ -86,5 +91,13 @@ describe.skipIf(process.platform === 'win32')('plugin worker env', () => {
 
     expect(env.PATH).toEqual('/usr/bin');
     expect(env.BERRY_BIN_FOLDER).toBeUndefined();
+  });
+
+  it('keeps workers off a daemon this process stopped using', async () => {
+    process.env.NX_DAEMON = 'true';
+    expect((await spawnedWorkerEnv()).NX_DAEMON).toEqual('true');
+
+    vi.mocked(isDaemonDisabledForThisProcess).mockReturnValue(true);
+    expect((await spawnedWorkerEnv()).NX_DAEMON).toEqual('false');
   });
 });

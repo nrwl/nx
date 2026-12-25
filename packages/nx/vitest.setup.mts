@@ -121,6 +121,7 @@ vi.doMock(workspaceContextPath, async () => {
           externalReferences: {},
         })
     ),
+    getReadyWorkspaceContext: realFn('getReadyWorkspaceContext'),
     globWithWorkspaceContext: guarded('globWithWorkspaceContext', () =>
       Promise.resolve([])
     ),

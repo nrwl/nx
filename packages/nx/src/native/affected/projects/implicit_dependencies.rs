@@ -177,6 +177,7 @@ mod tests {
                     dependencies: None,
                     include_ignored: Some(*include_ignored),
                     always: None,
+                    rest: Default::default(),
                 })
             })
             .collect()

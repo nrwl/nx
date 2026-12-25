@@ -561,6 +561,7 @@ mod plan_memo_tests {
                             InputEntry::Definition(InputDefinition::DependentTasksOutputFiles {
                                 dependent_tasks_output_files: "**/*.js".into(),
                                 transitive: None,
+                                rest: Default::default(),
                             }),
                         ],
                     ),
@@ -684,6 +685,7 @@ mod continuous_inputs_tests {
                             InputEntry::Definition(InputDefinition::DependentTasksOutputFiles {
                                 dependent_tasks_output_files: "**/*.js".into(),
                                 transitive: None,
+                                rest: Default::default(),
                             }),
                         ],
                     ),
