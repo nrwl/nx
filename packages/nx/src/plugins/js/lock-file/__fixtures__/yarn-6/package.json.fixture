@@ -1,0 +1,18 @@
+{
+  "name": "yarn6-fixture",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "chalk": "^4.1.2",
+    "chokidar": "^3.6.0",
+    "is-number": "patch:is-number@npm%3A7.0.0#~/.yarn/patches/is-number-npm-7.0.0-060086935c.patch",
+    "is-number-6": "npm:is-number@^6.0.0",
+    "lib-a": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "resolutions": {
+    "is-number@npm:^7.0.0": "patch:is-number@npm%3A7.0.0#~/.yarn/patches/is-number-npm-7.0.0-060086935c.patch"
+  }
+}

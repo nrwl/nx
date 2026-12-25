@@ -44,6 +44,30 @@ type YarnDependency = {
   checksum?: string;
   languageName?: string;
   linkType?: 'soft' | 'hard';
+  dependenciesMeta?: Record<string, { optional?: boolean }>;
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+};
+
+/**
+ * Yarn 6 (zpm) writes yarn.lock as JSON. Its optional dependencies are also
+ * listed in `dependencies`, and its optional peers in `peerDependencies`.
+ */
+type Yarn6Lockfile = {
+  __metadata: { version: number };
+  entries?: Record<
+    string,
+    {
+      checksum: string | null;
+      resolution: {
+        resolution: string;
+        version: string;
+        dependencies?: Record<string, string>;
+        peerDependencies?: Record<string, string>;
+        optionalDependencies?: string[];
+        optionalPeerDependencies?: string[];
+      };
+    }
+  >;
 };
 
 let currentLockFileHash: string;
@@ -54,13 +78,70 @@ function parseLockFile(lockFileContent: string, lockFileHash: string) {
     return cachedParsedLockFile;
   }
 
-  const { parseSyml } =
-    require('../../../utils/yarn-syml') as typeof import('../../../utils/yarn-syml');
-
-  const result = parseSyml(lockFileContent);
+  const result = parseYarnLockfile(lockFileContent);
   cachedParsedLockFile = result;
   currentLockFileHash = lockFileHash;
   return result;
+}
+
+function parseYarnLockfile(
+  lockFileContent: string
+): ReturnType<typeof parseSyml> {
+  // parseSyml would read every JSON scalar as a string, `null` included.
+  if (isYarn6Lockfile(lockFileContent)) {
+    return normalizeYarn6Lockfile(JSON.parse(lockFileContent));
+  }
+  const { parseSyml } =
+    require('../../../utils/yarn-syml') as typeof import('../../../utils/yarn-syml');
+  return parseSyml(lockFileContent);
+}
+
+function isYarn6Lockfile(lockFileContent: string): boolean {
+  return /^\s*\{/.test(lockFileContent);
+}
+
+const SOFT_LINK_LOCATOR = /^(?:@[^/]+\/)?[^@]+@(?:workspace|link|portal):/;
+
+function normalizeYarn6Lockfile({
+  __metadata,
+  entries = {},
+}: Yarn6Lockfile): ReturnType<typeof parseSyml> {
+  const lockFile: ReturnType<typeof parseSyml> = { __metadata };
+  for (const [keys, { checksum, resolution }] of Object.entries(entries)) {
+    const snapshot: YarnDependency = {
+      version: resolution.version,
+      resolution: resolution.resolution,
+      languageName: 'node',
+      linkType: SOFT_LINK_LOCATOR.test(resolution.resolution) ? 'soft' : 'hard',
+    };
+    if (resolution.dependencies) {
+      snapshot.dependencies = resolution.dependencies;
+    }
+    if (resolution.optionalDependencies) {
+      snapshot.dependenciesMeta = toOptionalMeta(
+        resolution.optionalDependencies
+      );
+    }
+    if (resolution.peerDependencies) {
+      snapshot.peerDependencies = resolution.peerDependencies;
+    }
+    if (resolution.optionalPeerDependencies) {
+      snapshot.peerDependenciesMeta = toOptionalMeta(
+        resolution.optionalPeerDependencies
+      );
+    }
+    if (checksum) {
+      snapshot.checksum = checksum;
+    }
+    lockFile[keys] = snapshot;
+  }
+  return lockFile;
+}
+
+function toOptionalMeta(
+  names: string[]
+): Record<string, { optional: boolean }> {
+  return Object.fromEntries(names.map((name) => [name, { optional: true }]));
 }
 
 export function getYarnLockfileNodes(
@@ -542,6 +623,9 @@ export function stringifyYarnLockfile(
   rootLockFileContent: string,
   packageJson: NormalizedPackageJson
 ): string {
+  if (isYarn6Lockfile(rootLockFileContent)) {
+    throw new Error('Pruning a Yarn 6 lockfile is not supported yet.');
+  }
   const { parseSyml, stringifySyml } = require('../../../utils/yarn-syml');
   const { __metadata, ...dependencies } = parseSyml(rootLockFileContent);
   const isBerry = !!__metadata;
