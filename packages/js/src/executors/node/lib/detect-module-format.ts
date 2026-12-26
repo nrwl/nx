@@ -1,6 +1,6 @@
 import { readJsonFile } from '@nx/devkit';
 import { existsSync } from 'fs';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { readTsConfig } from '../../../utils/typescript/ts-config';
 import {
   getPackageJsonModuleFormat,
@@ -58,9 +58,23 @@ export function detectModuleFormat(
 
   if (options.tsConfig && existsSync(options.tsConfig)) {
     try {
-      const fmt = getTsConfigModuleFormat(
-        readTsConfig(options.tsConfig).options
-      );
+      let config = readTsConfig(options.tsConfig);
+      if (!options.buildOptions?.tsConfig && config.projectReferences?.length) {
+        const appConfig = resolve(
+          options.workspaceRoot,
+          options.projectRoot,
+          'tsconfig.app.json'
+        );
+        if (
+          config.projectReferences.some(
+            (ref) => resolve(ref.path) === appConfig
+          ) &&
+          existsSync(appConfig)
+        ) {
+          config = readTsConfig(appConfig);
+        }
+      }
+      const fmt = getTsConfigModuleFormat(config.options);
       if (fmt) return fmt;
     } catch {
       // Continue to default
