@@ -159,6 +159,44 @@ describe('detectModuleFormat', () => {
   });
 
   describe('TypeScript configuration detection', () => {
+    it('uses the referenced app config only for inferred builds', async () => {
+      const actual = await vi.importActual<
+        typeof import('../../../utils/typescript/ts-config')
+      >('../../../utils/typescript/ts-config');
+      mockReadTsConfig.mockImplementation(actual.readTsConfig);
+      tempFs.createFilesSync({
+        'tsconfig.base.json': JSON.stringify({
+          compilerOptions: { module: 'esnext' },
+        }),
+        'apps/test/tsconfig.json': JSON.stringify({
+          extends: '../../tsconfig.base.json',
+          files: [],
+          references: [
+            { path: './tsconfig.spec.json' },
+            { path: './tsconfig.app.json' },
+          ],
+        }),
+        'apps/test/tsconfig.app.json': JSON.stringify({
+          extends: './tsconfig.json',
+          compilerOptions: { module: 'commonjs' },
+        }),
+      });
+      const options = {
+        projectRoot: 'apps/test',
+        workspaceRoot,
+        main: 'main.js',
+        tsConfig: join(workspaceRoot, 'apps/test/tsconfig.json'),
+      };
+
+      expect(detectModuleFormat(options)).toBe('cjs');
+      expect(
+        detectModuleFormat({
+          ...options,
+          buildOptions: { tsConfig: options.tsConfig },
+        })
+      ).toBe('esm');
+    });
+
     it('should detect ESM from TypeScript ES2022 module', () => {
       tempFs.createFilesSync({
         'apps/test/tsconfig.json': '{}',
