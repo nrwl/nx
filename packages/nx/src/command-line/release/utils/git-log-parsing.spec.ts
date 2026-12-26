@@ -141,4 +141,36 @@ describe('git log parsing', () => {
       body: 'body | text',
     });
   });
+
+  it('should not leak the format quotes or changed files into the body when it has no trailing newline', async () => {
+    await tempFs.createFile('packages/pkg-a/README.md', '# pkg-a docs\n');
+    git('add', '-A');
+    // commit-tree keeps the message verbatim, like a GitHub squash merge
+    const tree = git('write-tree').trim();
+    const hash = execFileSync(
+      'git',
+      ['commit-tree', tree, '-p', 'HEAD'],
+      {
+        cwd: tempFs.tempDir,
+        input:
+          'feat(pkg-a)!: no trailing newline\n\nBREAKING CHANGE: first note',
+        encoding: 'utf-8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Maintainer',
+          GIT_AUTHOR_EMAIL: 'maintainer@example.com',
+          GIT_COMMITTER_NAME: 'Maintainer',
+          GIT_COMMITTER_EMAIL: 'maintainer@example.com',
+        },
+      }
+    ).trim();
+    git('reset', '-q', '--hard', hash);
+
+    const commits = await getGitDiff('v1.0.0');
+
+    expect(commits).toHaveLength(1);
+    expect(commits[0].message).toBe('feat(pkg-a)!: no trailing newline');
+    expect(commits[0].body).toBe('BREAKING CHANGE: first note');
+    expect(commits[0].nameStatus).toContain('packages/pkg-a/README.md');
+  });
 });
