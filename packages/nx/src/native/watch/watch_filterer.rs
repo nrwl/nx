@@ -19,7 +19,7 @@ pub struct WatchFilterer {
     /// `create_walker` agree. The root `.nxignore` is an ordinary entry at the
     /// .nxignore rank, so a nested one beats it.
     git_ignores: Vec<(PathBuf, u8, Gitignore)>,
-    /// node_modules/.git/.nx/cache/.nx/workspace-data/.yarn/cache. A hard veto
+    /// Shared exclusions from the workspace walker. A hard veto
     /// that no user .gitignore or .nxignore negation can beat, mirroring
     /// `create_walker`'s filter_entry so the watcher and the walk agree.
     hardcoded: Gitignore,
@@ -246,7 +246,7 @@ pub(crate) fn create_filter(
     // brought-in files, exactly as `create_walker`
     // applies them.
     let mut hardcoded_builder = GitignoreBuilder::new(origin);
-    for pattern in HARDCODED_IGNORE_PATTERNS {
+    for pattern in HARDCODED_IGNORE_PATTERNS.iter() {
         hardcoded_builder.add_line(None, pattern)?;
     }
     let hardcoded = hardcoded_builder.build()?;

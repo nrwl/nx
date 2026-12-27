@@ -1,7 +1,7 @@
 use ignore::{WalkBuilder, WalkState};
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -296,13 +296,19 @@ pub(crate) const TRANSIENT_FILE_GLOBS: &[&str] = &[
 ];
 
 /// Directories the walker and the watcher never enter.
-pub(crate) const HARDCODED_IGNORE_PATTERNS: &[&str] = &[
-    "**/node_modules",
-    "**/.git",
-    "**/.nx/cache",
-    "**/.nx/workspace-data",
-    "**/.yarn/cache",
-];
+pub(crate) static HARDCODED_IGNORE_PATTERNS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    let mut patterns = vec![
+        "**/node_modules",
+        "**/.git",
+        "**/.nx/cache",
+        "**/.nx/workspace-data",
+        "**/.yarn/cache",
+    ];
+    if std::env::var("NX_IGNORE_PYTHON_VENVS").as_deref() == Ok("true") {
+        patterns.push("**/.venv");
+    }
+    patterns
+});
 
 /// The same list, for JavaScript callers that walk a tree rather than the
 /// filesystem - `visitNotIgnoredFiles` - so both sides apply one baseline
@@ -344,7 +350,7 @@ where
     let directory: PathBuf = directory.as_ref().into();
 
     let ignore_glob_set =
-        build_glob_set(HARDCODED_IGNORE_PATTERNS).expect("These static ignores always build");
+        build_glob_set(&HARDCODED_IGNORE_PATTERNS).expect("These static ignores always build");
 
     let mut walker = WalkBuilder::new(&directory);
     walker.require_git(false);
@@ -425,7 +431,7 @@ pub(crate) struct DiskWalkIgnores {
 impl DiskWalkIgnores {
     pub(crate) fn new() -> Result<Self> {
         Ok(Self {
-            hardcoded: build_glob_set(HARDCODED_IGNORE_PATTERNS)?,
+            hardcoded: build_glob_set(&HARDCODED_IGNORE_PATTERNS)?,
             transient: transient_skips()?,
         })
     }

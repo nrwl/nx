@@ -62,7 +62,7 @@ const FORCE_FLUSH_MAX: Duration = Duration::from_millis(250);
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn build_ignore_glob_set() -> Arc<NxGlobSet> {
-    build_glob_set(HARDCODED_IGNORE_PATTERNS).expect("These static ignores always build")
+    build_glob_set(&HARDCODED_IGNORE_PATTERNS).expect("These static ignores always build")
 }
 
 /// Returns Err on `MaxFilesWatch` — the inotify limit is fatal since
@@ -2074,6 +2074,36 @@ mod tests {
             "libs/new-lib/src/index.ts",
             "file in a directory created after watch start was never reported",
         );
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[test]
+    fn virtual_environment_watch_registration_is_opt_in() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        let venv = root.join("apps/api/.venv");
+        let packages = venv.join("lib/site-packages");
+        let sibling = root.join("apps/api/.venv-tools");
+        fs::create_dir_all(&packages).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+
+        let skip = std::env::var("NX_IGNORE_PYTHON_VENVS").as_deref() == Ok("true");
+        let watched = enumerate_watch_paths(root);
+        assert_eq!(watched.contains(&venv), !skip);
+        assert_eq!(watched.contains(&packages), !skip);
+        assert!(watched.contains(&sibling));
+        // The same policy applies to environments created after startup.
+        assert_eq!(build_ignore_glob_set().is_match(&venv), skip);
+
+        if !skip {
+            // Don't mutate the environment of concurrently running watcher tests.
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("virtual_environment_watch_registration_is_opt_in")
+                .env("NX_IGNORE_PYTHON_VENVS", "true")
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
     }
 
     #[test]
