@@ -627,6 +627,8 @@ mod tests {
             let root = dunce::canonicalize(temp.path()).unwrap();
             let at = |name: &str| root.join(name).to_str().unwrap().to_string();
             create_dir_all(at("ws/data")).unwrap();
+            // Made by the first stamp, it would date the root to that stamp's tick.
+            create_dir_all(at("stamps")).unwrap();
             let dirs = RecordingDirs {
                 workspace_root: at("ws"),
                 home: at("home"),
