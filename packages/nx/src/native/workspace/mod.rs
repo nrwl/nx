@@ -16,8 +16,6 @@ pub mod shebang;
 pub mod types;
 pub mod workspace_files;
 
-pub(crate) use files_archive::hash_files_archive;
-
 #[napi]
 // should only be used in tests to transfer the file map from the JS world to the Rust world
 pub fn __test_only_transfer_file_map(

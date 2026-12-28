@@ -18,9 +18,11 @@ const mocks = vi.hoisted(() => ({
   carry: true,
   loadStore: vi.fn(),
   evaluationStore: vi.fn(),
+  handedToStore: vi.fn(),
   forget: vi.fn(),
   recordUnstored: vi.fn(),
   callTraced: true,
+  traceArrives: undefined as Promise<void> | undefined,
   metadataLookup: vi.fn(),
   metadataStore: vi.fn(),
   depsLookup: vi.fn(),
@@ -73,7 +75,11 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     }
     protected counting(store: (...args: unknown[]) => unknown) {
       return async (...args: unknown[]) => {
-        const stored = await store(...args);
+        mocks.handedToStore(JSON.stringify(args[2]));
+        const settled = await Promise.all(args);
+        // No reads, because the trace was incomplete.
+        if (settled.includes(null)) return false;
+        const stored = await store(...settled);
         if (stored) this.unstored = 0;
         return stored;
       };
@@ -83,7 +89,10 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     ...(await importOriginal<typeof import('./evaluation-cache')>()),
     startStamp: () => ++mocks.stamp,
     readLoadTrace: async () => trace,
-    readCallTrace: async () => (mocks.callTraced ? trace : null),
+    readCallTrace: async () => {
+      await mocks.traceArrives;
+      return mocks.callTraced ? trace : null;
+    },
     LoadResultCache: class {
       lookup() {
         return null;
@@ -283,6 +292,27 @@ describe('IsolatedPlugin caches', () => {
   });
 
   describe('a createNodes call', () => {
+    it('hands over its result before a caller can change it', async () => {
+      const plugin = await loadPlugin();
+      const results = [['test-plugin', 'a/config.js', { projects: { a: {} } }]];
+      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue({
+        success: true,
+        result: results,
+        envReads: noEnv,
+      });
+      const before = JSON.stringify(results);
+      let arrive!: () => void;
+      mocks.traceArrives = new Promise((resolve) => (arrive = resolve));
+
+      const answer = await plugin.createNodes![1](['a/config.js'], {} as any);
+      (answer[0][2] as any).projects.a.tags = ['merged'];
+      arrive();
+      mocks.traceArrives = undefined;
+      await (plugin as any).recording;
+
+      expect(mocks.handedToStore.mock.calls).toEqual([[before]]);
+    });
+
     const call = async (
       plugin: IsolatedPlugin,
       response: object = { success: true, result: [], envReads: noEnv }
@@ -309,6 +339,7 @@ describe('IsolatedPlugin caches', () => {
       mocks.evaluationStore.mockResolvedValue(false);
 
       await call(plugin);
+      await (plugin as any).recording;
 
       expect(mocks.forget).toHaveBeenCalled();
     });

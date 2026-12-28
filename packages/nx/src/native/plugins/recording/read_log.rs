@@ -156,13 +156,9 @@ impl CallTrace {
 
 /// Whether `path` is one a plugin keeps in Nx's data directory. The workspace
 /// context's file index there is kept by Nx.
-pub(super) fn is_plugin_cache(path: &str, data_dir: &str) -> bool {
-    below(path, data_dir).is_some() && !is_workspace_index(path, data_dir)
-}
-
-pub(super) fn is_workspace_index(path: &str, data_dir: &str) -> bool {
+fn is_plugin_cache(path: &str, data_dir: &str) -> bool {
     let name = Path::new(path).file_name().and_then(|name| name.to_str());
-    name.is_some_and(|name| name.starts_with("nx_files")) && below(path, data_dir).is_some()
+    below(path, data_dir).is_some() && !name.is_some_and(|name| name.starts_with("nx_files"))
 }
 
 /// Paths in the order they were first logged.

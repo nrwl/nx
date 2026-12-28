@@ -1,11 +1,9 @@
 use super::busy_dirs::entry_changed_since;
 use super::moves::Moves;
 use super::parent;
-use super::read_log::is_workspace_index;
 use crate::native::hasher::{hash_array, hash_file_path};
 use crate::native::utils::path_kind::path_kind;
 use crate::native::utils::path_stat::{Seen, see};
-use crate::native::workspace::hash_files_archive;
 use dashmap::DashMap;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -67,7 +65,6 @@ impl<'a> Snapshot<'a> {
     /// directories again.
     pub fn take(
         touched: Touched<'a>,
-        data_dir: &str,
         busy_dirs: &'a [String],
         refresh: impl FnOnce(),
         before: impl Fn(Step),
@@ -84,7 +81,7 @@ impl<'a> Snapshot<'a> {
         }
         let files: HashMap<&str, File> = seen
             .into_par_iter()
-            .map(|(path, seen)| (path, File::of(path, seen, data_dir)))
+            .map(|(path, seen)| (path, File::of(path, seen)))
             .collect();
         before(Step::Listings);
         let mut dirs = touched.dirs;
@@ -174,14 +171,14 @@ pub(super) fn changed_since(seen: &Seen, started: i64) -> bool {
 }
 
 impl File {
-    fn of(path: &str, seen: Seen, data_dir: &str) -> Self {
+    fn of(path: &str, seen: Seen) -> Self {
         let stat = seen.describe();
         // A same-size edit in the same tick as the last one leaves the stat as it
         // was. A stat that matches nothing makes lookups compare the content until
         // one records a settled stat.
         let settled = now().saturating_sub(seen.mtime) >= RACY_NS;
         let portable = if seen.is_file {
-            portable_of(path, &stat, settled, data_dir)
+            portable_of(path, &stat, settled)
         } else {
             // Reading a pipe would wait for a writer.
             (!seen.is_dir).then(|| "hash:-".to_string())
@@ -194,13 +191,13 @@ impl File {
     }
 }
 
-fn portable_of(path: &str, stat: &str, settled: bool, data_dir: &str) -> Option<String> {
+fn portable_of(path: &str, stat: &str, settled: bool) -> Option<String> {
     if let Some(known) = HASHED.get(path)
         && known.0 == stat
     {
         return Some(known.1.clone());
     }
-    let portable = fingerprint(path, data_dir);
+    let portable = format!("hash:{}", hash_file_path(path).as_deref().unwrap_or("-"));
     // An edit between the stat and the hash would pair the stat of what the call
     // read with the hash of what replaced it.
     if see(Path::new(path), true).is_none_or(|now| now.describe() != stat) {
@@ -210,16 +207,6 @@ fn portable_of(path: &str, stat: &str, settled: bool, data_dir: &str) -> Option<
         HASHED.insert(path.to_string(), (stat.to_string(), portable.clone()));
     }
     Some(portable)
-}
-
-fn fingerprint(path: &str, data_dir: &str) -> String {
-    // Rewritten by every walk with a new time, so its bytes always differ.
-    if is_workspace_index(path, data_dir)
-        && let Some(files) = hash_files_archive(path.to_string())
-    {
-        return format!("files:{files}");
-    }
-    format!("hash:{}", hash_file_path(path).as_deref().unwrap_or("-"))
 }
 
 /// Each directory's entries, as their kind (`f`ile, `d`irectory, `l`ink or

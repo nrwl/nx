@@ -21,7 +21,6 @@ import {
   type CallTrace,
   changedStats,
   type HashedFiles,
-  hashFilesArchive,
   isReflectedDaemonEnvVar,
   listingFingerprints,
   pathKinds,
@@ -96,7 +95,9 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * also fingerprints the cache files as its call left them, which catches a
  * process that never comes through here. Either way, the next call runs with
  * plugin caches off. The cache files are not inputs, because every call
- * rewrites them.
+ * rewrites them. Nor is Nx's index of the workspace's files, which a worker
+ * loads to glob or hash any of them and every edit changes. So a file added
+ * outside the project roots is missed when a plugin only globs for it.
  *
  * Entries hold in any checkout and on any machine, except one whose result
  * names the workspace root, which holds only under that root. Paths are stored
@@ -122,6 +123,13 @@ export interface CallReads {
   /** When the worker started loading, which what it touched then dates from. */
   loadStartedNs?: bigint;
 }
+
+/**
+ * A call's reads, or `null` when its trace is incomplete. They arrive after the
+ * hook answered, when Nx may already be merging into the result, so a cache's
+ * `store` takes everything it needs from its other arguments before awaiting them.
+ */
+type PendingReads = CallReads | Promise<CallReads | null>;
 
 /**
  * `call` with what its worker read for `earlier` calls added, each path dated
@@ -247,11 +255,6 @@ function fromStored(path: string): string {
 
 /** What identifies a file's contents on any machine. */
 function portableFingerprint(path: string): string {
-  if (isWorkspaceIndex(path)) {
-    // Rewritten by every walk with a new time, so its bytes always differ.
-    const files = hashFilesArchive(path);
-    if (files !== null) return `files:${files}`;
-  }
   return `hash:${hashFile(path) ?? '-'}`;
 }
 
@@ -307,14 +310,6 @@ const derivedDirs = [
   READ_LOG_DIR,
   compileCache,
 ].flatMap((dir) => [dir, canonicalDir(dir)]);
-
-/** The workspace context's file index, which nx keeps, not the plugin. */
-function isWorkspaceIndex(path: string): boolean {
-  return (
-    isUnder(path, workspaceDataDirectory) &&
-    basename(path).startsWith('nx_files')
-  );
-}
 
 /** A plugin cache file's fingerprint, or `null` for a directory, which every write to it touches. */
 function cacheFingerprint(path: string): string | null {
@@ -1190,13 +1185,15 @@ export class CreateNodesCache extends HookCache<
     configFiles: readonly string[],
     context: CreateNodesContext,
     results: CreateNodesResults,
-    call: CallReads,
+    reads: PendingReads,
     callStartedNs: bigint,
     bypassedPluginCaches: boolean
   ): Promise<boolean> {
     const files = [...configFiles].sort();
     const projectRoots = projectRootsOf(results);
     const serialized = JSON.stringify({ result: results });
+    const call = await reads;
+    if (!call) return false;
     const extra = async () => ({
       configFiles: files,
       projectRoots,
@@ -1440,7 +1437,7 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
   async store(
     context: CreateDependenciesContext,
     dependencies: RawProjectGraphDependency[],
-    call: CallReads,
+    reads: PendingReads,
     callStartedNs: bigint,
     bypassedPluginCaches: boolean,
     contextFields: readonly string[],
@@ -1469,8 +1466,11 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
       ([file]) => fileMapHash(context, file) !== undefined
     );
     const serialized = JSON.stringify({ result: { dependencies } });
+    const scope = this.scope(context, fields, createNodesStamp);
+    const call = await reads;
+    if (!call) return false;
     const stamp = await this.storeEntry(
-      this.scope(context, fields, createNodesStamp),
+      scope,
       {
         result: serialized,
         extra: {},
@@ -1532,13 +1532,16 @@ export class CreateMetadataCache extends HookCache<ProjectsMetadata> {
     graph: ProjectGraph,
     context: CreateMetadataContext,
     metadata: ProjectsMetadata,
-    call: CallReads,
+    reads: PendingReads,
     callStartedNs: bigint,
     bypassedPluginCaches: boolean
   ): Promise<boolean> {
     const serialized = JSON.stringify({ result: metadata });
+    const scope = this.scope(graph, context);
+    const call = await reads;
+    if (!call) return false;
     const stamp = await this.storeEntry(
-      this.scope(graph, context),
+      scope,
       { result: serialized, extra: {} },
       call,
       callStartedNs,

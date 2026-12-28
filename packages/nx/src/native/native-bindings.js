@@ -916,7 +916,6 @@ module.exports.GroupType = nativeBinding.GroupType
 module.exports.hashArray = nativeBinding.hashArray
 module.exports.hashFile = nativeBinding.hashFile
 module.exports.hashFiles = nativeBinding.hashFiles
-module.exports.hashFilesArchive = nativeBinding.hashFilesArchive
 module.exports.hasTaskInputSubscribers = nativeBinding.hasTaskInputSubscribers
 module.exports.hasTaskPidSubscribers = nativeBinding.hasTaskPidSubscribers
 module.exports.hurryRecordings = nativeBinding.hurryRecordings

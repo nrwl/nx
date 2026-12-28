@@ -1,5 +1,5 @@
 use super::busy_dirs::stamp;
-use super::read_log::{CallTrace, is_plugin_cache};
+use super::read_log::CallTrace;
 use super::snapshot::{Snapshot, Step, Touched, changed_since};
 use super::{below, parent};
 use crate::native::hasher::hash_file_path;
@@ -335,12 +335,14 @@ impl Call {
     }
 
     /// Files it read, except the ones it was asked to process.
+    /// Leaves out Nx's data directory. Plugin caches there are checked apart, and
+    /// the file index changes with every file, whichever ones the plugin asked for.
     fn reads<'a>(&'a self, dirs: &'a RecordingDirs) -> impl Iterator<Item = &'a str> {
         self.trace
             .parts()
             .flat_map(|paths| &paths.reads)
             .filter(|path| {
-                !is_plugin_cache(path, &dirs.data_dir)
+                below(path, &dirs.data_dir).is_none()
                     && !self
                         .to_process
                         .as_ref()
@@ -364,7 +366,7 @@ impl Call {
         self.trace
             .parts()
             .flat_map(|paths| &paths.probes)
-            .filter(|path| !is_plugin_cache(path, &dirs.data_dir))
+            .filter(|path| below(path, &dirs.data_dir).is_none())
             .chain(self.carried.probes.iter().map(|(path, _)| path))
             .map(String::as_str)
     }
@@ -421,7 +423,7 @@ fn record(calls: &[Call], dirs: &RecordingDirs, before: impl Fn(Step)) -> Vec<Re
     let refresh = || {
         stamp(&dirs.stamp_dir, &dirs.busy_dirs);
     };
-    let mut snapshot = Snapshot::take(touched, &dirs.data_dir, &dirs.busy_dirs, refresh, before);
+    let mut snapshot = Snapshot::take(touched, &dirs.busy_dirs, refresh, before);
     calls
         .iter()
         .map(|call| fingerprint(call, dirs, &mut snapshot).unwrap_or_else(RecordedPaths::refuse))
@@ -472,9 +474,7 @@ fn fingerprint(
         // behind readdir. Checking it as a listing makes one the call could not open
         // miss once it can be listed.
         if file.seen.is_dir {
-            if below(path, &dirs.data_dir).is_none() {
-                listings.insert(path);
-            }
+            listings.insert(path);
             continue;
         }
         let Some(portable) = file.portable.clone() else {
@@ -947,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_plugin_caches_and_data_dir_listings_out() {
+    fn leaves_the_data_dir_out() {
         let ws = Workspace::new();
         let (cache, index) = (
             ws.write("data/x.hash", "{}"),
@@ -961,10 +961,10 @@ mod tests {
         };
         let recorded = ws.record(ws.call(own, ws.stamp()), |_| {});
 
-        assert!(recorded.inputs.contains("nx_files") && !recorded.inputs.contains("x.hash"));
+        assert_eq!(recorded.refused, None);
         assert_eq!(
-            (recorded.listings, recorded.probes),
-            ("[]".into(), "[]".into())
+            [recorded.inputs, recorded.listings, recorded.probes],
+            ["[]", "[]", "[]"]
         );
     }
 }

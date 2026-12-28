@@ -4,7 +4,6 @@ import {
   cpSync,
   existsSync,
   linkSync,
-  readFileSync,
   utimesSync,
   mkdirSync,
   mkdtempSync,
@@ -66,12 +65,7 @@ vi.mock('../../../utils/workspace-context', () => ({
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
-import {
-  CallTrace,
-  PluginCache,
-  type TouchedPaths,
-  WorkspaceContext,
-} from '../../../native';
+import { CallTrace, PluginCache, type TouchedPaths } from '../../../native';
 import { removeDbConnections } from '../../../utils/db-connection';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import {
@@ -898,52 +892,38 @@ describe('CreateNodesCache', () => {
     expect(await cache.lookup(configFiles, context)).toBeNull();
   });
 
-  describe('that read the workspace file index', () => {
-    let workspace: string;
-    let index: string;
-    const gather = async () => {
-      const files = new WorkspaceContext(workspace, dataDir);
-      await files.ready();
-    };
-    const store = async () =>
-      cache.store(
-        configFiles,
-        context,
-        [...results],
-        t([index]),
-        later(),
+  it('should store the result as it was before its reads were known', async () => {
+    const live = structuredClone(results) as any;
+    let readsKnown!: (call: ReturnType<typeof t>) => void;
+    const stored = cache.store(
+      configFiles,
+      context,
+      live,
+      new Promise((resolve) => (readsKnown = resolve)),
+      later(),
+      true
+    );
+    live[0][2].projects = { merged: {} };
+    readsKnown(t([a]));
+
+    expect(await stored).toBe(true);
+    expect(await cache.lookup(configFiles, context)).toEqual(results);
+  });
+
+  it('should hit when only the workspace file index it loaded changed', async () => {
+    const index = join(dataDir, 'nx_files_v3.nxt');
+    writeFileSync(index, 'before');
+    try {
+      const args = [configFiles, context, [...results]] as const;
+      expect(await cache.store(...args, t([a, index]), later(), true)).toBe(
         true
       );
+      writeFileSync(index, 'after an edit');
 
-    beforeEach(async () => {
-      workspace = join(dir, 'workspace');
-      mkdirSync(workspace);
-      writeFileSync(join(workspace, 'a.txt'), 'a');
-      await gather();
-      index = join(
-        dataDir,
-        readdirSync(dataDir).find((f) => f.endsWith('.nxt'))!
-      );
-    });
-    afterEach(() => rmSync(index, { force: true }));
-
-    it('should hit once the index is rewritten with the same files', async () => {
-      expect(await store()).toBe(true);
-      const before = readFileSync(index);
-      utimesSync(join(workspace, 'a.txt'), 1, 1);
-      await gather();
-
-      expect(readFileSync(index).equals(before)).toBe(false);
       expect(await cache.lookup(configFiles, context)).toEqual(results);
-    });
-
-    it('should miss once a file in the index changes', async () => {
-      expect(await store()).toBe(true);
-      writeFileSync(join(workspace, 'a.txt'), 'changed');
-      await gather();
-
-      expect(await cache.lookup(configFiles, context)).toBeNull();
-    });
+    } finally {
+      rmSync(index, { force: true });
+    }
   });
 
   describe('that could not be stored', () => {

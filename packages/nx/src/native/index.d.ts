@@ -1487,13 +1487,6 @@ export declare function hashFile(file: string): string | null
 /** The hash of each file's contents, or `null` for one that cannot be read. */
 export declare function hashFiles(paths: Array<string>): Array<string | undefined | null>
 
-/**
- * Hashes the paths and content hashes an archive records, or `null` when it is
- * not a readable archive. When it was gathered and the metadata keys are left
- * out, since they change without any file's contents changing.
- */
-export declare function hashFilesArchive(path: string): string | null
-
 export interface HashingProjectGraph {
   nodes: Record<string, Project>
   dependencies: Record<string, Array<string>>
