@@ -157,11 +157,13 @@ function calculateProjectFilesHash(files: string[]): string {
 }
 
 /**
- * Reads only the files themselves. The workspace context would also read its index of
- * every workspace file, and a cached plugin result would then depend on all of them.
+ * Opens the files, which records them as inputs of a cached plugin result. Hashing
+ * them through the workspace context would not.
  */
 function hashFiles(files: string[]): string {
-  return hashArray(files.map((file) => hashFile(join(workspaceRoot, file))));
+  return hashArray(
+    files.flatMap((file) => [file, hashFile(join(workspaceRoot, file))])
+  );
 }
 
 /**

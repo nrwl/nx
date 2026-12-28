@@ -213,6 +213,20 @@ describe('analyzeProjects', () => {
     }
   );
 
+  it('should rerun the analyzer when a file moves without changing', async () => {
+    mocks.hashFile.mockReturnValue('same contents');
+    for (const props of ['Directory.Build.props', 'a/Directory.Build.props']) {
+      const child = fakeChild();
+      mocks.safeSpawn.mockReturnValue(child);
+      const analysis = analyzeProjects([props, 'a/a.csproj']);
+      await new Promise(setImmediate);
+      child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+      child.emit('close', 0);
+      await analysis;
+    }
+    expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+  });
+
   it('should register the analyzer process to be killed on host exit', async () => {
     const child = fakeChild();
     mocks.safeSpawn.mockReturnValue(child);
@@ -379,6 +393,7 @@ describe('analyzeProjects', () => {
       mocks.pluginCacheGet.mockReturnValue({
         result,
         inputsHash: hashArray([
+          'build/Common.Build.props',
           `hash of ${join(workspaceRoot, 'build/Common.Build.props')}`,
         ]),
       });
