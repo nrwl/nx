@@ -240,7 +240,8 @@ function cleanupCacheEntries() {
 // xxh3-64 task hashes are decimal (`hasher.rs`). Older hashes and
 // `<hash>.tar.zst` archives are hex. The DB names its files `{id}-v{schema}.db`.
 const TASK_HASH = /^(?:\d{1,20}|[0-9a-fA-F]{16,64})$/;
-const NX_DATABASE_FILE = /^.+-v\d+\.(?:db(?:-wal|-shm|-journal)?|lock)$/;
+const NX_DATABASE_FILE =
+  /^.+-v\d+\.(?:db(?:-wal|-shm|-journal|\.lock)?|lock(?:\.d)?)$/;
 
 function isNxOwnedCacheEntry(
   name: string,

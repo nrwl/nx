@@ -6,7 +6,9 @@ use crate::native::tasks::task_history::SCHEMA as TASK_HISTORY_SCHEMA;
 use crate::native::tasks::task_invocation_tracker::SCHEMA as TASK_INVOCATIONS_SCHEMA;
 use rusqlite::vtab::array;
 use rusqlite::{Connection, OpenFlags};
-use std::fs::{File, remove_file, write};
+#[cfg(not(target_arch = "wasm32"))]
+use std::fs::File;
+use std::fs::{remove_file, write};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use tracing::{debug, trace};
@@ -128,10 +130,58 @@ fn create_db_error(operation: &str, error: anyhow::Error) -> anyhow::Error {
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn unlock_file(lock_file: &File) {
     fs4::fs_std::FileExt::unlock(lock_file).ok();
 }
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static HOLDS_SETUP_LOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread holds the setup lock, which it can't take twice.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn holds_setup_lock() -> bool {
+    HOLDS_SETUP_LOCK.get()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn unlock_file(lock_dir: &Path) {
+    HOLDS_SETUP_LOCK.set(false);
+    std::fs::remove_dir(lock_dir).ok();
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn create_lock_file(db_path: &Path) -> anyhow::Result<PathBuf> {
+    let lock_dir = db_path.with_extension("lock.d");
+    create_lock_dir(&lock_dir)?;
+    HOLDS_SETUP_LOCK.set(true);
+    Ok(lock_dir)
+}
+
+/// WASI has no flock; `mkdir` is atomic, but a killed holder leaves the
+/// directory behind, so one older than any setup could take is taken over.
+#[cfg(any(target_arch = "wasm32", all(test, unix)))]
+fn create_lock_dir(lock_dir: &Path) -> anyhow::Result<()> {
+    const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+    loop {
+        match std::fs::create_dir(lock_dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                let taken_before = std::time::SystemTime::now() - STALE_AFTER;
+                let removed = super::wasm_lock::remove_stale_lock_dir(lock_dir, taken_before)
+                    .map_err(|e| create_io_error("remove a stale lock directory", lock_dir, e))?;
+                if !removed {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            }
+            Err(e) => return Err(create_io_error("create lock directory", lock_dir, e)),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn create_lock_file(db_path: &Path) -> anyhow::Result<File> {
     let lock_file_path = db_path.with_extension("lock");
     trace!("Creating lock file at {:?}", lock_file_path);
@@ -323,6 +373,10 @@ fn set_journal_mode(
 }
 
 fn is_known_incompatible_environment() -> bool {
+    // WASI has no shared memory for WAL's index.
+    if cfg!(target_arch = "wasm32") {
+        return true;
+    }
     #[cfg(target_os = "linux")]
     {
         if is_wsl1() {
@@ -474,6 +528,48 @@ fn diagnose_filesystem_issue(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, SystemTime};
+
+    #[cfg(unix)]
+    fn create_lock_dir_in_background(lock_dir: &Path) -> mpsc::Receiver<()> {
+        let (taken, receiver) = mpsc::channel();
+        let lock_dir = lock_dir.to_path_buf();
+        std::thread::spawn(move || {
+            create_lock_dir(&lock_dir).unwrap();
+            taken.send(()).ok();
+        });
+        receiver
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn waits_for_a_setup_lock_dir_that_is_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_dir = dir.path().join("test.lock.d");
+        std::fs::create_dir(&lock_dir).unwrap();
+
+        let taken = create_lock_dir_in_background(&lock_dir);
+        assert!(taken.recv_timeout(Duration::from_millis(300)).is_err());
+        std::fs::remove_dir(&lock_dir).unwrap();
+        assert!(taken.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn takes_over_a_setup_lock_dir_older_than_any_setup() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_dir = dir.path().join("test.lock.d");
+        std::fs::create_dir(&lock_dir).unwrap();
+        File::open(&lock_dir)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(31))
+            .unwrap();
+
+        let taken = create_lock_dir_in_background(&lock_dir);
+        assert!(taken.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert!(lock_dir.exists());
+    }
 
     fn has_table(conn: &NxDbConnection, table_name: &str) -> bool {
         conn.query_row(

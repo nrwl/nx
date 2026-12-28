@@ -1,8 +1,10 @@
 //! The processes tasks run in
 
+mod command;
 #[cfg(windows)]
 mod create_process;
 pub mod frame;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod node_fork;
 #[cfg(windows)]
 pub mod pipe_security;
@@ -13,6 +15,10 @@ pub mod plain_child;
 pub mod plain_child;
 #[cfg(any(windows, test))]
 mod windows_args;
+
+pub use command::{Command, Output};
+#[cfg(target_arch = "wasm32")]
+pub use command::{WasmRunner, set_wasm_runner};
 
 use std::collections::HashMap;
 

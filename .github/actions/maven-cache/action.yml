@@ -20,7 +20,7 @@ runs:
       shell: bash
       env:
         WRAPPER_HASH: ${{ hashFiles('mvnw', '.mvn/wrapper/maven-wrapper.properties') }}
-        REPOSITORY_HASH: ${{ hashFiles('mvnw', '.mvn/wrapper/maven-wrapper.properties', '**/pom.xml', '.mvn/*.xml', '.mvn/*.config', 'packages/maven/**/src/**', 'scripts/install-maven-plugin.js', 'pnpm-workspace.yaml') }}
+        REPOSITORY_HASH: ${{ hashFiles('mvnw', '.mvn/wrapper/maven-wrapper.properties', '**/pom.xml', '.mvn/*.xml', '.mvn/*.config', 'packages/maven/**/src/**', 'scripts/install-maven-plugin.js') }}
       run: bash "$GITHUB_ACTION_PATH/cache.sh" keys
 
     - name: Restore Maven repository
@@ -33,7 +33,10 @@ runs:
       with:
         path: ~/.cache/nx-nightly-maven/repository
         key: install-${{ steps.keys.outputs.repository }}
-        restore-keys: ${{ inputs.mode == 'restore' && steps.keys.outputs.repository || '' }}
+        restore-keys: |
+          ${{ inputs.mode == 'restore' && steps.keys.outputs.repository || '' }}
+          ${{ inputs.mode == 'restore' && format('install-{0}', steps.keys.outputs.repository-prefix) || '' }}
+          ${{ inputs.mode == 'restore' && steps.keys.outputs.repository-prefix || '' }}
 
     - name: Prepare Maven repository
       id: repository-prepare
@@ -42,9 +45,7 @@ runs:
       continue-on-error: true
       env:
         MODE: ${{ inputs.mode }}
-        REPOSITORY_HIT: >-
-          ${{ steps.repository.outcome == 'success' &&
-          (steps.repository.outputs.cache-hit == 'true' || steps.repository.outputs.cache-matched-key == steps.keys.outputs.repository) }}
+        REPOSITORY_HIT: ${{ steps.repository.outcome == 'success' && steps.repository.outputs.cache-matched-key != '' }}
         REPOSITORY_KEY: ${{ steps.keys.outputs.repository }}
       run: bash "$GITHUB_ACTION_PATH/cache.sh" prepare-repository
 

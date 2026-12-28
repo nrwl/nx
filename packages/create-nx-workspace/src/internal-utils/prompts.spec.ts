@@ -196,18 +196,18 @@ describe('determineNxCloudV2', () => {
   });
 
   // The message choices are `{ value, name }` with `name` as the display text.
-  // Mapping `name` into clack's `value` made every answer resolve to 'yes',
-  // because the caller compares against 'skip'.
+  // Display labels must stay separate from the internal provider and skip keys.
   it('offers the choice keys as values, not their labels', async () => {
     (clack.autocomplete as Mock).mockResolvedValueOnce('skip');
 
     await determineNxCloudV2({ _: [], $0: '', interactive: true });
 
-    const { options } = (clack.autocomplete as Mock).mock.calls[0][0];
+    const { message, options } = (clack.autocomplete as Mock).mock.calls[0][0];
+    expect(message).toContain('Would you like to set up Nx Cloud CI (beta)?');
     // Exact, not arrayContaining: the opt-out choice ('never') must stay gone,
     // since it wrote `neverConnectToCloud` on an agent's behalf (NXC-4900).
     expect(options.map((o: { value: string }) => o.value)).toEqual([
-      'yes',
+      'nx-cloud',
       'skip',
     ]);
     expect(options.every((o: { value: string }) => o.value !== o.label)).toBe(
@@ -219,8 +219,8 @@ describe('determineNxCloudV2', () => {
   // so the option mapping is exercised rather than mocked past. Returning a
   // fixed value here is what let the label/value inversion ship.
   it.each([
-    ['Yes', 'yes'],
-    ['Skip for now', 'skip'],
+    ['Yes', 'nx-cloud'],
+    ['No', 'skip'],
   ])('resolves the %s option to %s', async (label, expected) => {
     (clack.autocomplete as Mock).mockImplementationOnce(
       async ({ options }: { options: { value: string; label: string }[] }) =>
@@ -232,10 +232,26 @@ describe('determineNxCloudV2', () => {
     ).resolves.toBe(expected);
   });
 
+  it.each([
+    ['nx-cloud', 'nx-cloud'],
+    ['yes', 'yes'],
+    ['github', 'yes'],
+    ['skip', 'skip'],
+    [undefined, 'skip'],
+  ])(
+    'keeps noninteractive --nxCloud=%s on the existing path',
+    async (nxCloud, result) => {
+      await expect(
+        determineNxCloudV2({ _: [], $0: '', interactive: false, nxCloud })
+      ).resolves.toBe(result);
+      expect(clack.autocomplete).not.toHaveBeenCalled();
+    }
+  );
+
   // Typing text that matches nothing leaves clack with an empty selection and
   // Enter submits `undefined`, which isCancel() does not catch.
   it('blocks a submit that matched no option', async () => {
-    (clack.autocomplete as Mock).mockResolvedValueOnce('yes');
+    (clack.autocomplete as Mock).mockResolvedValueOnce('nx-cloud');
 
     await determineNxCloudV2({ _: [], $0: '', interactive: true });
 

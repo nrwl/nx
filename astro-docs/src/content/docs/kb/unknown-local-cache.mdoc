@@ -8,6 +8,8 @@ topics:
 
 This document will explain why the following errors happen and how to address them.
 
+Versions of Nx that used the [legacy file system cache](/docs/reference/deprecated/legacy-cache) show this error:
+
 ```text
 NX Invalid Cache Directory for Task "myapp:build"
 
@@ -16,6 +18,8 @@ As a result, the cache's content integrity cannot be confirmed, which may make c
 If your machine ID has changed since the artifact was cached, run "nx reset" to fix this issue.
 Read about the error and how to address it here: https://nx.dev/troubleshooting/unknown-local-cache
 ```
+
+The database cache shows this warning instead:
 
 ```text
 NX Unrecognized Cache Artifacts

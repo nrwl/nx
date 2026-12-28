@@ -2,7 +2,6 @@ import { NxJsonConfiguration, readNxJson } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
 import {
-  IS_WASM,
   getUltracacheDeferredTaskIds,
   type UltracacheConfigurations,
   TaskDetails,
@@ -20,10 +19,6 @@ import { getInputs, TaskHasher } from './task-hasher';
 let taskDetails: TaskDetails;
 
 export function getTaskDetails(): TaskDetails | null {
-  // TODO: Remove when wasm supports sqlite
-  if (IS_WASM) {
-    return null;
-  }
   if (!taskDetails) {
     taskDetails = new TaskDetails(getDbConnection());
   }

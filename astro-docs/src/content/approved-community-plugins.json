@@ -608,5 +608,10 @@
     "name": "@cdwr/nx-payload",
     "description": "Generate Payload CMS apps on Next.js with Postgres or MongoDB, a Dockerfile and Docker Compose, with inferred targets for the Payload CLI",
     "url": "https://github.com/codeware-sthlm/cdwr/tree/main/packages/nx-payload"
+  },
+  {
+    "name": "@paymos/nx",
+    "description": "Nx plugin for Paymos crypto payment integrations: workspace init and webhook-handler generators plus offline constant-time X-Webhook-Signature verification and /v1/time check executors.",
+    "url": "https://paymos.io/docs/server-sdks"
   }
 ]

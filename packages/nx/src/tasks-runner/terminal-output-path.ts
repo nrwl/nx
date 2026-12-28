@@ -4,8 +4,7 @@ import { cacheDir } from '../utils/cache-directory';
 /**
  * Where a task's terminal output lives on disk, for callers that have a hash but
  * no cache instance. Mirrors the native layout (`get_task_outputs_path_internal`
- * in cache.rs) and the legacy cache's `terminalOutputsDir`; both resolve
- * `<cacheDir>/terminalOutputs/<hash>`.
+ * in cache.rs), `<cacheDir>/terminalOutputs/<hash>`.
  *
  * Its own module rather than part of `cache.ts` so the graph and plugin paths
  * can resolve a path without pulling the cache — and the database, cloud and

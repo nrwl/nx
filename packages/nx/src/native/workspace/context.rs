@@ -1387,7 +1387,12 @@ impl WorkspaceContext {
         });
         let mut globs = default_watch_ignores();
         globs.extend(extra_globs);
-        WatchSession::start(workspace_root, &globs, callback)
+        WatchSession::start(
+            workspace_root,
+            &globs,
+            Some(Path::new(&cache_dir)),
+            callback,
+        )
     }
 
     /// Pulls what the watch pipeline holds into the files. Returns the batch

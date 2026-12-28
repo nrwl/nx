@@ -193,7 +193,6 @@ export {
   type CLINoteMessageConfig,
   type CLISuccessMessageConfig,
   type CLIWarnMessageConfig,
-  Cache,
   type CachedResult,
   type Change,
   type ChangedFile,

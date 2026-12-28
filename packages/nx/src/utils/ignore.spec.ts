@@ -1,4 +1,6 @@
 import { createTree } from '../generators/testing-utils/create-tree';
+import { FsTree } from '../generators/tree';
+import { logger } from './logger';
 import {
   createGitIgnoreChecker,
   createIgnoreChainResolver,
@@ -209,6 +211,23 @@ describe('the ignore checkers', () => {
   }
 
   describe('createGitIgnoreChecker', () => {
+    it('does not log missing ignore files on a verbose tree', () => {
+      // A verbose tree logs every failed read, and most directories have
+      // neither ignore file.
+      const tree = new FsTree('/virtual', true);
+      tree.write('apps/foo/a.ts', '');
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+      try {
+        const git = createGitIgnoreChecker(tree);
+        expect(git.isIgnoredDirectory('apps/foo')).toBe(false);
+        expect(git.isIgnoredFile('apps/foo/a.ts')).toBe(false);
+        expect(error).not.toHaveBeenCalled();
+      } finally {
+        error.mockRestore();
+      }
+    });
+
     it('reads .gitignore and .nxignore', () => {
       const git = createGitIgnoreChecker(
         treeWith({

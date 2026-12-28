@@ -473,10 +473,13 @@ function setErrorTimeout(
   }
   let cleared = false;
   const timeout = setTimeout(() => {
-    if (!cleared) {
-      console.error(errorMessage);
-      process.exit(1);
-    }
+    // After a long plugin import, timers run before the socket events that clear them.
+    setImmediate(() => {
+      if (!cleared) {
+        console.error(errorMessage);
+        process.exit(1);
+      }
+    });
   }, timeoutMs).unref();
   return {
     clear: () => {

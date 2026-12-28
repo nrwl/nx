@@ -45,6 +45,21 @@ vi.mock('../build-project-graph', async (importOriginal) => {
     }),
   };
 });
+// Builds the graph for real unless a test stands one in.
+const graphBuild = vi.hoisted(() => ({
+  next: undefined as undefined | (() => Promise<unknown>),
+}));
+vi.mock('../project-graph', async (importOriginal) => {
+  const actual = await importOriginal<any>();
+  return {
+    ...actual,
+    createProjectGraphAsync: (...args: any[]) => {
+      const next = graphBuild.next;
+      graphBuild.next = undefined;
+      return next ? next() : actual.createProjectGraphAsync(...args);
+    },
+  };
+});
 const nativeAffectedTasks = vi.hoisted(() => ({
   projectFiles: [] as unknown[],
 }));
@@ -976,10 +991,10 @@ describe('selection with Ultracache configurations', () => {
               getChanges: () => [new WholeFileChange()],
             },
           ],
-          ultracacheConfigurationOutcome: {
+          ultracacheConfigurationOutcome: Promise.resolve({
             status: 'cached',
             configurations,
-          },
+          }),
         });
 
       const first = record(false);
@@ -1021,7 +1036,9 @@ describe('selection with Ultracache configurations', () => {
         touchedFiles: [
           { file: 'docs/README.md', getChanges: () => [new WholeFileChange()] },
         ] as any,
-        ultracacheConfigurationOutcome,
+        ultracacheConfigurationOutcome: Promise.resolve(
+          ultracacheConfigurationOutcome
+        ),
       });
 
     expect([...(await select()).affectedTaskIds]).toEqual([]);
@@ -1077,10 +1094,10 @@ describe('selection with Ultracache configurations', () => {
             getChanges: () => [new WholeFileChange()],
           },
         ] as any,
-        ultracacheConfigurationOutcome: {
+        ultracacheConfigurationOutcome: Promise.resolve({
           status: 'fetched',
           configurations: new UltracacheConfigurationStore(db).get(commit),
-        } as any,
+        } as any),
       });
       expect([...result.affectedTaskIds].sort()).toEqual(expected);
     }
@@ -1121,10 +1138,10 @@ describe('selection with Ultracache configurations', () => {
         touchedFiles: [
           { file, getChanges: () => [new WholeFileChange()] },
         ] as any,
-        ultracacheConfigurationOutcome: {
+        ultracacheConfigurationOutcome: Promise.resolve({
           status: 'fetched',
           configurations: new UltracacheConfigurationStore(db).get(commit),
-        } as any,
+        } as any),
         ...opts,
       });
     };
@@ -1309,6 +1326,29 @@ describe('tasks with a custom hasher', () => {
   });
 });
 
+describe('computeAffectedTasks loading Ultracache configurations', () => {
+  it('builds the graph while the configurations load', async () => {
+    let resolveOutcome!: (outcome: null) => void;
+    const outcome = new Promise<null>((resolve) => (resolveOutcome = resolve));
+    // The load only settles once the graph build has started.
+    graphBuild.next = async () => {
+      resolveOutcome(null);
+      return graph();
+    };
+
+    const result = await computeAffectedTasks({
+      nxJson: {
+        namedInputs: { production: ['{projectRoot}/src/**/*'] },
+      } as any,
+      targets: ['test'],
+      touchedFiles: [],
+      ultracacheConfigurationOutcome: outcome,
+    });
+
+    expect(result.taskSelection.ultracacheConfigurationOutcome).toBeNull();
+  });
+});
+
 describe('computeAffectedTasks with the daemon on', () => {
   beforeEach(() => vi.clearAllMocks());
 
@@ -1341,7 +1381,7 @@ describe('computeAffectedTasks with the daemon on', () => {
       nxJson: {} as any,
       targets: ['test'],
       touchedFiles: [],
-      ultracacheConfigurationOutcome: outcome,
+      ultracacheConfigurationOutcome: Promise.resolve(outcome),
     });
 
     const [request] = daemon.selectAffectedTasks.mock.calls[0];

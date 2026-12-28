@@ -13,7 +13,8 @@ keys() {
   test ! -e "$cache_root"
   test ! -L "$cache_root"
   printf 'wrapper=maven-wrapper-v2-%s-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$WRAPPER_HASH" "$zip_sha256"
-  printf 'repository=maven-repository-v1-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$REPOSITORY_HASH"
+  local repository_prefix="maven-repository-v1-$RUNNER_OS-$RUNNER_ARCH-"
+  printf 'repository-prefix=%s\nrepository=%s%s\n' "$repository_prefix" "$repository_prefix" "$REPOSITORY_HASH"
 }
 
 install_cache() {
