@@ -29,6 +29,25 @@ describe('git log parsing', () => {
       },
     });
 
+  // commit-tree keeps the message verbatim, like a GitHub squash merge
+  const commitTreeWithMessage = (message: string) => {
+    git('add', '-A');
+    const tree = git('write-tree').trim();
+    const hash = execFileSync('git', ['commit-tree', tree, '-p', 'HEAD'], {
+      cwd: tempFs.tempDir,
+      input: message,
+      encoding: 'utf-8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Maintainer',
+        GIT_AUTHOR_EMAIL: 'maintainer@example.com',
+        GIT_COMMITTER_NAME: 'Maintainer',
+        GIT_COMMITTER_EMAIL: 'maintainer@example.com',
+      },
+    }).trim();
+    git('reset', '-q', '--hard', hash);
+  };
+
   beforeEach(async () => {
     originalCwd = process.cwd();
     tempFs = new TempFs('git-log-parsing');
@@ -144,27 +163,9 @@ describe('git log parsing', () => {
 
   it('should not leak the format quotes or changed files into the body when it has no trailing newline', async () => {
     await tempFs.createFile('packages/pkg-a/README.md', '# pkg-a docs\n');
-    git('add', '-A');
-    // commit-tree keeps the message verbatim, like a GitHub squash merge
-    const tree = git('write-tree').trim();
-    const hash = execFileSync(
-      'git',
-      ['commit-tree', tree, '-p', 'HEAD'],
-      {
-        cwd: tempFs.tempDir,
-        input:
-          'feat(pkg-a)!: no trailing newline\n\nBREAKING CHANGE: first note',
-        encoding: 'utf-8',
-        env: {
-          ...process.env,
-          GIT_AUTHOR_NAME: 'Maintainer',
-          GIT_AUTHOR_EMAIL: 'maintainer@example.com',
-          GIT_COMMITTER_NAME: 'Maintainer',
-          GIT_COMMITTER_EMAIL: 'maintainer@example.com',
-        },
-      }
-    ).trim();
-    git('reset', '-q', '--hard', hash);
+    commitTreeWithMessage(
+      'feat(pkg-a)!: no trailing newline\n\nBREAKING CHANGE: first note'
+    );
 
     const commits = await getGitDiff('v1.0.0');
 
@@ -173,4 +174,34 @@ describe('git log parsing', () => {
     expect(commits[0].body).toBe('BREAKING CHANGE: first note');
     expect(commits[0].nameStatus).toContain('packages/pkg-a/README.md');
   });
+
+  it('should read an empty body for a commit that only has a subject', async () => {
+    await tempFs.createFile('packages/pkg-a/README.md', '# pkg-a docs\n');
+    commitTreeWithMessage('docs(pkg-a): subject only');
+
+    const commits = await getGitDiff('v1.0.0');
+
+    expect(commits).toHaveLength(1);
+    expect(commits[0].body).toBe('');
+  });
+
+  it.each([
+    ['nothing', ''],
+    ['a period', '.'],
+    ['a newline', '\n'],
+  ])(
+    'should detect a revert when the hash is followed by %s',
+    async (_, ending) => {
+      const revertedHash = git('rev-parse', 'HEAD').trim();
+      await tempFs.createFile('packages/pkg-a/README.md', '# pkg-a docs\n');
+      commitTreeWithMessage(
+        `fix(pkg-a): undo\n\nThis reverts commit ${revertedHash}${ending}`
+      );
+
+      const [commit] = parseCommits(await getGitDiff('v1.0.0'));
+
+      expect(commit.type).toBe('revert');
+      expect(commit.revertedHashes).toEqual([revertedHash]);
+    }
+  );
 });

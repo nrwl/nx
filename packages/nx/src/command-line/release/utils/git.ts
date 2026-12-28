@@ -693,7 +693,7 @@ const IssueRE = /(#\d+)/gm;
 const IssueClosingKeywordRE =
   /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(#\d+)/gim;
 const ChangedFileRegex = /(A|M|D|R\d*|C\d*)\t([^\t\n]*)\t?(.*)?/gm;
-const RevertHashRE = /This reverts commit (?<hash>[\da-f]{40})./gm;
+const RevertHashRE = /This reverts commit (?<hash>[\da-f]{40})/gm;
 
 export function parseVersionPlanCommit(commit: RawGitCommit): {
   references: Reference[];
