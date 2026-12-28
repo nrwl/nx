@@ -6,7 +6,6 @@ mod envs;
 mod handoff;
 mod in_process;
 mod results;
-#[cfg(not(target_arch = "wasm32"))]
 mod through_daemon;
 
 use std::collections::HashMap;

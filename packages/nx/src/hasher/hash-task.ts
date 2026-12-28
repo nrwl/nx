@@ -6,21 +6,18 @@ import {
   getUltracacheDeferredTaskIds,
   type UltracacheConfigurations,
   HashPlanner,
+  IS_WASM,
   TaskDetails,
   hashTasksUpfrontInProcess,
   hashTasksUpfrontThroughDaemon,
   hasTaskInputSubscribers,
   nativeExperimentEnabled,
   notifyTaskInputs,
-  upfrontTaskEnvs,
 } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { pruneTaskGraph } from '../tasks-runner/prune-task-graph';
-import {
-  getTaskSpecificEnv,
-  setTaskSpecificEnvs,
-} from '../tasks-runner/task-env';
+import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 // TODO(v25): remove custom hasher support (NXC-5052).
 import { getCustomHasher } from '../tasks-runner/utils';
 import type { CustomHasher } from '../config/misc-interfaces';
@@ -63,7 +60,8 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
 ): Promise<Set<string>> {
   performance.mark('hashMultipleTasks:start');
 
-  const inRust = nativeExperimentEnabled();
+  // The Rust drivers hand over to the native orchestrator, which WASM lacks
+  const inRust = nativeExperimentEnabled() && !IS_WASM;
   const nativeHashing = inRust ? nativeHashingOf(hasher) : null;
   const daemonHashing = inRust ? daemonHashingOf(hasher) : null;
   const deferred = nativeHashing
@@ -233,20 +231,6 @@ export function upfrontHashesOf(
     hashingDeferredTaskIds &&
     upfrontHashesOfDeferred.get(hashingDeferredTaskIds)
   );
-}
-
-/**
- * Has the JS orchestrator run each task with the env its Rust driver hashed it
- * with, which the native orchestrator takes from the handle itself.
- */
-export function keepUpfrontTaskEnvs(
-  hashingDeferredTaskIds: ReadonlySet<string> | undefined
-): void {
-  const upfront = upfrontHashesOf(hashingDeferredTaskIds);
-  if (upfront) {
-    const { envs, envIndexByTask } = upfrontTaskEnvs(upfront.handle);
-    setTaskSpecificEnvs(envs, envIndexByTask);
-  }
 }
 
 /** Puts each hash on its task, and returns the tasks left to hash at run time */
