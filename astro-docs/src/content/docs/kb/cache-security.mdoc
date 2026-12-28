@@ -58,12 +58,12 @@ development.
 
 ### Use scoped tokens in CI
 
-We recommend using a [read-write token](/docs/kb/access-tokens#read--write-access) only for protected branches (branches that don't allow direct push).
-A `read-write` access token allows reading from and writing to the shared global cache of your workspace.
+Use a [read-write token](/docs/kb/access-tokens#read--write-access) only on protected branches, such as `main`.
+On other branches, use a [read-only token](/docs/kb/access-tokens#read-only-access).
+These pipelines can reuse results from `main` without changing what `main` or local runs restore.
 
-In all other branches, we recommend using a [read-only token](/docs/kb/access-tokens#read-only-access). A `read-only` token only allows reading from the shared global cache, while writing is limited to an execution specific isolated cache.
-This allows your CI pipelines to share computational work between the [distributed agents](/docs/features/ci-features/distribute-task-execution).
-For workspaces with an enabled [source control integration with Nx Cloud](/docs/kb/source-control-integration), we can securely scope the isolated cache to the pull request branch, without opening up the possibility of cache poisoning in your trusted environments. Learn more about [access token architecture](/docs/kb/access-tokens#setting-ci-access-tokens).
+By default, **Cache isolation** is **Not strict**, so read-only pipelines share results across branches.
+With **Strict**, they share results only within the same branch or pipeline.
 
 ### No need to revoke tokens after employees leave
 

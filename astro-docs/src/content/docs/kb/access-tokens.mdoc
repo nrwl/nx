@@ -17,8 +17,9 @@ Nx Cloud CI supplies a token automatically.
 If you use GitHub Actions or another CI provider and your workspace defaults to `read-only` access,
 set `NX_CLOUD_ACCESS_TOKEN` to a `read-write` token on protected branches.
 
-Without a `read-write` token, these runs read the shared cache but write results only to an isolated cache.
-Other pipelines can't reuse those results.
+By default, CI pipelines with `read-only` access can reuse each other's results across branches.
+A `read-write` token lets protected branches publish results to the shared cache that other
+protected branches and developers' machines can read.
 
 Check your [workspace's default access level](/docs/kb/cache-security#have-developers-log-in-for-fine-grained-access-control)
 and create tokens under **Access Control** in your [workspace settings](https://cloud.nx.app/go/workspace/settings/access).
@@ -42,8 +43,14 @@ There are currently two (2) types of CI Access Token for Nx Cloud's runner that 
 
 ### Read only access
 
-The `read-only` access tokens can only read from the global remote cache. Task results produced with this type of access token will be stored in an isolated remote cache accessible _only_ by that specific branch in a CI context, and cannot influence the global shared cache.  
-The isolated remote cache produced with a `read-only` token is accessible to all machines or agents in the same CI execution, enabling cache sharing during distributed task execution.
+CI pipelines with `read-only` access read the shared cache and write to a separate cache.
+Pipelines with `read-write` access can't read from the separate cache.
+Neither can local runs, even with `read-only` access.
+
+The **Cache isolation** setting controls which read-only pipelines can reuse those results:
+
+- **Not strict** (default) shares results across branches.
+- **Strict** limits reuse to the same branch or a single pipeline.
 
 ### Read & write access
 
