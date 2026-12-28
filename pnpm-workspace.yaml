@@ -76,6 +76,10 @@ packageExtensions:
   '@nuxt/schema':
     dependencies:
       scule: '^1.3.0'
+  # @nx/angular's package executor imports browserslist, which it does not list.
+  '@nx/angular':
+    dependencies:
+      browserslist: '^4.26.0'
   '@headlessui/react':
     peerDependencies:
       '@types/react': '*'

@@ -598,7 +598,7 @@ overrides:
   '@nx/js@24.0.0-rc.1>source-map-support': 0.5.21
   karma-source-map-support@1.4.0>source-map-support: 0.5.21
 
-packageExtensionsChecksum: sha256-L8EAVpfl3kNzI9fkO/Y25XjSibh6nu+OKiMvi4/XX9s=
+packageExtensionsChecksum: sha256-SmOvLTtC9SDtb8AUV2GMVP46w20OKZVP3R3Kq/w1ElI=
 
 importers:
 
@@ -2144,6 +2144,9 @@ importers:
       '@schematics/angular':
         specifier: catalog:angular-supported-versions
         version: 22.3.0(chokidar@6.0.0)
+      browserslist:
+        specifier: ^4.26.0
+        version: 4.29.3
       jsonc-parser:
         specifier: 'catalog:'
         version: 3.3.1
@@ -33705,6 +33708,7 @@ snapshots:
       '@nx/eslint': 24.2.0(@babel/traverse@7.29.7(supports-color@8.1.1))(@nx/jest@24.2.0(841f8abfe41b11850547d7d6fd4ec42a))(@swc-node/register@1.11.1(@swc/core@1.15.10(@swc/helpers@0.5.18))(@swc/types@0.1.25)(supports-color@8.1.1)(typescript@6.0.3))(@swc/cli@0.8.2(@swc/core@1.15.10(@swc/helpers@0.5.18))(supports-color@8.1.1))(@swc/core@1.15.10(@swc/helpers@0.5.18))(@zkochan/js-yaml@0.0.7)(eslint@10.15.0(jiti@2.7.0)(supports-color@8.1.1))(nx@24.2.0(@swc-node/register@1.11.1(@swc/core@1.15.10(@swc/helpers@0.5.18))(@swc/types@0.1.25)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.10(@swc/helpers@0.5.18))(typescript@6.0.3))(supports-color@8.1.1)(verdaccio@6.3.2(encoding@0.1.13)(supports-color@8.1.1)(typanion@3.14.0))
       '@nx/js': 24.2.0(@babel/traverse@7.29.7(supports-color@8.1.1))(@swc-node/register@1.11.1(@swc/core@1.15.10(@swc/helpers@0.5.18))(@swc/types@0.1.25)(supports-color@8.1.1)(typescript@6.0.3))(@swc/cli@0.8.2(@swc/core@1.15.10(@swc/helpers@0.5.18))(supports-color@8.1.1))(@swc/core@1.15.10(@swc/helpers@0.5.18))(nx@24.2.0(@swc-node/register@1.11.1(@swc/core@1.15.10(@swc/helpers@0.5.18))(@swc/types@0.1.25)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.10(@swc/helpers@0.5.18))(typescript@6.0.3))(supports-color@8.1.1)(typescript@6.0.3)(verdaccio@6.3.2(encoding@0.1.13)(supports-color@8.1.1)(typanion@3.14.0))
       '@schematics/angular': 22.3.0(chokidar@6.0.0)
+      browserslist: 4.29.3
       jsonc-parser: 3.3.1
       magic-string: 0.30.21
       picocolors: 1.1.1
