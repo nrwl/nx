@@ -203,6 +203,9 @@ Sort arrays (`targets`, `inputs`, `outputs`, `dependsOn`) explicitly before retu
 The same goes for anything you derive from where the workspace is checked out, such as a project named after the workspace directory.
 With the experimental `NX_PLUGIN_CACHE=true`, Nx reuses your results in a copy of the workspace at another path, so output like that stays stale there. It also compares files by content, so a result you choose by comparing file timestamps stays stale when only the timestamps change.
 
+With `NX_PLUGIN_CACHE=true`, Nx also doesn't record a file that you only hash with a helper such as `calculateHashesForCreateNodes`.
+Open each file your result depends on during the call, or a later edit to it leaves the result stale.
+
 ## Avoid per-file process spawning and heavy top-level imports
 
 Two patterns quietly dominate graph-creation time:
