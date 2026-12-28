@@ -10,4 +10,5 @@ pub mod task_hasher;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod task_hashing;
 pub(crate) mod ultracache_eligibility;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod upfront;

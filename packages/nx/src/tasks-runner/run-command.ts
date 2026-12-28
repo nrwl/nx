@@ -32,7 +32,6 @@ import {
   type DynamicOutput,
   hashArray,
   logDebug,
-  nativeExperimentEnabled,
   RunMode,
   type TerminalOutput,
   type TuiSummary,
@@ -1221,7 +1220,7 @@ export async function invokeTasksRunner({
 
   // `task.hashDetails` has two readers: Nx Cloud's runner and `postTasksExecution`
   const skipHashDetails =
-    nativeExperimentEnabled() &&
+    nativeOrchestratorEnabled() &&
     !isCloudRunner &&
     !(await postTasksExecutionReadsTasks());
   const hashingDeferredTaskIds =

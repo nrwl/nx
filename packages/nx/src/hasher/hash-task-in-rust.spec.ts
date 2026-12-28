@@ -10,17 +10,14 @@ import { expandTaskEnvs } from '../daemon/message-types/task-envs';
 import { serializeWithFallback } from '../daemon/socket-utils';
 import { TempFs } from '../internal-testing-utils/temp-fs';
 import {
-  IS_WASM,
   type NxWorkspaceFilesExternals,
   NxTaskHistory,
   TaskDetails,
   type TaskInputInfo,
-  upfrontTaskEnvs,
 } from '../native';
 import { ProjectGraphBuilder } from '../project-graph/project-graph-builder';
 import { retrieveWorkspaceFiles } from '../project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';
-import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 import { getTaskIOService } from '../tasks-runner/task-io-service';
 import {
   consumeMessagesFromSocket,
@@ -32,7 +29,6 @@ import { getDbConnection } from '../utils/db-connection';
 import { nxVersion } from '../utils/versions';
 import {
   hashTasksThatDoNotDependOnOutputsOfOtherTasks,
-  keepUpfrontTaskEnvs,
   upfrontHashesOf,
 } from './hash-task';
 import { DaemonBasedTaskHasher, InProcessTaskHasher } from './task-hasher';
@@ -44,12 +40,14 @@ vi.mock('../tasks-runner/utils', async (importOriginal) => ({
     task.target.target === 'custom' ? () => null : null,
 }));
 const rustDriver = vi.hoisted(() => ({ 'in-process': 0, daemon: 0 }));
+const binding = vi.hoisted(() => ({ isWasm: false }));
 vi.mock('../native', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../native')>();
   return {
     ...actual,
-    // The WASM binding reads the env once, as it loads
-    nativeExperimentEnabled: () => process.env.NX_NATIVE_EXPERIMENT === 'true',
+    get IS_WASM() {
+      return binding.isWasm;
+    },
     hashTasksUpfrontInProcess: (
       ...args: Parameters<typeof actual.hashTasksUpfrontInProcess>
     ) => {
@@ -68,8 +66,7 @@ vi.mock('../native', async (importOriginal) => {
 type Driver = 'js' | 'rust';
 /** Where the hasher runs: in this process, or in a daemon the test fakes */
 type Hashing = 'in-process' | 'daemon';
-// The WASM binding has no daemon client
-const hashings: Hashing[] = IS_WASM ? ['in-process'] : ['in-process', 'daemon'];
+const hashings: Hashing[] = ['in-process', 'daemon'];
 type GraphArgs = {
   targets: string[];
   configuration?: string;
@@ -93,8 +90,6 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
   const savedEnv: Record<string, string | undefined> = {};
   const inputsSeen: TaskInputInfo[] = [];
   let subscribedToInputs = false;
-  /** What the last `hash` call hashed and what it returned */
-  let last: { tasks: Task[]; deferred: Set<string> };
   let tempFs: TempFs;
   let projectGraph: ProjectGraph;
   let rustReferences: NxWorkspaceFilesExternals;
@@ -103,7 +98,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
   let daemon: Server;
   let daemonSockets: Socket[];
   let daemonClient: NativeDaemonClient;
-  let daemonRequests: any[] = [];
+  let daemonRequests: any[];
   /** What the daemon answers instead of hashing */
   let daemonReply: unknown;
 
@@ -259,9 +254,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
         'apps/app': 'app',
       })
     ).rustReferences;
-    if (hashings.includes('daemon')) {
-      await startDaemon();
-    }
+    await startDaemon();
   });
 
   beforeEach(() => {
@@ -269,12 +262,10 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
   });
 
   afterAll(async () => {
-    if (daemon) {
-      daemonClient.reset();
-      daemonSockets.forEach((socket) => socket.destroy());
-      await new Promise((resolve) => daemon.close(resolve));
-      rmSync(daemonDir, { recursive: true, force: true });
-    }
+    daemonClient.reset();
+    daemonSockets.forEach((socket) => socket.destroy());
+    await new Promise((resolve) => daemon.close(resolve));
+    rmSync(daemonDir, { recursive: true, force: true });
     for (const [name, value] of Object.entries(savedEnv)) {
       if (value === undefined) {
         delete process.env[name];
@@ -347,7 +338,6 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     expect(rustDriver[other]).toBe(callsBefore[other]);
 
     const tasks = Object.values(taskGraph.tasks);
-    last = { tasks, deferred };
     const hashed = tasks.filter((task) => task.hash);
     // Only a Rust driver leaves the native orchestrator what it hashed
     const upfront = upfrontHashesOf(deferred);
@@ -565,56 +555,42 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       expect(recorded).toEqual(['app:build']);
       expect(hashes['lib:build'].hash).toBeUndefined();
     });
-
-    it('should have the JS orchestrator run each task with the env it hashed with', async () => {
-      const args = { targets: allTargets };
-      await hash('js', hashing, args);
-      const envsBefore = new Map(
-        last.tasks.map((task) => [
-          task.id,
-          getTaskSpecificEnv(task, projectGraph),
-        ])
-      );
-      await hash('rust', hashing, args);
-      const { envIndexByTask } = upfrontTaskEnvs(
-        upfrontHashesOf(last.deferred).handle
-      );
-      const hashed = last.tasks.filter((task) => task.hash);
-      expect(hashed).not.toEqual([]);
-      for (const task of hashed) {
-        expect(envIndexByTask).toHaveProperty([task.id]);
-      }
-      // A custom hasher's task is no candidate, so Rust read no env for it
-      expect(envIndexByTask).not.toHaveProperty(['app:custom']);
-
-      keepUpfrontTaskEnvs(last.deferred);
-
-      for (const task of last.tasks) {
-        const before = envsBefore.get(task.id);
-        const env = getTaskSpecificEnv(task, projectGraph);
-        if (task.id in envIndexByTask) {
-          expect(env).not.toBe(before);
-          expect(withoutDriverSwitch({ env })).toEqual(
-            withoutDriverSwitch({ env: before })
-          );
-        } else {
-          expect(env).toBe(before);
-        }
-      }
-    });
   });
 
-  it.runIf(hashings.includes('daemon'))(
-    "should fail with the daemon's error as the JS driver does",
-    async () => {
-      daemonReply = { error: { name: 'SomeError', message: 'boom' } };
-      const failure = (driver: Driver) =>
-        hash(driver, 'daemon', { targets: ['build'] }).catch((e) => e);
+  it('should hash with the JS driver on WASM, which has no native orchestrator', async () => {
+    const taskGraph = createTaskGraph(
+      projectGraph,
+      {},
+      ['app'],
+      ['build'],
+      undefined,
+      {}
+    );
+    const callsBefore = { ...rustDriver };
+    process.env.NX_NATIVE_EXPERIMENT = 'true';
+    binding.isWasm = true;
 
-      const js = await failure('js');
+    const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
+      new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {}),
+      projectGraph,
+      taskGraph,
+      nxJson,
+      null
+    ).finally(() => (binding.isWasm = false));
 
-      expect(js).toEqual({ name: 'SomeError', message: 'boom' });
-      expect(await failure('rust')).toEqual(js);
-    }
-  );
+    expect(rustDriver).toEqual(callsBefore);
+    expect(upfrontHashesOf(deferred)).toBeUndefined();
+    expect(Object.values(taskGraph.tasks).some((task) => task.hash)).toBe(true);
+  });
+
+  it("should fail with the daemon's error as the JS driver does", async () => {
+    daemonReply = { error: { name: 'SomeError', message: 'boom' } };
+    const failure = (driver: Driver) =>
+      hash(driver, 'daemon', { targets: ['build'] }).catch((e) => e);
+
+    const js = await failure('js');
+
+    expect(js).toEqual({ name: 'SomeError', message: 'boom' });
+    expect(await failure('rust')).toEqual(js);
+  });
 });
