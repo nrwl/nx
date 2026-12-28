@@ -1537,6 +1537,7 @@ describe('CreateNodesCache', () => {
   it('should not store a plugin that reads its own cache with caches off', async () => {
     const pluginCache = join(dataDir, 'gradle.json');
     writeFileSync(pluginCache, '{}');
+    const record = vi.spyOn(PluginCache.prototype, 'recordFailure');
     await cache.store(
       configFiles,
       context,
@@ -1546,6 +1547,8 @@ describe('CreateNodesCache', () => {
       true
     );
     expect(cache.canCarryForward()).toBe(false);
+    expect(record.mock.calls.map(([, , lasting]) => lasting)).toEqual([true]);
+    record.mockRestore();
   });
 
   describe('a cache file the plugin wrote with caches off', () => {

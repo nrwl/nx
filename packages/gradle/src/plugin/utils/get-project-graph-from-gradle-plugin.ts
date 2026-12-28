@@ -130,7 +130,7 @@ export function getCurrentBuildFiles(): string[] {
  * It will throw an error if both tasks fail.
  * It will accumulate the output of all gradlew files.
  * @param workspaceRoot
- * @param gradlewFiles absolute paths to all gradlew files in the workspace
+ * @param gradlewFiles absolute paths to the gradlew files to run
  * @param options user specified gradle plugin options
  * @param reuseLoaded keep the report this process loaded last while it still holds
  * @returns Promise<void>

@@ -969,8 +969,8 @@ class HookCache<T, Extra extends object = object> {
   }
 
   /**
-   * Notes such a call that never reached `store`, which notes its own. With
-   * `lasting`, no later call can be stored either.
+   * Notes such a call, unless it reached `EntryStore.store`, which notes its
+   * own failures. With `lasting`, no later call can be stored either.
    */
   recordUnstored(lasting: boolean): void {
     this.entries.recordFailure(lasting);
