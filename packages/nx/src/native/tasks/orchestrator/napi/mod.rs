@@ -406,6 +406,7 @@ impl TaskOrchestrator {
             process_env,
             envs_read_upfront: upfront.map(|u| u.envs.clone()).unwrap_or_default(),
             collect_task_inputs: task_io::has_task_input_subscribers(),
+            skip_hash_details: upfront.is_some_and(|u| u.skip_hash_details),
             cache_failures: std::env::var("NX_CACHE_FAILURES").as_deref() == Ok("true"),
             batch_option: run.batch,
             initiating_task_ids,

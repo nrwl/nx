@@ -109,13 +109,36 @@ export async function runPostTasksExecution(
       `postTasksExecution:start`,
       `postTasksExecution:end`
     );
-  } else if (await daemonClient.shouldRunPostTasksExecution()) {
-    await daemonClient.runPostTasksExecution(stubTerminalOutputs(context));
+  } else {
+    const shouldRun =
+      askedOfDaemon ?? (await daemonClient.shouldRunPostTasksExecution());
+    askedOfDaemon = undefined;
+    if (shouldRun) {
+      await daemonClient.runPostTasksExecution(stubTerminalOutputs(context));
+    }
   }
 }
 
 export async function shouldRunPostTasksExecution(): Promise<boolean> {
   return (await postTasksExecutionPlugins()).length > 0;
+}
+
+/** The daemon's answer to `postTasksExecutionReadsTasks`, for `runPostTasksExecution` not to ask again */
+let askedOfDaemon: boolean | undefined;
+
+/**
+ * Whether `runPostTasksExecution` will hand this run's tasks to a plugin.
+ * A daemon that cannot answer counts as yes, and fails `runPostTasksExecution`.
+ */
+export async function postTasksExecutionReadsTasks(): Promise<boolean> {
+  if (isOnDaemon() || !isDaemonEnabled()) {
+    return shouldRunPostTasksExecution();
+  }
+  try {
+    return (askedOfDaemon = await daemonClient.shouldRunPostTasksExecution());
+  } catch {
+    return true;
+  }
 }
 
 async function postTasksExecutionPlugins() {

@@ -89,6 +89,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
   };
   const savedEnv: Record<string, string | undefined> = {};
   const inputsSeen: TaskInputInfo[] = [];
+  let subscribedToInputs = false;
   let tempFs: TempFs;
   let projectGraph: ProjectGraph;
   let rustReferences: NxWorkspaceFilesExternals;
@@ -253,7 +254,6 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
         'apps/app': 'app',
       })
     ).rustReferences;
-    getTaskIOService().subscribeToTaskInputs((info) => inputsSeen.push(info));
     if (hashings.includes('daemon')) {
       await startDaemon();
     }
@@ -304,7 +304,8 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     driver: Driver,
     hashing: Hashing,
     { targets, configuration, overrides = {} }: GraphArgs,
-    subset?: (taskGraph: TaskGraph) => Task[]
+    subset?: (taskGraph: TaskGraph) => Task[],
+    skipHashDetails?: boolean
   ) {
     const taskGraph = createTaskGraph(
       projectGraph,
@@ -331,7 +332,8 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       nxJson,
       new TaskDetails(db),
       undefined,
-      subset?.(taskGraph)
+      subset?.(taskGraph),
+      skipHashDetails
     );
     const other = hashing === 'daemon' ? 'in-process' : 'daemon';
     expect(rustDriver[hashing] - callsBefore[hashing]).toBe(
@@ -346,8 +348,10 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     expect(!!upfront?.handle).toBe(driver === 'rust');
     if (upfront) {
       expect(
-        Object.entries(upfront.hashes).map(([id, hash]) => [id, hash.value])
-      ).toEqual(hashed.map((task) => [task.id, task.hash]));
+        Object.fromEntries(
+          Object.entries(upfront.hashes).map(([id, hash]) => [id, hash.value])
+        )
+      ).toEqual(Object.fromEntries(hashed.map((task) => [task.id, task.hash])));
     }
     // A run is only timed under the target its hash was recorded with
     const history = new NxTaskHistory(db);
@@ -396,7 +400,40 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     };
   }
 
+  /** The hash a driver set on each task */
+  const hashValues = ({ hashes }: Awaited<ReturnType<typeof hash>>) =>
+    Object.entries(hashes).map(([id, { hash }]) => [id, hash]);
+
+  // A subscription to task inputs cannot be dropped, so this runs before the first
+  describe.each(hashings)(
+    '%s hasher, when nothing reads the hash details',
+    (hashing) => {
+      it('should leave them in Rust', async () => {
+        const args = { targets: allTargets };
+        const js = await hash('js', hashing, args);
+        const rust = await hash('rust', hashing, args, undefined, true);
+
+        expect(hashValues(rust)).toEqual(hashValues(js));
+        expect(rust.deferred).toEqual(js.deferred);
+        expect(rust.recorded).toEqual(js.recorded);
+        expect(js.hashes['app:build'].hashDetails).toBeDefined();
+        for (const { hashDetails } of Object.values(rust.hashes)) {
+          expect(hashDetails).toBeUndefined();
+        }
+      });
+    }
+  );
+
   describe.each(hashings)('%s hasher', (hashing) => {
+    beforeAll(() => {
+      if (!subscribedToInputs) {
+        subscribedToInputs = true;
+        getTaskIOService().subscribeToTaskInputs((info) =>
+          inputsSeen.push(info)
+        );
+      }
+    });
+
     async function hashBothWays(
       args: GraphArgs,
       subset?: (taskGraph: TaskGraph) => Task[]
@@ -497,6 +534,16 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       expect(hashes['app:build'].hash).not.toEqual(
         plain.hashes['app:build'].hash
       );
+    });
+
+    it('should still report inputs when nothing reads the hash details', async () => {
+      const args = { targets: allTargets };
+      const js = await hash('js', hashing, args);
+      const rust = await hash('rust', hashing, args, undefined, true);
+
+      expect(rust.inputs).toEqual(js.inputs);
+      expect(rust.inputs).not.toEqual([]);
+      expect(hashValues(rust)).toEqual(hashValues(js));
     });
 
     it('should hash only the tasks an agent runs', async () => {

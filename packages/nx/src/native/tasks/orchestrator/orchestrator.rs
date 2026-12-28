@@ -129,6 +129,7 @@ impl Orchestrator {
                 Rc::clone(&statics),
                 hashing,
                 config.collect_task_inputs,
+                config.skip_hash_details,
                 task_envs,
                 Rc::clone(&background),
             ));

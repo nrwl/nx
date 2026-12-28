@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::envs::CandidateEnvs;
-use super::results::UpfrontHash;
+use super::results::{UpfrontHash, UpfrontHashDetails};
 use crate::native::hasher::hash_array;
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::TaskHasher;
@@ -18,6 +18,7 @@ pub(super) struct InProcess<'a> {
     pub custom_hasher_task_ids: &'a [String],
     pub cwd: String,
     pub collect_inputs: bool,
+    pub skip_hash_details: bool,
 }
 
 impl InProcess<'_> {
@@ -47,8 +48,10 @@ impl InProcess<'_> {
             let command = hash_task_command(task, overrides.get(&task.id));
             let hash = UpfrontHash {
                 value: hash_array(vec![Some(hash.value), Some(command.clone())]),
-                command,
-                nodes: hash.details,
+                details: (!self.skip_hash_details).then(|| UpfrontHashDetails {
+                    command,
+                    nodes: hash.details,
+                }),
                 inputs: self.collect_inputs.then_some(hash.inputs),
             };
             Some((*task, hash))

@@ -40,7 +40,7 @@ describe('getRunner', () => {
     // instance through the same channel rather than mocking the module.
     const expected = require('./default-tasks-runner').default;
 
-    const { tasksRunner } = withEnvironmentVariables(
+    const { tasksRunner, isCloudRunner } = withEnvironmentVariables(
       {
         NX_CLOUD_ACCESS_TOKEN: undefined,
       },
@@ -48,10 +48,11 @@ describe('getRunner', () => {
     );
 
     expect(tasksRunner).toEqual(expected);
+    expect(isCloudRunner).toBe(false);
   });
 
   it('uses nx-cloud when no tasksRunnerOptions are present and accessToken is specified', () => {
-    const { tasksRunner, runnerOptions } = getRunner(
+    const { tasksRunner, runnerOptions, isCloudRunner } = getRunner(
       {},
       {
         nxCloudAccessToken: 'XXXX-XXX-XXXX',
@@ -60,6 +61,7 @@ describe('getRunner', () => {
     );
 
     expect(tasksRunner).toEqual(nxCloudTasksRunnerShell);
+    expect(isCloudRunner).toBe(true);
     expect(runnerOptions).toMatchInlineSnapshot(`
       {
         "accessToken": "XXXX-XXX-XXXX",

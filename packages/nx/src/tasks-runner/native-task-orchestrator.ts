@@ -806,13 +806,13 @@ export class NativeTaskOrchestrator {
         taskId: string;
         value: string;
         command: string;
-        details: Record<string, string>;
+        details?: Record<string, string>;
       }[];
     }) => {
       for (const { taskId, value, command, details } of hashes) {
         const task = this.task(taskId);
         task.hash = value;
-        task.hashDetails = {
+        task.hashDetails = details && {
           command,
           nodes: details,
           implicitDeps: {},

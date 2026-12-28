@@ -141,6 +141,7 @@ fn upfront(hashes: &[(&str, &str)]) -> UpfrontHashing {
         hashes: (hashes.iter())
             .map(|(id, hash)| (id.to_string(), hash.to_string()))
             .collect(),
+        skip_hash_details: false,
     }
 }
 

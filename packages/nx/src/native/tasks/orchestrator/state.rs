@@ -55,6 +55,8 @@ pub struct OrchestratorConfig {
     pub envs_read_upfront: EnvsReadUpfront,
     /// Something subscribes to task hash inputs, in `task_io`
     pub collect_task_inputs: bool,
+    /// Nothing reads `task.hashDetails`, as the up-front hashing was told
+    pub skip_hash_details: bool,
     pub cache_failures: bool,
     pub batch_option: Option<bool>,
     pub initiating_task_ids: HashSet<String>,

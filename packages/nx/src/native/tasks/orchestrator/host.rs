@@ -95,8 +95,9 @@ pub struct HashedTask {
     pub value: String,
     /// `hashTaskCommand`, folded into `value`
     pub command: String,
-    /// `hashDetails.nodes`
-    pub details: Value,
+    /// `hashDetails.nodes`; none when nothing reads `task.hashDetails`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
 }
 
 /// A result written to the local cache

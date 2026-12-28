@@ -9,12 +9,17 @@ use crate::native::types::{SharedStr, SharedStrMap};
 /// A task's `Hash`, as `InProcessTaskHasher.createHashDetails` builds it
 pub struct UpfrontHash {
     pub value: String,
-    /// `hashTaskCommand`, folded into `value`
+    /// None when nothing reads `task.hashDetails`
+    pub details: Option<UpfrontHashDetails>,
+    /// Only when a subscriber reads them
+    pub inputs: Option<HashInputs>,
+}
+
+pub struct UpfrontHashDetails {
+    /// `hashTaskCommand`, folded into the hash's `value`
     pub command: String,
     /// `hashDetails.nodes`
     pub nodes: SharedStrMap,
-    /// Only when a subscriber reads them
-    pub inputs: Option<HashInputs>,
 }
 
 impl UpfrontHash {
@@ -26,14 +31,16 @@ impl UpfrontHash {
 impl ToNapiValue for UpfrontHash {
     unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
         let napi_env = Env::from(env);
-        let mut details = Object::new(&napi_env)?;
-        details.set("command", val.command)?;
-        details.set("nodes", val.nodes)?;
-        details.set("implicitDeps", Object::new(&napi_env)?)?;
-        details.set("runtime", Object::new(&napi_env)?)?;
         let mut hash = Object::new(&napi_env)?;
         hash.set("value", val.value)?;
-        hash.set("details", details)?;
+        if let Some(UpfrontHashDetails { command, nodes }) = val.details {
+            let mut details = Object::new(&napi_env)?;
+            details.set("command", command)?;
+            details.set("nodes", nodes)?;
+            details.set("implicitDeps", Object::new(&napi_env)?)?;
+            details.set("runtime", Object::new(&napi_env)?)?;
+            hash.set("details", details)?;
+        }
         if let Some(inputs) = val.inputs {
             hash.set("inputs", inputs)?;
         }

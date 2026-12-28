@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use napi::Env;
-use napi::bindgen_prelude::{ClassInstance, External, PromiseRaw};
+use napi::bindgen_prelude::{ClassInstance, Either, External, Object, PromiseRaw, ToNapiValue};
+use napi::{Env, sys};
 use serde::Deserialize;
 
 use super::candidates::candidates;
@@ -42,12 +42,14 @@ pub struct DaemonUpfrontHashingOptions {
     #[napi(ts_type = "import('../config/task-graph').TaskGraph")]
     pub task_graph: DaemonValue,
     pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
+    /// Nothing reads `task.hashDetails`: no Nx Cloud runner, no `postTasksExecution`
+    pub skip_hash_details: bool,
 }
 
 /// Has the daemon hash the tasks that need no other task's outputs, and
 /// records their details. A task left out of `hashes` hashes at run time.
 #[napi(
-    ts_return_type = "Promise<{ hashes: Record<string, import('../hasher/task-hasher').Hash>; handle: ExternalObject<UpfrontHashing> }>"
+    ts_return_type = "Promise<{ hashes: Record<string, UpfrontHash>; handle: ExternalObject<UpfrontHashing> }>"
 )]
 pub fn hash_tasks_upfront_through_daemon<'env>(
     env: &'env Env,
@@ -58,7 +60,7 @@ pub fn hash_tasks_upfront_through_daemon<'env>(
     // The run's, which decide the tasks that wait for their producers
     deferral_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
     task_details: Option<ClassInstance<'_, TaskDetails>>,
-) -> napi::Result<PromiseRaw<'env, Reply<Upfront<Payload>>>> {
+) -> napi::Result<PromiseRaw<'env, Reply<Upfront<Either<Payload, HashValues>>>>> {
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
     let candidates = candidates(
         &tasks,
@@ -72,11 +74,13 @@ pub fn hash_tasks_upfront_through_daemon<'env>(
         ProcessEnv(Arc::new(options.env)),
     );
     let envs = CandidateEnvs::build(&candidates, planner.project_graph(), &builder)?;
+    let collect_inputs = has_task_input_subscribers();
+    let skip_hash_details = options.skip_hash_details;
     let request = HashingRequest {
         runner_options: options.runner_options,
         task_graph: options.task_graph,
         cwd: options.cwd,
-        collect_inputs: has_task_input_subscribers(),
+        collect_inputs,
         ultracache_configurations_version: options.ultracache_configurations_version,
     }
     .of(&candidates, &envs)?;
@@ -101,11 +105,37 @@ pub fn hash_tasks_upfront_through_daemon<'env>(
                 .await
                 .map_err(|e| napi::Error::from_reason(e.to_string()))??;
         }
+        // The answer's inputs are for a subscriber, which gets the answer whole
+        let for_js = if skip_hash_details && !collect_inputs {
+            Either::B(HashValues(hashes.clone()))
+        } else {
+            Either::A(Payload::from(response))
+        };
         Ok(Reply::of(Ok(Upfront {
-            hashes: Payload::from(response),
-            handle: UpfrontHashing { envs, hashes },
+            hashes: for_js,
+            handle: UpfrontHashing {
+                envs,
+                hashes,
+                skip_hash_details,
+            },
         })))
     })
+}
+
+/// `Record<string, Hash>` of the daemon's answer, with each hash's `value` alone
+pub struct HashValues(HashMap<String, String>);
+
+impl ToNapiValue for HashValues {
+    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
+        let napi_env = Env::from(env);
+        let mut hashes = Object::new(&napi_env)?;
+        for (task_id, value) in val.0 {
+            let mut hash = Object::new(&napi_env)?;
+            hash.set("value", value)?;
+            hashes.set(task_id, hash)?;
+        }
+        unsafe { Object::to_napi_value(env, hashes) }
+    }
 }
 
 /// What `HASH_TASKS_UPFRONT` sends besides the tasks and their envs

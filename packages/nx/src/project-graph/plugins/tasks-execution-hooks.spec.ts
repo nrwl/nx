@@ -1,5 +1,6 @@
 import type { NxPluginCapabilities } from './nx-plugin-capabilities';
 import {
+  postTasksExecutionReadsTasks,
   runPostTasksExecution,
   runPreTasksExecution,
   shouldRunPostTasksExecution,
@@ -179,6 +180,51 @@ describe('task execution hooks', () => {
 
       expect(postTasksExecution).toHaveBeenCalled();
     });
+  });
+
+  describe('postTasksExecutionReadsTasks', () => {
+    it('asks the daemon once for a run, whose runPostTasksExecution reuses the answer', async () => {
+      mocks.isDaemonEnabled.mockReturnValue(true);
+      mocks.daemonShouldRunPostTasksExecution.mockResolvedValue(true);
+      const context = postTasksContext();
+
+      expect(await postTasksExecutionReadsTasks()).toBe(true);
+      await runPostTasksExecution(context);
+
+      expect(mocks.daemonShouldRunPostTasksExecution).toHaveBeenCalledTimes(1);
+      expect(mocks.daemonRunPostTasksExecution).toHaveBeenCalledWith(context);
+
+      // The next run asks again
+      mocks.daemonShouldRunPostTasksExecution.mockResolvedValue(false);
+      await runPostTasksExecution(postTasksContext());
+
+      expect(mocks.daemonShouldRunPostTasksExecution).toHaveBeenCalledTimes(2);
+      expect(mocks.daemonRunPostTasksExecution).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers yes when the daemon cannot answer, which still fails runPostTasksExecution', async () => {
+      mocks.isDaemonEnabled.mockReturnValue(true);
+      const error = new Error("Failed to load 1 Nx plugin(s): '@acme/plugin'");
+      mocks.daemonShouldRunPostTasksExecution.mockRejectedValue(error);
+
+      expect(await postTasksExecutionReadsTasks()).toBe(true);
+      await expect(runPostTasksExecution(postTasksContext())).rejects.toBe(
+        error
+      );
+    });
+
+    it.each([
+      ['yes', [{ name: '@acme/plugin', postTasksExecution: async () => {} }]],
+      ['no', [{ name: '@acme/plugin' }]],
+    ])(
+      'answers %s from the loaded plugins without a daemon',
+      async (answer, plugins) => {
+        mocks.getPlugins.mockResolvedValue(plugins);
+
+        expect(await postTasksExecutionReadsTasks()).toBe(answer === 'yes');
+        expect(mocks.daemonShouldRunPostTasksExecution).not.toHaveBeenCalled();
+      }
+    );
   });
 
   describe('shouldRunPostTasksExecution', () => {

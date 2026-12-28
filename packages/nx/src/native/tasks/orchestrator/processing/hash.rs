@@ -147,7 +147,7 @@ impl TaskProcessor {
                     task_id: id.to_string(),
                     value,
                     command,
-                    details: hash.details,
+                    details: (!self.skip_hash_details).then_some(hash.details),
                 }))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
