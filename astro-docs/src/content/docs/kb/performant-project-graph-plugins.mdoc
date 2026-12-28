@@ -128,8 +128,10 @@ A few things to get right:
 
   With the experimental `NX_PLUGIN_CACHE=true`, hashing a file this way isn't enough, because Nx records only what your plugin reads itself.
   Open each file your result depends on during the call, so that Nx notices when it changes.
-  If you glob through Nx for files outside your projects, also list the directories you expect them in, for example with `readdirSync`.
-  Otherwise Nx misses a file added there later.
+  Nx doesn't record what you glob for through Nx either, so it can miss that a matching file was added or removed.
+  In `createNodes`, it notices this only for files in your projects. For any others, also list each directory they can be in, for example with `readdirSync`.
+  In `createDependencies` and `createMetadata`, do the same for files in your projects.
+  Listing a directory doesn't cover its subdirectories.
 
 - **Respect `NX_CACHE_PROJECT_GRAPH=false`.** `PluginCache` already does this: it returns an empty cache when the variable is set, which is what makes the [development overrides](#develop-and-debug-your-plugin) below work.
   With the experimental `NX_PLUGIN_CACHE=true`, Nx sets `NX_CACHE_PROJECT_GRAPH=false` for the first call it records.
