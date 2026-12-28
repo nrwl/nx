@@ -10,7 +10,12 @@ import { readProjectsConfigurationFromProjectGraph } from '../project-graph/proj
 import { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/daemon-client';
 import { runCommands } from '../executors/run-commands/run-commands.impl';
-import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
+import {
+  getTaskDetails,
+  hashTask,
+  hashTasks,
+  keepUpfrontTaskEnvs,
+} from '../hasher/hash-task';
 import { walkTaskGraph } from './task-graph-utils';
 import { TaskHasher } from '../hasher/task-hasher';
 import {
@@ -332,7 +337,9 @@ export class TaskOrchestrator {
     private readonly fullTaskGraph: TaskGraph = taskGraph,
     /** Tasks the up-front pass left to hash once the tasks they read from have run. */
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
-  ) {}
+  ) {
+    keepUpfrontTaskEnvs(hashingDeferredTaskIds);
+  }
 
   async init() {
     this.setupSignalHandlers();

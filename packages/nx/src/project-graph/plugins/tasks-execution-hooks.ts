@@ -28,6 +28,8 @@ function knownThatNoPluginRegisters(
 export async function runPreTasksExecution(
   pluginContext: PreTasksExecutionContext
 ) {
+  // An earlier run that failed before `runPostTasksExecution` left its answer
+  askedOfDaemon = undefined;
   if (isOnDaemon() || !isDaemonEnabled()) {
     if (knownThatNoPluginRegisters('hasPreTasksExecution')) {
       return [];

@@ -92,6 +92,16 @@ export function getTaskSpecificEnv(task: Task, graph: ProjectGraph) {
   return env;
 }
 
+/** Has each of these tasks run with the env the up-front hashing in Rust read for it */
+export function setTaskSpecificEnvs(
+  envs: NodeJS.ProcessEnv[],
+  envIndexByTask: Record<string, number>
+) {
+  for (const taskId in envIndexByTask) {
+    taskSpecificEnvCache.set(taskId, envs[envIndexByTask[taskId]]);
+  }
+}
+
 const ROOT_DOT_ENV_FILES = ['.env', '.local.env', '.env.local'];
 let rootUnloadedEnv: { signature: string; env: NodeJS.ProcessEnv } | undefined;
 

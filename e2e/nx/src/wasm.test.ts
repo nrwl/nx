@@ -156,6 +156,42 @@ writeFileSync('dist/' + project + '/out.txt', project);`
     expect(upfrontRuns()).toEqual(['one', 'two']);
   });
 
+  it('should run a task with the env it was hashed with up front in Rust', () => {
+    updateFile(
+      'tools/write-env.js',
+      `require('fs').writeFileSync('libs/hashed-env/.env', 'FROM_ENV_FILE=after');`
+    );
+    updateFile(
+      'tools/use-env.js',
+      `require('fs').appendFileSync('hashed-env-runs.log', process.env.FROM_ENV_FILE + '\\n');`
+    );
+    updateFile(
+      'libs/hashed-env/project.json',
+      JSON.stringify({
+        name: 'hashed-env',
+        targets: {
+          'write-env': { command: 'node tools/write-env.js', cache: false },
+          'use-env': {
+            command: 'node tools/use-env.js',
+            cache: false,
+            dependsOn: ['write-env'],
+            inputs: [{ env: 'FROM_ENV_FILE' }],
+          },
+        },
+      })
+    );
+
+    // `write-env` changes the file after `use-env` was hashed, as a codegen task could
+    updateFile('libs/hashed-env/.env', 'FROM_ENV_FILE=before');
+    runOnWasm('use-env hashed-env');
+    updateFile('libs/hashed-env/.env', 'FROM_ENV_FILE=before');
+    runOnWasm('use-env hashed-env', { NX_NATIVE_EXPERIMENT: 'true' });
+
+    expect(readFile('hashed-env-runs.log').split('\n').filter(Boolean)).toEqual(
+      ['before', 'before']
+    );
+  });
+
   it('should warn about a task that failed and then passed', () => {
     updateFile(
       'tools/flaky.js',

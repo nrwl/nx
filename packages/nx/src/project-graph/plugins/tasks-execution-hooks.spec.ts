@@ -202,6 +202,19 @@ describe('task execution hooks', () => {
       expect(mocks.daemonRunPostTasksExecution).toHaveBeenCalledTimes(1);
     });
 
+    it('asks the daemon again in a run that follows one which never ran its hook', async () => {
+      mocks.isDaemonEnabled.mockReturnValue(true);
+      mocks.daemonShouldRunPostTasksExecution.mockResolvedValue(true);
+      expect(await postTasksExecutionReadsTasks()).toBe(true);
+
+      await runPreTasksExecution({} as any);
+      mocks.daemonShouldRunPostTasksExecution.mockResolvedValue(false);
+      await runPostTasksExecution(postTasksContext());
+
+      expect(mocks.daemonShouldRunPostTasksExecution).toHaveBeenCalledTimes(2);
+      expect(mocks.daemonRunPostTasksExecution).not.toHaveBeenCalled();
+    });
+
     it('answers yes when the daemon cannot answer, which still fails runPostTasksExecution', async () => {
       mocks.isDaemonEnabled.mockReturnValue(true);
       const error = new Error("Failed to load 1 Nx plugin(s): '@acme/plugin'");

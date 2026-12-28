@@ -63,6 +63,7 @@ impl CandidateEnvs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::tasks::hashing::upfront::handoff::UpfrontHashing;
     use crate::native::tasks::task_env::ProcessEnv;
     use crate::native::test_utils::{graph_of_roots, task_graph};
     use nx_dotenv::EnvVars;
@@ -103,5 +104,20 @@ mod tests {
         assert_eq!(by_task.len(), 3);
         assert_eq!(by_task["app:build"].var("ONLY_BUILD"), Some("1"));
         assert!(Arc::ptr_eq(&by_task["app:test"], &by_task["lib:test"]));
+
+        let handle = UpfrontHashing {
+            envs: envs.by_task(),
+            hashes: HashMap::new(),
+            skip_hash_details: false,
+        };
+        let for_js = handle.task_envs();
+        assert_eq!(for_js.envs.len(), 2);
+        let env_of = |task: &str| &for_js.envs[for_js.env_index_by_task[task] as usize];
+        assert_eq!(env_of("app:build"), envs.of("app:build").unwrap());
+        assert_eq!(env_of("app:test"), envs.of("app:test").unwrap());
+        assert_eq!(
+            for_js.env_index_by_task["app:test"],
+            for_js.env_index_by_task["lib:test"]
+        );
     }
 }
