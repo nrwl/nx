@@ -8,7 +8,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -29,7 +28,6 @@ vi.mock('node:fs', async (importOriginal) => {
   return {
     ...fs,
     readdirSync: vi.fn(fs.readdirSync),
-    readSync: vi.fn(fs.readSync),
     statSync: vi.fn(fs.statSync),
   };
 });
@@ -65,7 +63,12 @@ vi.mock('../../../utils/workspace-context', () => ({
 }));
 
 import { hashFile } from '../../../hasher/file-hasher';
-import { CallTrace, PluginCache, type TouchedPaths } from '../../../native';
+import {
+  CallTrace,
+  finishRecordings,
+  PluginCache,
+  type TouchedPaths,
+} from '../../../native';
 import { removeDbConnections } from '../../../utils/db-connection';
 import { globWithWorkspaceContext } from '../../../utils/workspace-context';
 import {
@@ -952,7 +955,6 @@ describe('CreateNodesCache', () => {
           later(),
           true
         );
-        cache.recordUnstored(false);
         expect(record.mock.calls.map(([, , lasting]) => lasting)).toEqual([
           false,
           true,
@@ -961,6 +963,57 @@ describe('CreateNodesCache', () => {
       } finally {
         record.mockRestore();
       }
+    });
+
+    it('should wait even when the process exits before it hears of the failure', async () => {
+      const fresh = () =>
+        new CreateNodesCache('exits-early', 0, 'plugin', 'plugin.js');
+      expect(fresh().isUnstorable()).toBe(false);
+      const handOver = vi.spyOn(PluginCache.prototype, 'store');
+      try {
+        // Dated before `a` was written, so `a` counts as changed since.
+        const storing = fresh().store(
+          configFiles,
+          context,
+          [...results],
+          t([a]),
+          0n,
+          true
+        );
+        while (!handOver.mock.calls.length) await Promise.resolve();
+        // Blocks as the exit listener does, so no promise settles before the check.
+        finishRecordings();
+        expect(fresh().isUnstorable()).toBe(true);
+        expect(await storing).toBe(false);
+      } finally {
+        handOver.mockRestore();
+      }
+    });
+
+    it('should not wait after a call that carried inputs forward', async () => {
+      const store = new CreateNodesCache(
+        'carries-forward',
+        0,
+        'plugin',
+        'plugin.js'
+      );
+      const args = [configFiles, context, [...results]] as const;
+      expect(await store.store(...args, t([a]), later(), true)).toBe(true);
+      expect(await store.store(...args, t([a]), 0n, false)).toBe(false);
+      expect(store.isUnstorable()).toBe(false);
+    });
+
+    it('should not list files for a call it refuses', async () => {
+      vi.mocked(globWithWorkspaceContext).mockClear();
+      const args = [configFiles, context, [...results]] as const;
+      const fresh = new CreateNodesCache(
+        'no-entry-yet',
+        0,
+        'plugin',
+        'plugin.js'
+      );
+      expect(await fresh.store(...args, t([a]), later(), false)).toBe(false);
+      expect(globWithWorkspaceContext).not.toHaveBeenCalled();
     });
 
     it('should be tried again once an entry is stored', async () => {

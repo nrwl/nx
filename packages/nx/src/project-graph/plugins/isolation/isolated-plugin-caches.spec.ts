@@ -69,8 +69,8 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     isUnstorable() {
       return this.unstored > 0;
     }
-    recordUnstored(untraced: boolean) {
-      mocks.recordUnstored(untraced);
+    recordUnstored(lasting: boolean) {
+      mocks.recordUnstored(lasting);
       this.unstored++;
     }
     protected counting(store: (...args: unknown[]) => unknown) {
@@ -81,6 +81,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
         if (settled.includes(null)) return false;
         const stored = await store(...settled);
         if (stored) this.unstored = 0;
+        else if (args.at(-1)) this.unstored++;
         return stored;
       };
     }
@@ -329,6 +330,7 @@ describe('IsolatedPlugin caches', () => {
       mocks.evaluationStore.mockResolvedValue(true);
 
       await call(plugin);
+      await (plugin as any).recording;
 
       expect(mocks.evaluationStore).toHaveBeenCalled();
       expect(mocks.forget).not.toHaveBeenCalled();
@@ -349,6 +351,7 @@ describe('IsolatedPlugin caches', () => {
       (plugin as any).readTrace = null;
 
       await call(plugin);
+      await (plugin as any).recording;
 
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
       expect(mocks.forget).toHaveBeenCalled();
@@ -359,6 +362,7 @@ describe('IsolatedPlugin caches', () => {
       const plugin = await loadPlugin();
 
       await call(plugin);
+      await (plugin as any).recording;
 
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
       expect(mocks.forget).not.toHaveBeenCalled();
@@ -452,6 +456,7 @@ describe('IsolatedPlugin caches', () => {
       const stores = mocks.evaluationStore.mock.calls.length;
 
       const sent = await call(plugin);
+      await (plugin as any).recording;
 
       expect(restart).not.toHaveBeenCalled();
       expect(sent.traceId).toBeUndefined();
@@ -475,17 +480,29 @@ describe('IsolatedPlugin caches', () => {
     });
 
     it.each([
-      ['whose trace is incomplete', false, true],
-      ['that was traced but not stored', true, false],
-    ])('tells the cache of a call %s', async (_, callTraced, untraced) => {
+      ['whose trace is incomplete', false, [[true]]],
+      ['that store already noted', true, []],
+    ])('tells the cache of a call %s', async (_, callTraced, noted) => {
       const plugin = await loadPlugin();
       mocks.carry = false;
       mocks.callTraced = callTraced;
       mocks.evaluationStore.mockResolvedValue(false);
 
       await call(plugin);
+      await (plugin as any).recording;
 
-      expect(mocks.recordUnstored.mock.calls).toEqual([[untraced]]);
+      expect(mocks.recordUnstored.mock.calls).toEqual(noted);
+    });
+
+    it('tells the cache of a call whose store throws', async () => {
+      const plugin = await loadPlugin();
+      mocks.carry = false;
+      mocks.evaluationStore.mockRejectedValue(new Error('boom'));
+
+      await call(plugin);
+      await (plugin as any).recording;
+
+      expect(mocks.recordUnstored.mock.calls).toEqual([[false]]);
     });
 
     it('restarts a worker that answered a call while the cache was off', async () => {
@@ -552,6 +569,7 @@ describe('IsolatedPlugin caches', () => {
           const [one, two] = await sent(2);
           answers.forEach((answer) => answer());
           await Promise.all([first, second]);
+          await (plugin as any).recording;
 
           expect(one.traceId).toBeDefined();
           expect(two.traceId).toBeUndefined();
@@ -654,6 +672,7 @@ describe('IsolatedPlugin caches', () => {
       mocks.depsLookup.mockResolvedValue(null);
 
       const sendRequest = await call(plugin);
+      await (plugin as any).recording;
 
       expect(sendRequest).toHaveBeenCalled();
       expect(mocks.depsPin).not.toHaveBeenCalled();
@@ -669,6 +688,7 @@ describe('IsolatedPlugin caches', () => {
       mocks.depsLookup.mockResolvedValue([]);
 
       const sendRequest = await call(plugin);
+      await (plugin as any).recording;
 
       expect(mocks.depsLookup).not.toHaveBeenCalled();
       expect(mocks.depsStore).not.toHaveBeenCalled();
@@ -1279,6 +1299,7 @@ describe('IsolatedPlugin caches', () => {
       (plugin as any).lifecycle.enterHook('createNodes');
 
       await call(plugin);
+      await (plugin as any).recording;
 
       expect(mocks.metadataLookup).not.toHaveBeenCalled();
       expect(mocks.metadataStore).not.toHaveBeenCalled();
@@ -1322,6 +1343,7 @@ describe('IsolatedPlugin caches', () => {
       });
 
       await call(plugin);
+      await (plugin as any).recording;
 
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
     });
@@ -1336,6 +1358,7 @@ describe('IsolatedPlugin caches', () => {
       });
 
       await call(plugin);
+      await (plugin as any).recording;
 
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
     });
@@ -1415,6 +1438,7 @@ describe('IsolatedPlugin caches', () => {
         expect(send).toHaveBeenCalledWith('setWorkerEnv', {
           PLUGIN_CACHE_SPEC: 'second',
         });
+        await (plugin as any).recording;
         expect(mocks.evaluationStore).not.toHaveBeenCalled();
 
         send.mockResolvedValue(answer);
@@ -1435,12 +1459,30 @@ describe('IsolatedPlugin caches', () => {
       (plugin as any).pendingCount = 1;
 
       await call(plugin);
+      await (plugin as any).recording;
 
       expect(send).toHaveBeenLastCalledWith(
         'createNodes',
         expect.objectContaining({ traceId: undefined })
       );
       expect(mocks.evaluationStore).not.toHaveBeenCalled();
+    });
+
+    it('does not store a call when the env changes while its trace is read', async () => {
+      mocks.carry = false;
+      const plugin = await loadPlugin();
+      vi.spyOn(plugin as any, 'sendRequest').mockResolvedValue(answer);
+      let arrive!: () => void;
+      mocks.traceArrives = new Promise((resolve) => (arrive = resolve));
+
+      await call(plugin);
+      switchEnv('after the answer');
+      arrive();
+      mocks.traceArrives = undefined;
+      await (plugin as any).recording;
+
+      expect(mocks.evaluationStore).not.toHaveBeenCalled();
+      expect(mocks.recordUnstored).not.toHaveBeenCalled();
     });
 
     it('does not store a load the daemon env changed during', async () => {
@@ -1455,6 +1497,7 @@ describe('IsolatedPlugin caches', () => {
 
       const plugin = await IsolatedPlugin.load('test-plugin', '/root');
       (plugin as any).flushLoadStore();
+      await new Promise(setImmediate);
 
       expect(mocks.loadStore).not.toHaveBeenCalled();
     });

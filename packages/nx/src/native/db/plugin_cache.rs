@@ -1,6 +1,8 @@
 use crate::native::db::connection::NxDbConnection;
 use crate::native::hasher::hash_array;
-use crate::native::plugins::recording::{CallTrace, RecordingDirs, RecordingOptions, record_call};
+use crate::native::plugins::recording::{
+    CallTrace, RecordedPaths, RecordingDirs, RecordingOptions, record_call,
+};
 use napi::Env;
 use napi::bindgen_prelude::{External, PromiseRaw};
 use rusqlite::{Row, params};
@@ -94,6 +96,8 @@ pub struct NewPluginCacheEntry {
     pub result: String,
     pub workspace_root: String,
     pub plugin_caches: String,
+    /// Whether to note a failure when it cannot be stored, as `recordFailure` does.
+    pub first_attempt: bool,
 }
 
 /// The stamp of an entry that was stored, or why it was not.
@@ -231,32 +235,21 @@ impl PluginCache {
         let (in_flight, recorded) = record_call(trace, options, dirs)?;
         env.spawn_future(async move {
             let _in_flight = in_flight;
-            let recorded = recorded
-                .await
-                .map_err(|_| napi::Error::from_reason("the plugin recorder stopped"))?;
-            if let Some(refused) = recorded.refused() {
-                return Ok(StoredPluginEntry {
-                    stamp: None,
-                    refused: Some(refused.to_string()),
-                });
-            }
+            let recorded = recorded.await;
             tokio::task::spawn_blocking(move || {
-                let mut entry = entry;
-                entry.result = recorded.with_processed(entry.result)?;
-                let record = recorded.record(&entry.extra);
-                let stamp = plugin_entry_stamp(entry.key.clone(), record.clone());
-                // The result counts, because it lists the files each checkout processed.
-                let id = hash_array(vec![
-                    Some(entry.slot.clone()),
-                    Some(stamp.clone()),
-                    Some(entry.only_root.clone().unwrap_or_default()),
-                    Some(entry.result.clone()),
-                ]);
-                store_at(&db, &id, &record, recorded.stats(), &entry, now())?;
-                Ok(StoredPluginEntry {
-                    stamp: Some(stamp),
-                    refused: None,
-                })
+                let attempt = entry
+                    .first_attempt
+                    .then(|| (entry.slot.clone(), entry.workspace_root.clone()));
+                let stored = recorded
+                    .map_err(|_| anyhow::anyhow!("the plugin recorder stopped"))
+                    .and_then(|recorded| store_recorded(&db, &recorded, entry));
+                // Here, because a process that exits may never see the answer.
+                if !matches!(&stored, Ok(stored) if stored.stamp.is_some())
+                    && let Some((slot, workspace_root)) = attempt
+                {
+                    record_failure_at(&db, &slot, &workspace_root, false, now())?;
+                }
+                stored
             })
             .await
             .map_err(anyhow::Error::from)?
@@ -280,7 +273,7 @@ impl PluginCache {
         workspace_root: String,
         lasting: bool,
     ) -> anyhow::Result<()> {
-        self.record_failure_at(&slot, &workspace_root, lasting, now())
+        record_failure_at(&self.db, &slot, &workspace_root, lasting, now())
     }
 
     /// Drops the checkout's baseline. The slot's entries still hold.
@@ -310,28 +303,6 @@ impl PluginCache {
             };
             now - failed_at < hold
         }))
-    }
-
-    fn record_failure_at(
-        &self,
-        slot: &str,
-        workspace_root: &str,
-        lasting: bool,
-        now: i64,
-    ) -> anyhow::Result<()> {
-        let db = self.db.lock().unwrap();
-        db.execute(
-            "DELETE FROM plugin_cache_failures WHERE failed_at < ?1",
-            params![now - MAX_UNUSED_SECS],
-        )?;
-        db.execute(
-            "INSERT INTO plugin_cache_failures (slot, workspace_root, failures, failed_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (slot, workspace_root) DO UPDATE
-               SET failures = failures + excluded.failures, failed_at = excluded.failed_at",
-            params![slot, workspace_root, if lasting { 2 } else { 1 }, now],
-        )?;
-        Ok(())
     }
 
     fn mark_used_at(
@@ -365,6 +336,56 @@ impl PluginCache {
         }
         Ok(())
     }
+}
+
+fn record_failure_at(
+    db: &Mutex<NxDbConnection>,
+    slot: &str,
+    workspace_root: &str,
+    lasting: bool,
+    now: i64,
+) -> anyhow::Result<()> {
+    let db = db.lock().unwrap();
+    db.execute(
+        "DELETE FROM plugin_cache_failures WHERE failed_at < ?1",
+        params![now - MAX_UNUSED_SECS],
+    )?;
+    db.execute(
+        "INSERT INTO plugin_cache_failures (slot, workspace_root, failures, failed_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (slot, workspace_root) DO UPDATE
+           SET failures = failures + excluded.failures, failed_at = excluded.failed_at",
+        params![slot, workspace_root, if lasting { 2 } else { 1 }, now],
+    )?;
+    Ok(())
+}
+
+fn store_recorded(
+    db: &Mutex<NxDbConnection>,
+    recorded: &RecordedPaths,
+    mut entry: NewPluginCacheEntry,
+) -> anyhow::Result<StoredPluginEntry> {
+    if let Some(refused) = recorded.refused() {
+        return Ok(StoredPluginEntry {
+            stamp: None,
+            refused: Some(refused.to_string()),
+        });
+    }
+    entry.result = recorded.with_processed(entry.result)?;
+    let record = recorded.record(&entry.extra);
+    let stamp = plugin_entry_stamp(entry.key.clone(), record.clone());
+    // The result counts, because it lists the files each checkout processed.
+    let id = hash_array(vec![
+        Some(entry.slot.clone()),
+        Some(stamp.clone()),
+        Some(entry.only_root.clone().unwrap_or_default()),
+        Some(entry.result.clone()),
+    ]);
+    store_at(db, &id, &record, recorded.stats(), &entry, now())?;
+    Ok(StoredPluginEntry {
+        stamp: Some(stamp),
+        refused: None,
+    })
 }
 
 fn store_at(
@@ -451,6 +472,7 @@ mod tests {
             result: format!("result {id}"),
             workspace_root: workspace_root.into(),
             plugin_caches: "[]".into(),
+            first_attempt: true,
         };
         (id.into(), entry)
     }
@@ -599,12 +621,15 @@ mod tests {
     fn holds_off_longer_once_a_failure_repeats_or_lasts() {
         let cache = cache();
         let holds_off = |slot: &str, at: i64| cache.holds_off_at(slot, "/a", at).unwrap();
-        cache.record_failure_at("slot", "/a", false, 0).unwrap();
+        let fail = |slot: &str, lasting: bool| {
+            record_failure_at(&cache.db, slot, "/a", lasting, 0).unwrap();
+        };
+        fail("slot", false);
         assert!(holds_off("slot", FIRST_FAILURE_HOLD_SECS - 1));
         assert!(!holds_off("slot", FIRST_FAILURE_HOLD_SECS));
 
-        cache.record_failure_at("slot", "/a", false, 0).unwrap();
-        cache.record_failure_at("lasting", "/a", true, 0).unwrap();
+        fail("slot", false);
+        fail("lasting", true);
         for slot in ["slot", "lasting"] {
             assert!(holds_off(slot, FAILURES_HOLD_SECS - 1));
             assert!(!holds_off(slot, FAILURES_HOLD_SECS));

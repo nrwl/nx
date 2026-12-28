@@ -8,7 +8,7 @@ mod recorder;
 mod snapshot;
 
 pub use read_log::CallTrace;
-pub use recorder::{RecordingDirs, RecordingOptions, record_call};
+pub use recorder::{RecordedPaths, RecordingDirs, RecordingOptions, record_call};
 use std::path::{MAIN_SEPARATOR, Path};
 
 /// What `path` is below `dir`, empty for `dir` itself, or `None` elsewhere. Both

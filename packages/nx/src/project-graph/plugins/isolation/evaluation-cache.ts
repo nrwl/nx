@@ -96,8 +96,9 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * process that never comes through here. Either way, the next call runs with
  * plugin caches off. The cache files are not inputs, because every call
  * rewrites them. Nor is Nx's index of the workspace's files, which a worker
- * loads to glob or hash any of them and every edit changes. So a file added
- * outside the project roots is missed when a plugin only globs for it.
+ * loads to glob or hash any of them and every edit changes. So a plugin must
+ * open or report each file it depends on. A change to one it only hashes through
+ * Nx is missed, as is a new file outside the project roots it only globs for.
  *
  * Entries hold in any checkout and on any machine, except one whose result
  * names the workspace root, which holds only under that root. Paths are stored
@@ -748,7 +749,8 @@ class EntryStore<T, Extra extends object = object> {
    * Fingerprints what `call` touched and stores its result as this checkout's
    * baseline, both off this thread. Answers the entry's stamp, or `null` when it
    * cannot be stored, as when a path changed after the call could first have
-   * seen it. `result` is the JSON of `{ result }`.
+   * seen it. `result` is the JSON of `{ result }`. With `firstAttempt`, a result
+   * that cannot be stored starts the wait `holdsOff` reports.
    */
   async store(
     { key, env, contextFields }: EntryHeader & { key: string },
@@ -756,7 +758,8 @@ class EntryStore<T, Extra extends object = object> {
     options: Omit<RecordingOptions, 'loadStartedNs'>,
     extra: Extra,
     pluginCaches: Array<[path: string, fingerprint: string]>,
-    result: string
+    result: string,
+    firstAttempt: boolean
   ): Promise<string | null> {
     const onlyRoot = namesWorkspaceRoot(result) ? workspaceRoot : undefined;
     const stored = withPluginCache(
@@ -774,6 +777,7 @@ class EntryStore<T, Extra extends object = object> {
             result,
             workspaceRoot,
             pluginCaches: JSON.stringify(pluginCaches),
+            firstAttempt,
           },
           call.trace,
           { ...options, loadStartedNs: call.loadStartedNs },
@@ -787,7 +791,10 @@ class EntryStore<T, Extra extends object = object> {
         ),
       null
     );
-    if (!stored) return null;
+    if (!stored) {
+      if (firstAttempt) this.recordFailure(false);
+      return null;
+    }
     try {
       const { stamp, refused } = await handOver(stored);
       if (refused) {
@@ -869,7 +876,8 @@ export class LoadResultCache<T> {
       { startedNs },
       {},
       [],
-      serialized
+      serialized,
+      false
     );
   }
 }
@@ -882,7 +890,7 @@ export type CachedHook =
 interface NewEntry<Extra extends object> {
   /** The JSON of `{ result }`, since the host changes what plugins answer. */
   result: string;
-  extra: Extra | Promise<Extra>;
+  extra: () => Extra | Promise<Extra>;
   contextFields?: string[];
   toProcess?: HashedFiles;
 }
@@ -893,8 +901,6 @@ interface NewEntry<Extra extends object> {
  * or listed are unchanged.
  */
 class HookCache<T, Extra extends object = object> {
-  /** Whether a call did what no later one can be stored for either. */
-  private neverStorable = false;
   protected readonly entries: EntryStore<T, Extra>;
   protected readonly identity: string[];
 
@@ -962,8 +968,12 @@ class HookCache<T, Extra extends object = object> {
     return this.entries.holdsOff();
   }
 
-  recordUnstored(untraced: boolean): void {
-    this.entries.recordFailure(untraced || this.neverStorable);
+  /**
+   * Notes such a call that never reached `store`, which notes its own. With
+   * `lasting`, no later call can be stored either.
+   */
+  recordUnstored(lasting: boolean): void {
+    this.entries.recordFailure(lasting);
   }
 
   /**
@@ -1014,7 +1024,7 @@ class HookCache<T, Extra extends object = object> {
       logger.verbose(
         `[plugin-evaluation-cache] not caching ${this.plugin}: a build daemon did its work, and its reads are not traced`
       );
-      this.neverStorable = true;
+      if (bypassedPluginCaches) this.recordUnstored(true);
       return null;
     }
     const touched = call.trace.pluginCaches(workspaceDataDirectory);
@@ -1038,7 +1048,7 @@ class HookCache<T, Extra extends object = object> {
       logger.verbose(
         `[plugin-evaluation-cache] not caching ${this.plugin}: it read ${foreign} with plugin caches off`
       );
-      this.neverStorable = true;
+      this.recordUnstored(true);
       return null;
     }
     // Taken now, as the call left them. The environment and the plugin's caches
@@ -1059,9 +1069,10 @@ class HookCache<T, Extra extends object = object> {
       { key, env, contextFields },
       call,
       { startedNs: callStartedNs, carried: previous?.record, toProcess },
-      await extra,
+      await extra(),
       cacheFingerprints,
-      result
+      result,
+      bypassedPluginCaches
     );
   }
 }
@@ -1192,6 +1203,7 @@ export class CreateNodesCache extends HookCache<
     const files = [...configFiles].sort();
     const projectRoots = projectRootsOf(results);
     const serialized = JSON.stringify({ result: results });
+    const scope = contextScope(context);
     const call = await reads;
     if (!call) return false;
     const extra = async () => ({
@@ -1204,8 +1216,8 @@ export class CreateNodesCache extends HookCache<
       ),
     });
     const stamp = await this.storeEntry(
-      contextScope(context),
-      { result: serialized, extra: extra() },
+      scope,
+      { result: serialized, extra },
       call,
       callStartedNs,
       bypassedPluginCaches
@@ -1473,7 +1485,7 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
       scope,
       {
         result: serialized,
-        extra: {},
+        extra: () => ({}),
         contextFields: fields,
         toProcess: {
           root: context.workspaceRoot,
@@ -1542,7 +1554,7 @@ export class CreateMetadataCache extends HookCache<ProjectsMetadata> {
     if (!call) return false;
     const stamp = await this.storeEntry(
       scope,
-      { result: serialized, extra: {} },
+      { result: serialized, extra: () => ({}) },
       call,
       callStartedNs,
       bypassedPluginCaches

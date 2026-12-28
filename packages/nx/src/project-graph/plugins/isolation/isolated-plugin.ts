@@ -1003,7 +1003,7 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
       canCarryForward(): boolean;
       forget(): void;
       isUnstorable(): boolean;
-      recordUnstored(untraced: boolean): void;
+      recordUnstored(lasting: boolean): void;
     },
     send: (trace: {
       traceId?: string;
@@ -1098,6 +1098,14 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
             logger.verbose(
               `[isolated-plugin] not caching ${hook} results for "${this.name}": the read trace is incomplete`
             );
+            if (bypassPluginCaches) cache.recordUnstored(true);
+            return null;
+          }
+          // The entry's key is taken from the environment after this.
+          if (!this.envHeldSince(envGeneration)) {
+            logger.verbose(
+              `[isolated-plugin] not caching ${hook} results for "${this.name}": the environment changed as its trace was read`
+            );
             return null;
           }
           recorded = { trace, env: envReads, loadStartedNs };
@@ -1115,17 +1123,15 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
             logger.verbose(
               `[isolated-plugin] could not cache ${hook} results for "${this.name}": ${e}`
             );
+            if (bypassPluginCaches) cache.recordUnstored(!recorded);
           }
           return false;
         };
         recording = record().then((stored) => {
-          if (bypassPluginCaches && !stored) {
-            cache.recordUnstored(!recorded);
-            if (cache.isUnstorable()) {
-              logger.verbose(
-                `[isolated-plugin] not caching ${hook} for "${this.name}" for a while: a fresh worker could not record it`
-              );
-            }
+          if (bypassPluginCaches && !stored && cache.isUnstorable()) {
+            logger.verbose(
+              `[isolated-plugin] not caching ${hook} for "${this.name}" for a while: a fresh worker could not record it`
+            );
           }
           return stored;
         });

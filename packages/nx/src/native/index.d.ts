@@ -1757,6 +1757,8 @@ export interface NewPluginCacheEntry {
   result: string
   workspaceRoot: string
   pluginCaches: string
+  /** Whether to note a failure when it cannot be stored, as `recordFailure` does. */
+  firstAttempt: boolean
 }
 
 /** Starts the queue's cursor where JS's `output` left it, as the queue takes over */
