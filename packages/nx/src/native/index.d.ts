@@ -2758,6 +2758,14 @@ export interface UpfrontHashingOptions {
   skipHashDetails: boolean
 }
 
+/** The envs the tasks were hashed with, for the JS orchestrator to run them with */
+export declare function upfrontTaskEnvs(handle: ExternalObject<UpfrontHashing>): UpfrontTaskEnvs
+
+export interface UpfrontTaskEnvs {
+  envs: Array<Record<string, string>>
+  envIndexByTask: Record<string, number>
+}
+
 export declare function validateOutputs(outputs: Array<string>): void
 
 export interface WatchEvent {

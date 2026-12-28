@@ -15,10 +15,12 @@ import {
   NxTaskHistory,
   TaskDetails,
   type TaskInputInfo,
+  upfrontTaskEnvs,
 } from '../native';
 import { ProjectGraphBuilder } from '../project-graph/project-graph-builder';
 import { retrieveWorkspaceFiles } from '../project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';
+import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 import { getTaskIOService } from '../tasks-runner/task-io-service';
 import {
   consumeMessagesFromSocket,
@@ -30,6 +32,7 @@ import { getDbConnection } from '../utils/db-connection';
 import { nxVersion } from '../utils/versions';
 import {
   hashTasksThatDoNotDependOnOutputsOfOtherTasks,
+  keepUpfrontTaskEnvs,
   upfrontHashesOf,
 } from './hash-task';
 import { DaemonBasedTaskHasher, InProcessTaskHasher } from './task-hasher';
@@ -90,6 +93,8 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
   const savedEnv: Record<string, string | undefined> = {};
   const inputsSeen: TaskInputInfo[] = [];
   let subscribedToInputs = false;
+  /** What the last `hash` call hashed and what it returned */
+  let last: { tasks: Task[]; deferred: Set<string> };
   let tempFs: TempFs;
   let projectGraph: ProjectGraph;
   let rustReferences: NxWorkspaceFilesExternals;
@@ -342,6 +347,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     expect(rustDriver[other]).toBe(callsBefore[other]);
 
     const tasks = Object.values(taskGraph.tasks);
+    last = { tasks, deferred };
     const hashed = tasks.filter((task) => task.hash);
     // Only a Rust driver leaves the native orchestrator what it hashed
     const upfront = upfrontHashesOf(deferred);
@@ -558,6 +564,43 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       expect(deferred).toEqual(['app:typecheck']);
       expect(recorded).toEqual(['app:build']);
       expect(hashes['lib:build'].hash).toBeUndefined();
+    });
+
+    it('should have the JS orchestrator run each task with the env it hashed with', async () => {
+      const args = { targets: allTargets };
+      await hash('js', hashing, args);
+      const envsBefore = new Map(
+        last.tasks.map((task) => [
+          task.id,
+          getTaskSpecificEnv(task, projectGraph),
+        ])
+      );
+      await hash('rust', hashing, args);
+      const { envIndexByTask } = upfrontTaskEnvs(
+        upfrontHashesOf(last.deferred).handle
+      );
+      const hashed = last.tasks.filter((task) => task.hash);
+      expect(hashed).not.toEqual([]);
+      for (const task of hashed) {
+        expect(envIndexByTask).toHaveProperty([task.id]);
+      }
+      // A custom hasher's task is no candidate, so Rust read no env for it
+      expect(envIndexByTask).not.toHaveProperty(['app:custom']);
+
+      keepUpfrontTaskEnvs(last.deferred);
+
+      for (const task of last.tasks) {
+        const before = envsBefore.get(task.id);
+        const env = getTaskSpecificEnv(task, projectGraph);
+        if (task.id in envIndexByTask) {
+          expect(env).not.toBe(before);
+          expect(withoutDriverSwitch({ env })).toEqual(
+            withoutDriverSwitch({ env: before })
+          );
+        } else {
+          expect(env).toBe(before);
+        }
+      }
     });
   });
 
