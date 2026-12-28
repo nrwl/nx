@@ -27,13 +27,13 @@ export const createDependencies: CreateDependencies<
   context: CreateDependenciesContext
 ) => {
   const files = await globWithWorkspaceContext(
-    workspaceRoot,
-    Array.from(GRADLEW_FILES)
+    context.workspaceRoot,
+    Array.from(GRADLEW_FILES, (file) => `**/${file}`)
   );
   const { gradlewFiles } = splitConfigFiles(files);
   await populateProjectGraph(
     context.workspaceRoot,
-    gradlewFiles.map((file) => join(workspaceRoot, file)),
+    gradlewFiles.map((file) => join(context.workspaceRoot, file)),
     options,
     true
   );

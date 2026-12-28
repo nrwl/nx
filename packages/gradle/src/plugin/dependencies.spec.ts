@@ -1,10 +1,14 @@
+import { join } from 'node:path';
 import { DependencyType } from '@nx/devkit';
+import { minimatch } from 'minimatch';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 
 let tempFs: TempFs;
 
 describe('@nx/gradle/plugin/dependencies', () => {
   let createDependencies: typeof import('./dependencies').createDependencies;
+  let populateProjectGraph: ReturnType<typeof vi.fn>;
+  let globbed: string[];
   let reportDependencies: Array<{
     source: string;
     target: string;
@@ -14,10 +18,12 @@ describe('@nx/gradle/plugin/dependencies', () => {
   beforeEach(async () => {
     tempFs = new TempFs('gradle-dependencies');
     reportDependencies = [];
+    populateProjectGraph = vi.fn().mockResolvedValue(undefined);
+    globbed = ['gradlew'];
 
     vi.resetModules();
     vi.doMock('./utils/get-project-graph-from-gradle-plugin', () => ({
-      populateProjectGraph: vi.fn().mockResolvedValue(undefined),
+      populateProjectGraph,
       getCurrentProjectGraphReport: () => ({
         nodes: {},
         dependencies: reportDependencies,
@@ -25,7 +31,8 @@ describe('@nx/gradle/plugin/dependencies', () => {
     }));
     vi.doMock('@nx/devkit/internal', async () => ({
       ...(await vi.importActual<any>('@nx/devkit/internal')),
-      globWithWorkspaceContext: vi.fn().mockResolvedValue(['gradlew']),
+      globWithWorkspaceContext: async (_: string, globs: string[]) =>
+        globbed.filter((file) => globs.some((glob) => minimatch(file, glob))),
     }));
     vi.doMock('@nx/devkit', async () => {
       const actual = await vi.importActual<any>('@nx/devkit');
@@ -55,6 +62,16 @@ describe('@nx/gradle/plugin/dependencies', () => {
       filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
       nxJsonConfiguration: {},
     }) as any;
+
+  it('runs every wrapper createNodes does', async () => {
+    globbed = ['gradlew', 'nested/gradlew'];
+
+    await createDependencies({}, contextWith({}));
+
+    expect(populateProjectGraph.mock.calls[0][1]).toEqual(
+      globbed.map((file) => join(tempFs.tempDir, file))
+    );
+  });
 
   it('records an edge as static when the source project owns the build file', async () => {
     await tempFs.createFiles({ 'build.gradle': '', gradlew: '' });

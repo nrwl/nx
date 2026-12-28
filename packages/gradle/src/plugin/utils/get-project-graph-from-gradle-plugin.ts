@@ -12,14 +12,19 @@ import {
   writeJsonFile,
 } from '@nx/devkit';
 
-import { gradleConfigAndTestGlob } from '../../utils/split-config-files';
+import {
+  gradleConfigAndTestGlob,
+  splitConfigFiles,
+} from '../../utils/split-config-files';
 import { nxVersion } from '../../utils/versions';
 import { getNxProjectGraphLines } from './get-project-graph-lines';
 import { GradlePluginOptions, normalizeOptions } from './gradle-plugin-options';
 import { getMachineConfigFiles } from './machine-config-files';
 import {
+  globWithWorkspaceContext,
   hashFile,
   hashWithWorkspaceContext,
+  type ReportedInputs,
   runWithReportedInputs,
   workspaceDataDirectory,
   hashObject,
@@ -137,14 +142,37 @@ export async function populateProjectGraph(
   reuseLoaded = false
 ): Promise<void> {
   const normalizedOptions = normalizeOptions(options);
-  const machineConfig = getMachineConfigFiles(gradlewFiles);
+  const configFiles = await globWithWorkspaceContext(workspaceRoot, [
+    gradleConfigAndTestGlob,
+  ]);
+  // Every wrapper counts, because the hooks can be given different ones and must
+  // agree on the hash.
+  const machineConfig = getMachineConfigFiles(
+    splitConfigFiles(configFiles).gradlewFiles.map((file) =>
+      join(workspaceRoot, file)
+    )
+  );
+  const inputs: ReportedInputs = {
+    paths: [
+      ...configFiles.map((file) => join(workspaceRoot, file)),
+      ...machineConfig.paths,
+    ],
+    directories: machineConfig.directories,
+  };
   const gradleConfigHash = hashArray([
     await hashWithWorkspaceContext(workspaceRoot, [gradleConfigAndTestGlob]),
     hashObject(normalizedOptions),
     process.env.CI,
-    ...machineConfig.paths.map((path) => hashFile(path)),
+    // `hashArray` drops nulls, which would hide a file moving from one path to another.
+    ...machineConfig.paths.map((path) => hashFile(path) ?? '-'),
   ]);
+  const reportReuse = () =>
+    runWithReportedInputs(
+      async () => {},
+      () => inputs
+    );
   if (reuseLoaded && projectGraphReportHash === gradleConfigHash) {
+    await reportReuse();
     return;
   }
   const cached = readProjectGraphReportCache(
@@ -154,6 +182,7 @@ export async function populateProjectGraph(
   if (cached) {
     projectGraphReportCache = cached;
     projectGraphReportHash = gradleConfigHash;
+    await reportReuse();
     return;
   }
 
@@ -197,11 +226,7 @@ export async function populateProjectGraph(
           reportFiles: findReportFiles(lines),
         };
       },
-      ({ reportFiles }) => ({
-        paths: [...gradlewFiles, ...machineConfig.paths],
-        directories: machineConfig.directories,
-        outputs: reportFiles,
-      })
+      ({ reportFiles }) => ({ ...inputs, outputs: reportFiles })
     ));
   } catch (e) {
     if (

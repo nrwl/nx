@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-import { rmSync } from 'node:fs';
+import { renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import {
@@ -34,9 +34,9 @@ describe('populateProjectGraph', () => {
   const gradlew = () => join(tempFs.tempDir, 'gradlew');
   const reportFile = () => join(tempFs.tempDir, 'build/nx/app.json');
 
-  function populate(reuseLoaded?: boolean) {
+  function populate(reuseLoaded?: boolean, gradlewFiles = [gradlew()]) {
     resetWorkspaceContext();
-    return populateProjectGraph(tempFs.tempDir, [gradlew()], {}, reuseLoaded);
+    return populateProjectGraph(tempFs.tempDir, gradlewFiles, {}, reuseLoaded);
   }
 
   beforeEach(async () => {
@@ -79,6 +79,7 @@ describe('populateProjectGraph', () => {
     expect(recorded.paths).toEqual(
       expect.arrayContaining([
         gradlew(),
+        join(tempFs.tempDir, 'build.gradle'),
         join(tempFs.tempDir, 'home/gradle.properties'),
         join(tempFs.tempDir, 'local.properties'),
       ])
@@ -95,6 +96,47 @@ describe('populateProjectGraph', () => {
 
     vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'false');
     await populate();
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
+  });
+
+  it('should report its inputs when it reuses a report', async () => {
+    await populate();
+    const inputs = { ...recorded, outputs: undefined };
+
+    recorded = undefined;
+    await populate(true);
+    expect(recorded).toEqual(inputs);
+
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'true');
+    recorded = undefined;
+    await populate();
+    expect(recorded).toEqual(inputs);
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(1);
+  });
+
+  it('should keep the loaded report when given fewer of the wrappers', async () => {
+    await tempFs.createFiles({
+      'nested/gradlew': '',
+      'nested/local.properties': 'sdk.dir=/sdk',
+    });
+    await populate(false, [gradlew(), join(tempFs.tempDir, 'nested/gradlew')]);
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
+
+    await populate(true);
+    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
+  });
+
+  it('should not reuse a report once local.properties moves to another build', async () => {
+    await tempFs.createFiles({
+      'nested/gradlew': '',
+      'local.properties': 'sdk.dir=/sdk',
+    });
+    await populate();
+    renameSync(
+      join(tempFs.tempDir, 'local.properties'),
+      join(tempFs.tempDir, 'nested/local.properties')
+    );
+    await populate(true);
     expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
   });
 
