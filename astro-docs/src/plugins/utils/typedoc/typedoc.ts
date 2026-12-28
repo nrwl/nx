@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -96,7 +97,9 @@ export function setupTypeDoc(logger: LoaderContext['logger']) {
   const defaultTypedocOptions: Partial<TypeDocOptions> & {
     [key: string]: unknown;
   } = {
-    plugin: ['typedoc-plugin-markdown'],
+    // typedoc requires a plugin name from its own folder, where pnpm's global
+    // virtual store does not link this plugin.
+    plugin: [createRequire(import.meta.url).resolve('typedoc-plugin-markdown')],
     disableSources: true,
     theme: 'nx-markdown-theme',
     readme: 'none',
