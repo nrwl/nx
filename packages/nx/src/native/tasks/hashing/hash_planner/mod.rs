@@ -132,12 +132,14 @@ impl HashPlanner {
             .get_or_init(|| self.project_by_root().keys().cloned().collect())
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn project_graph(&self) -> &HashingProjectGraph {
         &self.project_graph
     }
 
     /// Whether the task's own inputs read a dependency's outputs. One whose
     /// inputs do not expand is left to planning, which reports why.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn has_deps_outputs(&self, task: &Task) -> bool {
         get_inputs(task, &self.project_graph, &self.nx_json)
             .is_ok_and(|inputs| !inputs.deps_outputs.is_empty())
