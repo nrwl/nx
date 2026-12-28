@@ -1538,17 +1538,20 @@ describe('CreateNodesCache', () => {
     const pluginCache = join(dataDir, 'gradle.json');
     writeFileSync(pluginCache, '{}');
     const record = vi.spyOn(PluginCache.prototype, 'recordFailure');
-    await cache.store(
-      configFiles,
-      context,
-      [...results],
-      t([a, pluginCache]),
-      later(),
-      true
-    );
-    expect(cache.canCarryForward()).toBe(false);
-    expect(record.mock.calls.map(([, , lasting]) => lasting)).toEqual([true]);
-    record.mockRestore();
+    try {
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a, pluginCache]),
+        later(),
+        true
+      );
+      expect(cache.canCarryForward()).toBe(false);
+      expect(record.mock.calls.map(([, , lasting]) => lasting)).toEqual([true]);
+    } finally {
+      record.mockRestore();
+    }
   });
 
   describe('a cache file the plugin wrote with caches off', () => {
@@ -2059,6 +2062,21 @@ describe('CreateNodesCache', () => {
       expect(await cache.lookup(configFiles, context)).toEqual(results);
 
       writeFileSync(join(listed, 'two.txt'), '2');
+      expect(await cache.lookup(configFiles, context)).toBeNull();
+    });
+
+    it('should miss when a listed directory loses an entry', async () => {
+      await cache.store(
+        configFiles,
+        context,
+        [...results],
+        t([a], [listed]),
+        later(),
+        true
+      );
+      expect(await cache.lookup(configFiles, context)).toEqual(results);
+
+      rmSync(join(listed, 'one.txt'));
       expect(await cache.lookup(configFiles, context)).toBeNull();
     });
 
