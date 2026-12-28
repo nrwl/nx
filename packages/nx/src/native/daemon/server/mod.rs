@@ -33,6 +33,7 @@ use interprocess::local_socket::{GenericFilePath, ListenerOptions, ToFsName};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
+use crate::daemon::log_rotation::start_daemon_log_rotation;
 use crate::utils::socket_path::{SocketKind, socket_dir_details};
 use crate::workspace::context::{WorkspaceContext, WorkspaceContextOptions};
 use nx_ipc::framing::{Format, FrameError, deserialize, format_of, max_message_size, read_frame};
@@ -114,6 +115,7 @@ async fn serve(args: DaemonArgs, launcher: HostLauncher) -> i32 {
         log(format!("Could not create {}: {e}", daemon_dir.display()));
         return 1;
     }
+    start_daemon_log_rotation(daemon_dir.join("daemon.log"));
     let socket_path = match socket_dir_details(SocketKind::Daemon, &args.workspace_root, None) {
         Ok(details) if !details.path.is_empty() => PathBuf::from(details.path),
         Ok(details) => {
