@@ -328,7 +328,7 @@ Co-authored-by: Jim <Jimbo> Doe <jim@example.com>`)
     ])('should read the footer "%s" as breaking: %s', (footer, isBreaking) => {
       const commit = parseGitCommit({
         message: 'feat(lib): drop the old api',
-        body: `Some context.\n\n${footer}\n"\n\nM\tlibs/lib/src/index.ts\n`,
+        body: `Some context.\n\n${footer}\n`,
         shortHash: 'abc123',
         author: { name: 'Test Author', email: 'test@example.com' },
       });

@@ -45,7 +45,7 @@ describe('ChangelogRenderer', () => {
           email: 'jh@example.com',
         },
       ],
-      body: '"\n\nM\tpackages/pkg-a/src/index.ts\nM\tpackages/pkg-b/src/index.ts\n"',
+      body: '',
       description: 'all packages fixed',
       type: 'fix',
       scope: '',
@@ -67,7 +67,7 @@ describe('ChangelogRenderer', () => {
           email: 'jh@example.com',
         },
       ],
-      body: '"\n\nM\tpackages/pkg-b/src/index.ts\n"',
+      body: '',
       description: 'and another new capability',
       type: 'feat',
       scope: 'pkg-b',
@@ -89,7 +89,7 @@ describe('ChangelogRenderer', () => {
           email: 'jh@example.com',
         },
       ],
-      body: '"\n\nM\tpackages/pkg-a/src/index.ts\n"',
+      body: '',
       description: 'new hotness',
       type: 'feat',
       scope: 'pkg-a',
@@ -111,7 +111,7 @@ describe('ChangelogRenderer', () => {
           email: 'jh@example.com',
         },
       ],
-      body: '"\n\nM\tpackages/pkg-b/src/index.ts\n"',
+      body: '',
       description: 'brand new thing',
       type: 'feat',
       scope: 'pkg-b',
@@ -133,7 +133,7 @@ describe('ChangelogRenderer', () => {
           email: 'jh@example.com',
         },
       ],
-      body: '"\n\nM\tpackages/pkg-a/src/index.ts\n',
+      body: '',
       description: 'squashing bugs',
       type: 'fix',
       scope: 'pkg-a',
@@ -199,7 +199,7 @@ describe('ChangelogRenderer', () => {
                   email: '',
                 },
               ],
-              body: '"\n\nM\tpackages/pkg-a/src/index.ts\n"',
+              body: '',
               description: 'a change with no author email',
               type: 'fix',
               scope: 'pkg-a',
@@ -270,7 +270,7 @@ describe('ChangelogRenderer', () => {
                   email: '198982749+Copilot@users.noreply.github.com',
                 },
               ],
-              body: '"\n\nM\tpackages/pkg-a/src/index.ts\n"',
+              body: '',
               description: 'a change co-authored by agents',
               type: 'fix',
               scope: 'pkg-a',
@@ -316,7 +316,7 @@ describe('ChangelogRenderer', () => {
                   email: 'mallory@example.com',
                 },
               ],
-              body: '"\n\nM\tpackages/pkg-a/src/index.ts\n"',
+              body: '',
               description: 'a change',
               type: 'fix',
               scope: 'pkg-a',
@@ -552,7 +552,7 @@ describe('ChangelogRenderer', () => {
                 email: 'author-1@example.com',
               },
             ],
-            body: '"\n\nM\tpackages/pkg-a/src/index.ts\nM\tpackages/pkg-b/src/index.ts\n"',
+            body: '',
             description: 'all packages fixed',
             type: 'fix',
             scope: '',
@@ -574,7 +574,7 @@ describe('ChangelogRenderer', () => {
                 email: 'author-2@example.com',
               },
             ],
-            body: '"\n\nM\tpackages/pkg-b/src/index.ts\n"',
+            body: '',
             description: 'and another new capability',
             type: 'feat',
             scope: 'pkg-b',
@@ -596,7 +596,7 @@ describe('ChangelogRenderer', () => {
                 email: 'author-3@example.com',
               },
             ],
-            body: '"\n\nM\tpackages/pkg-a/src/index.ts\n"',
+            body: '',
             description: 'new hotness',
             type: 'feat',
             scope: 'pkg-a',
@@ -618,7 +618,7 @@ describe('ChangelogRenderer', () => {
                 email: 'author-4@example.com',
               },
             ],
-            body: '"\n\nM\tpackages/pkg-b/src/index.ts\n"',
+            body: '',
             description: 'brand new thing',
             type: 'feat',
             scope: 'pkg-b',
@@ -640,7 +640,7 @@ describe('ChangelogRenderer', () => {
                 email: 'author-5@example.com',
               },
             ],
-            body: '"\n\nM\tpackages/pkg-a/src/index.ts\n',
+            body: '',
             description: 'squashing bugs',
             type: 'fix',
             scope: 'pkg-a',
@@ -795,7 +795,7 @@ describe('ChangelogRenderer', () => {
                 email: 'jh@example.com',
               },
             ],
-            body: 'This reverts commit 6d68236d467812aba4557a2bc7f667157de80fdb.\n"\n\nM\tpackages/js/src/generators/release-version/release-version.spec.ts\nM\tpackages/js/src/generators/release-version/release-version.ts\n',
+            body: 'This reverts commit 6d68236d467812aba4557a2bc7f667157de80fdb.\n',
             description:
               'Revert "fix(release): do not update dependents when they already use "*" (#20607)"',
             type: 'revert',
@@ -852,7 +852,7 @@ describe('ChangelogRenderer', () => {
                 email: 'jh@example.com',
               },
             ],
-            body: 'This reverts commit 6d68236d467812aba4557a2bc7f667157de80fdb.\n"\n\nM\tpackages/js/src/generators/release-version/release-version.spec.ts\nM\tpackages/js/src/generators/release-version/release-version.ts\n',
+            body: 'This reverts commit 6d68236d467812aba4557a2bc7f667157de80fdb.\n',
             description:
               'Revert "fix(release): do not update dependents when they already use "*" (#20607)"',
             type: 'revert',
@@ -879,7 +879,7 @@ describe('ChangelogRenderer', () => {
                 email: 'jh@example.com',
               },
             ],
-            body: '"\n\nM\tpackages/js/src/generators/release-version/release-version.spec.ts\nM\tpackages/js/src/generators/release-version/release-version.ts\n',
+            body: '',
             description: 'do not update dependents when they already use "*"',
             type: 'fix',
             scope: 'release',
@@ -926,9 +926,7 @@ describe('ChangelogRenderer', () => {
               email: 'jh@example.com',
             },
           ],
-          body:
-            'M\tpackages/rxjs/src/internal/observable/dom/WebSocketSubject.ts\n' +
-            '"',
+          body: '',
           description: 'no longer extends `Subject`.',
           type: 'feat',
           scope: 'WebSocketSubject',
@@ -977,12 +975,7 @@ describe('ChangelogRenderer', () => {
               email: 'jh@example.com',
             },
           ],
-          body:
-            'BREAKING CHANGE: `WebSocketSubject` is no longer `instanceof Subject`. Check for `instanceof WebSocketSubject` instead.\n' +
-            '"\n' +
-            '\n' +
-            'M\tpackages/rxjs/src/internal/observable/dom/WebSocketSubject.ts\n' +
-            '"',
+          body: 'BREAKING CHANGE: `WebSocketSubject` is no longer `instanceof Subject`. Check for `instanceof WebSocketSubject` instead.\n',
           description: 'no longer extends `Subject`.',
           type: 'feat',
           scope: 'WebSocketSubject',
@@ -1030,8 +1023,7 @@ describe('ChangelogRenderer', () => {
           authors: [{ name: 'Test User', email: 'test@example.com' }],
           body:
             'BREAKING CHANGE: The `--legacy-peer-deps` behavior is no longer forced.\n' +
-            'If you need it, configure your package manager to enforce it.\n' +
-            '"\n\nM\tpackages/nx/file.ts\n"',
+            'If you need it, configure your package manager to enforce it.\n',
           description: "don't set legacy-peer-deps by default",
           type: 'fix',
           scope: 'misc',
@@ -1081,8 +1073,7 @@ describe('ChangelogRenderer', () => {
           body:
             'BREAKING CHANGE: First paragraph of explanation.\n\n' +
             'Second paragraph with more details.\n' +
-            'Continued explanation.\n' +
-            '"\n\nM\tfile.ts\n"',
+            'Continued explanation.\n',
           description: 'major refactor',
           type: 'feat',
           scope: 'core',
@@ -1199,29 +1190,7 @@ BREAKING CHANGE: This is a breaking change in the preferred configuration struct
 
 ---------
 
-Co-authored-by: nx-cloud[bot] <71083854+nx-cloud[bot]@users.noreply.github.com>"
-
-M	docs/generated/manifests/new-nx-api.json
-M	docs/generated/packages-metadata.json
-A	docs/generated/packages/nx/migrations/22-0-0-consolidate-release-tag-config.json
-M	e2e/release/src/first-release.test.ts
-M	e2e/release/src/independent-projects.workspaces.test.ts
-M	packages/nx/migrations.json
-M	packages/nx/schemas/nx-schema.json
-M	packages/nx/src/command-line/release/changelog.ts
-M	packages/nx/src/command-line/release/config/config.spec.ts
-M	packages/nx/src/command-line/release/config/config.ts
-M	packages/nx/src/command-line/release/config/filter-release-groups.spec.ts
-M	packages/nx/src/command-line/release/utils/git.spec.ts
-M	packages/nx/src/command-line/release/utils/git.ts
-M	packages/nx/src/command-line/release/utils/release-graph.ts
-M	packages/nx/src/command-line/release/utils/shared.spec.ts
-M	packages/nx/src/command-line/release/utils/shared.ts
-M	packages/nx/src/command-line/release/utils/version-plan-utils.spec.ts
-M	packages/nx/src/config/nx-json.ts
-A	packages/nx/src/migrations/update-22-0-0/consolidate-release-tag-config.spec.ts
-A	packages/nx/src/migrations/update-22-0-0/consolidate-release-tag-config.ts
-"`,
+Co-authored-by: nx-cloud[bot] <71083854+nx-cloud[bot]@users.noreply.github.com>`,
         };
 
         const markdown = await new DefaultChangelogRenderer({
@@ -1256,7 +1225,7 @@ A	packages/nx/src/migrations/update-22-0-0/consolidate-release-tag-config.ts
         `);
       });
 
-      it('should stop the breaking change explanation at trailing PR body sections and metadata', async () => {
+      it('should stop the breaking change explanation at trailing PR body sections', async () => {
         const breakingChangeFollowedByPrBody: ChangelogChange = {
           shortHash: '192f66811',
           authors: [{ name: 'Test User', email: 'test@example.com' }],
@@ -1281,10 +1250,7 @@ Fixes #35910
 
 ---------
 
-Co-authored-by: nx-cloud[bot] <71083854+nx-cloud[bot]@users.noreply.github.com>"
-
-M	packages/angular/src/utils/versions.ts
-"`,
+Co-authored-by: nx-cloud[bot] <71083854+nx-cloud[bot]@users.noreply.github.com>`,
           description: 'support angular v22',
           type: 'feat',
           scope: 'angular',
@@ -1333,8 +1299,7 @@ M	packages/angular/src/utils/versions.ts
           body:
             'BREAKING CHANGE: The old API has been removed.\n' +
             '<!-- internal review note, please ignore -->\n' +
-            'Migrate to the new API instead.\n' +
-            '"\n\nM\tpackages/nx/file.ts\n"',
+            'Migrate to the new API instead.\n',
           description: 'remove the old API',
           type: 'feat',
           scope: 'core',
@@ -1383,8 +1348,7 @@ M	packages/angular/src/utils/versions.ts
           authors: [{ name: 'Test User', email: 'test@example.com' }],
           body:
             'BREAKING CHANGE: The old API has been removed.\r\n' +
-            'Migrate to the new API instead.\rIt is faster.\u2028## 1.1.1\u2029## 1.2.0\n' +
-            '"\n\nM\tpackages/nx/file.ts\n"',
+            'Migrate to the new API instead.\rIt is faster.\u2028## 1.1.1\u2029## 1.2.0\n',
           description: 'remove the old API\r## 2.0.0',
           type: 'feat',
           scope: 'core',
@@ -1431,9 +1395,7 @@ M	packages/angular/src/utils/versions.ts
         const breakingChangeWithHyphenatedToken: ChangelogChange = {
           shortHash: 'def456',
           authors: [{ name: 'Test User', email: 'test@example.com' }],
-          body:
-            'BREAKING-CHANGE: The old API has been removed.\n' +
-            '"\n\nM\tpackages/nx/file.ts\n"',
+          body: 'BREAKING-CHANGE: The old API has been removed.\n',
           description: 'remove the old API',
           type: 'feat',
           scope: 'core',

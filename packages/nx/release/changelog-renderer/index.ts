@@ -533,9 +533,9 @@ export default class DefaultChangelogRenderer {
     const startOfBreakingChange =
       breakingChangeToken.index + breakingChangeToken[0].length;
 
-    // A squash-merged PR body can trail the note with template sections,
-    // trailers, and git metadata. Strip comments (they can appear anywhere),
-    // then keep lines until the first boundary.
+    // A squash-merged PR body can trail the note with template sections and
+    // trailers. Strip comments (they can appear anywhere), then keep lines
+    // until the first boundary.
     const lines = message
       .slice(startOfBreakingChange)
       .replace(HtmlCommentRegex, '')
@@ -559,9 +559,7 @@ export default class DefaultChangelogRenderer {
       /^#{1,6}\s/.test(trimmed) ||
       // Horizontal rule / separator
       /^-{3,}$/.test(trimmed) ||
-      /^Co-authored-by:/i.test(trimmed) ||
-      // Git metadata delimiter following the body
-      trimmed === '"'
+      /^Co-authored-by:/i.test(trimmed)
     );
   }
 
