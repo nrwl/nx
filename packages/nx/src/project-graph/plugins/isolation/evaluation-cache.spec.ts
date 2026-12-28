@@ -1567,21 +1567,30 @@ describe('CreateNodesCache', () => {
         true
       );
 
-    it('should let a call that created it read it back', async () => {
+    // A file added in the tick the call started in counts as already there.
+    const startedBefore = async () => {
       const started = await stampAfter(a);
+      while (startStamp()! <= started) {
+        await new Promise((r) => setTimeout(r, 1));
+      }
+      return started;
+    };
+
+    it('should let a call that created it read it back', async () => {
+      const started = await startedBefore();
       writeFileSync(own, '{}');
       expect(await readOwn(started, [own])).toBe(true);
     });
 
     it('should not store a call that read one another process created', async () => {
-      const started = await stampAfter(a);
+      const started = await startedBefore();
       writeFileSync(own, '{}');
       expect(await readOwn(started, [])).toBe(false);
     });
 
     it('should not store a call that rewrote one already there', async () => {
       writeFileSync(own, '{}');
-      const started = await stampAfter(a);
+      const started = await startedBefore();
       writeFileSync(own, '{"new":true}');
       expect(await readOwn(started, [own])).toBe(false);
     });
