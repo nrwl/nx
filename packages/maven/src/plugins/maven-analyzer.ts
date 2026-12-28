@@ -73,10 +73,11 @@ function hashReportedInputs({
   paths,
   directories = [],
 }: ReportedInputs): string {
+  // `hashArray` drops nulls, which would hide a file moving from one path to another.
   return hashArray([
-    ...paths.map((path) => hashFile(path)),
+    ...paths.map((path) => hashFile(path) ?? '-'),
     ...directories.map((dir) =>
-      existsSync(dir) ? readdirSync(dir).sort().join('/') : null
+      existsSync(dir) ? readdirSync(dir).sort().join('/') : '-'
     ),
   ]);
 }

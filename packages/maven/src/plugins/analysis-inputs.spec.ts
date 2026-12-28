@@ -1,3 +1,4 @@
+import { renameSync } from 'node:fs';
 import type { Mock } from 'vitest';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { runWithReportedInputs } from '@nx/devkit/internal';
@@ -50,6 +51,15 @@ describe('isAnalysisCurrent', () => {
       expect(isAnalysisCurrent(analysis)).toBe(false);
     }
   );
+
+  it('should not hold once a file moves to another path it checked', async () => {
+    const analysis = await analyze();
+    renameSync(
+      `${tempFs.tempDir}/settings.xml`,
+      `${tempFs.tempDir}/toolchains.xml`
+    );
+    expect(isAnalysisCurrent(analysis)).toBe(false);
+  });
 
   it('should hold for a Maven plugin too old to report', async () => {
     expect(isAnalysisCurrent(await analyze(false))).toBe(true);
