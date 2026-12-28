@@ -15,6 +15,7 @@ pub(super) struct TaskProcessor {
     /// Without one, every task hashes through the host
     hashing: Option<Arc<dyn TaskHashing>>,
     collect_task_inputs: bool,
+    skip_hash_details: bool,
     envs: Arc<TaskEnvs>,
     pub(super) hashes: TaskHashes,
     background: Rc<BackgroundJobs>,
@@ -29,6 +30,7 @@ impl TaskProcessor {
         statics: Rc<PerTask<TaskStatic>>,
         hashing: Option<Arc<dyn TaskHashing>>,
         collect_task_inputs: bool,
+        skip_hash_details: bool,
         envs: Arc<TaskEnvs>,
         background: Rc<BackgroundJobs>,
     ) -> Self {
@@ -40,6 +42,7 @@ impl TaskProcessor {
             statics,
             hashing,
             collect_task_inputs,
+            skip_hash_details,
             envs,
             hashes,
             background,

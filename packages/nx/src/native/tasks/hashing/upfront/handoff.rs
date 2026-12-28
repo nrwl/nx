@@ -12,6 +12,8 @@ pub struct UpfrontHashing {
     pub envs: EnvsReadUpfront,
     /// The hash of each task hashed up front
     pub hashes: HashMap<String, String>,
+    /// Nothing reads `task.hashDetails`, for the hashes of the run too
+    pub skip_hash_details: bool,
 }
 
 /// What a driver returns: `hashes`, each hashed task's `Hash`, and the

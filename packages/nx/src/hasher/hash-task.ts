@@ -53,7 +53,9 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   tasksDetails: TaskDetails | null,
   ultracacheConfigurations?: UltracacheConfigurations,
   /** The tasks to hash; an agent runs a few tasks of a larger task graph. */
-  tasks?: Task[]
+  tasks?: Task[],
+  /** For a run where nothing reads `task.hashDetails`, which the Rust drivers then leave unset. */
+  skipHashDetails = false
 ): Promise<Set<string>> {
   performance.mark('hashMultipleTasks:start');
 
@@ -67,7 +69,8 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
         taskGraph,
         tasksDetails,
         ultracacheConfigurations,
-        tasks
+        tasks,
+        skipHashDetails
       )
     : daemonHashing
       ? await hashTasksUpfrontInRustThroughDaemon(
@@ -77,7 +80,8 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
           nxJson,
           tasksDetails,
           ultracacheConfigurations,
-          tasks
+          tasks,
+          skipHashDetails
         )
       : await hashTasksUpfrontInJs(
           hasher,
@@ -110,7 +114,8 @@ function hashTasksUpfrontInRust(
   taskGraph: TaskGraph,
   tasksDetails: TaskDetails | null,
   ultracacheConfigurations: UltracacheConfigurations | undefined,
-  subset: Task[] | undefined
+  subset: Task[] | undefined,
+  skipHashDetails: boolean
 ): Set<string> {
   const tasks = subset ?? Object.values(taskGraph.tasks);
   const projects =
@@ -142,6 +147,7 @@ function hashTasksUpfrontInRust(
       overrides,
       env: process.env as Record<string, string>,
       cwd: process.cwd(),
+      skipHashDetails,
     },
     ultracacheConfigurations,
     hasherConfigurations,
@@ -162,7 +168,8 @@ async function hashTasksUpfrontInRustThroughDaemon(
   nxJson: NxJsonConfiguration,
   tasksDetails: TaskDetails | null,
   ultracacheConfigurations: UltracacheConfigurations | undefined,
-  subset: Task[] | undefined
+  subset: Task[] | undefined,
+  skipHashDetails: boolean
 ): Promise<Set<string>> {
   const tasks = subset ?? Object.values(taskGraph.tasks);
   const projects =
@@ -192,6 +199,7 @@ async function hashTasksUpfrontInRustThroughDaemon(
         runnerOptions: runnerOptions ?? null,
         taskGraph: pruneTaskGraph(taskGraph),
         ultracacheConfigurationsVersion,
+        skipHashDetails,
       },
       ultracacheConfigurations,
       tasksDetails ?? undefined

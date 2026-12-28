@@ -44,12 +44,14 @@ pub struct UpfrontHashingOptions {
     pub env: HashMap<String, String>,
     /// `process.cwd()`
     pub cwd: String,
+    /// Nothing reads `task.hashDetails`: no Nx Cloud runner, no `postTasksExecution`
+    pub skip_hash_details: bool,
 }
 
 /// Hashes the tasks that need no other task's outputs and records their
 /// details. A task left out of `hashes` hashes at run time.
 #[napi(
-    ts_return_type = "{ hashes: Record<string, import('../hasher/task-hasher').Hash>; handle: ExternalObject<UpfrontHashing> }"
+    ts_return_type = "{ hashes: Record<string, UpfrontHash>; handle: ExternalObject<UpfrontHashing> }"
 )]
 pub fn hash_tasks_upfront_in_process(
     hasher: &TaskHasher,
@@ -85,6 +87,7 @@ pub fn hash_tasks_upfront_in_process(
             .unwrap_or(&[]),
         cwd: options.cwd,
         collect_inputs: has_task_input_subscribers(),
+        skip_hash_details: options.skip_hash_details,
     };
     let hashes = hashing.hash(&candidates, task_graph, &envs, &options.overrides)?;
     if let Some(details) = task_details {
@@ -95,6 +98,7 @@ pub fn hash_tasks_upfront_in_process(
     let handle = UpfrontHashing {
         envs: envs.by_task(),
         hashes: hashes.iter().map(value).collect(),
+        skip_hash_details: options.skip_hash_details,
     };
     let hashes = hashes
         .into_iter()
