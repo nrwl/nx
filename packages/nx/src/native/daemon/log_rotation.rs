@@ -12,10 +12,9 @@ const MAX_LOG_SIZE: u64 = 10 * 1024 * 1024;
 const CHECK_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Keeps the daemon's log bounded for as long as this process runs. When the
-/// log passes 10 MB, its last 10 MB moves to `<logFile>.old`.
-#[napi]
-pub fn start_daemon_log_rotation(log_file: String) {
-    start(log_file.into(), MAX_LOG_SIZE, CHECK_INTERVAL);
+/// log passes 10 MB, its last 10 MB moves to `<log_file>.old`.
+pub fn start_daemon_log_rotation(log_file: PathBuf) {
+    start(log_file, MAX_LOG_SIZE, CHECK_INTERVAL);
 }
 
 fn start(log_file: PathBuf, max_size: u64, interval: Duration) {

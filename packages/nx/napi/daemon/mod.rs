@@ -37,6 +37,7 @@ use crate::ipc::value::type_of;
 use crate::tasks::types::TaskTarget;
 use crate::workspace::outputs_tracking::TaskOutputs;
 
+pub mod log_rotation;
 pub mod messages;
 
 #[napi(object)]
