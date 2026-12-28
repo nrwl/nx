@@ -694,6 +694,7 @@ impl TaskHasher {
             .all()
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn workspace_root(&self) -> &str {
         &self.workspace_root
     }
