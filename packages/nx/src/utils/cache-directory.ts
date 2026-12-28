@@ -375,13 +375,22 @@ function workspaceIdFor(root: string): string | null {
 }
 
 /**
+ * Names the DB in a checkout's own workspace data. It leaves out the machine,
+ * so the DB still applies where CI restores that directory.
+ */
+export const LOCAL_DB_NAME = 'workspace';
+
+/**
  * The checkout's own DB, which never depends on the repo key: the shared one's
  * location is derived from it. `null` where the native DB is unavailable.
  */
 function openLocalRepoKeyStore(root: string): RepoKeyStore | null {
   try {
     const native: typeof import('../native') = require('../native');
-    const db = native.connectToNxDb(workspaceDataDirectoryForWorkspace(root));
+    const db = native.connectToNxDb(
+      workspaceDataDirectoryForWorkspace(root),
+      LOCAL_DB_NAME
+    );
     const keys = new native.RepoKeys(db);
     return {
       get: (workspaceRoot, fingerprint) => keys.get(workspaceRoot, fingerprint),

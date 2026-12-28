@@ -718,7 +718,11 @@ A `signal` check doesn't take `interval`.
 If the target isn't ready within `timeout`, its task fails and the tasks waiting for it are skipped, as with any failed dependency.
 The continuous task keeps running until nothing in the run needs it.
 When no task in the run waits for the target, the failed check logs its reason only with `NX_VERBOSE_LOGGING=true`.
-An invalid `readyWhen`, such as a `port` above 65535, fails the task before it starts when a task in the run waits for it.
+A `readyWhen` with the wrong shape, such as two checks, a `port` above 65535, or a `timeout` that isn't a number,
+fails when Nx builds the project graph.
+The error names the project, the target, and the file or plugin that set it.
+A value that's invalid only once its placeholders resolve, such as an `{options.port}` above 65535,
+fails the task before it starts when a task in the run waits for it.
 Otherwise Nx prints a warning and runs the task without a check.
 Tasks whose `dependsOn` entry doesn't set `waitFor` to `ready` start as before.
 When one entry asks for `ready` and another entry reaches the same continuous target without it, the task waits for `ready`.

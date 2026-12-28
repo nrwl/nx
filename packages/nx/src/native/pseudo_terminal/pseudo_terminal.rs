@@ -190,10 +190,6 @@ impl PseudoTerminal {
     ) -> napi::Result<ChildProcess> {
         let command_dir = get_directory(command_dir)?;
 
-        let quiet = quiet.unwrap_or(false);
-
-        self.quiet.store(quiet, Ordering::Relaxed);
-
         let mut cmd = command_builder();
         cmd.arg(command.as_str());
         cmd.cwd(command_dir);
@@ -208,10 +204,69 @@ impl PseudoTerminal {
             cmd.env("NX_PSEUDO_TERMINAL_EXEC_ARGV", exec_argv.join("|"));
         }
 
+        let label = command_label.unwrap_or(command);
+        self.run(cmd, label, quiet.unwrap_or(false), tty, spawn_child)
+    }
+
+    /// Runs `argv` on the pty with `fd3` on its fd 3, as Node's `ipc` stdio is
+    #[cfg(unix)]
+    pub fn run_with_fd3(
+        &mut self,
+        argv: &[String],
+        cwd: String,
+        env: HashMap<String, String>,
+        quiet: bool,
+        label: String,
+        fd3: std::os::fd::BorrowedFd,
+    ) -> napi::Result<ChildProcess> {
+        let cmd = Self::argv_command(argv, cwd, env)?;
+        self.run(cmd, label, quiet, Some(true), |open, cmd| {
+            spawn_child_with_fd3(open, cmd, fd3)
+        })
+    }
+
+    /// Runs `argv` on the pty, as Windows' forks do behind their relay
+    #[cfg(windows)]
+    pub fn run_argv(
+        &mut self,
+        argv: &[String],
+        cwd: String,
+        env: HashMap<String, String>,
+        quiet: bool,
+        label: String,
+    ) -> napi::Result<ChildProcess> {
+        let cmd = Self::argv_command(argv, cwd, env)?;
+        self.run(cmd, label, quiet, Some(true), spawn_child)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn argv_command(
+        argv: &[String],
+        cwd: String,
+        env: HashMap<String, String>,
+    ) -> napi::Result<CommandBuilder> {
+        let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
+        cmd.cwd(get_directory(Some(cwd))?);
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
+        Ok(cmd)
+    }
+
+    fn run(
+        &mut self,
+        cmd: CommandBuilder,
+        label: String,
+        quiet: bool,
+        tty: Option<bool>,
+        spawn: impl FnOnce(&OpenPty, CommandBuilder) -> anyhow::Result<PtyChild>,
+    ) -> napi::Result<ChildProcess> {
+        self.quiet.store(quiet, Ordering::Relaxed);
+
         let (exit_to_process_tx, exit_to_process_rx) = bounded(1);
 
-        let command_clone = command.clone();
-        let command_info = format!("> {}\n\n\r", command_label.unwrap_or(command));
+        let command_clone = label.clone();
+        let command_info = format!("> {label}\n\n\r");
         self.stdout_tx
             .send(PtyOutput::CommandHeader(command_info.clone()))
             .ok();
@@ -230,12 +285,7 @@ impl PseudoTerminal {
         let spawn_result = {
             let mut inner = lock_ready_pty(self)?;
             inner.live_children += 1;
-            let spawned = inner
-                .open
-                .as_ref()
-                .expect("pty opened above")
-                .slave
-                .spawn_command(cmd);
+            let spawned = spawn(inner.open.as_ref().expect("pty opened above"), cmd);
             match spawned {
                 Ok(child) => {
                     let open = inner.open.as_ref().expect("pty opened above");
@@ -275,9 +325,7 @@ impl PseudoTerminal {
                 should_control_raw_mode = false;
             }
         }
-        let pid = child
-            .process_id()
-            .expect("unable to determine child process id") as i32;
+        let pid = child.pid() as i32;
         let process_killer = ProcessKiller::new(pid);
 
         trace!("Getting running clone");
@@ -353,6 +401,63 @@ impl PseudoTerminal {
             exit_to_process_rx,
         ))
     }
+}
+
+enum PtyChild {
+    Forked(Box<dyn portable_pty::Child + Send + Sync>),
+    #[cfg(unix)]
+    Spawned(u32),
+}
+
+impl PtyChild {
+    fn pid(&self) -> u32 {
+        match self {
+            PtyChild::Forked(child) => child
+                .process_id()
+                .expect("unable to determine child process id"),
+            #[cfg(unix)]
+            PtyChild::Spawned(pid) => *pid,
+        }
+    }
+
+    fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+        match self {
+            PtyChild::Forked(child) => child.wait(),
+            #[cfg(unix)]
+            PtyChild::Spawned(pid) => super::posix_spawn_tty::wait(*pid).map(Into::into),
+        }
+    }
+}
+
+fn spawn_child(open: &OpenPty, cmd: CommandBuilder) -> anyhow::Result<PtyChild> {
+    #[cfg(target_os = "linux")]
+    {
+        let tty = open.master.lock().as_ref().and_then(|m| m.tty_name());
+        if let Some(spawned) = tty.and_then(|tty| super::posix_spawn_tty::spawn(&cmd, &tty, None)) {
+            return Ok(PtyChild::Spawned(spawned?));
+        }
+    }
+    Ok(PtyChild::Forked(open.slave.spawn_command(cmd)?))
+}
+
+/// portable_pty closes every fd from 3 up, so this starts the child itself
+#[cfg(unix)]
+fn spawn_child_with_fd3(
+    open: &OpenPty,
+    cmd: CommandBuilder,
+    fd3: std::os::fd::BorrowedFd,
+) -> anyhow::Result<PtyChild> {
+    let tty = open
+        .master
+        .lock()
+        .as_ref()
+        .and_then(|m| m.tty_name())
+        .ok_or_else(|| anyhow!("the pty has no tty name"))?;
+    let pid = match super::posix_spawn_tty::spawn(&cmd, &tty, Some(fd3)) {
+        Some(spawned) => spawned?,
+        None => super::posix_spawn_tty::fork(&cmd, &tty, Some(fd3))?,
+    };
+    Ok(PtyChild::Spawned(pid))
 }
 
 impl Drop for PseudoTerminal {

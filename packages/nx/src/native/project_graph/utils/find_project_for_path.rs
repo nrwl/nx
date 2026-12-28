@@ -45,6 +45,7 @@ mod test {
             (
                 "demo-app".into(),
                 Project {
+                    target_groups: None,
                     tags: None,
                     targets: Default::default(),
                     root: "apps/demo-app".into(),
@@ -54,6 +55,7 @@ mod test {
             (
                 "ui".into(),
                 Project {
+                    target_groups: None,
                     tags: None,
                     targets: Default::default(),
                     root: "libs/ui".into(),
@@ -63,6 +65,7 @@ mod test {
             (
                 "core".into(),
                 Project {
+                    target_groups: None,
                     tags: None,
                     targets: Default::default(),
                     root: "libs/core".into(),
@@ -72,6 +75,7 @@ mod test {
             (
                 "standalone".into(),
                 Project {
+                    target_groups: None,
                     tags: None,
                     targets: Default::default(),
                     root: ".".into(),
@@ -100,6 +104,7 @@ mod test {
 
     fn project(root: &str) -> Project {
         Project {
+            target_groups: None,
             tags: None,
             targets: Default::default(),
             root: root.into(),

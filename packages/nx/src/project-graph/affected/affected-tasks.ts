@@ -14,6 +14,7 @@ import {
   buildUltracacheOverrides,
   ultracacheEligibilityOptions,
 } from '../../ultracache/overrides';
+import { nativeTaskGraph } from '../../hasher/native-task-hasher-impl';
 import {
   configurationsOf,
   type UltracacheConfigurationOutcome,
@@ -121,7 +122,7 @@ export interface ComputeAffectedTasksOptions {
   exclude?: string[];
   packageJson?: any;
   /** This command's Ultracache configurations. Selection plans with them, as the run hashes with them. */
-  ultracacheConfigurationOutcome?: UltracacheConfigurationOutcome | null;
+  ultracacheConfigurationOutcome?: Promise<UltracacheConfigurationOutcome | null>;
   selectivelyHashTsConfig?: boolean;
   /** Whether to say why each task is affected, for `--explain`. */
   explain?: boolean;
@@ -179,17 +180,16 @@ export async function computeAffectedTasks(
     selectivelyHashTsConfig: opts.selectivelyHashTsConfig,
     explain: opts.explain,
   };
-  const ultracacheConfigurations = configurationsOf(
-    opts.ultracacheConfigurationOutcome ?? null
-  );
-  if (ultracacheConfigurations) {
-    request.ultracacheConfigurationsVersion = {
-      commit: ultracacheConfigurations.commit,
-      fetchedAt: ultracacheConfigurations.resolution.fetchedAt,
-    };
-  }
 
   if (!isOnDaemon() && daemonClient.enabled()) {
+    const outcome = await opts.ultracacheConfigurationOutcome;
+    const configurations = configurationsOf(outcome ?? null);
+    if (configurations) {
+      request.ultracacheConfigurationsVersion = {
+        commit: configurations.commit,
+        fetchedAt: configurations.resolution.fetchedAt,
+      };
+    }
     try {
       const selection = await daemonClient.selectAffectedTasks(request);
       return {
@@ -199,7 +199,7 @@ export async function computeAffectedTasks(
           selection.explanation && hydrateExplanation(selection.explanation),
         taskSelection: {
           ...selection.taskSelection,
-          ultracacheConfigurationOutcome: opts.ultracacheConfigurationOutcome,
+          ultracacheConfigurationOutcome: outcome,
         },
       };
     } catch (e) {
@@ -212,8 +212,12 @@ export async function computeAffectedTasks(
     }
   }
 
-  const projectGraph =
-    opts.projectGraph ?? (await createProjectGraphAsync({ exitOnError: true }));
+  // The graph builds while the Ultracache configurations load.
+  const [projectGraph, outcome] = await Promise.all([
+    opts.projectGraph ?? createProjectGraphAsync({ exitOnError: true }),
+    opts.ultracacheConfigurationOutcome,
+  ]);
+  const ultracacheConfigurations = configurationsOf(outcome ?? null);
   const planningContext = createTaskPlanningContext(projectGraph, opts.nxJson);
   const selection = await selectAffectedTasks(
     projectGraph,
@@ -237,7 +241,7 @@ export async function computeAffectedTasks(
       ...selection.taskSelection,
       // The planner remembers what selection planned, so the run's hashing reuses it.
       planningContext,
-      ultracacheConfigurationOutcome: opts.ultracacheConfigurationOutcome,
+      ultracacheConfigurationOutcome: outcome,
     },
   };
 }
@@ -306,6 +310,7 @@ async function matchAffectedTasks(
         taskGraph: empty,
         initiatingTaskIds: [],
         taskIds: [],
+        skippedTasks: [],
         ultracacheSkippedTaskIds: [],
       },
       explanation: request.explain
@@ -332,14 +337,15 @@ async function matchAffectedTasks(
       false
     );
   const taskIds = Object.keys(taskGraph.tasks);
+  const graph = nativeTaskGraph(taskGraph);
   const plans = ultracacheConfigurations
     ? planningContext.planner.getPlansReference(
         taskIds,
-        taskGraph,
+        graph,
         ultracacheConfigurations,
         ultracacheEligibilityOptions(projectGraph, taskGraph)
       )
-    : planningContext.planner.getPlansReference(taskIds, taskGraph);
+    : planningContext.planner.getPlansReference(taskIds, graph);
 
   const dependencies = dependencyChanges(
     projectGraph,
@@ -397,36 +403,39 @@ async function matchAffectedTasks(
     ? selection.required.filter((id) => initial.has(id))
     : selection.required;
 
-  let ultracacheSkippedTaskIds: string[] = [];
-  if (ultracacheConfigurations) {
-    // `--exclude` and `--exclude-task-dependencies` drop tasks with or without Ultracache.
-    const runnable = new Set(
-      taskIds.filter((id) => {
-        const { project, target } = taskGraph.tasks[id].target;
-        return (
-          targets.includes(target) &&
-          !options.excludedProjects.includes(project)
-        );
-      })
-    );
-    if (!request.excludeTaskDependencies) {
-      // A Set visits what is added while iterating it.
-      for (const id of runnable) {
-        for (const dep of [
-          ...(taskGraph.dependencies[id] ?? []),
-          ...(taskGraph.continuousDependencies[id] ?? []),
-        ]) {
-          runnable.add(dep.id);
-        }
+  // `--exclude` and `--exclude-task-dependencies` drop tasks whatever changed.
+  const excluded = new Set(options.excludedProjects);
+  const runnable = new Set(
+    taskIds.filter((id) => {
+      const { project, target } = taskGraph.tasks[id].target;
+      return targets.includes(target) && !excluded.has(project);
+    })
+  );
+  if (!request.excludeTaskDependencies) {
+    // A Set visits what is added while iterating it.
+    for (const id of runnable) {
+      for (const dep of [
+        ...(taskGraph.dependencies[id] ?? []),
+        ...(taskGraph.continuousDependencies[id] ?? []),
+      ]) {
+        runnable.add(dep.id);
       }
     }
-    const kept = new Set(keep);
-    ultracacheSkippedTaskIds = buildUltracacheOverrides(
-      projectGraph,
-      taskGraph,
-      ultracacheConfigurations
-    ).used.filter((id) => runnable.has(id) && !kept.has(id));
   }
+  const kept = new Set(keep);
+  const skippedTasks = [...runnable]
+    .filter((id) => !kept.has(id) && taskGraph.tasks[id].cache)
+    .map((id) => {
+      const { project, target } = taskGraph.tasks[id].target;
+      return { id, project, target };
+    });
+  const ultracacheSkippedTaskIds = ultracacheConfigurations
+    ? buildUltracacheOverrides(
+        projectGraph,
+        taskGraph,
+        ultracacheConfigurations
+      ).used.filter((id) => runnable.has(id) && !kept.has(id))
+    : [];
 
   return {
     affectedTaskIds: new Set(selection.affected),
@@ -452,7 +461,7 @@ async function matchAffectedTasks(
           taskGraph,
           dependencyOverrides,
           initial,
-          new Set(keep)
+          kept
         ) ??
         pruneToSelectedTasks(
           createTaskGraph(
@@ -468,6 +477,7 @@ async function matchAffectedTasks(
         ),
       initiatingTaskIds: keep.filter((id) => initial.has(id)),
       taskIds: keep,
+      skippedTasks,
       ultracacheSkippedTaskIds,
     },
   };

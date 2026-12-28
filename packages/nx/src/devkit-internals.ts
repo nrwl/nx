@@ -311,7 +311,6 @@ export type { ProjectRootMappings } from './project-graph/utils/find-project-for
 export { createFileMapUsingProjectGraph } from './project-graph/file-map-utils';
 export type { BatchResults } from './tasks-runner/batch/batch-messages';
 export type { CachedResult, TaskWithCachedResult } from './tasks-runner/cache';
-export { Cache } from './tasks-runner/cache';
 export { RemoteCacheV2 } from './tasks-runner/default-tasks-runner';
 export type { LifeCycle, TaskMetadata } from './tasks-runner/life-cycle';
 export { CompositeLifeCycle } from './tasks-runner/life-cycle';

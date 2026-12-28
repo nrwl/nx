@@ -615,7 +615,7 @@ describe('CI Workflow generator', () => {
   });
 
   describe('nx-cloud', () => {
-    it('should generate a Nx Cloud CI pipeline without a provider workflow', async () => {
+    it('should generate an Nx Cloud CI pipeline with only the main job and no extra workers', async () => {
       await ciWorkflowGenerator(tree, { ci: 'nx-cloud', name: 'CI' });
 
       expect(tree.exists('.github/workflows/ci.yml')).toBe(false);
@@ -633,16 +633,9 @@ describe('CI Workflow generator', () => {
               event: PUSH
               branches: [main]
 
-          worker-templates:
-            default:
-              workers: 3 linux-medium-js
-              stop-after:
-                - build
-
           jobs:
             main:
               runs-on: linux-medium-js
-              workers: default
               steps:
                 - run: npx nx affected -t lint test build
           "
@@ -677,16 +670,9 @@ describe('CI Workflow generator', () => {
               event: PUSH
               branches: [main]
 
-          worker-templates:
-            default:
-              workers: 3 linux-medium-js
-              stop-after:
-                - e2e-ci
-
           jobs:
             main:
               runs-on: linux-medium-js
-              workers: default
               steps:
                 - run: npx nx affected -t lint test build e2e-ci
           "

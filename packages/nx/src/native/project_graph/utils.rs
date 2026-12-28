@@ -1,7 +1,9 @@
 use crate::native::project_graph::types::Project;
 use std::collections::HashMap;
 
+mod dependents;
 mod find_project_for_path;
+pub use dependents::*;
 pub use find_project_for_path::*;
 
 pub type ProjectRootMappings = HashMap<String, String>;

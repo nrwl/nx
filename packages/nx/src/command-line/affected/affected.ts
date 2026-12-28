@@ -91,6 +91,7 @@ export async function affected(
   let projects: ProjectGraphProjectNode[] = [];
   if (useTasks) {
     let explanation: AffectedExplanation | undefined;
+    const selectionInputs = runnerInputsForSelection(nxArgs, nxJson);
     const changed = await parseFiles(nxArgs);
     ({ projectGraph, taskSelection, explanation } = await computeAffectedTasks({
       nxJson,
@@ -108,7 +109,7 @@ export async function affected(
       excludeTaskDependencies: extraOptions.excludeTaskDependencies,
       exclude: nxArgs.exclude,
       explain: isExplaining(nxArgs.explain),
-      ...(await runnerInputsForSelection(nxArgs, nxJson)),
+      ...selectionInputs,
     }));
     // --explain reports the selection rather than acting on it: someone asking
     // why a task is affected does not also want it to run.

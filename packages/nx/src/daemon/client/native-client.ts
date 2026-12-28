@@ -110,6 +110,10 @@ export class NativeDaemonClient implements DaemonClient {
     return this.enablement.enabled();
   }
 
+  nativeBinding(): NativeBinding {
+    return this.binding();
+  }
+
   warnIfDisabledByMarker(): void {
     this.enablement.warnIfDisabledByMarker();
   }
@@ -475,7 +479,7 @@ function mismatchError(code: DaemonErrorCode | undefined): Error | undefined {
 }
 
 /** Rebuilds the error the TS client throws for the same failure. */
-function toClientError(e: unknown): unknown {
+export function toClientError(e: unknown): unknown {
   const details = e as
     | (Error & Omit<Partial<DaemonErrorDetails>, 'message'>)
     | undefined;

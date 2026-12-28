@@ -10,14 +10,16 @@ export type ReadySignalListener = (message: ReadySignalMessage) => void;
 
 let id = 0;
 
+export function readySignalSocketPath(): string {
+  return getForkedProcessOsSocketPath(`${process.pid}-ready-${id++}`);
+}
+
 /**
  * Receives the readiness signals of the producers this process starts. It
  * does not depend on the pseudo terminal, which Windows and non-TTY runs lack.
  */
 export class ReadySignalServer {
-  private readonly path = getForkedProcessOsSocketPath(
-    `${process.pid}-ready-${id++}`
-  );
+  private readonly path = readySignalSocketPath();
   private readonly server = new PseudoIPCServer(this.path);
   private started: Promise<void> | undefined;
   private listeners = new Map<string, ReadySignalListener>();

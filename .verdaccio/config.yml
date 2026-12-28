@@ -5,7 +5,7 @@ auth:
   htpasswd:
     file: ./htpasswd
 
-max_body_size: 20mb
+max_body_size: 30mb
 
 # Loads the middleware below from ./plugins/verdaccio-<name>
 plugins: ./plugins

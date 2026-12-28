@@ -299,6 +299,7 @@ mod tests {
             .iter()
             .map(|(name, root, tags)| {
                 let project = Project {
+                    target_groups: None,
                     root: root.to_string(),
                     named_inputs: None,
                     tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),

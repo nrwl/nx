@@ -2,7 +2,7 @@ import { PluginConfiguration } from '../../../config/nx-json';
 
 import type { LoadedNxPlugin } from '../loaded-nx-plugin';
 
-import { IsolatedPlugin } from './isolated-plugin';
+import { IsolatedPlugin, type WorkerFallback } from './isolated-plugin';
 
 declare global {
   var nxLoadedPlugins: Map<string, Promise<IsolatedPlugin>> | undefined;
@@ -47,13 +47,14 @@ export function disposeIsolatedPlugins(): void {
 export function loadIsolatedNxPlugin(
   plugin: PluginConfiguration,
   root: string,
-  index?: number
+  index?: number,
+  fallBack?: WorkerFallback
 ): Promise<LoadedNxPlugin> {
   const cacheKey = getCacheKey(plugin, root, index);
 
   return (
     loadedPlugins.get(cacheKey) ??
-    register(cacheKey, IsolatedPlugin.load(plugin, root, index))
+    register(cacheKey, IsolatedPlugin.load(plugin, root, index, fallBack))
   );
 }
 

@@ -22,22 +22,3 @@ pub fn create_command(program: &str) -> Command {
         Command::new(program)
     }
 }
-
-/// Creates a shell `Command` (`cmd /C` on Windows, `sh -c` elsewhere)
-/// with `CREATE_NO_WINDOW` set on Windows.
-pub fn create_shell_command() -> Command {
-    if cfg!(target_os = "windows") {
-        let comspec = std::env::var("COMSPEC");
-        let shell = comspec
-            .as_ref()
-            .map(|v| v.as_str())
-            .unwrap_or_else(|_| "cmd.exe");
-        let mut command = create_command(shell);
-        command.arg("/C");
-        command
-    } else {
-        let mut command = create_command("sh");
-        command.arg("-c");
-        command
-    }
-}

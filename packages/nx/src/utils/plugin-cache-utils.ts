@@ -28,6 +28,8 @@ export class PluginCache<T> {
   private entries: Record<string, T>;
   private accessOrder: Set<string>;
   private cachePath: string;
+  // The access order as loaded, or `undefined` when the contents must be written.
+  private savedAccessOrder: string[] | undefined;
 
   /**
    * Constructs a `PluginCache`. The `cachePath` is the single source of truth
@@ -52,6 +54,9 @@ export class PluginCache<T> {
       const loaded = loadFromDisk<T>(cachePath);
       this.entries = loaded.entries;
       this.accessOrder = loaded.accessOrder;
+      this.savedAccessOrder = loaded.fromDisk
+        ? [...loaded.accessOrder]
+        : undefined;
     }
   }
 
@@ -78,6 +83,7 @@ export class PluginCache<T> {
    */
   set(key: string, value: T): void {
     this.entries[key] = value;
+    this.savedAccessOrder = undefined;
     this.touch(key);
   }
 
@@ -101,7 +107,8 @@ export class PluginCache<T> {
   }
 
   /**
-   * Safely writes this cache to the path it was constructed with.
+   * Safely writes this cache to the path it was constructed with. Does nothing
+   * when neither the entries nor their access order changed since loading.
    *
    * Strategy:
    * 1. Serialize to JSON
@@ -113,6 +120,10 @@ export class PluginCache<T> {
    *    write an empty cache so the file is valid
    */
   writeToDisk(): void {
+    if (!this.hasChanges()) {
+      return;
+    }
+
     mkdirSync(dirname(this.cachePath), { recursive: true });
 
     let content: string | undefined;
@@ -152,6 +163,20 @@ export class PluginCache<T> {
     }
   }
 
+  private hasChanges(): boolean {
+    const saved = this.savedAccessOrder;
+    if (!saved || saved.length !== this.accessOrder.size) {
+      return true;
+    }
+    let i = 0;
+    for (const key of this.accessOrder) {
+      if (key !== saved[i++]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Evicts the oldest 50% of entries (front of the access-order queue)
    * and returns the remaining entries + accessOrder as a plain object.
@@ -184,10 +209,12 @@ export class PluginCache<T> {
 function loadFromDisk<T>(cachePath: string): {
   entries: Record<string, T>;
   accessOrder: Set<string>;
+  fromDisk: boolean;
 } {
   const empty = {
     entries: {} as Record<string, T>,
     accessOrder: new Set<string>(),
+    fromDisk: false,
   };
   try {
     if (
@@ -206,7 +233,11 @@ function loadFromDisk<T>(cachePath: string): {
       'accessOrder' in raw &&
       Array.isArray(raw.accessOrder)
     ) {
-      return { entries: raw.entries, accessOrder: new Set(raw.accessOrder) };
+      return {
+        entries: raw.entries,
+        accessOrder: new Set(raw.accessOrder),
+        fromDisk: true,
+      };
     }
 
     return empty;

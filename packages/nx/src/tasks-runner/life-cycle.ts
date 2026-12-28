@@ -116,6 +116,16 @@ export interface LifeCycle {
 export class CompositeLifeCycle implements LifeCycle {
   constructor(private readonly lifeCycles: LifeCycle[]) {}
 
+  /** The first life cycle, nested composites included, that `matches` */
+  find(matches: (lifeCycle: LifeCycle) => boolean): LifeCycle | undefined {
+    for (const l of this.lifeCycles) {
+      const found =
+        l instanceof CompositeLifeCycle ? l.find(matches) : undefined;
+      if (found ?? matches(l)) return found ?? l;
+    }
+    return undefined;
+  }
+
   async startCommand(threadCount?: number, parallel?: number): Promise<void> {
     for (let l of this.lifeCycles) {
       if (l.startCommand) {

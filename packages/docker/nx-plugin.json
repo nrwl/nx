@@ -1,0 +1,12 @@
+{
+  "plugins": {
+    ".": {
+      "name": "@nx/docker",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/Dockerfile"
+        }
+      }
+    }
+  }
+}

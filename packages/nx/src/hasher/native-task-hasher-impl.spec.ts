@@ -2,7 +2,10 @@ import { TempFs } from '../internal-testing-utils/temp-fs';
 import { retrieveWorkspaceFiles } from '../project-graph/utils/retrieve-workspace-files';
 import { NxJsonConfiguration } from '../config/nx-json';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';
-import { NativeTaskHasherImpl } from './native-task-hasher-impl';
+import {
+  NativeTaskHasherImpl,
+  nativeTaskGraph,
+} from './native-task-hasher-impl';
 import {
   closeDbConnection,
   connectToNxDb,
@@ -1612,6 +1615,25 @@ describe('native task hasher', () => {
     expect(taskGraph.dependencies['e2e:e2e']).toEqual([]);
   });
 
+  it('reports a task that fails to plan without failing the others', async () => {
+    const { taskGraph, impl } = await upfrontFixture();
+    const build = taskGraph.tasks['app:build'];
+    const gone = { ...build, id: 'gone:build' };
+
+    const { hashes, errors } = await impl.hashTasksSettled(
+      [build, gone],
+      taskGraph,
+      { [build.id]: {}, [gone.id]: {} }
+    );
+
+    expect(errors).toEqual({
+      'gone:build': "Task with id 'gone:build' not found",
+    });
+    expect(Object.keys(hashes)).toEqual(['app:build']);
+    const alone = await impl.hashTask(build, taskGraph, {});
+    expect(hashes['app:build'].value).toEqual(alone.value);
+  });
+
   function countPlanning(impl: NativeTaskHasherImpl) {
     const original = impl.planner.getPlansReference.bind(impl.planner);
     const counter = { calls: 0 };
@@ -1651,24 +1673,19 @@ describe('native task hasher', () => {
     expect(reused.details).toEqual(planned.details);
   });
 
-  it('plans from a graph without task results', async () => {
+  it('converts a graph for the planner once, whatever results land on it', async () => {
     const { taskGraph, impl } = await upfrontFixture();
-    const child = taskGraph.tasks['child:compile'];
-    child.hash = 'hash';
-    child.hashDetails = {
-      command: '',
-      nodes: {},
-      implicitDeps: {},
-      runtime: {},
-    };
     const getPlans = vi.spyOn(impl.planner, 'getPlansReference');
 
+    await impl.hashTask(taskGraph.tasks['child:compile'], taskGraph, {});
+    taskGraph.tasks['child:compile'].hash = 'hash';
     await impl.hashTask(taskGraph.tasks['parent:compile'], taskGraph, {});
 
-    const planned = getPlans.mock.calls[0][1].tasks['child:compile'];
-    expect(planned).not.toHaveProperty('hash');
-    expect(planned).not.toHaveProperty('hashDetails');
-    expect(child.hash).toEqual('hash');
+    expect(getPlans).toHaveBeenCalledTimes(2);
+    // A native reference, not the graph itself
+    expect(getPlans.mock.calls[0][1]).not.toHaveProperty('tasks');
+    expect(getPlans.mock.calls[1][1]).toBe(getPlans.mock.calls[0][1]);
+    expect(taskGraph.tasks['child:compile'].hash).toEqual('hash');
   });
 
   // The entry digest covers the writes, not the reads, because a read
@@ -2682,7 +2699,7 @@ describe('native task hasher with a shared planner', () => {
     const context = createTaskPlanningContext(projectGraph, nxJson);
     context.planner.getPlansReference(
       Object.keys(graphs.withEdge.tasks),
-      graphs.withEdge
+      nativeTaskGraph(graphs.withEdge)
     );
     const shared = hasherWith(context);
 

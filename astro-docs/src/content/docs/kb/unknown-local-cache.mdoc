@@ -8,6 +8,8 @@ topics:
 
 This document will explain why the following errors happen and how to address them.
 
+Versions of Nx that used the [legacy file system cache](/docs/reference/deprecated/legacy-cache) show this error:
+
 ```text
 NX Invalid Cache Directory for Task "myapp:build"
 
@@ -16,6 +18,8 @@ As a result, the cache's content integrity cannot be confirmed, which may make c
 If your machine ID has changed since the artifact was cached, run "nx reset" to fix this issue.
 Read about the error and how to address it here: https://nx.dev/troubleshooting/unknown-local-cache
 ```
+
+The database cache shows this warning instead:
 
 ```text
 NX Unrecognized Cache Artifacts
@@ -41,6 +45,9 @@ cache artifact, the actor would need access to the machine itself.
 
 However, when artifacts in the local cache are created by a different machine, we cannot make such assumption. By
 default, Nx will refuse to use such artifacts and will throw the "Invalid Cache Directory" error or "Unrecognized Cache Artifacts" error.
+
+This check doesn't cover plugin results stored with the experimental `NX_PLUGIN_CACHE=true`, which Nx accepts from any
+machine. [Restore them only from jobs you trust](/docs/kb/cache-security#restore-plugin-results-only-from-jobs-you-trust).
 
 ## Your machineId has changed
 

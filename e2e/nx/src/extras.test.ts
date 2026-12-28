@@ -346,7 +346,7 @@ describe('Extra Nx Misc Tests', () => {
       );
 
       expect(runCLI.lastExitCode).toBe(1);
-      expect(output.match(/no such file or directory/g)).toHaveLength(1);
+      expect(output.match(/no such file or directory/gi)).toHaveLength(1);
       expect(output).toContain(
         `Running target after-missing-env for project ${mylib} and 1 task it depends on failed`
       );

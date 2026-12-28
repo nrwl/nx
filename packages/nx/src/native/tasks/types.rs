@@ -1,3 +1,4 @@
+use indexmap::IndexMap;
 use std::fmt::Formatter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -195,11 +196,12 @@ pub struct TaskGraphEdge {
 // Nx Cloud decodes this shape by `TASK_GRAPH_FORMAT` in `nx-cloud-internals.ts`; bump it when the shape changes.
 /// Graph of Tasks to be executed
 #[napi(object)]
+#[derive(Clone)]
 pub struct TaskGraph {
     /// IDs of Tasks which do not have any dependencies and are thus ready to execute immediately
     pub roots: Vec<String>,
     /// Map of Task IDs to Tasks
-    pub tasks: HashMap<String, Task>,
+    pub tasks: IndexMap<String, Task>,
     /// Map of Task IDs to the edges to tasks which the task depends on
     pub dependencies: HashMap<String, Vec<TaskGraphEdge>>,
     pub continuous_dependencies: HashMap<String, Vec<TaskGraphEdge>>,
@@ -413,12 +415,14 @@ impl InstructionPool {
 /// them. This is what crosses from the HashPlanner to the TaskHasher.
 pub struct HashPlans {
     pub pool: Arc<InstructionPool>,
-    pub plans: HashMap<String, super::plan::Plan>,
+    pub plans: HashMap<String, super::hashing::plan::Plan>,
     /// Tasks the up-front batch leaves out: they read a dependent task's
     /// outputs, the directory a disk-backed fileset of theirs reads from
     /// contains, or sits inside, an output a task they depend on declares, or
     /// they hash their absolute cwd.
     pub deferred: std::collections::HashSet<String>,
+    /// Each task that failed to plan, with its error
+    pub failed: HashMap<String, String>,
 }
 
 /// Entries above which a disk-backed group's label lists only its first

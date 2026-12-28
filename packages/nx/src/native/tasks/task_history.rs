@@ -7,6 +7,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use tracing::trace;
 
+/// Runs take no secondary index so inserts stay cheap as the table grows; the
+/// queries read `task_history_summary`, which `record_task_runs` keeps in step.
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS task_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     hash TEXT NOT NULL,
@@ -16,35 +18,39 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS task_history (
     end TIMESTAMP NOT NULL,
     FOREIGN KEY (hash) REFERENCES task_details (hash)
 );
-CREATE INDEX IF NOT EXISTS hash_idx ON task_history (hash);
-CREATE INDEX IF NOT EXISTS status_idx ON task_history (status);
-CREATE INDEX IF NOT EXISTS flaky_idx ON task_history (hash, code) WHERE status != 'stopped';
-CREATE INDEX IF NOT EXISTS success_runs_idx ON task_history (status, hash, start, end) WHERE status = 'success';";
+CREATE TABLE IF NOT EXISTS task_history_summary (
+    hash TEXT PRIMARY KEY NOT NULL,
+    min_code INTEGER,
+    max_code INTEGER,
+    success_runs INTEGER NOT NULL,
+    success_total INTEGER NOT NULL
+) WITHOUT ROWID;";
+
+/// Folds one run into its hash's row. Codes of stopped runs arrive as NULL and
+/// leave the range alone; `MIN`/`MAX` with a NULL argument are NULL.
+const SUMMARIZE_RUN: &str = "INSERT INTO task_history_summary
+    (hash, min_code, max_code, success_runs, success_total)
+    VALUES (?1, ?2, ?2, ?3, ?4)
+    ON CONFLICT(hash) DO UPDATE SET
+        min_code = COALESCE(MIN(min_code, excluded.min_code), min_code, excluded.min_code),
+        max_code = COALESCE(MAX(max_code, excluded.max_code), max_code, excluded.max_code),
+        success_runs = success_runs + excluded.success_runs,
+        success_total = success_total + excluded.success_total";
 
 // A hash is flaky when its runs ended with more than one exit
 // code, which is when its lowest and highest codes differ.
 const FLAKY_TASKS: &str = "SELECT DISTINCT hashes.value FROM rarray(?1) AS hashes
-    WHERE (SELECT MIN(code) FROM task_history
-            WHERE hash = hashes.value AND status != 'stopped')
-       <> (SELECT MAX(code) FROM task_history
-            WHERE hash = hashes.value AND status != 'stopped')
-";
+    JOIN task_history_summary AS summary ON summary.hash = hashes.value
+    WHERE summary.min_code <> summary.max_code";
 
-/// Sums per hash first, so runs are read from `success_runs_idx` alone and only
-/// one row per hash is joined to `task_details`.
 // for older query sql version, need to select:  (project || ':' || target || (CASE WHEN coalesce(configuration, '') <> '' THEN ':' || configuration ELSE '' END)) AS target_string,
 const ESTIMATED_TASK_TIMINGS: &str = "
     SELECT
         CONCAT_WS(':', project, target, configuration) AS target_string,
-        SUM(total) * 1.0 / SUM(runs) AS duration
-        FROM (
-            SELECT hash, SUM(end - start) AS total, COUNT(*) AS runs
-                FROM task_history
-                WHERE status = 'success'
-                GROUP BY hash
-        ) AS runs_by_hash
-            JOIN task_details ON runs_by_hash.hash = task_details.hash
-        WHERE target_string IN rarray(?1)
+        SUM(success_total) * 1.0 / SUM(success_runs) AS duration
+        FROM task_history_summary AS summary
+            JOIN task_details ON summary.hash = task_details.hash
+        WHERE summary.success_runs > 0 AND target_string IN rarray(?1)
         GROUP BY target_string
 ";
 
@@ -77,20 +83,34 @@ impl NxTaskHistory {
     pub fn record_task_runs(&self, task_runs: Vec<TaskRun>) -> anyhow::Result<()> {
         trace!("Recording task runs");
         self.db.lock().unwrap().transaction(|conn| {
-            let mut stmt = conn.prepare(
-                "INSERT OR REPLACE INTO task_history
-        (hash, status, code, start, end)
+            let mut insert = conn.prepare(
+                "INSERT OR REPLACE INTO task_history (hash, status, code, start, end)
         VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
+            let mut summarize = conn.prepare(SUMMARIZE_RUN)?;
             for task_run in task_runs.iter() {
-                stmt.execute(params![
+                insert
+                    .execute(params![
+                        task_run.hash,
+                        task_run.status,
+                        task_run.code,
+                        task_run.start,
+                        task_run.end
+                    ])
+                    .inspect_err(|e| {
+                        trace!("Error trying to insert {:?}: {:?}", &task_run.hash, e)
+                    })?;
+                let success = task_run.status == "success";
+                summarize.execute(params![
                     task_run.hash,
-                    task_run.status,
-                    task_run.code,
-                    task_run.start,
-                    task_run.end
-                ])
-                .inspect_err(|e| trace!("Error trying to insert {:?}: {:?}", &task_run.hash, e))?;
+                    (task_run.status != "stopped").then_some(task_run.code),
+                    success as i64,
+                    if success {
+                        task_run.end - task_run.start
+                    } else {
+                        0
+                    }
+                ])?;
             }
             Ok(())
         })?;
@@ -146,6 +166,42 @@ impl NxTaskHistory {
             .map(|r| r.map_err(anyhow::Error::from))
             .collect()
     }
+}
+
+/// An in-memory history whose estimate for each task id is its timing
+#[cfg(test)]
+pub(crate) fn test_history(timings: &[(&str, f64)]) -> NxTaskHistory {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    rusqlite::vtab::array::load_module(&conn).unwrap();
+    conn.execute_batch(super::details::SCHEMA).unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    for (id, _) in timings {
+        let mut parts = id.splitn(3, ':');
+        let (project, target) = (parts.next().unwrap(), parts.next().unwrap());
+        conn.execute(
+            "INSERT INTO task_details (hash, project, target, configuration) VALUES (?1, ?2, ?3, ?4)",
+            params![id, project, target, parts.next()],
+        )
+        .unwrap();
+    }
+    let history = NxTaskHistory {
+        db: Arc::new(Mutex::new(NxDbConnection::new(conn))),
+    };
+    history
+        .record_task_runs(
+            timings
+                .iter()
+                .map(|(id, ms)| TaskRun {
+                    hash: id.to_string(),
+                    status: "success".into(),
+                    code: 0,
+                    start: 0,
+                    end: *ms as i64,
+                })
+                .collect(),
+        )
+        .unwrap();
+    history
 }
 
 #[cfg(test)]
@@ -348,21 +404,37 @@ mod tests {
     }
 
     #[test]
-    fn each_query_reads_its_own_index() {
+    fn runs_recorded_in_separate_batches_add_up() {
+        let (_dir, history) = history_with(&[("h", "success", 0), ("h", "stopped", 130)]);
+        history
+            .record_task_runs(vec![TaskRun {
+                hash: "h".into(),
+                status: "failure".into(),
+                code: 1,
+                start: 0,
+                end: 1,
+            }])
+            .unwrap();
+
+        assert_eq!(flaky(&history, &["h"]), vec!["h"]);
+    }
+
+    #[test]
+    fn queries_look_up_the_summary_by_hash() {
         let dir = tempfile::tempdir().unwrap();
         let db = open(&dir.path().join("test.db"));
 
-        let estimates = query_plan(&db, ESTIMATED_TASK_TIMINGS, &["app:build"]);
-        assert!(
-            estimates
-                .iter()
-                .any(|step| step.contains("COVERING INDEX success_runs_idx")),
-            "{estimates:#?}"
-        );
-        let flaky = query_plan(&db, FLAKY_TASKS, &["h1"]);
-        assert!(
-            flaky.iter().any(|step| step.contains("flaky_idx")),
-            "{flaky:#?}"
-        );
+        for sql in [ESTIMATED_TASK_TIMINGS, FLAKY_TASKS] {
+            let plan = query_plan(&db, sql, &["app:build"]);
+            assert!(
+                plan.iter()
+                    .any(|step| step.starts_with("SEARCH summary USING PRIMARY KEY")),
+                "{plan:#?}"
+            );
+            assert!(
+                !plan.iter().any(|step| step.contains("task_history ")),
+                "{plan:#?}"
+            );
+        }
     }
 }

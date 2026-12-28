@@ -15,6 +15,25 @@ import {
   BatchResults,
 } from '../batch/batch-messages';
 
+let captureSeq = 0;
+
+/**
+ * A new path for a batch worker's captured output. `batchId` names the file
+ * for a human reading the directory. The sequence separates batches within
+ * this process: `TasksSchedule.batchCounters` is per instance, so a second
+ * orchestrator in the same process (`runDiscreteTasks` and
+ * `runContinuousTasks`, not the CLI) re-mints `<executor> 1`. The nonce
+ * separates processes: these files outlive their batch and `cacheDir` can be
+ * shared across checkouts, so a recycled pid would otherwise truncate a log an
+ * earlier run's summary still points at.
+ */
+export function mintBatchCapturePath(batchId: string): string {
+  const nonce = randomBytes(4).toString('hex');
+  return batchOutputPathForKey(
+    `${batchId.replace(/[^a-zA-Z0-9]+/g, '-')}-${process.pid}-${++captureSeq}-${nonce}`
+  );
+}
+
 export class BatchProcess {
   private exitCallbacks: Array<(code: number) => void> = [];
   private batchResultsCallbacks: Array<(results: BatchResults) => void> = [];
@@ -58,25 +77,8 @@ export class BatchProcess {
   private capturedOutputWarned = false;
   /** Set before `end()`: a write after it would destroy the unflushed tail. */
   private capturedOutputClosing = false;
-  private static captureSeq = 0;
   /** Turns `flushCapturedOutput` waits for a resumed source to empty. */
   private static readonly MAX_DRAIN_TURNS = 100;
-  /**
-   * Makes the capture file unique across every batch in the process, which
-   * `batchId` alone does not: `TasksSchedule.batchCounters` is per instance, so
-   * a second orchestrator in the same process - `runDiscreteTasks` and
-   * `runContinuousTasks`, not the CLI - re-mints `<executor> 1`, and the pid
-   * cannot separate them.
-   */
-  private readonly captureSeq = ++BatchProcess.captureSeq;
-  /**
-   * Separates this capture from one minted by a DIFFERENT process, which
-   * `captureSeq` cannot: it is a per-process static that restarts at 1. These
-   * files now outlive their batch and `cacheDir` can be shared across checkouts
-   * of a repo, so without this a recycled pid truncates a log an earlier run's
-   * summary is still pointing at.
-   */
-  private readonly captureNonce = randomBytes(4).toString('hex');
   private readonly stdioClosed: Promise<void>;
 
   constructor(
@@ -279,13 +281,7 @@ export class BatchProcess {
       return this.capturedOutputStream;
     }
     try {
-      // `batchId` names the file for a human reading the directory;
-      // `captureSeq` separates batches within this process and `captureNonce`
-      // separates it from every other process - see both fields.
-      const key = `${this.batchId.replace(/[^a-zA-Z0-9]+/g, '-')}-${
-        process.pid
-      }-${this.captureSeq}-${this.captureNonce}`;
-      const path = batchOutputPathForKey(key);
+      const path = mintBatchCapturePath(this.batchId);
       mkdirSync(dirname(path), { recursive: true });
       const stream = createWriteStream(path);
       // Mandatory, not defensive: a write error reaches a stream as an 'error'

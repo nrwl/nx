@@ -29,6 +29,10 @@ import type { ConfigurationSourceMaps } from './source-maps';
 
 import { existsSync } from 'node:fs';
 import { analyzeWorktreeConflicts } from '../../../utils/git-worktrees';
+import {
+  getReadyWhenShapeErrors,
+  PROBE_KEYS,
+} from '../../../tasks-runner/readiness/ready-when-shape';
 import { join } from 'path';
 
 export function validateProject(
@@ -169,17 +173,12 @@ function validateTargetUltracache(
     return [];
   }
 
-  const targetSourceMaps = sourceMaps?.[projectRoot];
-  const [file, plugin] =
-    targetSourceMaps?.[`targets.${targetName}.ultracache`] ??
-    targetSourceMaps?.[`targets.${targetName}`] ??
-    [];
-  const origin = file
-    ? ` (defined in ${file})`
-    : plugin
-      ? ` (defined by ${plugin})`
-      : '';
-  const where = `"${targetName}" in project "${projectName}"${origin}`;
+  const where = `"${targetName}" in project "${projectName}"${describeOrigin(
+    sourceMaps,
+    projectRoot,
+    targetName,
+    'ultracache'
+  )}`;
 
   if (!isObject(ultracache)) {
     return [
@@ -250,6 +249,57 @@ function validateTargetUltracache(
   return errors;
 }
 
+function describeOrigin(
+  sourceMaps: ConfigurationSourceMaps,
+  projectRoot: string,
+  targetName: string,
+  property: string
+): string {
+  const targetSourceMaps = sourceMaps?.[projectRoot];
+  const [file, plugin] =
+    targetSourceMaps?.[`targets.${targetName}.${property}`] ??
+    targetSourceMaps?.[`targets.${targetName}`] ??
+    [];
+  return file
+    ? ` (defined in ${file})`
+    : plugin
+      ? ` (defined by ${plugin})`
+      : '';
+}
+
+// Returns messages for the same reason as validateTargetUltracache. Values
+// that depend on placeholders are checked when the task runs.
+function validateTargetReadyWhen(
+  readyWhen: unknown,
+  projectName: string,
+  projectRoot: string,
+  targetName: string,
+  sourceMaps: ConfigurationSourceMaps
+): string[] {
+  if (readyWhen == null || hasNoProbe(readyWhen)) {
+    return [];
+  }
+  const where = `Target "${targetName}" in project "${projectName}"${describeOrigin(
+    sourceMaps,
+    projectRoot,
+    targetName,
+    'readyWhen'
+  )}`;
+  return getReadyWhenShapeErrors(readyWhen).map(
+    (reason) => `${where} has an invalid "readyWhen": ${reason}.`
+  );
+}
+
+// Such as a targetDefaults `{ "...": true, timeout }`, expanded on a target
+// with no check to extend. Only a task that waits for it reads it.
+function hasNoProbe(readyWhen: unknown): boolean {
+  if (typeof readyWhen !== 'object' || readyWhen === null) {
+    return false;
+  }
+  const config = readyWhen as Record<string, unknown>;
+  return PROBE_KEYS.every((key) => config[key] == null);
+}
+
 function normalizeTargets(
   project: ProjectConfiguration,
   sourceMaps: ConfigurationSourceMaps,
@@ -275,6 +325,17 @@ function normalizeTargets(
     targetErrorMessage.push(
       ...validateTargetUltracache(
         target.ultracache,
+        project.name ?? project.root,
+        project.root,
+        targetName,
+        sourceMaps
+      ).map((message) => `- ${message}`)
+    );
+
+    targetErrorMessage.push(
+      ...validateTargetReadyWhen(
+        // Tasks of other targets never read it
+        target.continuous === true ? target.readyWhen : undefined,
         project.name ?? project.root,
         project.root,
         targetName,
