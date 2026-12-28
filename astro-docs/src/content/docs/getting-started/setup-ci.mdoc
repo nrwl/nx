@@ -21,7 +21,7 @@ Check `.nx/pipelines/`, `.nx/ci-config.yaml`, and existing CI workflows.
 Ask before changing an existing Nx Cloud CI setup.
 Tell me which other workflows would run alongside it.
 
-Run `npx nx-cloud onboard --json` from the workspace root.
+Run `npx nx-cloud@latest onboard --json` from the workspace root.
 Read the last JSON line after each command.
 Follow `message` and `hint`, show me any links and codes, and ask me for any decisions or approvals.
 Run `nextCommand` as directed, using my answers.
@@ -61,7 +61,7 @@ Nx generates `.nx/pipelines/ci.yaml` and skips the starter's GitHub Actions work
 If you let Nx create and push a GitHub repository, follow the prompts to connect the workspace.
 Nx then commits `nxCloudId` in `nx.json` and pushes that commit to the same branch.
 
-If you push the repository yourself, run `npx nx-cloud onboard --skip-ci-optimization` from the workspace after you push.
+If you push the repository yourself, run `npx nx-cloud@latest onboard --skip-ci-optimization` from the workspace after you push.
 Commit and push the updated `nx.json` to finish setup.
 
 ## Connect to Nx Cloud
