@@ -17,17 +17,16 @@ use super::error::DaemonClientError;
 use super::graph::hashing_graph;
 use super::launcher::DaemonLauncher;
 use super::messages::{
-    ConfigureAiAgentsStatusResponse, DaemonErrorCode, DaemonErrorDetails, DaemonRequest,
-    EmitLogLevel, NxConsoleStatusResponse, RegisteredSyncGenerators,
-    ResetConfigureAiAgentsStatusResponse, SetNxConsolePreferenceAndInstallResponse, SharedTaskEnvs,
-    UltracacheConfigurationVersion,
+    ConfigureAiAgentsStatusResponse, DaemonErrorCode, DaemonErrorDetails, DaemonRequest, EmitLog,
+    NxConsoleStatusResponse, RegisteredSyncGenerators, ResetConfigureAiAgentsStatusResponse,
+    SetNxConsolePreferenceAndInstallResponse, SharedTaskEnvs, UltracacheConfigurationVersion,
 };
 use super::subscription::{SubscriptionEvent, SubscriptionHandle};
 use crate::native::daemon_environment::{daemon_env, daemon_spawn_env};
 use crate::native::ipc::framing::{describe_tail, deserialize, max_message_size};
 use crate::native::ipc::to_js::payload_to_js;
 use crate::native::ipc::value::{DaemonValue, type_of};
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::types::TaskTarget;
 use crate::native::utils::native_experiment::native_experiment_enabled;
 use crate::native::utils::socket_path::workspace_data_directory;
@@ -75,7 +74,7 @@ pub struct NativeDaemonSubscriptionEvent {
 /// alive.
 type Weak<T, R> = ThreadsafeFunction<T, R, T, Status, false, true>;
 type ConnectedCallback = Weak<Option<u32>, Unknown<'static>>;
-type LogCallback = Weak<NativeDaemonLog, Unknown<'static>>;
+type LogCallback = Weak<EmitLog, Unknown<'static>>;
 type ProgressCallback = ThreadsafeFunction<String, Unknown<'static>, String, Status, false>;
 type EventCallback = ThreadsafeFunction<
     NativeDaemonSubscriptionEvent,
@@ -84,14 +83,6 @@ type EventCallback = ThreadsafeFunction<
     Status,
     false,
 >;
-
-/// A log line the daemon pushed while a request was in flight.
-#[napi(object, object_from_js = false)]
-pub struct NativeDaemonLog {
-    #[napi(ts_type = "'log' | 'warn' | 'error'")]
-    pub level: String,
-    pub message: String,
-}
 
 #[napi]
 pub struct NativeDaemonClient {
@@ -132,7 +123,7 @@ impl NativeDaemonClient {
         #[napi(ts_arg_type = "(pid: number | null) => void")] on_connected: Option<
             ConnectedCallback,
         >,
-        #[napi(ts_arg_type = "(log: NativeDaemonLog) => void")] on_log: Option<LogCallback>,
+        #[napi(ts_arg_type = "(log: EmitLog) => void")] on_log: Option<LogCallback>,
     ) -> Result<Self> {
         let env: HashMap<String, String> = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
@@ -143,17 +134,9 @@ impl NativeDaemonClient {
             // JS prints these, as the TS client does, so whatever patches the
             // console or stdout (the TUI) sees them.
             on_log: on_log.map(|callback| {
-                Arc::new(move |level: EmitLogLevel, message: String| {
-                    let level = match level {
-                        EmitLogLevel::Log => "log",
-                        EmitLogLevel::Warn => "warn",
-                        EmitLogLevel::Error => "error",
-                    };
+                Arc::new(move |level, message| {
                     callback.call(
-                        NativeDaemonLog {
-                            level: level.into(),
-                            message,
-                        },
+                        EmitLog { level, message },
                         ThreadsafeFunctionCallMode::NonBlocking,
                     );
                 }) as LogHandler
@@ -717,7 +700,7 @@ fn progress_handler(callback: ProgressCallback) -> ProgressHandler {
 pub struct DaemonProjectGraph {
     bytes: Arc<Vec<u8>>,
     /// The hasher's graph, built once
-    hashing: Arc<OnceLock<std::result::Result<Arc<ProjectGraph>, String>>>,
+    hashing: Arc<OnceLock<std::result::Result<Arc<HashingProjectGraph>, String>>>,
 }
 
 /// The graph reply: its value, and a `handle` to the same graph in Rust.
@@ -808,7 +791,7 @@ unsafe fn payload_to_js_or_error(
 pub fn project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
-) -> Result<External<Arc<ProjectGraph>>> {
+) -> Result<External<Arc<HashingProjectGraph>>> {
     // A sync call, so the environment is read on the JS thread.
     let max_message_size = max_message_size();
     graph
@@ -837,7 +820,7 @@ fn build_hashing_graph(
     bytes: &[u8],
     max_message_size: Option<u64>,
     executor_projects: &HashMap<String, String>,
-) -> std::result::Result<Arc<ProjectGraph>, String> {
+) -> std::result::Result<Arc<HashingProjectGraph>, String> {
     let response: DaemonValue = deserialize(bytes, max_message_size).map_err(|e| e.to_string())?;
     let project_graph = response
         .get("projectGraph")

@@ -233,7 +233,7 @@ export { FsTree, flushChanges } from './generators/tree';
 export { getRelativeProjectJsonSchemaPath } from './generators/utils/project-configuration';
 export { hashFile } from './hasher/file-hasher';
 export { filterUsingGlobPatterns, getTargetInputs } from './hasher/task-hasher';
-export type { JsonInput } from './native';
+export type { JsonInput } from './config/workspace-json-project-json';
 export {
   FileLock,
   IS_WASM,

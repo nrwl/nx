@@ -1,5 +1,5 @@
 use crate::native::glob::escape_glob_literal;
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::hashing::dep_outputs::get_dep_output;
 use crate::native::tasks::hashing::hashers::{
     OnceCache, parse_group, scope_roots, validate_files_globs,
@@ -660,7 +660,7 @@ fn external_instructions(external_deps: hashbrown::HashSet<&String>) -> Vec<Hash
 /// any of them can change what the task does.
 pub(super) fn find_external_dependency_node_names<'a>(
     package_name: &str,
-    project_graph: &'a ProjectGraph,
+    project_graph: &'a HashingProjectGraph,
     cache: &OnceLock<OnceCache<Vec<String>>>,
 ) -> Vec<&'a String> {
     let npm_name = format!("npm:{}", &package_name);
@@ -695,7 +695,7 @@ pub(super) fn find_external_dependency_node_names<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::types::{ExternalNode, Project, Target};
+    use crate::native::project_graph::hashing::{ExternalNode, Project, Target};
     use crate::native::tasks::hashing::hashers::FileSet;
     use crate::native::types::NxJson;
     use napi::bindgen_prelude::External;
@@ -741,8 +741,8 @@ mod tests {
         assert!(!fileset.matches("packages/group/lib-a/src/index.ts"));
     }
 
-    fn graph_with_external_nodes(nodes: &[(&str, &str)]) -> ProjectGraph {
-        ProjectGraph {
+    fn graph_with_external_nodes(nodes: &[(&str, &str)]) -> HashingProjectGraph {
+        HashingProjectGraph {
             nodes: HashMap::new(),
             dependencies: HashMap::new(),
             external_nodes: nodes
@@ -808,9 +808,8 @@ mod tests {
 
     #[test]
     fn external_dependencies_input_hashes_every_version_without_a_bare_registry_node() {
+        use crate::native::config::project::{InputDefinition, InputEntry};
         use crate::native::test_utils::task_graph;
-        use crate::native::types::ExternalDependenciesInput;
-        use napi::bindgen_prelude::Either9;
 
         for with_link in [false, true] {
             let mut nodes = vec![
@@ -837,9 +836,14 @@ mod tests {
                         "check".into(),
                         Target {
                             executor: Some("nx:run-commands".into()),
-                            inputs: Some(vec![Either9::F(ExternalDependenciesInput {
-                                external_dependencies: vec!["is-number".into()],
-                            })]),
+                            inputs: Some(
+                                vec![InputEntry::Definition(
+                                    InputDefinition::ExternalDependencies {
+                                        external_dependencies: vec!["is-number".into()],
+                                    },
+                                )]
+                                .into(),
+                            ),
                             ..Default::default()
                         },
                     )]),
@@ -878,30 +882,27 @@ mod tests {
 
     #[test]
     fn another_projects_input_carries_its_externals_env_and_runtime() {
+        use crate::native::config::project::{InputDefinition, InputEntry};
+        use crate::native::config::ts_types::StringOrStrings;
         use crate::native::test_utils::task_graph;
-        use crate::native::types::{
-            DepsOutputsInput, EnvironmentInput, ExternalDependenciesInput, InputsInput, JsInputs,
-            RuntimeInput,
-        };
-        use napi::bindgen_prelude::{Either, Either9};
 
-        let caret = || Either9::B("^probeext".to_string());
+        let caret = || InputEntry::Named("^probeext".to_string());
         let selected_project = || {
-            Either9::A(InputsInput {
+            InputEntry::Definition(InputDefinition::Input {
                 input: "probeext".into(),
                 dependencies: None,
-                projects: Some(Either::B(vec!["lib".into()])),
+                projects: Some(StringOrStrings::Strings(vec!["lib".into()])),
                 always: None,
             })
         };
         let deps_outputs = || {
-            Either9::G(DepsOutputsInput {
+            InputEntry::Definition(InputDefinition::DependentTasksOutputFiles {
                 dependent_tasks_output_files: "**/*.js".into(),
                 transitive: None,
             })
         };
         // No project has an edge to the package, so only the declaration names it.
-        let cases: [(&str, JsInputs, &[&str], Option<JsInputs>); 4] = [
+        let cases: [(&str, InputEntry, &[&str], Option<InputEntry>); 4] = [
             ("memoized subtree", caret(), &[], None),
             ("project cycle", caret(), &["app"], None),
             ("task-dependent input", caret(), &[], Some(deps_outputs())),
@@ -920,7 +921,7 @@ mod tests {
                 )])
             };
             let no_externals = || {
-                Either9::F(ExternalDependenciesInput {
+                InputEntry::Definition(InputDefinition::ExternalDependencies {
                     external_dependencies: vec![],
                 })
             };
@@ -928,19 +929,19 @@ mod tests {
                 "app".into(),
                 Project {
                     root: "packages/app".into(),
-                    named_inputs: Some(HashMap::from([("probeext".into(), vec![])])),
-                    targets: build(vec![no_externals(), app_input]),
+                    named_inputs: Some(HashMap::from([("probeext".into(), vec![].into())])),
+                    targets: build(vec![no_externals(), app_input].into()),
                     ..Default::default()
                 },
             );
-            let mut probeext: Vec<JsInputs> = vec![
-                Either9::F(ExternalDependenciesInput {
+            let mut probeext: Vec<InputEntry> = vec![
+                InputEntry::Definition(InputDefinition::ExternalDependencies {
                     external_dependencies: vec!["probe-pkg".into()],
                 }),
-                Either9::E(EnvironmentInput {
+                InputEntry::Definition(InputDefinition::Env {
                     env: "PROBE_ENV".into(),
                 }),
-                Either9::D(RuntimeInput {
+                InputEntry::Definition(InputDefinition::Runtime {
                     runtime: "echo probe".into(),
                 }),
             ];
@@ -949,8 +950,8 @@ mod tests {
                 "lib".into(),
                 Project {
                     root: "packages/lib".into(),
-                    named_inputs: Some(HashMap::from([("probeext".into(), probeext)])),
-                    targets: build(vec![no_externals()]),
+                    named_inputs: Some(HashMap::from([("probeext".into(), probeext.into())])),
+                    targets: build(vec![no_externals()].into()),
                     ..Default::default()
                 },
             );
@@ -997,12 +998,13 @@ mod tests {
 #[cfg(test)]
 mod nested_project_tests {
     use super::*;
-    use crate::native::project_graph::types::{Project, Target};
+    use crate::native::config::project::{InputDefinition, InputEntry};
+    use crate::native::project_graph::hashing::{Project, Target};
     use crate::native::test_utils::{
         excluding_unstable_files, including_unstable_files, task_graph,
     };
-    use crate::native::types::{FileSetInput, NxJson};
-    use napi::bindgen_prelude::{Either9, External};
+    use crate::native::types::NxJson;
+    use napi::bindgen_prelude::External;
 
     /// `gradle` holds `batch-runner`; only `gradle:build` declares inputs.
     fn planner() -> HashPlanner {
@@ -1011,21 +1013,21 @@ mod nested_project_tests {
             targets: HashMap::from([(
                 "build".into(),
                 Target {
-                    inputs,
+                    inputs: inputs.map(Into::into),
                     ..Default::default()
                 },
             )]),
             ..Default::default()
         };
         let ignored = |fileset: &str| {
-            Either9::C(FileSetInput {
+            InputEntry::Definition(InputDefinition::Fileset {
                 fileset: fileset.into(),
                 dependencies: None,
                 include_ignored: Some(true),
                 always: None,
             })
         };
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes: HashMap::from([
                 (
                     "gradle".into(),

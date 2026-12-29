@@ -10,6 +10,8 @@ use napi::sys;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::ser::{self, SerializeMap, SerializeSeq};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
+use std::ffi::CStr;
 use std::fmt;
 
 use super::js::Js;
@@ -64,6 +66,18 @@ impl DaemonValue {
         match self {
             DaemonValue::Bool(b) => Some(*b),
             _ => None,
+        }
+    }
+
+    /// Whether JavaScript treats the value as true.
+    pub fn is_truthy(&self) -> bool {
+        match self {
+            DaemonValue::Null => false,
+            DaemonValue::Bool(b) => *b,
+            DaemonValue::Number(n) => *n != 0.0 && !n.is_nan(),
+            DaemonValue::BigInt { words, .. } => words.iter().any(|word| *word != 0),
+            DaemonValue::String(s) => !s.is_empty(),
+            DaemonValue::Array(_) | DaemonValue::Object(_) => true,
         }
     }
 
@@ -284,67 +298,104 @@ pub(crate) enum Key {
     Name(sys::napi_value),
 }
 
-/// Reads JS values for one conversion, reusing what repeats across them.
+/// Reads JS values for one conversion, reusing what repeats across them. A
+/// reader may serve one small object, so each builtin is looked up when a value
+/// first needs it.
 pub(crate) struct JsReader {
     pub(crate) env: sys::napi_env,
-    to_json: sys::napi_value,
-    /// `Boolean.prototype.valueOf`, which reads a Boolean's own value as JSON
-    /// does, whatever the object's `valueOf` is.
-    boolean_value_of: sys::napi_value,
-    /// `Object.prototype` and `Array.prototype`, whose instances need no
-    /// unboxing check.
-    plain: [sys::napi_value; 2],
-    /// `Number`, `String` and `Boolean`, whose instances JSON unboxes.
-    wrappers: [sys::napi_value; 3],
+    to_json: Option<sys::napi_value>,
+    object_prototype: Option<sys::napi_value>,
+    array_prototype: Option<sys::napi_value>,
+    wrappers: Option<Wrappers>,
     buf: Vec<u8>,
 }
 
+/// What reads the instances JSON unboxes.
+#[derive(Clone, Copy)]
+struct Wrappers {
+    /// `Number`, `String` and `Boolean`.
+    constructors: [sys::napi_value; 3],
+    /// `Boolean.prototype.valueOf`, which reads a Boolean's own value as JSON
+    /// does, whatever the object's `valueOf` is.
+    boolean_value_of: sys::napi_value,
+}
+
+unsafe fn named_property(
+    env: sys::napi_env,
+    object: sys::napi_value,
+    name: &CStr,
+) -> Result<sys::napi_value> {
+    let mut value = ptr::null_mut();
+    check_status!(unsafe { sys::napi_get_named_property(env, object, name.as_ptr(), &mut value) })?;
+    Ok(value)
+}
+
+unsafe fn global(env: sys::napi_env, name: &CStr) -> Result<sys::napi_value> {
+    let mut global = ptr::null_mut();
+    check_status!(unsafe { sys::napi_get_global(env, &mut global) })?;
+    unsafe { named_property(env, global, name) }
+}
+
 impl JsReader {
-    pub(crate) unsafe fn new(env: sys::napi_env) -> Result<Self> {
-        let mut global = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_global(env, &mut global) })?;
-        let mut wrappers = [ptr::null_mut(); 3];
-        for (wrapper, name) in wrappers.iter_mut().zip([c"Number", c"String", c"Boolean"]) {
-            check_status!(unsafe {
-                sys::napi_get_named_property(env, global, name.as_ptr(), wrapper)
-            })?;
-        }
-        let mut boolean_prototype = ptr::null_mut();
-        check_status!(unsafe {
-            sys::napi_get_named_property(
-                env,
-                wrappers[2],
-                c"prototype".as_ptr(),
-                &mut boolean_prototype,
-            )
-        })?;
-        let mut boolean_value_of = ptr::null_mut();
-        check_status!(unsafe {
-            sys::napi_get_named_property(
-                env,
-                boolean_prototype,
-                c"valueOf".as_ptr(),
-                &mut boolean_value_of,
-            )
-        })?;
-        let mut plain = [ptr::null_mut(); 2];
-        for (prototype, name) in plain.iter_mut().zip([c"Object", c"Array"]) {
-            let mut constructor = ptr::null_mut();
-            check_status!(unsafe {
-                sys::napi_get_named_property(env, global, name.as_ptr(), &mut constructor)
-            })?;
-            check_status!(unsafe {
-                sys::napi_get_named_property(env, constructor, c"prototype".as_ptr(), prototype)
-            })?;
-        }
-        Ok(Self {
+    pub(crate) fn new(env: sys::napi_env) -> Self {
+        Self {
             env,
-            to_json: unsafe { <&str>::to_napi_value(env, "toJSON")? },
-            boolean_value_of,
-            plain,
-            wrappers,
+            to_json: None,
+            object_prototype: None,
+            array_prototype: None,
+            wrappers: None,
             buf: Vec::with_capacity(256),
-        })
+        }
+    }
+
+    unsafe fn json_method_key(&mut self) -> Result<sys::napi_value> {
+        if let Some(key) = self.to_json {
+            return Ok(key);
+        }
+        let key = unsafe { <&str>::to_napi_value(self.env, "toJSON")? };
+        Ok(*self.to_json.insert(key))
+    }
+
+    /// Whether `prototype` is `Object.prototype` or `Array.prototype`, whose
+    /// instances need no unboxing check.
+    unsafe fn is_plain(&mut self, prototype: sys::napi_value) -> Result<bool> {
+        let env = self.env;
+        for (plain, name) in [
+            (&mut self.object_prototype, c"Object"),
+            (&mut self.array_prototype, c"Array"),
+        ] {
+            let plain = match *plain {
+                Some(plain) => plain,
+                None => {
+                    let constructor = unsafe { global(env, name)? };
+                    *plain.insert(unsafe { named_property(env, constructor, c"prototype")? })
+                }
+            };
+            let mut same = false;
+            check_status!(unsafe { sys::napi_strict_equals(env, prototype, plain, &mut same) })?;
+            if same {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    unsafe fn wrappers(&mut self) -> Result<Wrappers> {
+        if let Some(wrappers) = self.wrappers {
+            return Ok(wrappers);
+        }
+        let env = self.env;
+        let boolean = unsafe { global(env, c"Boolean")? };
+        let prototype = unsafe { named_property(env, boolean, c"prototype")? };
+        let wrappers = Wrappers {
+            constructors: [
+                unsafe { global(env, c"Number")? },
+                unsafe { global(env, c"String")? },
+                boolean,
+            ],
+            boolean_value_of: unsafe { named_property(env, prototype, c"valueOf")? },
+        };
+        Ok(*self.wrappers.insert(wrappers))
     }
 
     unsafe fn key(&mut self, key: Key) -> Result<sys::napi_value> {
@@ -367,8 +418,9 @@ impl JsReader {
         if ty != sys::ValueType::napi_object {
             return Ok((value, ty));
         }
+        let to_json_key = unsafe { self.json_method_key()? };
         let mut to_json = ptr::null_mut();
-        check_status!(unsafe { sys::napi_get_property(env, value, self.to_json, &mut to_json) })?;
+        check_status!(unsafe { sys::napi_get_property(env, value, to_json_key, &mut to_json) })?;
         if unsafe { type_of(env, to_json)? } != sys::ValueType::napi_function {
             return unsafe { self.unbox(value) };
         }
@@ -390,16 +442,11 @@ impl JsReader {
         let env = self.env;
         let mut prototype = ptr::null_mut();
         check_status!(unsafe { sys::napi_get_prototype(env, object, &mut prototype) })?;
-        for plain in self.plain {
-            let mut is_plain = false;
-            check_status!(unsafe {
-                sys::napi_strict_equals(env, prototype, plain, &mut is_plain)
-            })?;
-            if is_plain {
-                return Ok((object, sys::ValueType::napi_object));
-            }
+        if unsafe { self.is_plain(prototype)? } {
+            return Ok((object, sys::ValueType::napi_object));
         }
-        for (i, wrapper) in self.wrappers.into_iter().enumerate() {
+        let wrappers = unsafe { self.wrappers()? };
+        for (i, wrapper) in wrappers.constructors.into_iter().enumerate() {
             let mut is_wrapper = false;
             check_status!(unsafe { sys::napi_instanceof(env, object, wrapper, &mut is_wrapper) })?;
             if !is_wrapper {
@@ -420,7 +467,7 @@ impl JsReader {
                         sys::napi_call_function(
                             env,
                             object,
-                            self.boolean_value_of,
+                            wrappers.boolean_value_of,
                             0,
                             ptr::null(),
                             &mut result,
@@ -439,6 +486,11 @@ impl JsReader {
     /// writes an unpaired surrogate as U+FFFD, so a U+FFFD is checked against
     /// the UTF-16, and a real unpaired surrogate refused rather than replaced.
     pub(crate) unsafe fn string(&mut self, value: sys::napi_value) -> Result<String> {
+        Ok(unsafe { self.str(value)? }.into_owned())
+    }
+
+    /// `string`, borrowed from the reused buffer unless the UTF-16 check ran.
+    pub(crate) unsafe fn str(&mut self, value: sys::napi_value) -> Result<Cow<'_, str>> {
         let mut len = 0;
         loop {
             let cap = self.buf.capacity();
@@ -464,9 +516,12 @@ impl JsReader {
         // SAFETY: napi wrote `len` bytes of UTF-8.
         let bytes = unsafe { std::slice::from_raw_parts(self.buf.as_ptr(), len) };
         if bytes.windows(3).any(|w| w == [0xef, 0xbf, 0xbd]) {
-            return unsafe { read_utf16(self.env, value) };
+            return unsafe { read_utf16(self.env, value) }.map(Cow::Owned);
         }
-        Ok(unsafe { String::from_utf8_unchecked(bytes.to_vec()) })
+        // SAFETY: napi wrote UTF-8.
+        Ok(Cow::Borrowed(unsafe {
+            std::str::from_utf8_unchecked(bytes)
+        }))
     }
 }
 

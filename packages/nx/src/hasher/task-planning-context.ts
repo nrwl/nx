@@ -1,10 +1,6 @@
 import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
-import {
-  ExternalObject,
-  HashPlanner,
-  ProjectGraph as NativeProjectGraph,
-} from '../native';
+import { ExternalObject, HashPlanner, HashingProjectGraph } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 
 /**
@@ -13,7 +9,7 @@ import { transformProjectGraphForRust } from '../native/transform-objects';
  * what selection planned.
  */
 export interface TaskPlanningContext {
-  projectGraphRef: ExternalObject<NativeProjectGraph>;
+  projectGraphRef: ExternalObject<HashingProjectGraph>;
   planner: HashPlanner;
 }
 

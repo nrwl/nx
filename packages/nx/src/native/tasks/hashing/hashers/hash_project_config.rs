@@ -4,7 +4,7 @@ use anyhow::*;
 use itertools::Itertools;
 
 use crate::native::hasher::hash;
-use crate::native::project_graph::types::Project;
+use crate::native::project_graph::hashing::Project;
 use crate::native::types::Input;
 
 pub fn hash_project_config(
@@ -68,7 +68,7 @@ pub fn hash_project_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::project_graph::types::Target;
+    use crate::native::project_graph::hashing::Target;
     use std::collections::HashMap;
 
     #[test]

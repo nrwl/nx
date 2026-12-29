@@ -25,7 +25,7 @@ use super::command_planning::{CommandsPlan, TaskPlan};
 use super::host::{ForkJson, Host, HostCalls};
 use super::life_cycle::CompositeLifeCycle;
 use super::task_env::{ProcessEnv, TaskEnvs};
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask, TaskIdx};
 use nx_dotenv::DotEnvFiles;
 
@@ -135,7 +135,7 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
     life_cycles: Rc<CompositeLifeCycle>,
     graph: Arc<IndexedTaskGraph>,
     config: LaunchConfig,
-    project_graph: Arc<ProjectGraph>,
+    project_graph: Arc<HashingProjectGraph>,
     statics: Rc<PerTask<TaskStatic>>,
     cache: Arc<dyn LocalCache>,
     task_envs: Arc<TaskEnvs>,

@@ -4,14 +4,14 @@ use tracing::trace;
 
 use super::locators::{AffectedOptions, all_project_names};
 use crate::native::glob::build_glob_set;
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 
 /// A deleted project-configuration file invalidates the whole graph unless the
 /// caller opts out: the project it described is gone and has no tasks left to
 /// reason about. A modified one needs no handling — it lives under its project
 /// root, so `touched_projects` already caught it.
 pub(super) fn projects_from_project_glob_changes(
-    graph: &ProjectGraph,
+    graph: &HashingProjectGraph,
     touched_files: &[String],
     options: &AffectedOptions,
 ) -> Result<Vec<String>> {
@@ -77,7 +77,7 @@ mod tests {
     }
 
     /// Asserted sorted: `all_project_names` is what `nx show projects --affected`
-    /// prints, and `ProjectGraph.nodes` is a `HashMap`.
+    /// prints, and `HashingProjectGraph.nodes` is a `HashMap`.
     #[test]
     fn a_deleted_project_config_affects_every_project() {
         let g = graph(vec![

@@ -1,5 +1,5 @@
 use crate::native::hasher::{hash, hash_array};
-use crate::native::project_graph::types::ExternalNode;
+use crate::native::project_graph::hashing::ExternalNode;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ pub fn hash_all_externals<S: AsRef<str>>(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::native::project_graph::types::ExternalNode;
+    use crate::native::project_graph::hashing::ExternalNode;
     use dashmap::DashMap;
     use std::sync::Arc;
 

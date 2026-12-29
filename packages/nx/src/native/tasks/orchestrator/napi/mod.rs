@@ -20,7 +20,7 @@ use crate::native::daemon::messages::UltracacheConfigurationVersion;
 use crate::native::daemon::napi::{NativeDaemonClient, rejection as daemon_rejection};
 use crate::native::db::connection::NxDbConnection;
 use crate::native::ipc::value::DaemonValue;
-use crate::native::project_graph::types::ProjectGraph;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::TaskHasher;
@@ -165,8 +165,8 @@ impl TaskOrchestrator {
         // `nativeTaskGraph` of the full task graph, where hashing or readiness
         // reads it, else of the run's
         #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] graph: &External<TaskGraph>,
-        #[napi(ts_arg_type = "ExternalObject<ProjectGraph>")] project_graph: &External<
-            Arc<ProjectGraph>,
+        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
+            Arc<HashingProjectGraph>,
         >,
         statics: Vec<TaskStatic>,
         options: OrchestratorOptions,
