@@ -14,7 +14,9 @@ use crate::native::utils::socket_path::workspace_data_directory;
 /// Why the daemon is off for this process, once something turned it off
 static DISABLED_FOR_THIS_PROCESS: Mutex<Option<String>> = Mutex::new(None);
 
-/// Turns the daemon off for this process only, leaving no marker behind
+/// Turns the daemon off for this process only, leaving no marker behind.
+/// For a cause in the environment, not the workspace: a sandbox refusing the
+/// socket says nothing about the next run, which the marker would turn off too.
 #[napi]
 pub fn disable_daemon_for_this_process(reason: String) {
     *DISABLED_FOR_THIS_PROCESS.lock() = Some(reason);

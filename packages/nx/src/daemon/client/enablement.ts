@@ -1,15 +1,16 @@
 import { readFileSync, statSync } from 'node:fs';
 import { readNxJson } from '../../config/configuration';
 import { hasNxJson, type NxJsonConfiguration } from '../../config/nx-json';
-import { daemonEnablement, IS_WASM } from '../../native';
+import {
+  daemonEnablement,
+  IS_WASM,
+  isDaemonDisabledForThisProcess,
+} from '../../native';
 import { isCI } from '../../utils/is-ci';
 import { output } from '../../utils/output';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';
-import {
-  isDaemonDisabledForThisProcess,
-  readDaemonDisabledMarker,
-} from '../tmp-dir';
+import { readDaemonDisabledMarker } from '../tmp-dir';
 
 /** Whether this process uses the daemon, worked out once per reset. */
 export class DaemonEnablement {
@@ -17,7 +18,7 @@ export class DaemonEnablement {
   private _enabled: boolean | undefined;
   private _disabledMarkerReason: string | undefined;
 
-  /** `decidesInRust` needs a native build: WASM has no `daemonEnablement` */
+  /** Pass false on WASM: only the rules below turn the daemon off there */
   constructor(private readonly decidesInRust: boolean) {
     try {
       this.nxJson = readNxJson();

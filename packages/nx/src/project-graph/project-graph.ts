@@ -11,12 +11,8 @@ import {
 import { daemonClient } from '../daemon/client';
 import { isOnDaemon } from '../daemon/is-on-daemon';
 import { sandboxSocketHint } from '../daemon/sandbox-socket-hint';
-import {
-  disableDaemonForThisProcess,
-  markDaemonAsDisabled,
-  writeDaemonLogs,
-} from '../daemon/tmp-dir';
-import { FileLock, IS_WASM } from '../native';
+import { markDaemonAsDisabled, writeDaemonLogs } from '../daemon/tmp-dir';
+import { disableDaemonForThisProcess, FileLock, IS_WASM } from '../native';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import { preventRecursionInGraphConstruction } from './prevent-recursion';
 import { DelayedSpinner } from '../utils/delayed-spinner';

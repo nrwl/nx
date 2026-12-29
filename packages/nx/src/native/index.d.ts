@@ -1182,7 +1182,11 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  */
 export declare function directlyTouchedProjects(projectGraph: ExternalObject<HashingProjectGraph>, touchedFiles: Array<string>): Array<string>
 
-/** Turns the daemon off for this process only, leaving no marker behind */
+/**
+ * Turns the daemon off for this process only, leaving no marker behind.
+ * For a cause in the environment, not the workspace: a sandbox refusing the
+ * socket says nothing about the next run, which the marker would turn off too.
+ */
 export declare function disableDaemonForThisProcess(reason: string): void
 
 /** A log line that the daemon or a plugin worker sent this process to print. */

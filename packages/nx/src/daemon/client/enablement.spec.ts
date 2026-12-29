@@ -37,10 +37,8 @@ vi.mock('../is-nx-version-mismatch', () => ({
 }));
 
 import { output } from '../../utils/output';
-import {
-  DAEMON_DIR_FOR_CURRENT_WORKSPACE,
-  disableDaemonForThisProcess,
-} from '../tmp-dir';
+import { disableDaemonForThisProcess } from '../../native';
+import { DAEMON_DIR_FOR_CURRENT_WORKSPACE } from '../tmp-dir';
 import {
   DaemonEnablement,
   resetDisabledMarkerWarningForTesting,
