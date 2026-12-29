@@ -1010,10 +1010,10 @@ fn seal(state: &mut State, outcomes: Outcomes) -> ChangeBatch {
 /// rewritten in one batch ends up present. A path reported deleted that the
 /// list has no file for is taken as a directory and everything under it goes.
 /// A reported write is re-read and re-hashed; one that cannot be read (a
-/// directory, or a file gone again already) is skipped, and one whose bytes
-/// did not change is not reported: restoring a cached task output rewrites a
-/// file with identical content, and treating that as a change makes the
-/// daemon recompute the project graph for nothing.
+/// directory, a named pipe, or a file gone again already) is skipped, and one
+/// whose bytes did not change is not reported: restoring a cached task output
+/// rewrites a file with identical content, and treating that as a change makes
+/// the daemon recompute the project graph for nothing.
 fn apply(state: &mut State, workspace_root: &Path, changes: Vec<Change>) -> Outcomes {
     let mut outcomes = Outcomes::new();
 
@@ -1053,6 +1053,11 @@ fn apply(state: &mut State, workspace_root: &Path, changes: Vec<Change>) -> Outc
         .filter(|c| policy.as_ref().is_none_or(|admits| admits(&c.path, false)))
         .filter_map(|change| {
             let full_path = workspace_root.join(&change.path);
+            // Reading a named pipe waits for a writer.
+            if !full_path.is_file() {
+                trace!("not a regular file: {full_path:?}");
+                return None;
+            }
             let Ok(content) = std::fs::read(&full_path) else {
                 trace!("could not read file: {full_path:?}");
                 return None;
@@ -3821,7 +3826,7 @@ mod tests {
     // Reading the pipe would block for good, so this runs on its own thread.
     #[cfg(unix)]
     #[test]
-    fn a_reported_dotenv_pipe_is_not_read() {
+    fn reported_dotenv_pipes_are_not_read() {
         use nix::sys::stat::Mode;
 
         let temp = workspace_with(&["libs/foo/a.ts"]);
@@ -3830,12 +3835,15 @@ mod tests {
         let ctx = watching_context(&temp, &cache);
         ctx.all_file_data();
         *ctx.watch.lock() = None;
-        let pipe = "libs/foo/.env.local";
-        nix::unistd::mkfifo(temp.child(pipe).path(), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+        // One gitignored, one that belongs to the workspace files.
+        let pipes = ["libs/foo/.env.local", "libs/foo/.local.env"].map(String::from);
+        for pipe in &pipes {
+            nix::unistd::mkfifo(temp.child(pipe).path(), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+        }
 
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            sender.send(ctx.incremental_update(vec![pipe.into()], vec![]).is_empty())
+            sender.send(ctx.incremental_update(pipes.into(), vec![]).is_empty())
         });
         let unchanged = receiver
             .recv_timeout(Duration::from_secs(10))

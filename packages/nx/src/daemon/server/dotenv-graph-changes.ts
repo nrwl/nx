@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '../../config/project-graph';
 import { EventType, hashFile, type WatchEvent } from '../../native';
+import { fileExists } from '../../utils/fileutils';
 import { workspaceRoot } from '../../utils/workspace-root';
 
 // Last-seen content hash per dotenv file, so a byte-identical rewrite (an editor
@@ -67,6 +69,12 @@ export function classifyDotEnvChanges(
 
   for (const event of candidates) {
     const { path, type } = event;
+    // Reading a named pipe waits for a writer, and on macOS each read triggers
+    // another event. Queuing it would loop too: the replay invalidates by path.
+    if (type !== EventType.delete && isNonRegularFile(path)) {
+      dotEnvFileHashes.delete(path);
+      continue;
+    }
     if (!isDotEnvUnderRoot(path, roots)) {
       // A recorded hash stops being proof the graph observed the current
       // content once an event for the path cannot be classified: the pending
@@ -101,6 +109,11 @@ export function classifyDotEnvChanges(
   }
 
   return { invalidating, unclassified };
+}
+
+function isNonRegularFile(path: string): boolean {
+  const fullPath = join(workspaceRoot, path);
+  return existsSync(fullPath) && !fileExists(fullPath);
 }
 
 // Superset of the names both regexes accept: a prefixed name's first segment

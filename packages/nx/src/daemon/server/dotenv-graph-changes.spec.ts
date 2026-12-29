@@ -1,3 +1,4 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -230,6 +231,28 @@ describe('classifyDotEnvChanges', () => {
       )
     ).toEqual({ invalidating: ['.env'], unclassified: [] });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'ignores a named pipe under a known or unknown root',
+    () => {
+      mkdirSync(join(tempDir, 'apps/app1'), { recursive: true });
+      const paths = ['.env', 'apps/app1/.env'];
+      execFileSync('mkfifo', paths, { cwd: tempDir });
+      // Reading a pipe blocks this thread, so without a writer a regression
+      // would hang the run instead of failing it.
+      const writer = spawn('sh', ['-c', 'echo FOO=1 > .env'], { cwd: tempDir });
+      try {
+        expect(
+          classifyDotEnvChanges(
+            paths.map((path) => ({ path, type: EventType.update })),
+            undefined
+          )
+        ).toEqual({ invalidating: [], unclassified: [] });
+      } finally {
+        writer.kill();
+      }
+    }
+  );
 });
 
 describe('pending dotenv event queue', () => {
