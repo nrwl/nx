@@ -239,30 +239,37 @@ describe('classifyDotEnvChanges', () => {
       const paths = ['.env', 'apps/app1/.env'];
       execFileSync('mkfifo', paths, { cwd: tempDir });
       const events = paths.map((path) => ({ path, type: EventType.update }));
-      // Reading a pipe blocks this thread, so without a writer a regression
-      // would hang the run instead of failing it.
-      const writer = spawn('sh', ['-c', 'echo FOO=1 > .env'], { cwd: tempDir });
-      try {
-        expect(classifyDotEnvChanges(events, undefined)).toEqual({
-          invalidating: ['.env'],
-          unclassified: [events[1]],
-        });
-        // Every recomputation clears the hashes, and its read of the pipe is
-        // what triggers the next event.
-        clearDotEnvFileHashes();
-        expect(classifyDotEnvChanges(events, undefined)).toEqual({
-          invalidating: [],
-          unclassified: [],
-        });
-        // The writer's line is still there, so neither call read the pipe.
-        const unread = execFileSync('cat', ['.env'], {
+      // Reading a pipe blocks this thread, so each call gets its own writer: a
+      // regression then fails instead of hanging the run.
+      const classifyWithWriter = () => {
+        const writer = spawn('sh', ['-c', 'echo FOO=1 > .env'], {
           cwd: tempDir,
-          timeout: 5000,
         });
-        expect(unread.toString()).toBe('FOO=1\n');
-      } finally {
-        writer.kill();
-      }
+        try {
+          const classification = classifyDotEnvChanges(events, undefined);
+          // The writer's line is still there, so the call did not read the pipe.
+          const unread = execFileSync('cat', ['.env'], {
+            cwd: tempDir,
+            timeout: 5000,
+          });
+          expect(unread.toString()).toBe('FOO=1\n');
+          return classification;
+        } finally {
+          writer.kill();
+        }
+      };
+
+      expect(classifyWithWriter()).toEqual({
+        invalidating: ['.env'],
+        unclassified: [events[1]],
+      });
+      // Every recomputation clears the hashes, and its read of the pipe is
+      // what triggers the next event.
+      clearDotEnvFileHashes();
+      expect(classifyWithWriter()).toEqual({
+        invalidating: [],
+        unclassified: [],
+      });
     }
   );
 
