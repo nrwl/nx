@@ -983,7 +983,7 @@ export declare function createOutput(settings: OutputSettings): TerminalOutput |
 
 export declare function daemonEnablement(workspaceRoot: string, facts: DaemonEnablementFacts): DaemonEnablementResult
 
-/** What only Node resolves */
+/** What only JS knows */
 export interface DaemonEnablementFacts {
   /** `isNxVersionMismatch()` */
   versionMismatch: boolean
@@ -991,6 +991,8 @@ export interface DaemonEnablementFacts {
   useDaemonProcess?: unknown
   /** `isDaemonDisabledForThisProcess()` */
   disabledForThisProcess: boolean
+  /** `DAEMON_DIR_FOR_CURRENT_WORKSPACE`, where JS writes the disabled marker */
+  daemonDir: string
 }
 
 export interface DaemonEnablementResult {
