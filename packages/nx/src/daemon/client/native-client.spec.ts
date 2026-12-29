@@ -30,9 +30,11 @@ vi.mock('../../project-graph/prevent-recursion', () => ({
     }
   },
 }));
+const daemonEnablement = vi.hoisted(() => vi.fn(() => ({ enabled: false })));
 vi.mock('../../native', async () => ({
   ...(await vi.importActual('../../native')),
   nativeExperimentEnabled: () => true,
+  daemonEnablement,
   NativeDaemonClient: class {
     constructor(...args: unknown[]) {
       bindingArgs = args;
@@ -57,6 +59,19 @@ describe('NativeDaemonClient', () => {
     for (const fn of Object.values(binding)) {
       fn.mockReset();
     }
+  });
+
+  it('asks Rust whether the daemon is enabled, once per reset', () => {
+    daemonEnablement.mockClear();
+    daemonEnablement.mockReturnValueOnce({ enabled: true });
+    const client = new NativeDaemonClient();
+
+    expect(client.enabled()).toBe(true);
+    expect(client.enabled()).toBe(true);
+    expect(daemonEnablement).toHaveBeenCalledTimes(1);
+
+    client.reset();
+    expect(client.enabled()).toBe(false);
   });
 
   it('prints the logs the daemon pushes through the console', async () => {

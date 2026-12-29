@@ -74,7 +74,7 @@ interface GraphSubscription {
  * the binding as JS values; only the socket carries a serialized form.
  */
 export class NativeDaemonClient implements DaemonClient {
-  private readonly enablement = new DaemonEnablement();
+  private readonly enablement = new DaemonEnablement(true);
   private native: NativeBinding | undefined;
   private graphSubscription: GraphSubscription | undefined;
 
