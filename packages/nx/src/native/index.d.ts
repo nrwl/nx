@@ -1200,6 +1200,12 @@ export interface ExecutionTimes {
   sinceEnd: number
 }
 
+/**
+ * Once the process `host_pid` has exited, gives this process 5 seconds to exit
+ * by itself, then removes `socket_path` and kills it.
+ */
+export declare function exitWhenHostExits(hostPid: number, socketPath: string): void
+
 export declare function expandOutputs(directory: string, entries: Array<string>): Array<string>
 
 export interface ExternalDependenciesInput {

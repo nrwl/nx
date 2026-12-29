@@ -887,6 +887,7 @@ module.exports.diffJson = nativeBinding.diffJson
 module.exports.directlyTouchedProjects = nativeBinding.directlyTouchedProjects
 module.exports.ensureTerminalLineStart = nativeBinding.ensureTerminalLineStart
 module.exports.EventType = nativeBinding.EventType
+module.exports.exitWhenHostExits = nativeBinding.exitWhenHostExits
 module.exports.expandOutputs = nativeBinding.expandOutputs
 module.exports.findImports = nativeBinding.findImports
 module.exports.flushTelemetry = nativeBinding.flushTelemetry

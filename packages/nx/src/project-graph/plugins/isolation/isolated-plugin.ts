@@ -1,5 +1,6 @@
 import { ChildProcess, spawn } from 'child_process';
 import { randomBytes } from 'crypto';
+import { unlinkSync } from 'fs';
 import { Socket } from 'net';
 import { Readable, Writable } from 'stream';
 import path = require('path');
@@ -93,6 +94,9 @@ const MINUTES = 10;
 // command, e.g. resolving a local plugin and then building the graph.
 const SHUTDOWN_GRACE_MS = 1000;
 
+// A worker answers a closed socket at once unless its main thread is blocked.
+const WORKER_EXIT_GRACE_MS = 5000;
+
 const MAX_MESSAGE_WAIT =
   process.env.NX_PLUGIN_NO_TIMEOUTS === 'true'
     ? // Registering a timeout prevents the process from exiting
@@ -146,17 +150,22 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   // Worker state
   private worker: ChildProcess | null = null;
   private socket: Socket | null = null;
+  private socketPath: string | null = null;
   private _alive = false;
   private _released = false;
   private _connectPromise: Promise<LoadResultPayload> | null = null;
   private txId = 0;
   private pendingCount = 0;
+  /** Counts shutdowns, so a worker that finishes starting after one is not installed. */
+  private shutdowns = 0;
   private shutdownTimer: NodeJS.Timeout | null = null;
 
   // Typed response handlers keyed by transaction ID
   private responseHandlers = new Map<
     string,
     {
+      /** The worker the request was sent to. */
+      worker: ChildProcess | null;
       onMessage: (msg: PluginWorkerResult) => void;
       onError: (error: Error) => void;
     }
@@ -206,6 +215,8 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   /** Hook calls a worker is answering, and how many have started so far. */
   private activeCalls = 0;
   private startedCalls = 0;
+  /** Hook calls waiting for their worker to start, which `activeCalls` leaves out. */
+  private startingCalls = 0;
   /**
    * How many first entries in a row each hook failed to store from a fresh
    * worker. A plugin that reads its own cache with plugin caches off never
@@ -270,7 +281,7 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       instance.setupHooks(await instance.spawnAndConnect());
       return instance;
     } catch (e) {
-      // A timed-out worker is still running, and the caller is about to drop this instance.
+      // A worker that failed to load is still running, and the caller is about to drop this instance.
       instance.shutdown();
       throw e;
     }
@@ -329,18 +340,29 @@ export class IsolatedPlugin implements LoadedNxPlugin {
   private async spawnAndConnect(): Promise<LoadResultPayload> {
     const startedNs = isReadTracingEnabled() ? startStamp() : null;
     const envGeneration = getDaemonClientEnvGeneration();
-    const { worker, socket, readTrace } = await startPluginWorker(
+    const shutdowns = this.shutdowns;
+    const { worker, socket, socketPath, readTrace } = await startPluginWorker(
       this.name,
       this.root,
       this.pluginPath,
       this.shouldRegisterTSTranspiler
     );
+    if (this.shutdowns !== shutdowns) {
+      retireWorker(worker, socket, socketPath);
+      if (readTrace) {
+        removeReadLog(readTrace.logPath);
+      }
+      throw new Error(
+        `Plugin worker "${this.name}" was shut down before it loaded.`
+      );
+    }
     this.dropReadTrace();
     this.lastRun = { context: null };
     this.workerServedCall = false;
     this.workerRanUntraced = false;
     this.worker = worker;
     this.socket = socket;
+    this.socketPath = socketPath;
     this.readTrace = readTrace;
     this.loadStartedNs = startedNs;
     this.workerEnvGeneration = envGeneration;
@@ -348,26 +370,32 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     this.registerProcessMetrics();
 
     this.exitHandler = (code: number | null, signal: NodeJS.Signals | null) => {
-      this.markUnusable();
+      if (worker === this.worker) {
+        this.markUnusable();
+      }
       this.failPendingRequests(
         new Error(
           `Plugin worker "${this.name}" exited unexpectedly ${describeWorkerExit(
             code,
             signal
           )}.`
-        )
+        ),
+        worker
       );
     };
     worker.on('exit', this.exitHandler);
 
     socket.on(
       'data',
-      consumeMessagesFromSocket(this.handleSocketData, (err) => {
-        // The worker may still be running here; it is the stream that failed, so
-        // reporting this as an exit would send whoever reads it hunting for a
-        // dead process.
-        this.handleFramingFailure(socket, err);
-      })
+      consumeMessagesFromSocket(
+        (raw) => this.handleSocketData(raw, worker),
+        (err) => {
+          // The worker may still be running here; it is the stream that failed, so
+          // reporting this as an exit would send whoever reads it hunting for a
+          // dead process.
+          this.handleFramingFailure(socket, err, worker);
+        }
+      )
     );
 
     const loadSentAt = performance.now();
@@ -458,26 +486,45 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
   }
 
-  private failPendingRequests(error: Error): void {
-    for (const { onError } of this.responseHandlers.values()) {
-      onError(error);
-    }
-    this.responseHandlers.clear();
+  /** Stops `worker` if it still serves this plugin; the next call respawns it. */
+  private stopUnresponsiveWorker(
+    worker: ChildProcess | null,
+    error: Error
+  ): void {
+    if (!worker || worker !== this.worker) return;
+    this.failPendingRequests(error, worker);
+    this.shutdown();
   }
 
-  private handleFramingFailure(socket: Socket, error: Error): void {
+  /** Fails the requests sent to `worker`, which will not answer them. */
+  private failPendingRequests(error: Error, worker: ChildProcess | null): void {
+    for (const [tx, pending] of [...this.responseHandlers]) {
+      if (pending.worker === worker) {
+        this.responseHandlers.delete(tx);
+        pending.onError(error);
+      }
+    }
+  }
+
+  private handleFramingFailure(
+    socket: Socket,
+    error: Error,
+    owner: ChildProcess | null
+  ): void {
     const framingError = new Error(
       `Plugin worker "${this.name}" sent a message the host could not read, ` +
         `so its connection was dropped. ${error.message}`
     );
 
-    this.markUnusable();
+    if (owner === this.worker) {
+      this.markUnusable();
+    }
     socket.destroy();
 
-    if (this.responseHandlers.size === 0) {
+    if (![...this.responseHandlers.values()].some((p) => p.worker === owner)) {
       console.error(framingError.message);
     } else {
-      this.failPendingRequests(framingError);
+      this.failPendingRequests(framingError, owner);
     }
   }
 
@@ -496,19 +543,22 @@ export class IsolatedPlugin implements LoadedNxPlugin {
 
     if (!this._connectPromise) {
       logger.verbose(`[plugin-client] restarting worker for "${this.name}"`);
-      this._connectPromise = this.spawnAndConnect().catch((err) => {
+      const connecting = this.spawnAndConnect().catch((err) => {
         // Clear the cached promise so subsequent calls can retry
         // instead of re-awaiting a permanently-rejected promise.
-        this._connectPromise = null;
+        if (this._connectPromise === connecting) {
+          this._connectPromise = null;
+        }
         throw err;
       });
+      this._connectPromise = connecting;
     }
 
     // A respawn reloads the plugin under the current env, which can drop hooks.
     this.workerHooks = new Set(offeredHooks(await this._connectPromise));
   }
 
-  private handleSocketData = (raw: Buffer) => {
+  private handleSocketData(raw: Buffer, owner: ChildProcess): void {
     let message: any;
     try {
       message = parseMessage<any>(raw);
@@ -531,28 +581,36 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       return;
     }
     const pending = this.responseHandlers.get(message.tx);
-    if (pending) {
+    if (pending?.worker === owner) {
       this.responseHandlers.delete(message.tx);
       pending.onMessage(message);
     }
-  };
+  }
 
   private sendLoadMessage(): Promise<LoadResultPayload> {
+    const worker = this.worker;
+    const socket = this.socket;
+    if (!worker || !socket) {
+      return Promise.reject(
+        new Error('The plugin worker socket is not connected')
+      );
+    }
     return new Promise((resolve, reject) => {
       const tx = this.generateTxId('load');
 
       const timeout = setTimeout(() => {
         this.responseHandlers.delete(tx);
-        reject(
-          new Error(
-            `Loading "${
-              typeof this.plugin === 'string' ? this.plugin : this.plugin.plugin
-            }" timed out after ${MINUTES} minutes. ${PLUGIN_TIMEOUT_HINT_TEXT}`
-          )
+        const error = new Error(
+          `Loading "${
+            typeof this.plugin === 'string' ? this.plugin : this.plugin.plugin
+          }" timed out after ${MINUTES} minutes. ${PLUGIN_TIMEOUT_HINT_TEXT}`
         );
+        reject(error);
+        this.stopUnresponsiveWorker(worker, error);
       }, MAX_MESSAGE_WAIT);
 
       this.responseHandlers.set(tx, {
+        worker,
         onMessage: (msg) => {
           clearTimeout(timeout);
           if (msg.type !== 'loadResult') {
@@ -562,6 +620,12 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           const payload = msg.payload as PluginWorkerLoadResult['payload'];
           if (payload.success === false) {
             reject(payload.error);
+          } else if (worker !== this.worker) {
+            reject(
+              new Error(
+                `Plugin worker "${this.name}" was shut down before it loaded.`
+              )
+            );
           } else {
             this._alive = true;
             resolve(payload);
@@ -573,20 +637,23 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         },
       });
 
-      if (!this.socket) {
-        throw new Error('The plugin worker socket is not connected');
+      try {
+        sendMessageOverSocket(socket, {
+          type: 'load',
+          payload: {
+            plugin: this.plugin,
+            root: this.root,
+            name: this.name,
+            pluginPath: this.pluginPath,
+            shouldRegisterTSTranspiler: this.shouldRegisterTSTranspiler,
+          },
+          tx,
+        });
+      } catch (e) {
+        clearTimeout(timeout);
+        this.responseHandlers.delete(tx);
+        reject(e);
       }
-      sendMessageOverSocket(this.socket, {
-        type: 'load',
-        payload: {
-          plugin: this.plugin,
-          root: this.root,
-          name: this.name,
-          pluginPath: this.pluginPath,
-          shouldRegisterTSTranspiler: this.shouldRegisterTSTranspiler,
-        },
-        tx,
-      });
     });
   }
 
@@ -623,9 +690,16 @@ export class IsolatedPlugin implements LoadedNxPlugin {
           }
           this.cancelScheduledShutdown();
           if (!this.inProcess) {
+            this.startingCalls++;
             try {
               await this.ensureAlive();
+              this.startingCalls--;
             } catch (e) {
+              this.startingCalls--;
+              // A worker that failed to load is still running.
+              if (this._released) {
+                shutdown(hook);
+              }
               if (!this.fallBack) throw e;
               if (!this.inProcess) {
                 this.lastRun = { context: null };
@@ -1142,7 +1216,9 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     type: TType,
     payload: Extract<PluginWorkerMessage, { type: TType }>['payload']
   ): Promise<MessageResult<TType>['payload']> {
-    if (!this._alive) {
+    const worker = this.worker;
+    const socket = this.socket;
+    if (!this._alive || !worker || !socket) {
       // Nothing would answer, so the request would wait for its timeout.
       return Promise.reject(
         new Error(`Plugin worker "${this.name}" is not running.`)
@@ -1157,14 +1233,15 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       const timeout = setTimeout(() => {
         this.responseHandlers.delete(tx);
         this.pendingCount--;
-        reject(
-          new Error(
-            `${this.name} timed out after ${MINUTES} minutes during ${type}. ${PLUGIN_TIMEOUT_HINT_TEXT}`
-          )
+        const error = new Error(
+          `${this.name} timed out after ${MINUTES} minutes during ${type}. ${PLUGIN_TIMEOUT_HINT_TEXT}`
         );
+        reject(error);
+        this.stopUnresponsiveWorker(worker, error);
       }, MAX_MESSAGE_WAIT);
 
       this.responseHandlers.set(tx, {
+        worker,
         onMessage: (msg) => {
           clearTimeout(timeout);
           this.pendingCount--;
@@ -1185,14 +1262,18 @@ export class IsolatedPlugin implements LoadedNxPlugin {
         },
       });
 
-      if (!this.socket) {
-        throw new Error('The plugin worker socket is not connected');
+      try {
+        sendMessageOverSocket(socket, {
+          type,
+          payload,
+          tx,
+        } as PluginWorkerMessage);
+      } catch (e) {
+        clearTimeout(timeout);
+        this.responseHandlers.delete(tx);
+        this.pendingCount--;
+        reject(e);
       }
-      sendMessageOverSocket(this.socket, {
-        type,
-        payload,
-        tx,
-      } as PluginWorkerMessage);
     });
   }
 
@@ -1213,10 +1294,10 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
   }
 
-  private shutdownIfInactive(hookName: Hook): void {
-    if (this.pendingCount > 0) {
+  private shutdownIfInactive(hookName: Hook | 'setWorkerEnv'): void {
+    if (this.pendingCount > 0 || this.startingCalls > 0) {
       logger.verbose(
-        `[isolated-plugin] worker for "${this.name}" has ${this.pendingCount} pending request(s), not shutting down yet`
+        `[isolated-plugin] worker for "${this.name}" has ${this.pendingCount} pending request(s) and ${this.startingCalls} call(s) waiting for it to start, not shutting down yet`
       );
       return;
     }
@@ -1250,9 +1331,17 @@ export class IsolatedPlugin implements LoadedNxPlugin {
     }
     // The update reaches the worker before any request sent after it.
     this.workerEnvGeneration = getDaemonClientEnvGeneration();
-    const result = await this.sendRequest('setWorkerEnv', env);
-    if (result.success === false) {
-      throw result.error;
+    const worker = this.worker;
+    try {
+      const result = await this.sendRequest('setWorkerEnv', env);
+      if (result.success === false) {
+        throw result.error;
+      }
+    } finally {
+      // A hook call that is running stops a released worker itself.
+      if (this._released && worker === this.worker && this.activeCalls === 0) {
+        this.shutdownIfInactive('setWorkerEnv');
+      }
     }
   }
 
@@ -1268,35 +1357,50 @@ export class IsolatedPlugin implements LoadedNxPlugin {
    */
   dispose(): void {
     this._released = true;
-    this.shutdown();
+    // A hook call that is starting or running shuts the worker down once it settles.
+    if (this.activeCalls === 0 && this.startingCalls === 0) {
+      this.shutdown();
+    }
   }
 
   shutdown(): void {
     this.cancelScheduledShutdown();
+    this.shutdowns++;
+    this._connectPromise = null;
     // Not `_alive`: that is only set once the worker answers a load, so gating
     // on it would leave a worker that never got that far running.
     if (!this.worker && !this.socket) return;
+    const loading = !this._alive;
     this._alive = false;
-    this._connectPromise = null;
 
-    if (this.worker && this.exitHandler) {
-      this.worker.off('exit', this.exitHandler);
+    const worker = this.worker;
+    if (worker) {
+      if (this.exitHandler) {
+        worker.off('exit', this.exitHandler);
+      }
+      const failPending = (before: string) =>
+        this.failPendingRequests(
+          new Error(
+            `Plugin worker "${this.name}" was shut down before it ${before}.`
+          ),
+          worker
+        );
+      // A load it answers now would bring back a worker this lets go.
+      if (loading) {
+        failPending('loaded');
+      }
+      // Answers already on their way are still read until the worker exits.
+      if (hasExited(worker)) {
+        failPending('answered');
+      } else {
+        worker.once('exit', () => failPending('answered'));
+      }
     }
-
-    if (this.worker?.stdout) {
-      this.worker.stdout.unpipe(process.stdout);
-      this.worker.stdout.destroy();
-    }
-    if (this.worker?.stderr) {
-      this.worker.stderr.unpipe(process.stderr);
-      this.worker.stderr.destroy();
-    }
-    if (this.socket) {
-      this.socket.end();
-    }
+    retireWorker(worker, this.socket, this.socketPath);
 
     this.worker = null;
     this.socket = null;
+    this.socketPath = null;
     this.exitHandler = null;
     this.dropReadTrace();
   }
@@ -1324,6 +1428,49 @@ export class IsolatedPlugin implements LoadedNxPlugin {
       }
     })();
   }
+}
+
+function hasExited(worker: ChildProcess): boolean {
+  return worker.exitCode !== null || worker.signalCode !== null;
+}
+
+function retireWorker(
+  worker: ChildProcess | null,
+  socket: Socket | null,
+  socketPath: string | null
+): void {
+  if (worker?.stdout) {
+    worker.stdout.unpipe(process.stdout);
+    worker.stdout.destroy();
+  }
+  if (worker?.stderr) {
+    worker.stderr.unpipe(process.stderr);
+    worker.stderr.destroy();
+  }
+  socket?.end();
+  if (worker && !hasExited(worker)) {
+    killUnlessExited(worker, WORKER_EXIT_GRACE_MS, socketPath);
+  }
+}
+
+function killUnlessExited(
+  worker: ChildProcess,
+  graceMs: number,
+  socketPath: string | null
+): void {
+  let killed = false;
+  const timer = setTimeout(() => {
+    killed = worker.kill('SIGKILL');
+  }, graceMs).unref();
+  worker.once('exit', () => {
+    clearTimeout(timer);
+    // The worker's own cleanup did not run. A Windows pipe goes with its process.
+    if (killed && socketPath && process.platform !== 'win32') {
+      try {
+        unlinkSync(socketPath);
+      } catch {}
+    }
+  });
 }
 
 // --- Worker Spawning Utilities ---
@@ -1411,6 +1558,7 @@ async function startPluginWorker(
       // socket, in the `load` message.
       pluginPath,
       shouldRegisterTSTranspiler ? '1' : '0',
+      String(process.pid),
     ],
     env,
   };
@@ -1457,7 +1605,7 @@ async function startPluginWorker(
 
   try {
     const socket = await connectToWorker(worker, ipcPath, name);
-    return { worker, socket, readTrace };
+    return { worker, socket, socketPath: ipcPath, readTrace };
   } finally {
     performance.mark(`start-plugin-worker-end:${name}`);
     performance.measure(
