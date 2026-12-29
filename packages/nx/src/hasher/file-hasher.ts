@@ -26,3 +26,9 @@ export function hashObject(obj: object | null | undefined): string {
 export function hashFile(filePath: string): string | null {
   return getNative().hashFile(filePath);
 }
+
+export function hashFiles(
+  filePaths: string[]
+): Array<string | null | undefined> {
+  return getNative().hashFiles(filePaths);
+}

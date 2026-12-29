@@ -4,7 +4,7 @@ import { hashArray, logger, readJsonFile } from '@nx/devkit';
 import { MavenAnalysisData, MavenPluginOptions } from './types';
 import { detectMavenExecutable } from '../utils/detect-maven-executable';
 import {
-  hashFile,
+  hashFiles,
   isCI,
   killChildOnHostExit,
   killProcessTreeGraceful,
@@ -75,7 +75,7 @@ function hashReportedInputs({
 }: ReportedInputs): string {
   // `hashArray` drops nulls, which would hide a file moving from one path to another.
   return hashArray([
-    ...paths.map((path) => hashFile(path) ?? '-'),
+    ...hashFiles(paths).map((hash) => hash ?? '-'),
     ...directories.map((dir) =>
       existsSync(dir) ? readdirSync(dir).sort().join('/') : '-'
     ),

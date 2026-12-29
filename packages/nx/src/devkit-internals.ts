@@ -235,7 +235,7 @@ export { default as runCommandsSchema } from './executors/run-commands/schema.js
 export { serializeOverridesIntoCommandLine } from './utils/serialize-overrides-into-command-line';
 export { FsTree, flushChanges } from './generators/tree';
 export { getRelativeProjectJsonSchemaPath } from './generators/utils/project-configuration';
-export { hashFile } from './hasher/file-hasher';
+export { hashFile, hashFiles } from './hasher/file-hasher';
 export { filterUsingGlobPatterns, getTargetInputs } from './hasher/task-hasher';
 export type { JsonInput } from './config/workspace-json-project-json';
 export {

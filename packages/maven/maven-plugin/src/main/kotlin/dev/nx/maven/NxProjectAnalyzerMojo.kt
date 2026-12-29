@@ -207,7 +207,7 @@ class NxProjectAnalyzerMojo : AbstractMojo() {
     return AnalysisInputs(session.repositorySession.localRepository.basedir, properties).apply {
       addFile(File(NxProjectAnalyzerMojo::class.java.protectionDomain.codeSource.location.toURI()))
       addInstallation(request, workspaceRoot)
-      session.allProjects.forEach { addProject(it, request.profiles.orEmpty()) }
+      addProjects(session.allProjects, request.profiles.orEmpty())
       analyses.flatMap { it.externalDependencies }.distinct().forEach(::addExternalDependency)
     }
   }

@@ -326,6 +326,7 @@ export {
   handleImport,
   handleProjectGraphError,
   hashFile,
+  hashFiles,
   hashObject,
   hashWithWorkspaceContext,
   hasParseErrors,

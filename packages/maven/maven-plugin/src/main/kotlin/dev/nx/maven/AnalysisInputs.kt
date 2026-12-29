@@ -46,7 +46,19 @@ class AnalysisInputs(private val localRepository: File, private val properties: 
     }
   }
 
-  fun addProject(project: MavenProject, settingsProfiles: List<Profile> = emptyList()) {
+  fun addProjects(projects: List<MavenProject>, settingsProfiles: List<Profile> = emptyList()) {
+    // Reported by path. Their copies in the repository only change on `mvn install`.
+    val workspaceModels = projects.flatMap { project -> generateSequence(project) { it.parent } }
+      .filter { it.file != null }
+      .mapTo(HashSet()) { Triple(it.groupId, it.artifactId, it.version) }
+    projects.forEach { addProject(it, settingsProfiles, workspaceModels) }
+  }
+
+  private fun addProject(
+    project: MavenProject,
+    settingsProfiles: List<Profile>,
+    workspaceModels: Set<Triple<String, String, String>>
+  ) {
     addProfileFiles(settingsProfiles, project.basedir)
 
     for (ancestor in generateSequence(project) { it.parent }) {
@@ -58,12 +70,11 @@ class AnalysisInputs(private val localRepository: File, private val properties: 
       ancestor.model?.dependencyManagement?.dependencies.orEmpty()
         .mapNotNull { it.getLocation("")?.source?.modelId }
         .distinct()
-        .forEach { modelId ->
-          val coordinates = modelId.split(":")
-          if (coordinates.size >= 3) {
-            addFile(pomInRepository(coordinates.first(), coordinates[1], coordinates.last()))
-          }
-        }
+        .map { it.split(":") }
+        .filter { it.size >= 3 }
+        .map { Triple(it.first(), it[1], it.last()) }
+        .filterNot { it in workspaceModels }
+        .forEach { (groupId, artifactId, version) -> addFile(pomInRepository(groupId, artifactId, version)) }
     }
 
     project.testCompileSourceRoots.orEmpty().forEach { root ->

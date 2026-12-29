@@ -42,6 +42,16 @@ class AnalysisInputsTest {
   private fun AnalysisInputs.reported(key: String): List<String> =
     toJson().getAsJsonArray(key).map { it.asString }
 
+  private fun Model.manages(vararg sources: String) {
+    dependencyManagement = DependencyManagement().apply {
+      sources.forEach { source ->
+        addDependency(Dependency().apply {
+          setLocation("", InputLocation(1, 1, InputSource().apply { modelId = source }))
+        })
+      }
+    }
+  }
+
   private fun profileActivatedBy(exists: String) = Profile().apply {
     activation = Activation().apply { file = ActivationFile().apply { this.exists = exists } }
   }
@@ -52,7 +62,7 @@ class AnalysisInputsTest {
     app.parent = project("parent", File(root, "pom.xml"))
     app.parent.parent = project("corporate", null)
 
-    val paths = AnalysisInputs(repository).apply { addProject(app) }.reported("paths")
+    val paths = AnalysisInputs(repository).apply { addProjects(listOf(app)) }.reported("paths")
 
     assertTrue(File(root, "app/pom.xml").path in paths)
     assertTrue(File(root, "pom.xml").path in paths)
@@ -66,24 +76,36 @@ class AnalysisInputsTest {
     }
     app.parent = project("corporate", null)
 
-    val paths = AnalysisInputs(repository).apply { addProject(app) }.reported("paths")
+    val paths = AnalysisInputs(repository).apply { addProjects(listOf(app)) }.reported("paths")
 
     assertTrue(File(root, "pom.xml").path in paths)
   }
 
   @Test
   fun `reports imported BOMs by the source of what they manage`() {
-    val app = project("app", File(root, "pom.xml")) {
-      dependencyManagement = DependencyManagement().apply {
-        addDependency(Dependency().apply {
-          setLocation("", InputLocation(1, 1, InputSource().apply { modelId = "org.boms:bom:2.0" }))
-        })
-      }
-    }
+    val app = project("app", File(root, "pom.xml")) { manages("org.boms:bom:2.0") }
 
-    val paths = AnalysisInputs(repository).apply { addProject(app) }.reported("paths")
+    val paths = AnalysisInputs(repository).apply { addProjects(listOf(app)) }.reported("paths")
 
     assertTrue(File(repository, "org/boms/bom/2.0/bom-2.0.pom").path in paths)
+  }
+
+  @Test
+  fun `leaves out repository copies of the workspace's own poms`() {
+    val app = project("app", File(root, "app/pom.xml")) {
+      manages("com.example:parent:1.0", "com.example:bom:pom:1.0", "com.example:parent:0.9")
+    }
+    app.parent = project("parent", File(root, "pom.xml")) { manages("com.example:parent:1.0") }
+    val bom = project("bom", File(root, "bom/pom.xml"))
+
+    val paths = AnalysisInputs(repository).apply { addProjects(listOf(app, bom)) }.reported("paths")
+
+    assertEquals(
+      listOf(File(repository, "com/example/parent/0.9/parent-0.9.pom").path),
+      paths.filter { it.startsWith(repository.path) }
+    )
+    assertTrue(File(root, "pom.xml").path in paths)
+    assertTrue(File(root, "bom/pom.xml").path in paths)
   }
 
   @Test
@@ -95,7 +117,7 @@ class AnalysisInputsTest {
     val flags = File(root, "flags").path
     val inputs = AnalysisInputs(repository, Properties().apply { setProperty("flags", flags) })
 
-    val paths = inputs.apply { addProject(app) }.reported("paths")
+    val paths = inputs.apply { addProjects(listOf(app)) }.reported("paths")
 
     assertTrue(File(root, "app/one.flag").path in paths)
     assertTrue(File(root, "app/two.flag").path in paths)
@@ -112,7 +134,7 @@ class AnalysisInputsTest {
       addTestCompileSourceRoot(File(root, "missing").path)
     }
 
-    val inputs = AnalysisInputs(repository).apply { addProject(app) }
+    val inputs = AnalysisInputs(repository).apply { addProjects(listOf(app)) }
 
     assertEquals(listOf(sources.path, test.parent), inputs.reported("directories"))
     assertTrue(test.path in inputs.reported("paths"))
