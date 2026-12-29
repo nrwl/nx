@@ -12,7 +12,8 @@ import { TargetProjectLocator } from './target-project-locator';
 
 export function buildExplicitPackageJsonDependencies(
   ctx: CreateDependenciesContext,
-  targetProjectLocator: TargetProjectLocator
+  targetProjectLocator: TargetProjectLocator,
+  unresolvedFiles = new Set<string>()
 ): RawProjectGraphDependency[] {
   const res: RawProjectGraphDependency[] = [];
   const roots: Record<string, boolean> = {};
@@ -23,7 +24,14 @@ export function buildExplicitPackageJsonDependencies(
   Object.keys(ctx.filesToProcess.projectFileMap).forEach((source) => {
     Object.values(ctx.filesToProcess.projectFileMap[source]).forEach((f) => {
       if (isPackageJsonAtProjectRoot(roots, f.file)) {
-        processPackageJson(source, f.file, ctx, targetProjectLocator, res);
+        processPackageJson(
+          source,
+          f.file,
+          ctx,
+          targetProjectLocator,
+          res,
+          unresolvedFiles
+        );
       }
     });
   });
@@ -48,7 +56,8 @@ function processPackageJson(
   packageJsonPath: string,
   ctx: CreateDependenciesContext,
   targetProjectLocator: TargetProjectLocator,
-  collectedDeps: RawProjectGraphDependency[]
+  collectedDeps: RawProjectGraphDependency[],
+  unresolvedFiles: Set<string>
 ) {
   try {
     const content = defaultFileRead(packageJsonPath);
@@ -88,6 +97,7 @@ function processPackageJson(
           packageJsonPath
         );
       if (!externalNodeName) {
+        unresolvedFiles.add(packageJsonPath);
         return;
       }
 

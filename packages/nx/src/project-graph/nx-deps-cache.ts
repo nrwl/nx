@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'path';
 import { performance } from 'perf_hooks';
 import { NxJsonConfiguration } from '../config/nx-json';
-import type {
-  FileData,
-  FileMap,
-  ProjectFileMap,
-  ProjectGraph,
+import {
+  type FileData,
+  fileDataDepTarget,
+  type FileMap,
+  type ProjectFileMap,
+  type ProjectGraph,
+  type ProjectGraphExternalNode,
 } from '../config/project-graph';
 import { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { isOnDaemon } from '../daemon/is-on-daemon';
@@ -21,6 +23,7 @@ import {
 import { logger } from '../utils/logger';
 import { createSerializableError } from '../utils/serializable-error';
 import { nxVersion } from '../utils/versions';
+import type { UnresolvedImportFiles } from '../plugins/js/project-graph/build-dependencies/unresolved-imports-cache';
 import {
   ProjectGraphError,
   ProjectGraphErrorTypes,
@@ -418,7 +421,10 @@ project in the cache has a corresponding project in fileMap
 */
 export function extractCachedFileData(
   fileMap: FileMap,
-  c: FileMapCache
+  c: FileMapCache,
+  projects: Record<string, ProjectConfiguration>,
+  externalNodes: Record<string, ProjectGraphExternalNode>,
+  unresolvedImportFiles: UnresolvedImportFiles | null
 ): {
   filesToProcess: FileMap;
   cachedFileData: CachedFileData;
@@ -435,11 +441,21 @@ export function extractCachedFileData(
   const currentProjects = Object.keys(fileMap.projectFileMap).filter(
     (name) => fileMap.projectFileMap[name].length > 0
   );
+  const addedProjects = currentProjects.filter(
+    (p) => !c.fileMap.projectFileMap[p]?.length
+  );
 
-  // Cached deps of unchanged files may have been computed while a new
-  // project was absent, so their imports of it never resolved.
-  if (currentProjects.some((p) => !c.fileMap.projectFileMap[p]?.length)) {
-    return { filesToProcess: fileMap, cachedFileData };
+  let reuseCachedDeps = (_cached: FileData) => true;
+  if (addedProjects.length) {
+    if (!unresolvedImportFiles) {
+      return { filesToProcess: fileMap, cachedFileData };
+    }
+    reuseCachedDeps = cachedDepsSurviveAddedProjects(
+      addedProjects,
+      projects,
+      externalNodes,
+      unresolvedImportFiles
+    );
   }
 
   currentProjects.forEach((p) => {
@@ -448,7 +464,8 @@ export function extractCachedFileData(
       c.fileMap.projectFileMap,
       cachedFileData.projectFileMap,
       filesToProcess.projectFileMap,
-      fileMap
+      fileMap,
+      reuseCachedDeps
     );
   });
 
@@ -456,7 +473,8 @@ export function extractCachedFileData(
     c.fileMap.nonProjectFiles,
     fileMap.nonProjectFiles,
     filesToProcess.nonProjectFiles,
-    cachedFileData.nonProjectFiles
+    cachedFileData.nonProjectFiles,
+    reuseCachedDeps
   );
 
   return {
@@ -465,19 +483,49 @@ export function extractCachedFileData(
   };
 }
 
+/**
+ * Whether a file's cached deps still hold once `addedProjects` exist. While a
+ * project was absent, an import of it resolved to nothing or fell through to
+ * the external node with its package name.
+ */
+function cachedDepsSurviveAddedProjects(
+  addedProjects: string[],
+  projects: Record<string, ProjectConfiguration>,
+  externalNodes: Record<string, ProjectGraphExternalNode>,
+  unresolvedImportFiles: UnresolvedImportFiles
+): (cached: FileData) => boolean {
+  const addedPackageNames = new Set(
+    addedProjects
+      .map((p) => projects[p]?.metadata?.js?.packageName)
+      .filter(Boolean)
+  );
+  return (cached) =>
+    unresolvedImportFiles[cached.file] !== cached.hash &&
+    !cached.deps?.some((dep) =>
+      addedPackageNames.has(
+        externalNodes[fileDataDepTarget(dep)]?.data.packageName
+      )
+    );
+}
+
 function processNonProjectFiles(
   cachedFiles: FileData[],
   nonProjectFiles: FileData[],
   filesToProcess: FileMap['nonProjectFiles'],
-  cachedFileData: CachedFileData['nonProjectFiles']
+  cachedFileData: CachedFileData['nonProjectFiles'],
+  reuseCachedDeps: (cached: FileData) => boolean
 ) {
   const cachedHashMap = new Map(cachedFiles.map((f) => [f.file, f]));
   for (const f of nonProjectFiles) {
     const cachedFile = cachedHashMap.get(f.file);
-    if (!cachedFile || cachedFile.hash !== f.hash) {
-      filesToProcess.push(f);
-    } else {
+    if (
+      cachedFile &&
+      cachedFile.hash === f.hash &&
+      reuseCachedDeps(cachedFile)
+    ) {
       cachedFileData[f.file] = cachedFile;
+    } else {
+      filesToProcess.push(f);
     }
   }
 }
@@ -487,10 +535,11 @@ function processProjectNode(
   cachedFileMap: ProjectFileMap,
   cachedFileData: { [project: string]: { [file: string]: FileData } },
   filesToProcess: ProjectFileMap,
-  { projectFileMap }: FileMap
+  { projectFileMap }: FileMap,
+  reuseCachedDeps: (cached: FileData) => boolean
 ) {
-  const fileDataFromCache = {} as any;
-  for (let f of cachedFileMap[projectName]) {
+  const fileDataFromCache: Record<string, FileData> = {};
+  for (const f of cachedFileMap[projectName] ?? []) {
     fileDataFromCache[f.file] = f;
   }
 
@@ -498,9 +547,9 @@ function processProjectNode(
     cachedFileData[projectName] = {};
   }
 
-  for (let f of projectFileMap[projectName]) {
+  for (const f of projectFileMap[projectName]) {
     const fromCache = fileDataFromCache[f.file];
-    if (fromCache && fromCache.hash == f.hash) {
+    if (fromCache && fromCache.hash == f.hash && reuseCachedDeps(fromCache)) {
       cachedFileData[projectName][f.file] = fromCache;
     } else {
       if (!filesToProcess[projectName]) {

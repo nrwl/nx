@@ -9,6 +9,7 @@ import {
 import { buildExplicitPackageJsonDependencies } from './explicit-package-json-dependencies';
 import { buildExplicitTypeScriptDependencies } from './explicit-project-dependencies';
 import { TargetProjectLocator } from './target-project-locator';
+import { writeUnresolvedImportFiles } from './unresolved-imports-cache';
 
 export async function buildExplicitDependencies(
   jsPluginConfig: {
@@ -40,6 +41,7 @@ export async function buildExplicitDependencies(
     installedLocalPathNodes
   );
 
+  const unresolvedFiles = new Set<string>();
   if (
     jsPluginConfig.analyzeSourceFiles === undefined ||
     jsPluginConfig.analyzeSourceFiles === true
@@ -50,7 +52,11 @@ export async function buildExplicitDependencies(
       );
     }
     dependencies = dependencies.concat(
-      await buildExplicitTypeScriptDependencies(ctx, targetProjectLocator)
+      await buildExplicitTypeScriptDependencies(
+        ctx,
+        targetProjectLocator,
+        unresolvedFiles
+      )
     );
   }
   if (
@@ -58,9 +64,14 @@ export async function buildExplicitDependencies(
     jsPluginConfig.analyzePackageJson === true
   ) {
     dependencies = dependencies.concat(
-      buildExplicitPackageJsonDependencies(ctx, targetProjectLocator)
+      buildExplicitPackageJsonDependencies(
+        ctx,
+        targetProjectLocator,
+        unresolvedFiles
+      )
     );
   }
+  writeUnresolvedImportFiles(ctx.fileMap, ctx.filesToProcess, unresolvedFiles);
 
   return dependencies;
 }

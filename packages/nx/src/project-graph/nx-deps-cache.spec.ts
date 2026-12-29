@@ -292,7 +292,10 @@ describe('nx deps utils', () => {
               ],
             },
           },
-        })
+        }),
+        {},
+        {},
+        {}
       );
       expect(r.filesToProcess).toEqual({
         projectFileMap: {},
@@ -311,44 +314,108 @@ describe('nx deps utils', () => {
       });
     });
 
-    it('should reprocess every file when a project is added', () => {
+    describe('when a project is added', () => {
       const fileMap = {
         nonProjectFiles: [],
         projectFileMap: {
           mylib: [
-            {
-              file: 'index.ts',
-              hash: 'hash1',
-            },
+            { file: 'libs/mylib/a.ts', hash: 'a1' },
+            { file: 'libs/mylib/b.ts', hash: 'b1' },
+            { file: 'libs/mylib/c.ts', hash: 'c1' },
           ],
-          secondlib: [
-            {
-              file: 'index.ts',
-              hash: 'hash2',
-            },
-          ],
+          secondlib: [{ file: 'libs/secondlib/index.ts', hash: 's1' }],
         },
       };
-      const r = extractCachedFileData(
-        fileMap,
-        createCache({
-          fileMap: {
-            nonProjectFiles: [],
-            projectFileMap: {
-              mylib: [
-                {
-                  file: 'index.ts',
-                  hash: 'hash1',
-                },
-              ],
-            },
+      const cache = createCache({
+        fileMap: {
+          nonProjectFiles: [],
+          projectFileMap: {
+            mylib: [
+              { file: 'libs/mylib/a.ts', hash: 'a1' },
+              {
+                file: 'libs/mylib/b.ts',
+                hash: 'b1',
+                deps: ['npm:@proj/secondlib'],
+              },
+              {
+                file: 'libs/mylib/c.ts',
+                hash: 'c1',
+                deps: ['npm:lodash'],
+              },
+            ],
           },
-        })
-      );
-      expect(r.filesToProcess).toEqual(fileMap);
-      expect(r.cachedFileData).toEqual({
-        nonProjectFiles: {},
-        projectFileMap: {},
+        },
+      });
+      const projects = {
+        mylib: { root: 'libs/mylib' },
+        secondlib: {
+          root: 'libs/secondlib',
+          metadata: { js: { packageName: '@proj/secondlib' } },
+        },
+      };
+      const externalNodes = {
+        'npm:@proj/secondlib': {
+          type: 'npm' as const,
+          name: 'npm:@proj/secondlib' as const,
+          data: { version: '1.0.0', packageName: '@proj/secondlib' },
+        },
+        'npm:lodash': {
+          type: 'npm' as const,
+          name: 'npm:lodash' as const,
+          data: { version: '4.0.0', packageName: 'lodash' },
+        },
+      };
+
+      it('should reprocess every file without a record of unresolved imports', () => {
+        const r = extractCachedFileData(
+          fileMap,
+          cache,
+          projects,
+          externalNodes,
+          null
+        );
+        expect(r.filesToProcess).toEqual(fileMap);
+        expect(r.cachedFileData).toEqual({
+          nonProjectFiles: {},
+          projectFileMap: {},
+        });
+      });
+
+      it('should reprocess files with unresolved imports or deps on the added package', () => {
+        const r = extractCachedFileData(
+          fileMap,
+          cache,
+          projects,
+          externalNodes,
+          { 'libs/mylib/a.ts': 'a1' }
+        );
+        expect(r.filesToProcess.projectFileMap).toEqual({
+          mylib: [
+            { file: 'libs/mylib/a.ts', hash: 'a1' },
+            { file: 'libs/mylib/b.ts', hash: 'b1' },
+          ],
+          secondlib: [{ file: 'libs/secondlib/index.ts', hash: 's1' }],
+        });
+        expect(r.cachedFileData.projectFileMap.mylib).toEqual({
+          'libs/mylib/c.ts': {
+            file: 'libs/mylib/c.ts',
+            hash: 'c1',
+            deps: ['npm:lodash'],
+          },
+        });
+      });
+
+      it('should ignore unresolved imports recorded for an older version of a file', () => {
+        const r = extractCachedFileData(
+          fileMap,
+          cache,
+          projects,
+          externalNodes,
+          { 'libs/mylib/a.ts': 'a0' }
+        );
+        expect(r.filesToProcess.projectFileMap.mylib).toEqual([
+          { file: 'libs/mylib/b.ts', hash: 'b1' },
+        ]);
       });
     });
 
@@ -393,7 +460,10 @@ describe('nx deps utils', () => {
               ],
             },
           },
-        })
+        }),
+        {},
+        {},
+        {}
       );
       expect(r.filesToProcess).toEqual({
         nonProjectFiles: [],

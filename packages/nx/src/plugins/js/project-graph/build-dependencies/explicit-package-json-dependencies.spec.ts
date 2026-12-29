@@ -289,6 +289,30 @@ describe('explicit package json dependencies', () => {
     );
   });
 
+  it('should record package.json files with a dependency that resolves to nothing', async () => {
+    await tempFs.createFiles({
+      './libs/proj5/package.json': JSON.stringify({
+        name: 'proj5',
+        version: '1.0.0',
+        dependencies: { 'not-installed': '1.0.0' },
+      }),
+    });
+    const targetProjectLocator = new TargetProjectLocator(
+      projects,
+      ctx.externalNodes,
+      new Map()
+    );
+    const unresolvedFiles = new Set<string>();
+
+    buildExplicitPackageJsonDependencies(
+      ctx,
+      targetProjectLocator,
+      unresolvedFiles
+    );
+
+    expect([...unresolvedFiles]).toEqual(['libs/proj5/package.json']);
+  });
+
   it(`should preferentially resolve external projects found in the npmResolutionCache`, async () => {
     const npmResolutionCache = new Map();
     const targetProjectLocator = new TargetProjectLocator(

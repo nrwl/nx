@@ -34,6 +34,41 @@ describe('explicit project dependencies', () => {
     tempFs.cleanup();
   });
 
+  it('should record files with an import that resolves to nothing', async () => {
+    const ctx = await createContext({
+      source: 'proj',
+      sourceProjectFiles: [
+        {
+          path: 'libs/proj/missing.ts',
+          content: `import { a } from '@proj/not-a-project';`,
+        },
+        {
+          path: 'libs/proj/resolved.ts',
+          content: `
+            import { readFileSync } from 'node:fs';
+            import { join } from 'path';
+            import { b } from '@proj/my-second-proj';
+            import * as npmPackage from 'npm-package';
+          `,
+        },
+      ],
+    });
+    const targetProjectLocator = new TargetProjectLocator(
+      convertProjectsForTargetProjectLocator(ctx.projects),
+      ctx.externalNodes,
+      new Map()
+    );
+    const unresolvedFiles = new Set<string>();
+
+    await buildExplicitTypeScriptDependencies(
+      ctx,
+      targetProjectLocator,
+      unresolvedFiles
+    );
+
+    expect([...unresolvedFiles]).toEqual(['libs/proj/missing.ts']);
+  });
+
   describe('static imports, dynamic imports, and commonjs requires', () => {
     it('should build explicit dependencies for static imports, and top-level dynamic imports and commonjs requires', async () => {
       const source = 'proj';
