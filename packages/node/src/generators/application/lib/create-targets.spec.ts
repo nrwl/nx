@@ -92,6 +92,30 @@ describe('getPruneTargets', () => {
     ]);
   });
 
+  it('hashes the full pnpm version for copy-workspace-modules on pnpm', () => {
+    (detectPackageManager as Mock).mockReturnValue('pnpm');
+
+    const targets = getPruneTargets('build', 'dist/my-app');
+
+    expect(targets['copy-workspace-modules'].inputs).toEqual([
+      'default',
+      '^default',
+      { json: '{workspaceRoot}/package.json', fields: ['packageManager'] },
+      { runtime: 'pnpm --version' },
+    ]);
+  });
+
+  it.each(['npm', 'yarn', 'bun'])(
+    'keeps the default inputs for copy-workspace-modules on %s',
+    (packageManager) => {
+      (detectPackageManager as Mock).mockReturnValue(packageManager);
+
+      const targets = getPruneTargets('build', 'dist/my-app');
+
+      expect(targets['copy-workspace-modules'].inputs).toBeUndefined();
+    }
+  );
+
   it.each(['bun.lock', 'bun.lockb'])(
     'declares the text bun.lock, the patches and local_path_modules outputs and hashes the root package.json on Bun (%s)',
     (rootLockFile) => {

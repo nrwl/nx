@@ -88,7 +88,7 @@ function resolveCatalogReferences(
 
 // These pnpm versions resolve a copied module's `link:` spec from the install
 // root. Later ones reject that form in a frozen install.
-const PNPM_INSTALL_ROOT_LINK_RANGE = '<11.28.7 || >=12.0.0-0 <12.8.0';
+const PNPM_INSTALL_ROOT_LINK_RANGE = '<11.28.7-0 || >=12.0.0-0 <12.8.0-0';
 
 function pnpmResolvesLinksFromInstallRoot(): boolean {
   try {

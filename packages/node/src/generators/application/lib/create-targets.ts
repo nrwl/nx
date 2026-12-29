@@ -8,6 +8,7 @@ import {
 import {
   getProjectSourceRoot,
   PNPM_MAJOR_RUNTIME_INPUT,
+  PNPM_VERSION_INPUTS,
 } from '@nx/js/internal';
 import { NormalizedSchema } from './normalized-schema';
 import { getLockFileName } from '@nx/js';
@@ -160,17 +161,7 @@ export function getPruneTargets(
       dependsOn: [buildTarget],
       cache: true,
       ...(packageManager === 'pnpm'
-        ? {
-            // The pnpm version decides how a `link:` dependency is rewritten.
-            inputs: [
-              'default',
-              '^default',
-              {
-                json: '{workspaceRoot}/package.json',
-                fields: ['packageManager'],
-              },
-            ],
-          }
+        ? { inputs: ['default', '^default', ...PNPM_VERSION_INPUTS] }
         : {}),
       outputs: [
         `{workspaceRoot}/${joinPathFragments(outputPath, 'workspace_modules')}`,

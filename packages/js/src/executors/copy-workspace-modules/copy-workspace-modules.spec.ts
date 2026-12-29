@@ -392,7 +392,9 @@ describe('copyWorkspaceModules', () => {
     ['11.29.1', FROM_MODULE_DIR],
     ['12.0.0-rc.1', FROM_INSTALL_ROOT],
     ['12.0.0', FROM_INSTALL_ROOT],
+    ['12.5.0-rc.1', FROM_INSTALL_ROOT],
     ['12.7.0', FROM_INSTALL_ROOT],
+    ['12.8.0-rc.1', FROM_MODULE_DIR],
     ['12.8.0', FROM_MODULE_DIR],
     ['12.28.0+sha512.abc', FROM_MODULE_DIR],
   ])(
@@ -708,6 +710,10 @@ describe('copyWorkspaceModules', () => {
   it('leaves an absolute local-path dep in a copied module as-is with a warning', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
     tempFs.createFilesSync({
+      'package.json': JSON.stringify({
+        name: 'root',
+        packageManager: 'pnpm@12.28.0',
+      }),
       'pnpm-lock.yaml': '',
       [`${PROJECT_ROOT}/package.json`]: JSON.stringify({
         name: 'app',
