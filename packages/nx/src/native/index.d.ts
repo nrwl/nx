@@ -37,6 +37,12 @@ interface UpfrontHashing {
 type UpfrontHash = Omit<import('../hasher/task-hasher').Hash, 'details'> &
   Partial<Pick<import('../hasher/task-hasher').Hash, 'details'>>;
 
+/** What `hashTasksUpfront` hashed, and its handle for the native orchestrator */
+interface UpfrontHashes {
+  hashes: Record<string, UpfrontHash>;
+  handle: ExternalObject<UpfrontHashing>;
+}
+
 /**
  * @deprecated Use `expandFilesInputUsingContext` from
  * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.
@@ -1141,25 +1147,6 @@ export interface DaemonResponses {
 /** `daemon_spawn_env` over `process.env`. */
 export declare function daemonSpawnEnv(env: NodeJS.ProcessEnv): Record<string, string>
 
-/** What only JS knows of the tasks the daemon hashes */
-export interface DaemonUpfrontHashingOptions {
-  /** The tasks to hash when not the whole graph: an agent runs a few of them */
-  taskIds?: Array<string>
-  /** Tasks whose executor has a custom hasher, which hash at run time */
-  customHasherTaskIds: Array<string>
-  /** `process.env` */
-  env: Record<string, string>
-  /** `process.cwd()` */
-  cwd: string
-  workspaceRoot: string
-  runnerOptions: any
-  /** `pruneTaskGraph(taskGraph)`, which the request sends whole */
-  taskGraph: import('../config/task-graph').TaskGraph
-  ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
-  /** Nothing reads `task.hashDetails`: no Nx Cloud runner, no `postTasksExecution` */
-  skipHashDetails: boolean
-}
-
 /**
  * Detects which AI agent is running and returns its name.
  * Returns None if no agent is detected or when running inside the Nx daemon.
@@ -1458,13 +1445,7 @@ export interface HashInputs {
  * Hashes the tasks that need no other task's outputs and records their
  * details. A task left out of `hashes` hashes at run time.
  */
-export declare function hashTasksUpfrontInProcess(hasher: TaskHasher, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, planConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): { hashes: Record<string, UpfrontHash>; handle: ExternalObject<UpfrontHashing> }
-
-/**
- * Has the daemon hash the tasks that need no other task's outputs, and
- * records their details. A task left out of `hashes` hashes at run time.
- */
-export declare function hashTasksUpfrontThroughDaemon(client: NativeDaemonClient, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: DaemonUpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): Promise<{ hashes: Record<string, UpfrontHash>; handle: ExternalObject<UpfrontHashing> }>
+export declare function hashTasksUpfront(hasher: TaskHasher | undefined | null, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, planConfigurations?: UltracacheConfigurations | undefined | null, daemon?: NativeDaemonClient | undefined | null, daemonHashing?: DaemonHashing | undefined | null, taskDetails?: TaskDetails | undefined | null): UpfrontHashes | Promise<UpfrontHashes>
 
 /** Lets the hasher skip collecting inputs nobody reads */
 export declare function hasTaskInputSubscribers(): boolean
@@ -2748,12 +2729,16 @@ export interface UpfrontHashingOptions {
   customHasherTaskIds: Array<string>
   /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, when the hasher has configurations */
   planCustomHasherTaskIds?: Array<string>
-  /** `JSON.stringify` of the sorted overrides of each task that has any */
+  /**
+   * `JSON.stringify` of the sorted overrides of each task that has any. The
+   * daemon reads them off its request's tasks instead.
+   */
   overrides: Record<string, string>
   /** `process.env` */
   env: Record<string, string>
   /** `process.cwd()` */
   cwd: string
+  workspaceRoot: string
   /** Nothing reads `task.hashDetails`: no Nx Cloud runner, no `postTasksExecution` */
   skipHashDetails: boolean
 }

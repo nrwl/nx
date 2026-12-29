@@ -8,8 +8,7 @@ import {
   HashPlanner,
   IS_WASM,
   TaskDetails,
-  hashTasksUpfrontInProcess,
-  hashTasksUpfrontThroughDaemon,
+  hashTasksUpfront,
   hasTaskInputSubscribers,
   nativeExperimentEnabled,
   notifyTaskInputs,
@@ -55,27 +54,20 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   ultracacheConfigurations?: UltracacheConfigurations,
   /** The tasks to hash; an agent runs a few tasks of a larger task graph. */
   tasks?: Task[],
-  /** For a run where nothing reads `task.hashDetails`, which the Rust drivers then leave unset. */
+  /** For a run where nothing reads `task.hashDetails`, which the Rust driver then leaves unset. */
   skipHashDetails = false
 ): Promise<Set<string>> {
   performance.mark('hashMultipleTasks:start');
 
-  // The Rust drivers hand over to the native orchestrator, which WASM lacks
+  // The Rust driver hands over to the native orchestrator, which WASM lacks
   const inRust = nativeExperimentEnabled() && !IS_WASM;
   const nativeHashing = inRust ? nativeHashingOf(hasher) : null;
-  const daemonHashing = inRust ? daemonHashingOf(hasher) : null;
-  const deferred = nativeHashing
-    ? hashTasksUpfrontInRust(
-        nativeHashing,
-        projectGraph,
-        taskGraph,
-        tasksDetails,
-        ultracacheConfigurations,
-        tasks,
-        skipHashDetails
-      )
-    : daemonHashing
-      ? await hashTasksUpfrontInRustThroughDaemon(
+  const daemonHashing =
+    inRust && !nativeHashing ? daemonHashingOf(hasher) : null;
+  const deferred =
+    nativeHashing || daemonHashing
+      ? await hashTasksUpfrontInRust(
+          nativeHashing,
           daemonHashing,
           projectGraph,
           taskGraph,
@@ -105,66 +97,13 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   return deferred;
 }
 
-/** The driver in Rust: JS hands over only what Rust cannot read itself */
-function hashTasksUpfrontInRust(
-  {
-    hasher,
-    planner,
-    ultracacheConfigurations: hasherConfigurations,
-  }: NonNullable<ReturnType<typeof nativeHashingOf>>,
-  projectGraph: ProjectGraph,
-  taskGraph: TaskGraph,
-  tasksDetails: TaskDetails | null,
-  ultracacheConfigurations: UltracacheConfigurations | undefined,
-  subset: Task[] | undefined,
-  skipHashDetails: boolean
-): Set<string> {
-  const tasks = subset ?? Object.values(taskGraph.tasks);
-  const projects =
-    readProjectsConfigurationFromProjectGraph(projectGraph).projects;
-  const customHasherTaskIds: string[] = [];
-  const overrides: Record<string, string> = {};
-  for (const task of tasks) {
-    // TODO(v25): remove custom hasher support (NXC-5052).
-    if (getCustomHasher(task, projects)) {
-      customHasherTaskIds.push(task.id);
-      continue;
-    }
-    const json = sortedOverridesJson(task);
-    if (json !== '{}') {
-      overrides[task.id] = json;
-    }
-  }
-  const upfront = hashTasksUpfrontInProcess(
-    hasher,
-    planner,
-    nativeTaskGraph(taskGraph),
-    {
-      taskIds: subset?.map((task) => task.id),
-      customHasherTaskIds,
-      planCustomHasherTaskIds: hasherConfigurations
-        ? ultracacheEligibilityOptions(projectGraph, taskGraph)
-            .customHasherTaskIds
-        : undefined,
-      overrides,
-      env: process.env as Record<string, string>,
-      cwd: process.cwd(),
-      skipHashDetails,
-    },
-    ultracacheConfigurations,
-    hasherConfigurations,
-    tasksDetails ?? undefined
-  );
-  return applyUpfrontHashes(tasks, upfront);
-}
-
-/** The driver in Rust when the daemon hashes: Rust sends it the request */
-async function hashTasksUpfrontInRustThroughDaemon(
-  {
-    client,
-    runnerOptions,
-    ultracacheConfigurationsVersion,
-  }: NonNullable<ReturnType<typeof daemonHashingOf>>,
+/**
+ * The driver in Rust: JS hands over only what Rust cannot read itself. Rust
+ * hashes here with `nativeHashing`, or else asks the daemon of `daemonHashing`.
+ */
+async function hashTasksUpfrontInRust(
+  nativeHashing: ReturnType<typeof nativeHashingOf>,
+  daemonHashing: ReturnType<typeof daemonHashingOf>,
   projectGraph: ProjectGraph,
   taskGraph: TaskGraph,
   nxJson: NxJsonConfiguration,
@@ -176,34 +115,58 @@ async function hashTasksUpfrontInRustThroughDaemon(
   const tasks = subset ?? Object.values(taskGraph.tasks);
   const projects =
     readProjectsConfigurationFromProjectGraph(projectGraph).projects;
-  // TODO(v25): remove custom hasher support (NXC-5052).
-  const customHasherTaskIds = tasks
-    .filter((task) => getCustomHasher(task, projects))
-    .map((task) => task.id);
-  const nativeGraph = nativeTaskGraphWithoutOverrides(taskGraph);
+  const customHasherTaskIds: string[] = [];
+  const overrides: Record<string, string> = {};
+  for (const task of tasks) {
+    // TODO(v25): remove custom hasher support (NXC-5052).
+    if (getCustomHasher(task, projects)) {
+      customHasherTaskIds.push(task.id);
+      continue;
+    }
+    // The daemon reads them off the task graph it is sent
+    if (nativeHashing) {
+      const json = sortedOverridesJson(task);
+      if (json !== '{}') {
+        overrides[task.id] = json;
+      }
+    }
+  }
+  const nativeGraph = nativeHashing
+    ? nativeTaskGraph(taskGraph)
+    : nativeTaskGraphWithoutOverrides(taskGraph);
+  const daemonRequest = daemonHashing && {
+    runnerOptions: daemonHashing.runnerOptions ?? null,
+    taskGraph: pruneTaskGraph(taskGraph),
+    ultracacheConfigurationsVersion:
+      daemonHashing.ultracacheConfigurationsVersion,
+  };
   // Last, for `prepareProjectGraphForRust` to finish while the rest is made
-  const planner = new HashPlanner(
-    nxJson,
-    transformProjectGraphForRust(projectGraph)
-  );
+  const planner =
+    nativeHashing?.planner ??
+    new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph));
   let upfront: UpfrontHashes;
   try {
-    upfront = await hashTasksUpfrontThroughDaemon(
-      client,
+    upfront = await hashTasksUpfront(
+      nativeHashing?.hasher,
       planner,
       nativeGraph,
       {
         taskIds: subset?.map((task) => task.id),
         customHasherTaskIds,
+        planCustomHasherTaskIds: nativeHashing?.ultracacheConfigurations
+          ? ultracacheEligibilityOptions(projectGraph, taskGraph)
+              .customHasherTaskIds
+          : undefined,
+        overrides,
         env: process.env as Record<string, string>,
         cwd: process.cwd(),
         workspaceRoot,
-        runnerOptions: runnerOptions ?? null,
-        taskGraph: pruneTaskGraph(taskGraph),
-        ultracacheConfigurationsVersion,
         skipHashDetails,
       },
       ultracacheConfigurations,
+      nativeHashing?.ultracacheConfigurations,
+      daemonHashing?.client,
+      daemonRequest,
       tasksDetails ?? undefined
     );
   } catch (e) {
@@ -212,8 +175,8 @@ async function hashTasksUpfrontInRustThroughDaemon(
   return applyUpfrontHashes(tasks, upfront);
 }
 
-/** What a Rust driver returns: each hashed task's hash, and its handle in Rust */
-export type UpfrontHashes = ReturnType<typeof hashTasksUpfrontInProcess>;
+/** What the Rust driver returns: each hashed task's hash, and its handle in Rust */
+export type UpfrontHashes = Awaited<ReturnType<typeof hashTasksUpfront>>;
 
 const upfrontHashesOfDeferred = new WeakMap<
   ReadonlySet<string>,

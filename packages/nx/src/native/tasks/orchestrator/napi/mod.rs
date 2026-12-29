@@ -16,10 +16,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::daemon::error::DaemonClientError;
-use crate::native::daemon::messages::UltracacheConfigurationVersion;
 use crate::native::daemon::napi::{NativeDaemonClient, rejection as daemon_rejection};
 use crate::native::db::connection::NxDbConnection;
-use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
@@ -48,7 +46,9 @@ use super::{
     ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, kill_live_pids,
 };
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
-use crate::native::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
+use crate::native::tasks::hashing::task_hashing::{
+    DaemonHasher, DaemonHashing, NativeHasher, TaskHashing,
+};
 use crate::native::tasks::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };

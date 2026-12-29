@@ -90,6 +90,17 @@ impl TaskHashing for NativeHasher {
     }
 }
 
+/// What every daemon hashing request sends, as `DaemonBasedTaskHasher` would
+#[napi(object, object_to_js = false)]
+pub struct DaemonHashing {
+    #[napi(ts_type = "any")]
+    pub runner_options: DaemonValue,
+    /// `pruneTaskGraph(fullTaskGraph)`
+    #[napi(ts_type = "TaskGraph")]
+    pub task_graph: DaemonValue,
+    pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
+}
+
 /// `DaemonBasedTaskHasher.hashTasks` through the native daemon client
 pub struct DaemonHasher {
     pub client: DaemonClient,

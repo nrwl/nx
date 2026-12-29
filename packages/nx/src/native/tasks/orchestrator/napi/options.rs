@@ -40,17 +40,6 @@ pub struct RunOptions {
     pub verbose: Option<bool>,
 }
 
-/// What every daemon hashing request sends, as `DaemonBasedTaskHasher` would
-#[napi(object, object_to_js = false)]
-pub struct DaemonHashing {
-    #[napi(ts_type = "any")]
-    pub runner_options: DaemonValue,
-    /// `pruneTaskGraph(fullTaskGraph)`
-    #[napi(ts_type = "TaskGraph")]
-    pub task_graph: DaemonValue,
-    pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
-}
-
 #[napi(object, object_to_js = false)]
 pub struct OrchestratorOptions {
     pub options: RunOptions,
