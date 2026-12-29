@@ -167,6 +167,15 @@ For example, if you need to only run the tests for the jest package, run:
 nx test jest
 ```
 
+To run the tests, build and lint of one project in a single command, run:
+
+```bash
+pnpm verify:local -p jest
+```
+
+For the `nx` package this also runs the Rust tests, clippy and the WASM check. The script passes `-c local`, so the native
+module is a dev build. Without that flag, `nx:build-native` compiles in release mode.
+
 ### Running E2E Tests
 
 **Use Node 18 and NPM 8. E2E tests won't work on Node 15 and NPM 7.**

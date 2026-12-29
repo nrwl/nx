@@ -110,14 +110,17 @@ Before adding or changing tests that start servers or allocate ports, read and f
 After code changes are made, first test the specific project where the changes were made:
 
 ```bash
-nx run-many -t test,build,lint -p PROJECT_NAME
+pnpm verify:local -p PROJECT_NAME
 ```
+
+`verify:local` runs `test`, `build`, `lint`, `lint-native` and `check-native-wasm` with `-c local`. Pass `-c local`
+whenever you run these targets yourself. Without it, `nx:build-native` is a release build.
 
 After verifying the individual project, validate that the changes in projects which have been affected:
 
 ```bash
 # Test only affected projects (recommended for development)
-nx affected -t build,test,lint
+nx affected -t build,test,lint -c local
 ```
 
 As the last step, run the e2e tests to fully ensure that changes are valid:
