@@ -1103,6 +1103,32 @@ describe('IsolatedPlugin', () => {
       plugin.shutdown();
     });
 
+    it('should start no worker for a plugin that matched no files the last time', async () => {
+      vi.mocked(readDeclaredManifest).mockReturnValue(declared({}));
+      let unmatched = false;
+      vi.spyOn(CreateNodesCache.prototype, 'hasEntry').mockImplementation(
+        () => unmatched
+      );
+      vi.spyOn(CreateNodesCache.prototype, 'storeUnmatched').mockImplementation(
+        async () => {
+          unmatched = true;
+        }
+      );
+      const spawn = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
+        .mockResolvedValue(declared({}));
+
+      const first = await IsolatedPlugin.load('test-plugin', '/root');
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+      await first.createNodes![1]([], {} as any);
+      first.shutdown();
+
+      const second = await IsolatedPlugin.load('test-plugin', '/root');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(spawn).toHaveBeenCalledTimes(1);
+      second.shutdown();
+    });
+
     it('should answer createNodes with no matched files without the worker', async () => {
       const { plugin, sendRequest } = createTestPlugin(
         createLoadResult({ createNodesPattern: '**/*.json' })

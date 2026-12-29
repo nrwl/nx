@@ -27,7 +27,6 @@ const mocks = vi.hoisted(() => ({
   metadataStore: vi.fn(),
   depsLookup: vi.fn(),
   depsStore: vi.fn(),
-  depsPin: vi.fn(),
 }));
 
 vi.mock('./read-tracing', async (importOriginal) => ({
@@ -124,7 +123,6 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
       }
       lookup = mocks.depsLookup;
       store = this.counting(mocks.depsStore);
-      pinFileMap = mocks.depsPin;
       forget = mocks.forget;
     },
     CreateMetadataCache: class extends UnstoredCounter {
@@ -639,13 +637,10 @@ describe('IsolatedPlugin caches', () => {
       mocks.depsLookup.mockResolvedValue(null);
       mocks.depsStore.mockResolvedValue(true);
 
-      const sendRequest = await call(plugin);
+      await call(plugin);
 
       expect(mocks.depsLookup).toHaveBeenCalled();
       expect(mocks.depsStore).toHaveBeenCalled();
-      expect(mocks.depsPin.mock.invocationCallOrder[0]).toBeLessThan(
-        sendRequest.mock.invocationCallOrder[0]
-      );
     });
 
     it('is cached for a plugin whose createMetadata is standalone', async () => {
@@ -663,7 +658,7 @@ describe('IsolatedPlugin caches', () => {
       expect(mocks.depsStore).toHaveBeenCalled();
     });
 
-    it('does not hash the file map when results cannot be cached', async () => {
+    it('is not stored while the cache is off', async () => {
       mocks.tracing = false;
       const plugin = await loadPlugin({
         createNodesPattern: undefined,
@@ -675,7 +670,6 @@ describe('IsolatedPlugin caches', () => {
       await (plugin as any).recording;
 
       expect(sendRequest).toHaveBeenCalled();
-      expect(mocks.depsPin).not.toHaveBeenCalled();
       expect(mocks.depsStore).not.toHaveBeenCalled();
     });
 
@@ -692,7 +686,6 @@ describe('IsolatedPlugin caches', () => {
 
       expect(mocks.depsLookup).not.toHaveBeenCalled();
       expect(mocks.depsStore).not.toHaveBeenCalled();
-      expect(mocks.depsPin).not.toHaveBeenCalled();
       expect(sendRequest).toHaveBeenCalledWith(
         'createDependencies',
         expect.anything()

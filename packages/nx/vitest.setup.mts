@@ -41,8 +41,8 @@ const nxSrcPath = (relative: string) => {
 process.env.NX_DAEMON = 'false';
 delete process.env.npm_config_user_agent;
 
-// The repo's .env opts into these, and Nx passes them to this task. Specs
-// exercise the default path unless they stub them themselves.
+// The repo's .env or a developer's shell can set these, and Nx passes them to
+// this task. Specs exercise the default path unless they stub them themselves.
 delete process.env.NX_NATIVE_EXPERIMENT;
 delete process.env.NX_PLUGIN_CACHE;
 

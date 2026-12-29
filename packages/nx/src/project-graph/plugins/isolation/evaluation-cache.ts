@@ -18,7 +18,7 @@ import { isOnDaemon } from '../../../daemon/is-on-daemon';
 import { hashArray, hashFile, hashObject } from '../../../hasher/file-hasher';
 import {
   addedSince,
-  type CallTrace,
+  CallTrace,
   changedStats,
   type HashedFiles,
   isReflectedDaemonEnvVar,
@@ -1110,6 +1110,8 @@ export class CreateNodesCache extends HookCache<
    */
   stamp: string | null = null;
   private lastContext: CreateNodesContext | null = null;
+  /** Holds an entry once nothing matched, since such a call stores no result. */
+  private readonly unmatched: EntryStore<null>;
 
   /** Makes the call with `context` the last one, whenever earlier ones finish. */
   startCall(context: CreateNodesContext): void {
@@ -1124,6 +1126,32 @@ export class CreateNodesCache extends HookCache<
     pluginPath: string
   ) {
     super('createNodes', name, index, plugin, pluginPath);
+    this.unmatched = new EntryStore(
+      ['unmatched', ...this.identity],
+      this.plugin
+    );
+  }
+
+  /** Also when nothing matched the last time, which needs no worker either. */
+  override hasEntry(): boolean {
+    return super.hasEntry() || this.unmatched.hasEntry();
+  }
+
+  /** Notes a call that nothing matched, which was answered without a worker. */
+  async storeUnmatched(): Promise<void> {
+    const startedNs = startStamp();
+    if (!startedNs || this.hasEntry()) return;
+    const nothing = { reads: [], listings: [], probes: [], writes: [] };
+    const env: EnvReads = { names: [], all: false };
+    await this.unmatched.store(
+      { key: hashArray(this.identity), env },
+      { trace: new CallTrace(nothing), env },
+      { startedNs },
+      {},
+      [],
+      JSON.stringify({ result: null }),
+      false
+    );
   }
 
   private async listingHash(
@@ -1275,8 +1303,8 @@ type DependenciesContextField =
 
 /**
  * Every plugin's context is a copy that shares these fields with the build's,
- * so they are hashed once per build. `fileMap` is not: its deps change as
- * other plugins finish.
+ * so they are hashed once per build. The build changes none of them until every
+ * plugin has answered.
  */
 function sharedHash<T extends object>(
   hashes: WeakMap<T, string>,
@@ -1290,6 +1318,7 @@ function sharedHash<T extends object>(
   }
   return result;
 }
+const fileMapContentHashes = new WeakMap<FileMap, string>();
 const filesToProcessHashes = new WeakMap<FileMap, string>();
 const projectsHashes = new WeakMap<object, string>();
 const externalNodesHashes = new WeakMap<object, string>();
@@ -1298,7 +1327,8 @@ const dependenciesContextFields: Record<
   DependenciesContextField,
   (context: CreateDependenciesContext) => string
 > = {
-  fileMap: (context) => fileMapContentHash(context.fileMap),
+  fileMap: (context) =>
+    sharedHash(fileMapContentHashes, context.fileMap, fileMapContentHash),
   filesToProcess: (context) =>
     sharedHash(filesToProcessHashes, context.filesToProcess, filesHash),
   projects: (context) =>
@@ -1306,33 +1336,6 @@ const dependenciesContextFields: Record<
   externalNodes: (context) =>
     sharedHash(externalNodesHashes, context.externalNodes ?? {}, hashObject),
 };
-
-/**
- * Each plugin call gets its own context object, so its lookup and store share
- * these hashes and every stored entry is checked against the same ones. The
- * exception is `fileMap`, which `pinFileMap` rehashes as the worker is sent it.
- */
-const contextFieldHashes = new WeakMap<
-  CreateDependenciesContext,
-  Map<DependenciesContextField, string>
->();
-
-function contextFieldHash(
-  context: CreateDependenciesContext,
-  field: DependenciesContextField
-): string {
-  let hashes = contextFieldHashes.get(context);
-  if (!hashes) {
-    hashes = new Map();
-    contextFieldHashes.set(context, hashes);
-  }
-  let hash = hashes.get(field);
-  if (hash === undefined) {
-    hash = dependenciesContextFields[field](context);
-    hashes.set(field, hash);
-  }
-  return hash;
-}
 
 type ProcessedFile = [file: string, hash: string];
 
@@ -1390,17 +1393,6 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
   }
 
   /**
-   * Hashes the file map as the worker is sent it. Other plugins add to its
-   * files' deps until then, so the hash from the lookup can describe a map
-   * this call never saw. Call it in the same tick as the send.
-   */
-  pinFileMap(context: CreateDependenciesContext): void {
-    const hashes = contextFieldHashes.get(context) ?? new Map();
-    hashes.set('fileMap', dependenciesContextFields.fileMap(context));
-    contextFieldHashes.set(context, hashes);
-  }
-
-  /**
    * Keys on the context fields the plugin read, so an edit only misses the
    * plugins that looked at the files. `createNodesStamp` names the createNodes
    * entry whose in-memory state the plugin replays from, for a plugin whose
@@ -1416,7 +1408,7 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
       if (fields.includes(field)) {
         scope.push(
           field,
-          contextFieldHash(context, field as DependenciesContextField)
+          dependenciesContextFields[field as DependenciesContextField](context)
         );
       }
     }

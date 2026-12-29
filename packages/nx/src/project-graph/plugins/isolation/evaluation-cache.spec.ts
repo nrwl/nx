@@ -2335,6 +2335,15 @@ describe('CreateNodesCache stamp', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+  it('should remember a call nothing matched without answering others from it', async () => {
+    expect(cache.hasEntry()).toBe(false);
+    await cache.storeUnmatched();
+
+    expect(cache.hasEntry()).toBe(true);
+    expect(cache.canCarryForward()).toBe(false);
+    expect(await cache.lookup(['a/config.js'], context)).toBeNull();
+  });
+
   it('should name the entry a call was stored as and answered from', async () => {
     await cache.store(
       ['a/config.js'],
@@ -2561,29 +2570,6 @@ describe('CreateDependenciesCache', () => {
       dependencies
     );
     expect(await cache.lookup(withProjects({ a: files }))).toBeNull();
-  });
-
-  it('should key a result to the file map as it was sent', async () => {
-    const before = () => contextWith([file('a/index.ts')]);
-    const sent = before();
-    await cache.store(before(), dependencies, reads([input]), later(), true, [
-      'fileMap',
-    ]);
-    writeFileSync(input, 'changed');
-    expect(await cache.lookup(sent)).toBeNull();
-
-    sent.fileMap.projectFileMap.a[0].deps = ['b'];
-    cache.pinFileMap(sent);
-    await cache.store(sent, dependencies, reads([input]), later(), false, [
-      'fileMap',
-    ]);
-
-    expect(await cache.lookup(before())).toBeNull();
-    expect(
-      await cache.lookup(
-        contextWith([{ ...file('a/index.ts'), deps: ['b'] } as any])
-      )
-    ).toEqual(dependencies);
   });
 
   it('should miss when it is asked to process other files', async () => {
@@ -2844,13 +2830,12 @@ describe('CreateDependenciesCache', () => {
         ['projects', 'filesToProcess']
       );
     }
-    let projectReads = 0;
+    let enumerations = 0;
     const context = contextWith(files, [file('a/index.ts', '5')]);
-    const projects = context.projects;
-    Object.defineProperty(context, 'projects', {
-      get: () => {
-        projectReads++;
-        return projects;
+    context.projects = new Proxy(context.projects, {
+      ownKeys(target) {
+        enumerations++;
+        return Reflect.ownKeys(target);
       },
     });
 
@@ -2859,25 +2844,28 @@ describe('CreateDependenciesCache', () => {
       'projects',
       'filesToProcess',
     ]);
-    expect(projectReads).toBe(1);
+    expect(enumerations).toBe(1);
   });
 
   it('should hash the fields plugins share once per build, however many plugins look up', async () => {
     let enumerations = 0;
     const context = contextWith([file('a/index.ts')], [file('a/index.ts')]);
-    context.projects = new Proxy(context.projects, {
-      ownKeys(target) {
-        enumerations++;
-        return Reflect.ownKeys(target);
-      },
-    });
+    const counted = <T extends object>(value: T) =>
+      new Proxy(value, {
+        ownKeys(target) {
+          enumerations++;
+          return Reflect.ownKeys(target);
+        },
+      });
+    context.projects = counted(context.projects);
+    context.fileMap.projectFileMap = counted(context.fileMap.projectFileMap);
     await cache.store(
       { ...context },
       dependencies,
       reads([input]),
       later(),
       true,
-      ['projects']
+      ['projects', 'fileMap']
     );
     const afterOnePlugin = enumerations;
 
