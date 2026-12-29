@@ -11,9 +11,12 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import update from './add-pnpm-copy-workspace-modules-cache-inputs';
 
 const EXECUTOR = '@nx/js:copy-workspace-modules';
+const PNPM_VERSION_PROBE = {
+  runtime: `node -e "try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').tmpdir()}}).toString().trim())}catch{console.log('pnpm unavailable')}"`,
+};
 const VERSION_INPUTS = [
   { json: '{workspaceRoot}/package.json', fields: ['packageManager'] },
-  { runtime: 'pnpm --version' },
+  PNPM_VERSION_PROBE,
 ];
 
 describe('add-pnpm-copy-workspace-modules-cache-inputs migration', () => {
@@ -61,7 +64,7 @@ describe('add-pnpm-copy-workspace-modules-cache-inputs migration', () => {
     expect(readInputs()).toEqual([
       'production',
       '{workspaceRoot}/package.json',
-      { runtime: 'pnpm --version' },
+      PNPM_VERSION_PROBE,
     ]);
   });
 
@@ -100,12 +103,28 @@ describe('add-pnpm-copy-workspace-modules-cache-inputs migration', () => {
     expect(readInputs()).toBeUndefined();
   });
 
-  it('does nothing outside a pnpm workspace', async () => {
-    tree.delete('pnpm-lock.yaml');
-    addApp({ executor: EXECUTOR });
+  it('leaves a command target of the same name alone', async () => {
+    setTargetDefaults({ [EXECUTOR]: { inputs: ['production'] } });
+    addApp({ command: 'node copy.js' });
 
     await update(tree);
 
     expect(readInputs()).toBeUndefined();
+    expect(readNxJson(tree)?.targetDefaults).toEqual({
+      [EXECUTOR]: { inputs: ['production'] },
+    });
+  });
+
+  it('does nothing outside a pnpm workspace', async () => {
+    tree.delete('pnpm-lock.yaml');
+    setTargetDefaults({ [EXECUTOR]: { inputs: ['production'] } });
+    addApp({ executor: EXECUTOR });
+    const nxJson = tree.read('nx.json', 'utf-8');
+    const projectJson = tree.read('apps/app1/project.json', 'utf-8');
+
+    await update(tree);
+
+    expect(tree.read('nx.json', 'utf-8')).toBe(nxJson);
+    expect(tree.read('apps/app1/project.json', 'utf-8')).toBe(projectJson);
   });
 });

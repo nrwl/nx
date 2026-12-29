@@ -388,6 +388,7 @@ describe('copyWorkspaceModules', () => {
   it.each([
     ['9.15.9', FROM_INSTALL_ROOT],
     ['11.28.6', FROM_INSTALL_ROOT],
+    ['11.28.7-rc.1', FROM_MODULE_DIR],
     ['11.28.7', FROM_MODULE_DIR],
     ['11.29.1', FROM_MODULE_DIR],
     ['12.0.0-rc.1', FROM_INSTALL_ROOT],

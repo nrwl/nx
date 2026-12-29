@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import { getPruneTargets } from './create-targets';
-import { PNPM_MAJOR_RUNTIME_INPUT } from '@nx/js/internal';
+import { PNPM_MAJOR_RUNTIME_INPUT, PNPM_VERSION_INPUTS } from '@nx/js/internal';
 
 vi.mock('@nx/devkit', async () => ({
   ...(await vi.importActual<any>('@nx/devkit')),
@@ -100,8 +100,7 @@ describe('getPruneTargets', () => {
     expect(targets['copy-workspace-modules'].inputs).toEqual([
       'default',
       '^default',
-      { json: '{workspaceRoot}/package.json', fields: ['packageManager'] },
-      { runtime: 'pnpm --version' },
+      ...PNPM_VERSION_INPUTS,
     ]);
   });
 

@@ -171,7 +171,8 @@ A re-resolve inside the deploy directory, such as an install without the lockfil
 dependency there, loses those pins.
 On pnpm 11.28.7 to 11.28.12 and 12.8 to 12.22, a re-resolve also breaks any `link:` dependency of a
 copied workspace library that points outside the workspace packages.
-The install succeeds, but the app fails at runtime with `Cannot find module`.
+The install succeeds, but the app fails at runtime with `Cannot find module`, or `Cannot find package`
+in an ESM build.
 Install with the emitted `pnpm-lock.yaml` to avoid it.
 
 The pnpm version decides how `copy-workspace-modules` writes those `link:` paths.
@@ -189,7 +190,7 @@ If you write the target by hand, add the version to its `inputs`:
           "json": "{workspaceRoot}/package.json",
           "fields": ["packageManager"]
         },
-        { "runtime": "pnpm --version" }
+        { "runtime": "node -e \"try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').tmpdir()}}).toString().trim())}catch{console.log('pnpm unavailable')}\"" }
       ]
     }
   }
