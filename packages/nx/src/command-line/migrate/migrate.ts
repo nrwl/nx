@@ -4388,7 +4388,12 @@ export async function nxCliPath(nxWorkspaceRoot?: string) {
       cwd: tmpDir,
       stdio,
       windowsHide: true,
-      env: { ...process.env, YARN_ENABLE_SCRIPTS: 'false' },
+      env: {
+        ...process.env,
+        YARN_ENABLE_SCRIPTS: 'false',
+        // Berry refuses to create the missing lockfile on CI.
+        YARN_ENABLE_IMMUTABLE_INSTALLS: 'false',
+      },
     });
 
     // Set NODE_PATH so that these modules can be used for module resolution

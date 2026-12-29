@@ -1021,7 +1021,7 @@ class PrivateInstallRootError extends Error {
   }
 }
 
-/** Yarn Berry has no flag to skip scripts. Other package managers ignore these. */
+/** Yarn settings for temp installs. Other package managers ignore these. */
 export const TEMP_INSTALL_YARN_ENV = {
   YARN_ENABLE_SCRIPTS: 'false',
   // Callers read the installed package out of node_modules.
