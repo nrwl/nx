@@ -13,6 +13,7 @@ import {
   updateProjectConfiguration,
 } from '@nx/devkit';
 import { acknowledgeBuildScripts } from '@nx/devkit/internal';
+import { addPropertyToJestConfig, findJestConfig } from '@nx/jest';
 import {
   libraryGenerator as jsLibraryGenerator,
   addTsLibDependencies,
@@ -47,28 +48,24 @@ async function addFiles(host: Tree, options: NormalizedSchema) {
 function updatePluginConfig(host: Tree, options: NormalizedSchema) {
   const project = readProjectConfiguration(host, options.projectName);
 
-  if (project.targets.build) {
+  const buildTarget = project.targets?.build;
+  if (buildTarget) {
     if (options.isTsSolutionSetup && options.bundler === 'tsc') {
-      project.targets.build.options.rootDir = getProjectSourceRoot(
-        project,
-        host
-      );
-      project.targets.build.options.generatePackageJson = false;
+      buildTarget.options.rootDir = getProjectSourceRoot(project, host);
+      buildTarget.options.generatePackageJson = false;
     }
 
-    project.targets.build.options.assets = [
-      ...(project.targets.build.options.assets ?? []),
-    ];
+    buildTarget.options.assets = [...(buildTarget.options.assets ?? [])];
 
     const root = options.projectRoot === '.' ? '.' : './' + options.projectRoot;
 
     if (options.isTsSolutionSetup) {
-      project.targets.build.options.assets.push(
+      buildTarget.options.assets.push(
         { input: `${root}/src`, glob: '**/!(*.ts)', output: '.' },
         { input: `${root}/src`, glob: '**/*.d.ts', output: '.' }
       );
     } else {
-      project.targets.build.options.assets.push(
+      buildTarget.options.assets.push(
         { input: `${root}/src`, glob: '**/!(*.ts)', output: './src' },
         { input: `${root}/src`, glob: '**/*.d.ts', output: './src' },
         { input: root, glob: 'generators.json', output: '.' },
@@ -83,7 +80,6 @@ function updatePluginConfig(host: Tree, options: NormalizedSchema) {
 export async function pluginGenerator(tree: Tree, schema: Schema) {
   return await pluginGeneratorInternal(tree, {
     useProjectJson: true,
-    addPlugin: false,
     ...schema,
   });
 }
@@ -104,7 +100,6 @@ export async function pluginGeneratorInternal(host: Tree, schema: Schema) {
       linter: options.linter,
       unitTestRunner: options.unitTestRunner,
       useProjectJson: options.useProjectJson,
-      addPlugin: options.addPlugin,
       skipFormat: true,
       useTscExecutor: true,
     })
@@ -168,6 +163,14 @@ export async function pluginGeneratorInternal(host: Tree, schema: Schema) {
   await addFiles(host, options);
   updatePluginConfig(host, options);
 
+  if (options.unitTestRunner === 'jest') {
+    // addFiles removes src/lib and its spec, so a fresh plugin has no tests yet.
+    const jestConfig = findJestConfig(host, options.projectRoot);
+    if (jestConfig) {
+      addPropertyToJestConfig(host, jestConfig, 'passWithNoTests', true);
+    }
+  }
+
   if (options.e2eTestRunner !== 'none') {
     tasks.push(
       await e2eProjectGenerator(host, {
@@ -182,7 +185,6 @@ export async function pluginGeneratorInternal(host: Tree, schema: Schema) {
         rootProject: options.rootProject,
         linter: options.linter,
         useProjectJson: options.useProjectJson,
-        addPlugin: options.addPlugin,
         testRunner: options.e2eTestRunner as 'jest' | 'vitest',
       })
     );

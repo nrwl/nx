@@ -14,9 +14,30 @@ import { getIndexOutputFile } from '../utils/index-file/get-index-output-file';
 import { WorkerPool } from './tools/worker-pool';
 import { maxWorkers } from '../utils/max-workers';
 import { ensureOutputPaths, getLocaleOutputPaths } from '../utils/i18n';
-import { RenderOptions, RenderResult } from './tools/render-worker';
+import type {
+  RenderOptions,
+  RenderResult,
+  RenderWorkerData,
+} from './tools/render-worker';
+import type { RoutesExtractorResult } from './tools/routes-extractor-worker';
 import { addError, addWarning } from '../utils/rspack-diagnostics';
 import { assertIsError } from '../utils/misc-helpers';
+import {
+  emitsServerIndexAsOriginal,
+  type ServerRenderingInputs,
+  type SharedServerRenderingInputs,
+} from './index-html-plugin';
+
+function getErrorMessage(error: unknown): string {
+  // A message getter can throw, and so can String() on { toString: null }.
+  try {
+    const message = (error as { message?: unknown } | null | undefined)
+      ?.message;
+    return typeof message === 'string' ? message : String(error);
+  } catch {
+    return 'Prerendering failed with a value that cannot be converted to a string.';
+  }
+}
 
 class RoutesSet extends Set<string> {
   override add(value: string): this {
@@ -27,36 +48,56 @@ class RoutesSet extends Set<string> {
 export class PrerenderPlugin implements RspackPluginInstance {
   #_options: NormalizedAngularRspackPluginOptions;
   #i18n: I18nOptions | undefined;
+  #serverRenderingInputs: SharedServerRenderingInputs | undefined;
 
   constructor(
     options: NormalizedAngularRspackPluginOptions,
-    i18nOptions?: I18nOptions
+    i18nOptions?: I18nOptions,
+    serverRenderingInputs?: SharedServerRenderingInputs
   ) {
     this.#_options = options;
     this.#i18n = i18nOptions;
+    this.#serverRenderingInputs = serverRenderingInputs;
   }
 
   apply(compiler: Compiler) {
     compiler.hooks.afterEmit.tapAsync(
       'Angular Rspack',
       async (compilation, callback) => {
-        const prerenderedRoutes = new Set<string>();
-        if (this.#_options.appShell) {
-          await this.#prerenderAppShell(compilation);
-          prerenderedRoutes.add('/');
-        }
-        if (this.#_options.prerender) {
-          for (const route of await this.#prerenderSSGUniversal(compilation)) {
-            // RoutesSet stores routes without the leading slash; the manifest
-            // keys carry it, matching the esbuild application builder.
-            prerenderedRoutes.add(`/${route}`);
+        try {
+          const inputs = this.#serverRenderingInputs?.current;
+          if (!inputs) {
+            addError(
+              compilation,
+              'Could not prerender because the browser build did not generate the index html.'
+            );
+            return;
           }
+
+          const prerenderedRoutes = new Set<string>();
+          if (this.#_options.appShell) {
+            await this.#prerenderAppShell(compilation, inputs);
+            prerenderedRoutes.add('/');
+          }
+          if (this.#_options.prerender) {
+            for (const route of await this.#prerenderSSGUniversal(
+              compilation,
+              inputs
+            )) {
+              // RoutesSet stores routes without the leading slash; the manifest
+              // keys carry it, matching the esbuild application builder.
+              prerenderedRoutes.add(`/${route}`);
+            }
+          }
+          await this.#writePrerenderedRoutesManifest(
+            compilation,
+            prerenderedRoutes
+          );
+        } catch (error) {
+          addError(compilation, getErrorMessage(error));
+        } finally {
+          callback();
         }
-        await this.#writePrerenderedRoutesManifest(
-          compilation,
-          prerenderedRoutes
-        );
-        callback();
       }
     );
   }
@@ -85,20 +126,16 @@ export class PrerenderPlugin implements RspackPluginInstance {
     }
   }
 
-  async #prerenderAppShell(compilation: Compilation) {
+  async #prerenderAppShell(
+    compilation: Compilation,
+    inputs: ServerRenderingInputs
+  ) {
     // Users can specify a different base html file e.g. "src/home.html"
     const indexFile = getIndexOutputFile(
       this.#_options.index as IndexExpandedDefinition
     );
 
-    const worker = new WorkerPool({
-      filename: require.resolve('./tools/render-worker'),
-      maxThreads: maxWorkers(),
-      workerData: {
-        zonePackage: this.#resolveZonePackage(workspaceRoot),
-      },
-      recordTiming: false,
-    });
+    const worker = this.#createRenderWorkerPool(inputs);
 
     try {
       const outputPaths = this.#i18n
@@ -128,7 +165,13 @@ export class PrerenderPlugin implements RspackPluginInstance {
 
         try {
           const options: RenderOptions = {
+            ...this.#getDocumentRenderOptions(inputs, locale),
             indexFile,
+            emitsOriginalIndex:
+              inputs.emitsOriginalIndex ??
+              emitsServerIndexAsOriginal(
+                this.#_options.index as IndexExpandedDefinition
+              ),
             deployUrl: this.#_options.deployUrl || '',
             inlineCriticalCss:
               !!this.#_options.optimization.styles.inlineCritical,
@@ -169,20 +212,16 @@ export class PrerenderPlugin implements RspackPluginInstance {
     }
   }
 
-  async #prerenderSSGUniversal(compilation: Compilation): Promise<string[]> {
+  async #prerenderSSGUniversal(
+    compilation: Compilation,
+    inputs: ServerRenderingInputs
+  ): Promise<string[]> {
     // Users can specify a different base html file e.g. "src/home.html"
     const indexFile = getIndexOutputFile(
       this.#_options.index as IndexExpandedDefinition
     );
 
-    const worker = new WorkerPool({
-      filename: require.resolve('./tools/render-worker'),
-      maxThreads: maxWorkers(),
-      workerData: {
-        zonePackage: this.#resolveZonePackage(workspaceRoot),
-      },
-      recordTiming: false,
-    });
+    const worker = this.#createRenderWorkerPool(inputs);
 
     let routes: string[] | undefined;
 
@@ -213,6 +252,7 @@ export class PrerenderPlugin implements RspackPluginInstance {
         }
 
         routes ??= await this.#getRoutes(
+          compilation,
           indexFile,
           normalizedOutputPath,
           serverBundlePath,
@@ -220,10 +260,21 @@ export class PrerenderPlugin implements RspackPluginInstance {
         );
 
         try {
+          const documentRenderOptions = this.#getDocumentRenderOptions(
+            inputs,
+            locale
+          );
+          const emitsOriginalIndex =
+            inputs.emitsOriginalIndex ??
+            emitsServerIndexAsOriginal(
+              this.#_options.index as IndexExpandedDefinition
+            );
           const results = (await Promise.all(
             routes.map((route) => {
               const options: RenderOptions = {
+                ...documentRenderOptions,
                 indexFile,
+                emitsOriginalIndex,
                 deployUrl: this.#_options.deployUrl || '',
                 inlineCriticalCss:
                   !!this.#_options.optimization.styles.inlineCritical,
@@ -269,6 +320,7 @@ export class PrerenderPlugin implements RspackPluginInstance {
   }
 
   async #getRoutes(
+    compilation: Compilation,
     indexFile: string,
     outputPath: string,
     serverBundlePath: string,
@@ -303,17 +355,17 @@ export class PrerenderPlugin implements RspackPluginInstance {
         recordTiming: false,
       });
 
-      const extractedRoutes: string[] = await renderWorker
-        .run({})
-        .finally(() => void renderWorker.destroy());
+      const { routes: extractedRoutes, errors }: RoutesExtractorResult =
+        await renderWorker.run({}).finally(() => void renderWorker.destroy());
+
+      if (errors.length > 0) {
+        errors.forEach((error) => addError(compilation, error));
+        return [];
+      }
 
       for (const route of extractedRoutes) {
         routes.add(route);
       }
-    }
-
-    if (routes.size === 0) {
-      throw new Error('Could not find any routes to prerender.');
     }
 
     return [...routes];
@@ -330,6 +382,31 @@ export class PrerenderPlugin implements RspackPluginInstance {
     }
 
     return this.#_options.prerender;
+  }
+
+  #createRenderWorkerPool(inputs: ServerRenderingInputs): WorkerPool {
+    return new WorkerPool({
+      filename: require.resolve('./tools/render-worker'),
+      maxThreads: maxWorkers(),
+      workerData: {
+        zonePackage: this.#resolveZonePackage(workspaceRoot),
+        criticalCssPlans: inputs.criticalCssPlans,
+      } satisfies RenderWorkerData,
+      recordTiming: false,
+    });
+  }
+
+  #getDocumentRenderOptions(
+    inputs: ServerRenderingInputs,
+    locale: string
+  ): Pick<RenderOptions, 'document' | 'nonce'> {
+    const indexHtml = inputs.indexHtml.get(locale);
+    if (!indexHtml) {
+      throw new Error(
+        `Could not find the index html generated for the "${locale}" locale.`
+      );
+    }
+    return { document: indexHtml.server, nonce: indexHtml.nonce };
   }
 
   #resolveZonePackage(workspaceRoot: string): string | false {

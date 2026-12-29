@@ -1,8 +1,10 @@
 import '@nx/devkit/internal-testing-utils/mock-fs';
+import { Linter } from 'eslint';
 import { vol } from 'memfs';
 import { parseForESLint } from 'jsonc-eslint-parser';
-import {
+import nxPluginChecks, {
   checkIfIdentifierIsFunction,
+  RULE_NAME,
   validateNoDuplicateKeys,
 } from './nx-plugin-checks';
 
@@ -14,6 +16,33 @@ vi.mock('@nx/devkit', async () => ({
 vi.mock('nx/src/utils/workspace-root', () => ({
   workspaceRoot: '/root',
 }));
+
+describe(RULE_NAME, () => {
+  it('should be skipped when there is no project graph', () => {
+    const write = vi
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(() => true);
+    const messages = new Linter({ cwd: '/root' }).verify(
+      '{}',
+      [
+        {
+          files: ['**'],
+          languageOptions: { parser: { parseForESLint } },
+          plugins: { '@nx': { rules: { [RULE_NAME]: nxPluginChecks as any } } },
+          rules: { [`@nx/${RULE_NAME}`]: 'error' },
+        },
+      ],
+      '/root/generators.json'
+    );
+    const output = write.mock.calls.join('');
+    write.mockRestore();
+
+    expect(messages).toEqual([]);
+    expect(output).toContain(
+      'No cached ProjectGraph is available. The rule will be skipped.'
+    );
+  });
+});
 
 describe('checkIfIdentifierIsFunction', () => {
   beforeEach(() => {

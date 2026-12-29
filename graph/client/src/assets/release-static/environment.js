@@ -2295,3 +2295,5 @@ window.taskGraphResponse = {
   plans: {},
   error: null,
 };
+
+window.sourceMapsResponse = null;

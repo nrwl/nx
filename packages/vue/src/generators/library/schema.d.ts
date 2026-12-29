@@ -13,10 +13,6 @@ export interface Schema {
   publishable?: boolean;
   routing?: boolean;
   enableTypedLinting?: boolean;
-  /**
-   * @deprecated Use `enableTypedLinting` instead. This option will be removed in Nx v24.
-   */
-  setParserOptionsProject?: boolean;
   skipFormat?: boolean;
   skipPackageJson?: boolean;
   skipTsConfig?: boolean;
@@ -25,7 +21,6 @@ export interface Schema {
   unitTestRunner?: 'vitest' | 'none';
   minimal?: boolean;
   e2eTestRunner?: 'cypress' | 'none';
-  addPlugin?: boolean;
   useProjectJson?: boolean;
 }
 
@@ -36,6 +31,7 @@ export interface NormalizedSchema extends Schema {
   linter: LinterType;
   fileName: string;
   projectRoot: string;
+  importPath: string;
   routePath: string;
   parsedTags: string[];
   appMain?: string;

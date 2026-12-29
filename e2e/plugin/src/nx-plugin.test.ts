@@ -70,7 +70,9 @@ describe('Nx Plugin', () => {
       `generate @nx/plugin:plugin ${plugin} --linter=eslint --e2eTestRunner=jest --publishable`
     );
     const lintResults = runCLI(`lint ${plugin}`);
-    expect(lintResults).toContain('All files pass linting');
+    expect(lintResults).toContain(
+      `Successfully ran target lint for project ${plugin}`
+    );
 
     const buildResults = runCLI(`build ${plugin}`);
     expect(buildResults).toContain('Done compiling TypeScript files');
@@ -93,7 +95,9 @@ describe('Nx Plugin', () => {
       `generate @nx/plugin:plugin ${plugin} --linter=eslint --e2eTestRunner=vitest --publishable`
     );
     const lintResults = runCLI(`lint ${plugin}`);
-    expect(lintResults).toContain('All files pass linting');
+    expect(lintResults).toContain(
+      `Successfully ran target lint for project ${plugin}`
+    );
 
     const buildResults = runCLI(`build ${plugin}`);
     expect(buildResults).toContain('Done compiling TypeScript files');
@@ -121,7 +125,9 @@ describe('Nx Plugin', () => {
     );
 
     const lintResults = runCLI(`lint ${plugin}`);
-    expect(lintResults).toContain('All files pass linting');
+    expect(lintResults).toContain(
+      `Successfully ran target lint for project ${plugin}`
+    );
 
     expectTestsPass(await runCLIAsync(`test ${plugin}`));
 
@@ -153,7 +159,9 @@ describe('Nx Plugin', () => {
     );
 
     const lintResults = runCLI(`lint ${plugin}`);
-    expect(lintResults).toContain('All files pass linting');
+    expect(lintResults).toContain(
+      `Successfully ran target lint for project ${plugin}`
+    );
 
     expectTestsPass(await runCLIAsync(`test ${plugin}`));
 
@@ -190,7 +198,9 @@ describe('Nx Plugin', () => {
     );
 
     const lintResults = runCLI(`lint ${plugin}`);
-    expect(lintResults).toContain('All files pass linting');
+    expect(lintResults).toContain(
+      `Successfully ran target lint for project ${plugin}`
+    );
 
     expectTestsPass(await runCLIAsync(`test ${plugin}`));
 
@@ -379,6 +389,11 @@ describe('Nx Plugin', () => {
 
       updateFile(`libs/${generatedProject}/project.json`, (f) => {
         const project: ProjectConfiguration = JSON.parse(f);
+        if (!project.targets) {
+          throw new Error(
+            `libs/${generatedProject}/project.json has no targets`
+          );
+        }
         project.targets['execute'] = {
           executor: `@${workspaceName}/${plugin}:${executor}`,
         };
@@ -392,6 +407,11 @@ describe('Nx Plugin', () => {
     it('should work with ts-node only', async () => {
       const oldPackageJson: PackageJson = readJson('package.json');
       updateJson<PackageJson>('package.json', (j) => {
+        if (!j.dependencies || !j.devDependencies) {
+          throw new Error(
+            'package.json is missing dependencies or devDependencies'
+          );
+        }
         delete j.dependencies['@swc-node/register'];
         delete j.devDependencies['@swc-node/register'];
         return j;

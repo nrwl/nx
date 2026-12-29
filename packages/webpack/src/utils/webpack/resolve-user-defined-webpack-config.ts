@@ -1,9 +1,15 @@
 import { clearRequireCache } from '@nx/devkit/internal';
 import { loadTsFile } from '@nx/js/internal';
+import { createRequire } from 'node:module';
+
+// Node passes a stand-in require, without a cache, require.extensions or
+// Module._load, when an ESM loader hook supplies this module's source, as
+// Yarn PnP does.
+if (!require.cache) require = createRequire(__filename);
 
 export function resolveUserDefinedWebpackConfig(
   path: string,
-  tsConfig: string,
+  tsConfig: string | null,
   /** Skip require cache and return latest content */
   reload = false
 ) {
@@ -21,7 +27,7 @@ export function resolveUserDefinedWebpackConfig(
     return require(path);
   }
 
-  const maybeCustomWebpackConfig = loadTsFile(path, tsConfig);
+  const maybeCustomWebpackConfig = loadTsFile(path, tsConfig ?? undefined);
 
   // If the user provides a configuration in TS file
   // then there are 3 cases for exporing an object. The first one is:

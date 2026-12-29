@@ -1,0 +1,12 @@
+{
+  "plugins": {
+    ".": {
+      "name": "@nx/rsbuild",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/rsbuild.config.{js,ts,mjs,mts,cjs,cts}"
+        }
+      }
+    }
+  }
+}

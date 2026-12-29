@@ -1,12 +1,18 @@
 import {
+  FsTree,
+  getCatalogManager,
   getNamedInputs,
   hashFile,
   hashObject,
   getLockFileName,
   workspaceDataDirectory,
-  getNxRequirePaths,
+  readLockFileSnapshot,
+  type PackageJson,
+  readTsConfigWithoutFiles,
+  emitPluginWorkerLog,
 } from '@nx/devkit/internal';
 import {
+  escapeGlob,
   createNodesFromFiles,
   detectPackageManager,
   getPackageManagerCommand,
@@ -38,16 +44,28 @@ import {
   resolve,
 } from 'node:path';
 import picomatch = require('picomatch');
-import type { Extension, ParsedCommandLine, System } from 'typescript';
+import type { ParsedCommandLine } from 'typescript';
 import {
   addBuildAndWatchDepsTargets,
   isValidPackageJsonBuildConfig,
   type ExtendedConfigFile,
   type ParsedTsconfigData,
 } from './util';
+import {
+  createTypecheckTarget,
+  getTsConfigArg,
+  isShellSafeTsConfigName,
+  selectTypecheckTsConfig,
+} from './typecheck-target';
+import { buildTypechecksProject } from './build-typechecks';
+import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
 
 export interface TscPluginOptions {
-  compiler?: 'tsc' | 'tsgo';
+  /**
+   * Defaults to `tsc`. `tsgo` runs `@typescript/native-preview` and will be
+   * removed in Nx 25. Use `tsc` from TypeScript 7 instead.
+   */
+  compiler?: 'tsc' | 'tsgo' | 'tsrs';
   typecheck?:
     | boolean
     | {
@@ -67,7 +85,7 @@ export interface TscPluginOptions {
 }
 
 interface NormalizedPluginOptions {
-  compiler: 'tsc' | 'tsgo';
+  compiler: NonNullable<TscPluginOptions['compiler']>;
   typecheck:
     | false
     | {
@@ -86,7 +104,10 @@ interface NormalizedPluginOptions {
   verboseOutput: boolean;
 }
 
-type TscProjectResult = Pick<ProjectConfiguration, 'targets'>;
+type TscProjectResult = Pick<ProjectConfiguration, 'targets'> & {
+  /** Named inputs the targets read from other projects, by project root. */
+  referencedNamedInputs?: Record<string, ProjectConfiguration['namedInputs']>;
+};
 
 type TsconfigCacheData = {
   data: ParsedTsconfigData;
@@ -114,24 +135,7 @@ interface ConfigContext {
   project: ProjectContext;
 }
 
-let ts: typeof import('typescript');
-const resolvedTypescriptPaths: Record<string, string> = {};
-
-function resolveTypescriptPath(
-  projectRoot: string,
-  workspaceRoot: string
-): string {
-  // Resolve from projectRoot first, then workspace paths, with __dirname as a
-  // last resort. Required so the lookup works under layouts where @nx/js's real
-  // path is outside the workspace tree (e.g. pnpm's enableGlobalVirtualStore),
-  // since typescript is not a declared dep.
-  resolvedTypescriptPaths[projectRoot] ??= require.resolve('typescript', {
-    paths: [projectRoot, ...getNxRequirePaths(workspaceRoot), __dirname],
-  });
-  return resolvedTypescriptPaths[projectRoot];
-}
-
-const TSCONFIG_CACHE_VERSION = 2;
+const TSCONFIG_CACHE_VERSION = 4;
 const TS_CONFIG_CACHE_PATH = join(
   workspaceDataDirectory,
   'tsconfig-files.hash'
@@ -156,15 +160,31 @@ type ReferenceExpansion = {
 
 type ReferenceExpansionCache = Map<string, Map<string, ReferenceExpansion>>;
 
+type ReferenceEdge = ReferenceExpansionEntry & { isReference: boolean };
+
 type InvocationCache = {
   fileHashes: Record<string, string>;
-  rawFiles: Record<string, string>;
+  rawFiles: Record<string, string | undefined>;
   picomatchMatchers: Record<string, (input: string) => boolean>;
   extendedFilesHashes: Map<string, string>;
   configOwners: Map<string, string>;
   projectContexts: Map<string, ProjectContext>;
   configContexts: Map<string, ConfigContext>;
   referenceExpansionCache: ReferenceExpansionCache;
+  siblingFiles: Map<string, string[]>;
+  /** Project root -> whether this invocation infers a build target for it. */
+  inferredBuildTargets: Map<string, boolean>;
+  configFileSet?: Set<string>;
+  /** Every config file this plugin entry matched, hash-checked on load. */
+  entryConfigFiles: Set<string>;
+  /** Roots of the projects this entry creates. */
+  entryProjectRoots: Set<string>;
+  /** Config path -> the configs it extends or references. */
+  referenceEdges: Map<string, ReferenceEdge[]>;
+  /** Configs outside this entry, hash-checked this run -> whether they exist. */
+  checkedConfigs: Map<string, boolean>;
+  /** Config path -> it and the configs it extends, with their file hashes. */
+  configChains: Map<string, Map<string, string>>;
 };
 
 // Module-level cache store — each invocation gets a unique Symbol key
@@ -276,6 +296,7 @@ const tsConfigGlob = '**/tsconfig*.json';
 export const createNodesV2: CreateNodes<TscPluginOptions> = [
   tsConfigGlob,
   async (configFilePaths, options, context) => {
+    const normalizedOptions = normalizePluginOptions(options);
     const optionsHash = hashObject(options);
     const targetsCachePath = join(
       workspaceDataDirectory,
@@ -295,15 +316,32 @@ export const createNodesV2: CreateNodes<TscPluginOptions> = [
       projectContexts: new Map(),
       configContexts: new Map(),
       referenceExpansionCache: new Map(),
+      inferredBuildTargets: new Map(),
+      entryConfigFiles: new Set(configFilePaths),
+      entryProjectRoots: new Set(),
+      referenceEdges: new Map(),
+      checkedConfigs: new Map(),
+      configChains: new Map(),
+      siblingFiles: new Map(),
     });
     const cache = cacheStore.get(cacheKey)!;
 
     initializeTsConfigCache(configFilePaths, context.workspaceRoot, cache);
 
-    const normalizedOptions = normalizePluginOptions(options);
+    const isUsingTsSolutionSetup = _isUsingTsSolutionSetup(
+      new FsTree(context.workspaceRoot, false)
+    );
     const packageManager = detectPackageManager(context.workspaceRoot);
     const pmc = getPackageManagerCommand(packageManager);
     const lockFileName = getLockFileName(packageManager);
+    // Only the noEmit typecheck target lists its compiler packages as inputs
+    const typescriptAliasCandidates =
+      !isUsingTsSolutionSetup && normalizedOptions.typecheck
+        ? readRootTypeScriptAliases(context.workspaceRoot)
+        : [];
+    const lockFile = typescriptAliasCandidates.length
+      ? readLockFileSnapshot(context)
+      : undefined;
 
     const {
       configFilePaths: validConfigFilePaths,
@@ -312,18 +350,38 @@ export const createNodesV2: CreateNodes<TscPluginOptions> = [
     } = await resolveValidConfigFilesAndHashes(
       configFilePaths,
       normalizedOptions,
-      optionsHash,
+      hashObject({
+        options,
+        isUsingTsSolutionSetup,
+        typescriptAliasCandidates,
+        // Missing when lockfile analysis is off. The per-file hashes read the
+        // lockfile separately, so they can't stand in for this read.
+        lockFileHash: lockFile?.lockFileHash,
+      }),
       context,
       cache,
-      lockFileName
+      lockFileName,
+      isUsingTsSolutionSetup
     );
 
     try {
+      const targetsCacheKeys = validConfigFilePaths.map(
+        (configFilePath, idx) => `${hashes[idx]}_${configFilePath}`
+      );
+      // An input naming a package with no graph node fails the task, and a
+      // package manager can leave a declared alias uninstalled. Only targets
+      // missing from the cache need the lockfile's nodes.
+      const typescriptAliases =
+        lockFile && targetsCacheKeys.some((key) => !targetsCache[key])
+          ? typescriptAliasCandidates.filter((name) =>
+              lockFile.hasExternalDependency(name)
+            )
+          : [];
+
       return await createNodesFromFiles(
         (configFilePath, options, context, idx) => {
           const projectRoot = projectRoots[idx];
-          const hash = hashes[idx];
-          const targetsCacheKey = `${hash}_${configFilePath}`;
+          const targetsCacheKey = targetsCacheKeys[idx];
 
           const absolutePath = join(context.workspaceRoot, configFilePath);
           const configContext = getConfigContext(
@@ -334,17 +392,25 @@ export const createNodesV2: CreateNodes<TscPluginOptions> = [
 
           targetsCache[targetsCacheKey] ??= buildTscTargets(
             configContext,
-            options,
+            normalizedOptions,
             context,
             validConfigFilePaths,
             cache,
-            pmc
+            pmc,
+            isUsingTsSolutionSetup,
+            typescriptAliases
           );
 
-          const { targets } = targetsCache[targetsCacheKey];
+          const { targets, referencedNamedInputs } =
+            targetsCache[targetsCacheKey];
 
           return {
             projects: {
+              ...Object.fromEntries(
+                Object.entries(referencedNamedInputs ?? {}).map(
+                  ([root, namedInputs]) => [root, { namedInputs }]
+                )
+              ),
               [projectRoot]: {
                 targets,
               },
@@ -379,7 +445,8 @@ async function resolveValidConfigFilesAndHashes(
   optionsHash: string,
   context: CreateNodesContext,
   cache: InvocationCache,
-  lockFileName: string
+  lockFileName: string,
+  isUsingTsSolutionSetup: boolean
 ): Promise<{
   configFilePaths: string[];
   hashes: string[];
@@ -417,17 +484,94 @@ async function resolveValidConfigFilesAndHashes(
 
     projectRoots.push(projectRoot);
     validConfigFilePaths.push(configFilePath);
+    const configFileHash = await getConfigFileHash(
+      configFilePath,
+      context.workspaceRoot,
+      configContext.project,
+      optionsHash,
+      lockFileHash,
+      cache
+    );
     hashes.push(
-      await getConfigFileHash(
-        configFilePath,
-        context.workspaceRoot,
-        configContext.project,
-        optionsHash,
-        lockFileHash,
-        cache
-      )
+      isUsingTsSolutionSetup
+        ? configFileHash
+        : hashArray([
+            configFileHash,
+            ...getNoEmitTypecheckHashInputs(
+              configContext.project,
+              context.workspaceRoot,
+              cache
+            ),
+          ])
     );
   }
+
+  cache.entryProjectRoots = new Set(projectRoots);
+
+  // Inputs follow the whole reference chain: each config in it, and for a
+  // build target whether the project owning it gets a build target of its
+  // own, known only once every config file is validated.
+  const buildConfigName = options.build ? options.build.configName : undefined;
+  validConfigFilePaths.forEach((configFilePath, idx) => {
+    const config = getConfigContext(
+      join(context.workspaceRoot, configFilePath),
+      context.workspaceRoot,
+      cache
+    );
+    const tsConfig = retrieveTsConfigFromCache(
+      config.absolutePath,
+      context.workspaceRoot,
+      cache
+    );
+    const references = getCheckedReferences(
+      getDirectExternalReferences(
+        tsConfig,
+        resolveInternalProjectReferences(
+          tsConfig,
+          context.workspaceRoot,
+          config.project,
+          cache
+        ),
+        context.workspaceRoot,
+        config.project,
+        cache
+      ),
+      context.workspaceRoot,
+      cache
+    );
+    if (!references.size) {
+      return;
+    }
+    const referencedProjectRoots = new Set(
+      Array.from(references.values(), (ownerProject) => ownerProject.root)
+    );
+    const chainHashes = new Map<string, string>();
+    for (const configPath of references.keys()) {
+      getConfigChain(configPath, context.workspaceRoot, cache).forEach(
+        (hash, file) => chainHashes.set(file, hash)
+      );
+    }
+    hashes[idx] = hashArray([
+      hashes[idx],
+      ...Array.from(chainHashes.keys())
+        .sort()
+        .map((file) => chainHashes.get(file)),
+      ...(config.basename === buildConfigName
+        ? Array.from(referencedProjectRoots)
+            .sort()
+            .map(
+              (root) =>
+                `${root}:${willInferBuildTarget(
+                  root,
+                  options,
+                  validConfigFilePaths,
+                  context.workspaceRoot,
+                  cache
+                )}:${cache.entryProjectRoots.has(normalizePath(root))}`
+            )
+        : []),
+    ]);
+  });
 
   return { configFilePaths: validConfigFilePaths, hashes, projectRoots };
 }
@@ -439,8 +583,13 @@ async function resolveValidConfigFilesAndHashes(
  *   - config files extended by the current config file (recursively up to the root config file)
  *   - referenced config files that are internal to the owning Nx project of the current config file,
  *     or is a shallow external reference of the owning Nx project
+ *   - every referenced config file in the external reference chain and the config files
+ *     each extends (added by `resolveValidConfigFilesAndHashes`)
  *   - lock file
  *   - project's package.json
+ * - for a build config, whether each project in that chain gets a build target,
+ *   and whether this plugin entry creates it (added by
+ *   `resolveValidConfigFilesAndHashes`)
  * - hash of the plugin options
  * - current config file path
  */
@@ -508,7 +657,7 @@ function checkIfConfigFileShouldBeProject(
   }
 
   // Do not create a project if package.json and project.json isn't there.
-  const siblingFiles = readdirSync(config.project.absolute);
+  const siblingFiles = readSiblingFiles(config.project, cache);
   if (
     !siblingFiles.includes('package.json') &&
     !siblingFiles.includes('project.json')
@@ -546,9 +695,12 @@ function buildTscTargets(
   context: CreateNodesContext,
   configFiles: readonly string[],
   cache: InvocationCache,
-  pmc: ReturnType<typeof getPackageManagerCommand>
-) {
+  pmc: ReturnType<typeof getPackageManagerCommand>,
+  isUsingTsSolutionSetup: boolean,
+  typescriptAliases: string[]
+): TscProjectResult {
   const targets: Record<string, TargetConfiguration> = {};
+  const referencedNamedInputs: TscProjectResult['referencedNamedInputs'] = {};
   const namedInputs = getNamedInputs(config.project.root, context);
   const tsConfig = retrieveTsConfigFromCache(
     config.absolutePath,
@@ -576,55 +728,57 @@ function buildTscTargets(
     );
     const targetName = options.typecheck.targetName;
     const compiler = options.compiler;
-    if (!targets[targetName]) {
-      let command = `${compiler} --build ${options.typecheck.configName} --emitDeclarationOnly${
-        options.verboseOutput ? ' --verbose' : ''
-      }`;
+    // `tsc --build` needs composite projects, so other setups check without
+    // emitting, and skip projects whose build already type-checks.
+    if (!isUsingTsSolutionSetup) {
+      const siblingFiles = readSiblingFiles(config.project, cache);
       if (
-        tsConfig.options.noEmit ||
-        Object.values(internalProjectReferences).some(
-          (ref) => ref.options.noEmit
-        ) ||
-        Object.values(externalProjectReferences).some(
-          (ref) => ref.options.noEmit
+        !buildTypechecksProject(
+          siblingFiles,
+          readProjectTargets(config.project.absolute, siblingFiles)
         )
       ) {
-        // `tsc --build` does not work with `noEmit: true`
-        command = `echo "The 'typecheck' target is disabled because one or more project references set 'noEmit: true' in their tsconfig. Remove this property to resolve this issue."`;
+        targets[targetName] = createTypecheckTarget({
+          mode: 'noEmit',
+          projectRoot: config.project.normalized,
+          pmc,
+          tsConfig: selectTypecheckTsConfig(
+            siblingFiles.filter((file) => /^tsconfig.*\.json$/.test(file))
+          ),
+          compiler,
+          typescriptAliases,
+          // Like the framework targets it replaces: `{workspaceRoot}` inputs
+          // would mark the project affected by any root tsconfig change.
+          namedInputs,
+        });
       }
-
-      const dependsOn: string[] = [`^${targetName}`];
+    } else if (!targets[targetName]) {
+      let buildTargetName: string | undefined;
       if (options.build && targets[options.build.targetName]) {
         // we already processed and have a build target
-        dependsOn.unshift(options.build.targetName);
-      } else if (options.build) {
-        // check if the project will have a build target
-        const buildConfigPath = joinPathFragments(
+        buildTargetName = options.build.targetName;
+      } else if (
+        options.build &&
+        willInferBuildTarget(
           config.project.root,
-          options.build.configName
-        );
-        if (
-          configFiles.some((f) => f === buildConfigPath) &&
-          (options.build.skipBuildCheck ||
-            isValidPackageJsonBuildConfig(
-              retrieveTsConfigFromCache(
-                buildConfigPath,
-                context.workspaceRoot,
-                cache
-              ),
-              context.workspaceRoot,
-              config.project.root
-            ))
-        ) {
-          dependsOn.unshift(options.build.targetName);
-        }
+          options,
+          configFiles,
+          context.workspaceRoot,
+          cache
+        )
+      ) {
+        buildTargetName = options.build.targetName;
       }
 
-      targets[targetName] = {
-        dependsOn,
-        command,
-        options: { cwd: config.project.normalized },
-        cache: true,
+      const target = createTypecheckTarget({
+        mode: 'build',
+        projectRoot: config.project.normalized,
+        pmc,
+        tsConfig: options.typecheck.configName,
+        compiler,
+        targetName,
+        buildTargetName,
+        verboseOutput: options.verboseOutput,
         inputs: getInputs(
           namedInputs,
           config,
@@ -640,18 +794,21 @@ function buildTscTargets(
           context.workspaceRoot,
           /* emitDeclarationOnly */ true
         ),
-        syncGenerators: ['@nx/js:typescript-sync'],
-        metadata: {
-          technologies: ['typescript'],
-          description: 'Runs type-checking for the project.',
-          help: {
-            command: `${pmc.exec} ${compiler} --build --help`,
-            example: {
-              args: ['--force'],
-            },
-          },
-        },
-      };
+      });
+      if (
+        tsConfig.options.noEmit ||
+        Object.values(internalProjectReferences).some(
+          (ref) => ref.options.noEmit
+        ) ||
+        Object.values(externalProjectReferences).some(
+          (ref) => ref.options.noEmit
+        )
+      ) {
+        // `tsc --build` does not work with `noEmit: true`
+        target.command = `echo "The 'typecheck' target is disabled because one or more project references set 'noEmit: true' in their tsconfig. Remove this property to resolve this issue."`;
+      }
+
+      targets[targetName] = target;
     }
   }
 
@@ -677,7 +834,7 @@ function buildTscTargets(
 
     targets[targetName] = {
       dependsOn: [`^${targetName}`],
-      command: `${compiler} --build ${options.build.configName}${
+      command: `${compiler} --build${getTsConfigArg(options.build.configName)}${
         options.verboseOutput ? ' --verbose' : ''
       }`,
       options: { cwd: config.project.normalized },
@@ -688,7 +845,16 @@ function buildTscTargets(
         tsConfig,
         internalProjectReferences,
         context.workspaceRoot,
-        cache
+        cache,
+        (projectRoot) =>
+          willInferBuildTarget(
+            projectRoot,
+            options,
+            configFiles,
+            context.workspaceRoot,
+            cache
+          ),
+        referencedNamedInputs
       ),
       outputs: getOutputs(
         config,
@@ -723,16 +889,147 @@ function buildTscTargets(
     );
   }
 
-  return { targets };
+  return Object.keys(referencedNamedInputs).length
+    ? { targets, referencedNamedInputs }
+    : { targets };
+}
+
+/**
+ * Files that decide the `noEmit` typecheck target: the sibling tsconfigs and
+ * bundler configs by name, and `project.json` by content.
+ */
+function getNoEmitTypecheckHashInputs(
+  project: ProjectContext,
+  workspaceRoot: string,
+  cache: InvocationCache
+): string[] {
+  const siblingFiles = readSiblingFiles(project, cache);
+  return [
+    ...siblingFiles
+      .filter((file) =>
+        /^(tsconfig.*\.json|(webpack|rspack|rollup)\.config\..+)$/.test(file)
+      )
+      .sort(),
+    ...(siblingFiles.includes('project.json')
+      ? [
+          getFileHash(
+            join(project.absolute, 'project.json'),
+            workspaceRoot,
+            cache
+          ),
+        ]
+      : []),
+  ];
+}
+
+function readSiblingFiles(
+  project: ProjectContext,
+  cache: InvocationCache
+): string[] {
+  let files = cache.siblingFiles.get(project.absolute);
+  if (!files) {
+    files = readdirSync(project.absolute);
+    cache.siblingFiles.set(project.absolute, files);
+  }
+  return files;
+}
+
+function readProjectTargets(
+  projectRoot: string,
+  siblingFiles: string[]
+): ProjectConfiguration['targets'] {
+  return {
+    ...readTargets(
+      projectRoot,
+      siblingFiles,
+      'package.json',
+      (json) => json.nx?.targets
+    ),
+    ...readTargets(
+      projectRoot,
+      siblingFiles,
+      'project.json',
+      (json) => json.targets
+    ),
+  };
+}
+
+function readTargets(
+  projectRoot: string,
+  siblingFiles: string[],
+  file: string,
+  getTargets: (json: any) => ProjectConfiguration['targets']
+): ProjectConfiguration['targets'] {
+  if (!siblingFiles.includes(file)) {
+    return undefined;
+  }
+  try {
+    return getTargets(readJsonFile(join(projectRoot, file)));
+  } catch {
+    return undefined;
+  }
+}
+
+const PACKAGE_JSON_RESOLUTION_FIELDS = [
+  'name',
+  'type',
+  'exports',
+  'imports',
+  'main',
+  'module',
+  'types',
+  'typings',
+  'typesVersions',
+];
+
+/**
+ * Whether this plugin invocation infers a build target for the project.
+ * Another plugin, or another entry of this one, may still give it one.
+ */
+function willInferBuildTarget(
+  projectRoot: string,
+  options: NormalizedPluginOptions,
+  configFiles: readonly string[],
+  workspaceRoot: string,
+  cache: InvocationCache
+): boolean {
+  if (!options.build) {
+    return false;
+  }
+  const known = cache.inferredBuildTargets.get(projectRoot);
+  if (known !== undefined) {
+    return known;
+  }
+  // Asked once per referenced project of every config, so not a scan each time.
+  cache.configFileSet ??= new Set(configFiles);
+  const buildConfigPath = joinPathFragments(
+    projectRoot,
+    options.build.configName
+  );
+  const inferred =
+    cache.configFileSet.has(buildConfigPath) &&
+    (options.build.skipBuildCheck ||
+      isValidPackageJsonBuildConfig(
+        retrieveTsConfigFromCache(buildConfigPath, workspaceRoot, cache),
+        workspaceRoot,
+        projectRoot
+      ));
+  cache.inferredBuildTargets.set(projectRoot, inferred);
+  return inferred;
 }
 
 function getInputs(
-  namedInputs: NxJsonConfiguration['namedInputs'],
+  namedInputs: NonNullable<NxJsonConfiguration['namedInputs']>,
   config: ConfigContext,
   tsConfig: ParsedTsconfigData,
   internalProjectReferences: Record<string, ParsedTsconfigData>,
   workspaceRoot: string,
-  cache: InvocationCache
+  cache: InvocationCache,
+  // Set for a build target: says whether a referenced project is built by a
+  // task of its own. `tsc --build` compiles the others from their sources.
+  isBuiltProject?: (projectRoot: string) => boolean,
+  // Receives the named inputs the returned inputs read from other projects.
+  referencedNamedInputs?: TscProjectResult['referencedNamedInputs']
 ): TargetConfiguration['inputs'] {
   const configFiles = new Set<string>();
   // TODO(leo): temporary disable external dependencies until we support hashing
@@ -757,32 +1054,29 @@ function getInputs(
   ];
   const absoluteProjectRoot = config.project.absolute;
 
-  if (!ts) {
-    ts = require(resolveTypescriptPath(absoluteProjectRoot, workspaceRoot));
-  }
   // https://github.com/microsoft/TypeScript/blob/19b777260b26aac5707b1efd34202054164d4a9d/src/compiler/utilities.ts#L9869
-  const supportedTSExtensions: readonly Extension[] = [
-    ts.Extension.Ts,
-    ts.Extension.Tsx,
-    ts.Extension.Dts,
-    ts.Extension.Cts,
-    ts.Extension.Dcts,
-    ts.Extension.Mts,
-    ts.Extension.Dmts,
+  const supportedTSExtensions: readonly string[] = [
+    '.ts',
+    '.tsx',
+    '.d.ts',
+    '.cts',
+    '.d.cts',
+    '.mts',
+    '.d.mts',
   ];
   // https://github.com/microsoft/TypeScript/blob/19b777260b26aac5707b1efd34202054164d4a9d/src/compiler/utilities.ts#L9878
-  const allSupportedExtensions: readonly Extension[] = [
-    ts.Extension.Ts,
-    ts.Extension.Tsx,
-    ts.Extension.Dts,
-    ts.Extension.Js,
-    ts.Extension.Jsx,
-    ts.Extension.Cts,
-    ts.Extension.Dcts,
-    ts.Extension.Cjs,
-    ts.Extension.Mts,
-    ts.Extension.Dmts,
-    ts.Extension.Mjs,
+  const allSupportedExtensions: readonly string[] = [
+    '.ts',
+    '.tsx',
+    '.d.ts',
+    '.js',
+    '.jsx',
+    '.cts',
+    '.d.cts',
+    '.cjs',
+    '.mts',
+    '.d.mts',
+    '.mjs',
   ];
 
   // A spec is an implicit glob over a directory if its last component has no
@@ -790,23 +1084,28 @@ function getInputs(
   // checking its last component, so specs like "." and ".." resolve to a
   // directory name first.
   // https://github.com/microsoft/TypeScript/blob/19b777260b26aac5707b1efd34202054164d4a9d/src/compiler/utilities.ts#L9577-L9585
-  const isImplicitGlobSpec = (spec: string): boolean =>
-    !/[.*?]/.test(basename(resolve(absoluteProjectRoot, spec)));
+  const isImplicitGlobSpec = (
+    spec: string,
+    baseDir = absoluteProjectRoot
+  ): boolean => !/[.*?]/.test(basename(resolve(baseDir, spec)));
+
+  const getExtensions = (config: ParsedTsconfigData): string[] => {
+    const extensions = config.options.allowJs
+      ? [...allSupportedExtensions]
+      : [...supportedTSExtensions];
+    if (config.options.resolveJsonModule) {
+      extensions.push('.json');
+    }
+    return extensions;
+  };
 
   const normalizeInput = (
     input: string,
     config: ParsedTsconfigData
   ): string[] => {
-    const extensions = config.options.allowJs
-      ? [...allSupportedExtensions]
-      : [...supportedTSExtensions];
-    if (config.options.resolveJsonModule) {
-      extensions.push(ts.Extension.Json);
-    }
-
     // An "includes" path "foo" is implicitly a glob "foo/**/*"
     if (isImplicitGlobSpec(input)) {
-      return extensions.map((ext) => `${input}/**/*${ext}`);
+      return getExtensions(config).map((ext) => `${input}/**/*${ext}`);
     }
 
     return [input];
@@ -849,46 +1148,12 @@ function getInputs(
           );
         }
       });
-      const normalize = (p: string) => (p.startsWith('./') ? p.slice(2) : p);
-      // Static (non-glob) prefix of a spec, used for subtree coverage checks.
-      const staticPrefix = (p: string): string => {
-        const segments = normalize(p).split('/');
-        const firstGlobSegment = segments.findIndex((s) => /[*?]/.test(s));
-        return firstGlobSegment === -1
-          ? segments.join('/')
-          : segments.slice(0, firstGlobSegment).join('/');
-      };
-      // A non-glob include spec (an implicit directory glob like "." or "src",
-      // or a literal file path) covers an exclude spec if the exclude's static
-      // prefix falls within the include's subtree.
-      const includeCoversExclude = (
-        includePath: string,
-        excludePath: string
-      ): boolean => {
-        if (/[*?]/.test(includePath)) {
-          return false;
-        }
-        const rel = relative(
-          resolve(absoluteProjectRoot, normalize(includePath)),
-          resolve(absoluteProjectRoot, staticPrefix(excludePath))
-        );
-        return !rel.startsWith('..') && !isAbsolute(rel);
-      };
       tsconfig.raw.exclude.forEach((e: string) => {
         const excludePath = substituteConfigDir(e);
-        const normalizedExclude = normalize(excludePath);
-        const excludeMatcher = getOrCreateMatcher(normalizedExclude);
-
         if (
-          !otherFilesInclude.some((includePath) => {
-            const normalizedInclude = normalize(includePath);
-            const includeMatcher = getOrCreateMatcher(normalizedInclude);
-            return (
-              excludeMatcher(normalizedInclude) ||
-              includeMatcher(normalizedExclude) ||
-              includeCoversExclude(includePath, excludePath)
-            );
-          })
+          !otherFilesInclude.some((includePath) =>
+            excludeOverlapsInclude(includePath, excludePath, getOrCreateMatcher)
+          )
         ) {
           // TS treats an implicit-glob exclude like "dist" as excluding the
           // whole subtree, so emit it as "dist/**/*".
@@ -909,10 +1174,10 @@ function getInputs(
     }
     inputs.push(
       ...Array.from(configFiles).map((p: string) =>
-        pathToInputOrOutput(p, workspaceRoot, config.project)
+        filePathToInput(p, workspaceRoot, config.project)
       ),
       ...Array.from(includePaths).map((p: string) =>
-        pathToInputOrOutput(
+        tsSpecToInput(
           joinPathFragments(config.project.root, p),
           workspaceRoot,
           config.project
@@ -929,7 +1194,7 @@ function getInputs(
     inputs.push(
       ...Array.from(excludePaths).map(
         (p: string) =>
-          `!${pathToInputOrOutput(
+          `!${tsSpecToInput(
             joinPathFragments(config.project.root, p),
             workspaceRoot,
             config.project
@@ -954,14 +1219,151 @@ function getInputs(
     dependencies: true,
   });
 
-  const externalRefPatterns = getExternalProjectReferenceTsconfigPatterns(
+  const externalRefs = getExternalProjectReferences(
     tsConfig,
     internalProjectReferences,
     workspaceRoot,
     config.project,
     cache
   );
-  inputs.push(...externalRefPatterns);
+  inputs.push(...externalRefs.tsconfigPatterns);
+
+  // TS resolves an import of a referenced project through these fields of its
+  // package.json. The rest of the file, such as its version, changes nothing.
+  const referencedProjects = new Set<string>();
+  for (const { ownerProject } of externalRefs.references) {
+    if (
+      ownerProject.normalized === config.project.normalized ||
+      referencedProjects.has(ownerProject.root)
+    ) {
+      continue;
+    }
+    referencedProjects.add(ownerProject.root);
+    // Not conditional on the file existing: one added later must count.
+    inputs.push({
+      json: `{workspaceRoot}/${escapeGlob(
+        joinPathFragments(ownerProject.root, 'package.json')
+      )}`,
+      fields: [...PACKAGE_JSON_RESOLUTION_FIELDS],
+      always: true,
+    });
+  }
+
+  if (isBuiltProject) {
+    if (!referencedNamedInputs) {
+      throw new Error(
+        'Build target inputs need a record for the referenced named inputs.'
+      );
+    }
+    // No task emits the declarations of a referenced project that is not
+    // built, so the `dependentTasksOutputFiles` input above never sees them.
+    // `tsc --build` compiles that project itself, so its sources are inputs.
+    // `always` keeps them in the hash when an Ultracache recording, made
+    // while the declarations happened to exist, read none of these sources.
+    const sourceInputs = new Map<
+      string,
+      NonNullable<TargetConfiguration['inputs']>[number]
+    >();
+    const addSourceInput = (
+      input: NonNullable<TargetConfiguration['inputs']>[number]
+    ) => sourceInputs.set(JSON.stringify(input), input);
+    for (const ref of externalRefs.references) {
+      if (
+        ref.ownerProject.normalized === config.project.normalized ||
+        isBuiltProject(ref.ownerProject.root)
+      ) {
+        continue;
+      }
+      const refTsConfig = retrieveTsConfigFromCache(
+        ref.configPath,
+        workspaceRoot,
+        cache
+      );
+      const refDir = dirname(ref.configPath);
+      const refRoot = ref.ownerProject.normalized;
+      const toRelativePath = (spec: string) =>
+        joinPathFragments(substituteConfigDir(spec));
+      // `*.ts` already matches `*.d.ts`, and the same for `.cts` and `.mts`.
+      const sourceExtensions = `.{${getExtensions(refTsConfig)
+        .map((ext) => ext.slice(1))
+        .filter((ext) => !ext.startsWith('d.'))
+        .join(',')}}`;
+      const sourceGlob = (dir: string) =>
+        `${widenTsSpec(joinPathFragments(dir, '**/*'))}${sourceExtensions}`;
+      type Spec = [path: string, toGlob: (path: string) => string];
+      const positives: Spec[] = [
+        // TS includes everything under the config's directory by default.
+        ...(refTsConfig.raw?.include || refTsConfig.raw?.files
+          ? []
+          : [['.', sourceGlob] as Spec]),
+        ...(refTsConfig.raw?.include ?? []).map((spec: string): Spec => [
+          toRelativePath(spec),
+          isImplicitGlobSpec(spec, refDir) ? sourceGlob : widenTsSpec,
+        ]),
+      ];
+      const negatives: Spec[] = refTsConfig.raw?.exclude
+        ? refTsConfig.raw.exclude
+            // A `?` exclude can remove a non-ASCII name TS compiles, see
+            // `widenTsSpec`.
+            .filter((spec: string) => !`${refRoot}/${spec}`.includes('?'))
+            .map((spec: string): Spec => [
+              toRelativePath(
+                isImplicitGlobSpec(spec, refDir) ? `${spec}/**/*` : spec
+              ),
+              escapeTsSpec,
+            ])
+        : // TS leaves its output directories out unless `exclude` is set.
+          [refTsConfig.options.outDir, refTsConfig.options.declarationDir]
+            .filter((dir): dir is string => !!dir)
+            .map((dir): Spec => [
+              normalizePath(relative(refDir, dir)),
+              (path) => `${escapeGlob(path)}/**/*`,
+            ]);
+      // TS reads `files` entries as literal paths, not specs.
+      const files = (refTsConfig.raw?.files ?? []).map((file: string): Spec => [
+        toRelativePath(file),
+        escapeGlob,
+      ]);
+      // Workspace filesets also match files owned by projects nested in the
+      // reference, which a project's own file set leaves out.
+      const toFileset = ([path, toGlob]: Spec) =>
+        `{workspaceRoot}/${toGlob(joinPathFragments(refRoot, path))}`;
+
+      // Only a project this entry creates is sure to carry the named input.
+      // Without it, the excludes would filter every workspace fileset of the
+      // task, so they are left out.
+      if (!cache.entryProjectRoots.has(refRoot)) {
+        for (const spec of [...positives, ...files]) {
+          addSourceInput({ fileset: toFileset(spec), always: true });
+        }
+        continue;
+      }
+      // A project-scoped input is hashed as its own group, so its negatives
+      // filter only its own files.
+      const addScopedInput = (name: string, filesets: string[]) => {
+        referencedNamedInputs[refRoot] ??= {};
+        referencedNamedInputs[refRoot][name] = filesets;
+        addSourceInput({
+          input: name,
+          projects: `directory:${escapeGlob(refRoot)}`,
+          always: true,
+        });
+      };
+      const name = `${PLUGIN_NAME}:${basename(ref.configPath)}`;
+      if (positives.length) {
+        addScopedInput(name, [
+          ...positives.map(toFileset),
+          ...negatives.map((spec) => `!${toFileset(spec)}`),
+        ]);
+      }
+      // `exclude` never removes a `files` entry, so they get an input of
+      // their own without the negatives.
+      if (files.length) {
+        addScopedInput(`${name}:files`, files.map(toFileset));
+      }
+    }
+    inputs.push(...sourceInputs.values());
+  }
 
   // inputs.push({ externalDependencies });
 
@@ -973,7 +1375,7 @@ function getOutputs(
   rootTsConfig: ParsedTsconfigData,
   internalProjectReferences: Record<string, ParsedTsconfigData>,
   workspaceRoot: string,
-  emitDeclarationOnly: boolean
+  emitDeclarationOnly: boolean | undefined
 ): string[] {
   const outputs = new Set<string>();
 
@@ -1157,24 +1559,127 @@ function getTsBuildInfoOutputPath(
   );
 }
 
+/**
+ * Whether excluding `exclude` could remove a file that `include` hashes. Both
+ * are paths or globs relative to the same directory.
+ */
+function excludeOverlapsInclude(
+  include: string,
+  exclude: string,
+  getMatcher: (pattern: string) => (path: string) => boolean
+): boolean {
+  const normalizedInclude = stripDotSlash(include);
+  const normalizedExclude = stripDotSlash(exclude);
+  if (
+    getMatcher(normalizedExclude)(normalizedInclude) ||
+    getMatcher(normalizedInclude)(normalizedExclude)
+  ) {
+    return true;
+  }
+  // A non-glob include ("src", ".", a file) covers its whole subtree.
+  if (/[*?]/.test(normalizedInclude)) {
+    return false;
+  }
+  const segments = normalizedExclude.split('/');
+  const firstGlobSegment = segments.findIndex((s) => /[*?]/.test(s));
+  const staticPrefix = (
+    firstGlobSegment === -1 ? segments : segments.slice(0, firstGlobSegment)
+  ).join('/');
+  const rel = relative(resolve(normalizedInclude), resolve(staticPrefix));
+  return !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function stripDotSlash(path: string): string {
+  return path.startsWith('./') ? path.slice(2) : path;
+}
+
 function pathToInputOrOutput(
   path: string,
   workspaceRoot: string,
   project: ProjectContext
 ): string {
-  const fullProjectRoot = project.absolute;
+  const [root, relativePath] = rootAndRelativePath(
+    path,
+    workspaceRoot,
+    project
+  );
+  return joinPathFragments(root, relativePath);
+}
+
+/**
+ * An input for one real file, escaped so glob characters in its path match
+ * literally.
+ */
+function filePathToInput(
+  path: string,
+  workspaceRoot: string,
+  project: ProjectContext
+): string {
+  const [root, relativePath] = rootAndRelativePath(
+    path,
+    workspaceRoot,
+    project
+  );
+  return `${root}/${escapeGlob(relativePath)}`;
+}
+
+/**
+ * An input for a tsconfig include or exclude spec. TS reads only `*` and `?`
+ * as wildcards, so every other glob character is escaped.
+ */
+function tsSpecToInput(
+  spec: string,
+  workspaceRoot: string,
+  project: ProjectContext
+): string {
+  const [root, relativePath] = rootAndRelativePath(
+    spec,
+    workspaceRoot,
+    project
+  );
+  const escaped = escapeTsSpec(relativePath);
+  return escaped ? `${root}/${escaped}` : root;
+}
+
+/** Escapes every glob character in a tsconfig spec except `*` and `?`. */
+function escapeTsSpec(spec: string): string {
+  return spec
+    .split(/([*?])/)
+    .map((part, i) => (i % 2 ? part : escapeGlob(part)))
+    .join('');
+}
+
+/**
+ * Like `escapeTsSpec`, but turns each run of wildcards that holds a `?` into
+ * one `*`. Nx matches `?` against one byte and TS against one UTF-16 unit, so
+ * a `?` misses names such as `é.ts` that TS matches. One `*` matches them all
+ * without growing into a `**` that crosses directories.
+ */
+function widenTsSpec(spec: string): string {
+  return spec
+    .split(/([*?]+)/)
+    .map((part, i) =>
+      i % 2 ? (part.includes('?') ? '*' : part) : escapeGlob(part)
+    )
+    .join('');
+}
+
+function rootAndRelativePath(
+  path: string,
+  workspaceRoot: string,
+  project: ProjectContext
+): ['{projectRoot}' | '{workspaceRoot}', string] {
   const fullPath = resolve(workspaceRoot, path);
   const pathRelativeToProjectRoot = normalizePath(
-    relative(fullProjectRoot, fullPath)
+    relative(project.absolute, fullPath)
   );
   if (pathRelativeToProjectRoot.startsWith('..')) {
-    return joinPathFragments(
+    return [
       '{workspaceRoot}',
-      relative(workspaceRoot, fullPath)
-    );
+      normalizePath(relative(workspaceRoot, fullPath)),
+    ];
   }
-
-  return joinPathFragments('{projectRoot}', pathRelativeToProjectRoot);
+  return ['{projectRoot}', pathRelativeToProjectRoot];
 }
 
 function getExtendedConfigFiles(
@@ -1300,47 +1805,36 @@ function resolveShallowExternalProjectReferences(
 }
 
 /**
- * Collects unique tsconfig paths (relative to their project root) from the
- * project reference chain — including any `extends` chains within those refs —
- * and returns them as `^{projectRoot}/...` input patterns. We only need to
- * discover the full set of distinct relative paths.
+ * Walks the project reference chain, including any `extends` chains within
+ * those refs. `tsconfigPatterns` are the unique tsconfig paths it reaches,
+ * relative to their project root, as `^{projectRoot}/...` input patterns.
  */
-function getExternalProjectReferenceTsconfigPatterns(
+function getExternalProjectReferences(
   tsConfig: ParsedTsconfigData,
   internalProjectReferences: Record<string, ParsedTsconfigData>,
   workspaceRoot: string,
   project: ProjectContext,
   cache: InvocationCache
-): string[] {
-  const externalRefs: Record<string, ParsedTsconfigData> = {};
-
-  // Collect direct external references from the root tsconfig
-  resolveShallowExternalProjectReferences(
+): {
+  tsconfigPatterns: string[];
+  /** Every referenced tsconfig in the chain, with the project owning it. */
+  references: { configPath: string; ownerProject: ProjectContext }[];
+} {
+  const externalRefPaths = getDirectExternalReferences(
     tsConfig,
+    internalProjectReferences,
     workspaceRoot,
     project,
-    cache,
-    externalRefs
+    cache
   );
-
-  // Collect external references from internal project references
-  for (const refTsConfig of Object.values(internalProjectReferences)) {
-    resolveShallowExternalProjectReferences(
-      refTsConfig,
-      workspaceRoot,
-      project,
-      cache,
-      externalRefs
-    );
-  }
 
   // Collect unique tsconfig paths (relative to project root) from the
   // reference chain, seeded with the external refs.
   const uniqueRelPaths = new Set<string>();
   const visited = new Set<string>();
-  const worklist: { configPath: string; ownerProject: ProjectContext }[] = [];
+  const worklist: ReferenceExpansionEntry[] = [];
 
-  for (const refConfigPath of Object.keys(externalRefs)) {
+  for (const refConfigPath of externalRefPaths) {
     const refContext = getConfigContext(refConfigPath, workspaceRoot, cache);
     uniqueRelPaths.add(
       posixRelative(refContext.project.absolute, refConfigPath)
@@ -1394,9 +1888,179 @@ function getExternalProjectReferenceTsconfigPatterns(
     }
   }
 
-  return Array.from(uniqueRelPaths).map(
-    (relPath) => `^{projectRoot}/${relPath}`
+  return {
+    tsconfigPatterns: Array.from(uniqueRelPaths).map(
+      (relPath) => `^{projectRoot}/${relPath}`
+    ),
+    references: Array.from(
+      getCheckedReferences(externalRefPaths, workspaceRoot, cache),
+      ([configPath, ownerProject]) => ({
+        configPath,
+        ownerProject,
+      })
+    ),
+  };
+}
+
+/** The external configs a config and its internal references point at. */
+function getDirectExternalReferences(
+  tsConfig: ParsedTsconfigData,
+  internalProjectReferences: Record<string, ParsedTsconfigData>,
+  workspaceRoot: string,
+  project: ProjectContext,
+  cache: InvocationCache
+): string[] {
+  const externalRefs: Record<string, ParsedTsconfigData> = {};
+
+  // Collect direct external references from the root tsconfig
+  resolveShallowExternalProjectReferences(
+    tsConfig,
+    workspaceRoot,
+    project,
+    cache,
+    externalRefs
   );
+
+  // Collect external references from internal project references
+  for (const refTsConfig of Object.values(internalProjectReferences)) {
+    resolveShallowExternalProjectReferences(
+      refTsConfig,
+      workspaceRoot,
+      project,
+      cache,
+      externalRefs
+    );
+  }
+
+  return Object.keys(externalRefs);
+}
+
+/**
+ * Whether a config exists with hash-checked data. A config outside this entry
+ * may hold data from an earlier run, so it is checked on first use.
+ */
+function isCheckedConfig(
+  configPath: string,
+  workspaceRoot: string,
+  cache: InvocationCache
+): boolean {
+  const key = posixRelative(workspaceRoot, configPath);
+  if (cache.entryConfigFiles.has(key)) {
+    return true;
+  }
+  let exists = cache.checkedConfigs.get(key);
+  if (exists === undefined) {
+    exists = existsSync(configPath);
+    if (exists) {
+      readTsConfigAndCache(configPath, workspaceRoot, cache);
+    }
+    cache.checkedConfigs.set(key, exists);
+  }
+  return exists;
+}
+
+function getReferenceEdges(
+  configPath: string,
+  workspaceRoot: string,
+  cache: InvocationCache
+): ReferenceEdge[] {
+  let edges = cache.referenceEdges.get(configPath);
+  if (!edges) {
+    const newEdges: ReferenceEdge[] = [];
+    edges = newEdges;
+    const addEdge = (path: string, isReference: boolean) => {
+      if (!isCheckedConfig(path, workspaceRoot, cache)) {
+        return;
+      }
+      const ownerProject = getConfigContext(path, workspaceRoot, cache).project;
+      // The consumer's own extends walk covers workspace-root configs.
+      if (isReference || (ownerProject.root && ownerProject.root !== '.')) {
+        newEdges.push({ configPath: path, ownerProject, isReference });
+      }
+    };
+    const tsConfig = retrieveTsConfigFromCache(
+      configPath,
+      workspaceRoot,
+      cache
+    );
+    for (const { filePath } of tsConfig.extendedConfigFiles ?? []) {
+      if (filePath) {
+        addEdge(filePath, false);
+      }
+    }
+    for (const { path } of tsConfig.projectReferences ?? []) {
+      addEdge(
+        path.endsWith('.json') ? path : join(path, 'tsconfig.json'),
+        true
+      );
+    }
+    cache.referenceEdges.set(configPath, edges);
+  }
+  return edges;
+}
+
+/**
+ * The configs that `configPaths` reference, directly or through the configs
+ * they extend or reference, with the project owning each.
+ */
+function getCheckedReferences(
+  configPaths: string[],
+  workspaceRoot: string,
+  cache: InvocationCache
+): Map<string, ProjectContext> {
+  const references = new Map<string, ProjectContext>();
+  const reached = new Set<string>();
+  const worklist: string[] = [];
+  const reach = (edge: ReferenceEdge) => {
+    if (edge.isReference && !references.has(edge.configPath)) {
+      references.set(edge.configPath, edge.ownerProject);
+    }
+    if (!reached.has(edge.configPath)) {
+      reached.add(edge.configPath);
+      worklist.push(edge.configPath);
+    }
+  };
+  for (const configPath of configPaths) {
+    if (isCheckedConfig(configPath, workspaceRoot, cache)) {
+      reach({
+        configPath,
+        ownerProject: getConfigContext(configPath, workspaceRoot, cache)
+          .project,
+        isReference: true,
+      });
+    }
+  }
+  for (let i = 0; i < worklist.length; i++) {
+    getReferenceEdges(worklist[i], workspaceRoot, cache).forEach(reach);
+  }
+  return references;
+}
+
+/**
+ * A config and the configs it extends, with their file hashes. A referenced
+ * config's merged options shape the inputs, so its extended configs count.
+ */
+function getConfigChain(
+  configPath: string,
+  workspaceRoot: string,
+  cache: InvocationCache
+): Map<string, string> {
+  let chain = cache.configChains.get(configPath);
+  if (!chain) {
+    chain = new Map();
+    for (const file of [
+      configPath,
+      ...getExtendedConfigFiles(
+        retrieveTsConfigFromCache(configPath, workspaceRoot, cache),
+        workspaceRoot,
+        cache
+      ).files,
+    ]) {
+      chain.set(file, getFileHash(file, workspaceRoot, cache));
+    }
+    cache.configChains.set(configPath, chain);
+  }
+  return chain;
 }
 
 /**
@@ -1675,30 +2339,53 @@ function readTsConfig(
   workspaceRoot: string,
   cache: InvocationCache
 ): ParsedCommandLine {
-  if (!ts) {
-    ts = require(resolveTypescriptPath(workspaceRoot, workspaceRoot));
-  }
-
   // Normalize to forward slashes for TypeScript compatibility on Windows.
   // TypeScript's parser normalizes paths inconsistently — diagnostics use
   // normalized paths but the source file retains the original, causing
   // assertion failures when backslashes are present.
   tsConfigPath = tsConfigPath.replaceAll('\\', '/');
 
-  const tsSys: System = {
-    ...ts.sys,
+  // The file names are never used, so the source-file scan is skipped.
+  return readTsConfigWithoutFiles(tsConfigPath, {
     readFile: (path) => readFile(path, workspaceRoot, cache),
-    readDirectory: () => [],
-  };
-  const readResult = ts.readConfigFile(tsConfigPath, tsSys.readFile);
+  });
+}
 
-  // read with a custom host that won't read directories which is only used
-  // to identify the filenames included in the program, which we won't use
-  return ts.parseJsonConfigFileContent(
-    readResult.config,
-    tsSys,
-    dirname(tsConfigPath)
-  );
+/**
+ * Root package.json dependencies that install `typescript` under another name,
+ * such as `"@typescript/native": "npm:typescript@^7"`. Peer dependencies are
+ * left out. Yarn doesn't install the root's own peers, so a graph node with
+ * that name can come from another dependency.
+ */
+function readRootTypeScriptAliases(workspaceRoot: string): string[] {
+  const packageJsonPath = join(workspaceRoot, 'package.json');
+  if (!existsSync(packageJsonPath)) {
+    return [];
+  }
+  const packageJson = readJsonFile<PackageJson>(packageJsonPath);
+  const catalogManager = getCatalogManager(workspaceRoot);
+  const aliases = new Set<string>();
+  for (const section of [
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+  ] as const) {
+    for (const [name, specifier] of Object.entries(
+      packageJson[section] ?? {}
+    )) {
+      const resolvedSpecifier = catalogManager?.isCatalogReference(specifier)
+        ? catalogManager.resolveCatalogReference(workspaceRoot, name, specifier)
+        : specifier;
+      if (
+        name !== 'typescript' &&
+        resolvedSpecifier &&
+        /^npm:typescript(@|$)/.test(resolvedSpecifier)
+      ) {
+        aliases.add(name);
+      }
+    }
+  }
+  return [...aliases].sort();
 }
 
 function normalizePluginOptions(
@@ -1706,6 +2393,14 @@ function normalizePluginOptions(
 ): NormalizedPluginOptions {
   const defaultCompiler = 'tsc';
   const compiler = pluginOptions.compiler ?? defaultCompiler;
+  // TODO(v25): remove with the deprecated `tsgo` compiler.
+  // `logger.warn` would only reach the daemon log when the daemon runs.
+  if (compiler === 'tsgo') {
+    emitPluginWorkerLog(
+      'warn',
+      'The "tsgo" compiler of @nx/js/typescript is deprecated and will be removed in Nx 25. Use "tsc" from TypeScript 7 instead: https://nx.dev/docs/kb/typescript-7#switch-from-the-tsgo-compiler'
+    );
+  }
 
   const defaultTypecheckTargetName = 'typecheck';
   const defaultTypecheckConfigName = 'tsconfig.json';
@@ -1749,6 +2444,24 @@ function normalizePluginOptions(
     };
   }
 
+  // These options go unquoted into the inferred targets' shell commands.
+  // TODO(v25): remove the deprecated `tsgo` compiler.
+  if (compiler !== 'tsc' && compiler !== 'tsgo' && compiler !== 'tsrs') {
+    throw new Error(
+      `The "compiler" option of @nx/js/typescript must be "tsc", "tsgo", or "tsrs", but got ${JSON.stringify(compiler)}.`
+    );
+  }
+  for (const [option, configName] of [
+    ['typecheck.configName', typecheck ? typecheck.configName : undefined],
+    ['build.configName', build ? build.configName : undefined],
+  ]) {
+    if (configName !== undefined && !isShellSafeTsConfigName(configName)) {
+      throw new Error(
+        `The "${option}" option of @nx/js/typescript must be a file name like "tsconfig.lib.json", containing only letters, digits, ".", "_" and "-", but got ${JSON.stringify(configName)}.`
+      );
+    }
+  }
+
   return {
     compiler,
     typecheck,
@@ -1768,7 +2481,7 @@ function resolveExtendedTsConfigPath(
 
     if (
       tsConfigPath.startsWith('.') ||
-      !resolvedPath.includes('/node_modules/')
+      !normalizePath(resolvedPath).includes('/node_modules/')
     ) {
       return { filePath: resolvedPath };
     }
@@ -1792,21 +2505,27 @@ function getFileHash(
   const relativePath = posixRelative(workspaceRoot, filePath);
   if (!cache.fileHashes[relativePath]) {
     const content = readFile(filePath, workspaceRoot, cache);
-    cache.fileHashes[relativePath] = hashArray([content]);
+    cache.fileHashes[relativePath] = hashArray([content ?? '<missing>']);
   }
 
   return cache.fileHashes[relativePath];
 }
 
+/**
+ * Returns `undefined` for a missing file, as `ts.sys.readFile` does, so a
+ * tsconfig extending a deleted file is reported by TypeScript instead of
+ * throwing.
+ */
 function readFile(
   filePath: string,
   workspaceRoot: string,
   cache: InvocationCache
-): string {
+): string | undefined {
   const relativePath = posixRelative(workspaceRoot, filePath);
-  if (!cache.rawFiles[relativePath]) {
-    const content = readFileSync(filePath, 'utf8');
-    cache.rawFiles[relativePath] = content;
+  if (!(relativePath in cache.rawFiles)) {
+    cache.rawFiles[relativePath] = existsSync(filePath)
+      ? readFileSync(filePath, 'utf8')
+      : undefined;
   }
 
   return cache.rawFiles[relativePath];
@@ -1847,25 +2566,26 @@ function toAbsolutePaths(
       extendedFilesHash,
       hash,
     };
-    if (data.options.rootDir) {
+    // '' is a valid cached path (the workspace root), so check for undefined
+    if (data.options.rootDir !== undefined) {
       updatedCache[key].data.options.rootDir = join(
         workspaceRoot,
         data.options.rootDir
       );
     }
-    if (data.options.outDir) {
+    if (data.options.outDir !== undefined) {
       updatedCache[key].data.options.outDir = join(
         workspaceRoot,
         data.options.outDir
       );
     }
-    if (data.options.outFile) {
+    if (data.options.outFile !== undefined) {
       updatedCache[key].data.options.outFile = join(
         workspaceRoot,
         data.options.outFile
       );
     }
-    if (data.options.tsBuildInfoFile) {
+    if (data.options.tsBuildInfoFile !== undefined) {
       updatedCache[key].data.options.tsBuildInfoFile = join(
         workspaceRoot,
         data.options.tsBuildInfoFile
@@ -1922,25 +2642,25 @@ function toRelativePaths(
       hash,
     };
     if (data.options.rootDir) {
-      updatedCache[key].data.options.rootDir = posixRelative(
+      updatedCache[key].data.options.rootDir = toCachedPath(
         workspaceRoot,
         data.options.rootDir
       );
     }
     if (data.options.outDir) {
-      updatedCache[key].data.options.outDir = posixRelative(
+      updatedCache[key].data.options.outDir = toCachedPath(
         workspaceRoot,
         data.options.outDir
       );
     }
     if (data.options.outFile) {
-      updatedCache[key].data.options.outFile = posixRelative(
+      updatedCache[key].data.options.outFile = toCachedPath(
         workspaceRoot,
         data.options.outFile
       );
     }
     if (data.options.tsBuildInfoFile) {
-      updatedCache[key].data.options.tsBuildInfoFile = posixRelative(
+      updatedCache[key].data.options.tsBuildInfoFile = toCachedPath(
         workspaceRoot,
         data.options.tsBuildInfoFile
       );
@@ -1965,4 +2685,9 @@ function toRelativePaths(
 
 function posixRelative(workspaceRoot: string, path: string): string {
   return normalizePath(relative(workspaceRoot, path));
+}
+
+// relative() returns '' for the workspace root, which is falsy like an unset option
+function toCachedPath(workspaceRoot: string, path: string): string {
+  return posixRelative(workspaceRoot, path) || '.';
 }

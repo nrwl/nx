@@ -1,6 +1,6 @@
 import { joinPathFragments, type Tree, visitNotIgnoredFiles } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
-import { ast } from '@phenomnomnominal/tsquery';
+import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
 import picomatch = require('picomatch');
 import type {
   Expression,
@@ -12,7 +12,7 @@ import type {
 import { applyTextEdits } from './ast-edits';
 import { isVitestWorkspaceFile } from './vitest-config-files';
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 // Mirrors vitest's own config lookup (CONFIG_NAMES x CONFIG_EXTENSIONS),
 // including its vitest-over-vite preference order.
@@ -66,7 +66,9 @@ function tryInlineWorkspaceFile(
   filePath: string,
   unhandled: string[]
 ): boolean {
-  const globs = extractStaticProjectGlobs(tree.read(filePath, 'utf-8'));
+  const workspaceContents = tree.read(filePath, 'utf-8');
+  if (workspaceContents === null) return false;
+  const globs = extractStaticProjectGlobs(workspaceContents);
   if (!globs || globs.length === 0) return false;
 
   const dir = posixDirname(filePath);
@@ -103,7 +105,7 @@ function tryInlineWorkspaceFile(
  * Returns `null` for any other shape.
  */
 function extractStaticProjectGlobs(contents: string): string[] | null {
-  const sourceFile = ast(contents);
+  const sourceFile = tsquery.ast(contents);
   const exportAssignment = sourceFile.statements.find(
     (s) => ts.isExportAssignment(s) && !s.isExportEquals
   );
@@ -166,7 +168,8 @@ function tryAddProjectsToConfig(
   entries: string[]
 ): boolean {
   const contents = tree.read(configPath, 'utf-8');
-  const configObject = findDefaultExportConfigObject(ast(contents));
+  if (contents === null) return false;
+  const configObject = findDefaultExportConfigObject(tsquery.ast(contents));
   if (!configObject) return false;
   if (hasSpreadOrUnsupportedProperty(configObject.properties, ['test'])) {
     return false;
@@ -348,9 +351,9 @@ function determineStaticProjectName(
   tree: Tree,
   configPath: string
 ): { name: string } | 'default' | undefined {
-  const configObject = findDefaultExportConfigObject(
-    ast(tree.read(configPath, 'utf-8'))
-  );
+  const contents = tree.read(configPath, 'utf-8');
+  if (contents === null) return undefined;
+  const configObject = findDefaultExportConfigObject(tsquery.ast(contents));
   if (!configObject) return undefined;
   if (hasSpreadOrUnsupportedProperty(configObject.properties, ['test'])) {
     return undefined;
@@ -378,7 +381,7 @@ function defaultProjectName(tree: Tree, dir: string): string {
   const packageJsonPath = joinPathFragments(dir, 'package.json');
   if (tree.exists(packageJsonPath)) {
     try {
-      const name = JSON.parse(tree.read(packageJsonPath, 'utf-8')).name;
+      const name = JSON.parse(tree.read(packageJsonPath, 'utf-8') ?? '').name;
       if (typeof name === 'string' && name) return name;
     } catch {}
   }

@@ -3,7 +3,7 @@
 exports[`application generator > should set up project correctly for cypress 1`] = `
 "import nx from '@nx/eslint-plugin';
 
-export default [
+const eslintConfig = [
   ...nx.configs['flat/base'],
   ...nx.configs['flat/typescript'],
   ...nx.configs['flat/javascript'],
@@ -48,6 +48,8 @@ export default [
     rules: {},
   },
 ];
+
+export default eslintConfig;
 "
 `;
 
@@ -57,7 +59,7 @@ exports[`application generator > should set up project correctly for cypress 3`]
 "import vue from 'eslint-plugin-vue';
 import baseConfig from '../eslint.config.mjs';
 
-export default [
+const eslintConfig = [
   ...baseConfig,
   ...vue.configs['flat/recommended'],
   {
@@ -75,6 +77,8 @@ export default [
     },
   },
 ];
+
+export default eslintConfig;
 "
 `;
 
@@ -101,13 +105,13 @@ module.exports = defineConfig({
       cypressDir: 'src',
       bundler: 'vite',
       webServerCommands: {
-        default: 'npx nx run test:dev',
+        default: process.env['CI'] ? 'npx nx run test:preview' : 'npx nx run test:dev',
         production: 'npx nx run test:preview',
       },
       ciWebServerCommand: 'npx nx run test:preview',
       ciBaseUrl: 'http://localhost:4300',
     }),
-    baseUrl: 'http://localhost:4200',
+    baseUrl: process.env['CI'] ? 'http://localhost:4300' : 'http://localhost:4200',
   },
 });
 "
@@ -117,16 +121,17 @@ exports[`application generator > should set up project correctly for rsbuild 1`]
 "/// <reference types='vitest' />
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
-import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
-import { nxCopyAssetsPlugin } from '@nx/vite/plugins/nx-copy-assets.plugin';
 
 export default defineConfig(() => ({
   root: import.meta.dirname,
   cacheDir: '../node_modules/.vite/test',
-  plugins: [vue(), nxViteTsPaths(), nxCopyAssetsPlugin(['*.md'])],
+  resolve: {
+    tsconfigPaths: true,
+  },
+  plugins: [vue()],
   // Uncomment this if you are using workers.
   // worker: {
-  //   plugins: () => [ nxViteTsPaths() ],
+  //  plugins: [],
   // },
   test: {
     name: 'test',
@@ -179,7 +184,7 @@ exports[`application generator > should set up project correctly for rsbuild 3`]
 exports[`application generator > should set up project correctly with given options 1`] = `
 "import nx from '@nx/eslint-plugin';
 
-export default [
+const eslintConfig = [
   ...nx.configs['flat/base'],
   ...nx.configs['flat/typescript'],
   ...nx.configs['flat/javascript'],
@@ -224,6 +229,8 @@ export default [
     rules: {},
   },
 ];
+
+export default eslintConfig;
 "
 `;
 
@@ -233,7 +240,7 @@ exports[`application generator > should set up project correctly with given opti
 "import vue from 'eslint-plugin-vue';
 import baseConfig from '../eslint.config.mjs';
 
-export default [
+const eslintConfig = [
   ...baseConfig,
   ...vue.configs['flat/recommended'],
   {
@@ -251,6 +258,8 @@ export default [
     },
   },
 ];
+
+export default eslintConfig;
 "
 `;
 
@@ -271,10 +280,14 @@ describe('App', () => {
 exports[`application generator > should set up project correctly with given options 5`] = `
 "import { defineConfig, devices } from '@playwright/test';
 import { nxE2EPreset } from '@nx/playwright/preset';
-import { workspaceRoot } from '@nx/devkit';
+import { getReadyUrl, workspaceRoot } from '@nx/devkit';
+
+const isCI = !!process.env['CI'];
+// getReadyUrl moves the address to the port the server task reported.
+const webServerAddress = getReadyUrl(isCI ? 'http://localhost:4300' : 'http://localhost:4200');
 
 // For CI, you may want to set BASE_URL to the deployed application.
-const baseURL = process.env['BASE_URL'] || 'http://localhost:4300';
+const baseURL = process.env['BASE_URL'] || webServerAddress;
 
 /**
  * Read environment variables from file.
@@ -300,10 +313,9 @@ export default defineConfig({
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'on-first-retry',
   },
-  /* Run your local dev server before starting the tests */
   webServer: {
-    command: 'npx nx run test:preview',
-    url: 'http://localhost:4300',
+    command: isCI ? 'npx nx run test:preview' : 'npx nx run test:dev',
+    url: webServerAddress,
     reuseExistingServer: true,
     cwd: workspaceRoot,
   },

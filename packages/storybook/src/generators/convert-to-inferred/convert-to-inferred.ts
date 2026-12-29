@@ -7,13 +7,12 @@ import {
   addDependenciesToPackageJson,
   createProjectGraphAsync,
   formatFiles,
-  runTasksInSerial,
   type Tree,
 } from '@nx/devkit';
 import { buildPostTargetTransformer } from './lib/build-post-target-transformer';
 import { servePostTargetTransformer } from './lib/serve-post-target-transformer';
 import { createNodesV2 } from '../../plugins/plugin';
-import { storybookVersion } from '../../utils/versions';
+import { getStorybookVersionToInstall } from '../../utils/utilities';
 import { assertSupportedStorybookVersion } from '../../utils/assert-supported-storybook-version';
 
 interface Schema {
@@ -67,14 +66,16 @@ export async function convertToInferred(tree: Tree, options: Schema) {
   const installTask = addDependenciesToPackageJson(
     tree,
     {},
-    { storybook: storybookVersion },
+    { storybook: getStorybookVersionToInstall(tree) },
     undefined,
     true
   );
 
-  return runTasksInSerial(installTask, () => {
-    migrationLogs.flushLogs();
-  });
+  // Flushed now rather than in the callback so remove-deprecated-executors, which
+  // skips the install callback, still prints these.
+  migrationLogs.flushLogs();
+
+  return installTask;
 }
 
 export default convertToInferred;

@@ -1,10 +1,7 @@
 import * as pc from 'picocolors';
 import { prerelease } from 'semver';
 import { ProjectGraph } from '../../../config/project-graph';
-import { filterAffected } from '../../../project-graph/affected/affected-project-graph';
-import { calculateFileChanges } from '../../../project-graph/file-utils';
-import { interpolate } from '../../../tasks-runner/utils';
-import type { NxArgs } from '../../../utils/command-line-utils';
+import { interpolateReleaseConfig } from './interpolate-release-config';
 import { output } from '../../../utils/output';
 import { NxReleaseConfig } from '../config/config';
 import type { ReleaseGroupWithName } from '../config/filter-release-groups';
@@ -25,7 +22,7 @@ export const noDiffInChangelogMessage = pc.yellow(
 export type VersionData = Record<string, VersionDataEntry>;
 
 export interface VersionDataEntry {
-  currentVersion: string;
+  currentVersion: string | null;
   /**
    * newVersion will be null in the case that no changes are detected for the project,
    * e.g. when using conventional commits
@@ -75,7 +72,7 @@ export class ReleaseVersion {
     releaseGroupName?: string;
   }) {
     this.rawVersion = version;
-    this.gitTag = interpolate(releaseTagPattern, {
+    this.gitTag = interpolateReleaseConfig(releaseTagPattern, {
       version,
       projectName: projectName
         ? sanitizeProjectNameForGitTag(projectName)
@@ -98,7 +95,7 @@ export async function commitChanges({
   deletedFiles?: string[];
   isDryRun?: boolean;
   isVerbose?: boolean;
-  gitCommitMessages?: string[];
+  gitCommitMessages: string[];
   gitCommitArgs?: string | string[];
 }) {
   if (!changedFiles?.length && !deletedFiles?.length) {
@@ -124,6 +121,19 @@ export async function commitChanges({
   });
 }
 
+export function getReleaseGroupFilteredProjects(
+  releaseGroupToFilteredProjects: Map<ReleaseGroupWithName, Set<string>>,
+  releaseGroup: ReleaseGroupWithName
+): Set<string> {
+  const filteredProjects = releaseGroupToFilteredProjects.get(releaseGroup);
+  if (!filteredProjects) {
+    throw new Error(
+      `No filtered projects found for release group "${releaseGroup.name}"`
+    );
+  }
+  return filteredProjects;
+}
+
 export function createCommitMessageValues(
   releaseGroups: ReleaseGroupWithName[],
   releaseGroupToFilteredProjects: Map<ReleaseGroupWithName, Set<string>>,
@@ -143,16 +153,14 @@ export function createCommitMessageValues(
   ) {
     const releaseGroup = releaseGroups[0];
     const releaseGroupProjectNames = Array.from(
-      releaseGroupToFilteredProjects.get(releaseGroup)
+      getReleaseGroupFilteredProjects(
+        releaseGroupToFilteredProjects,
+        releaseGroup
+      )
     );
     const projectVersionData = versionData[releaseGroupProjectNames[0]]; // all at the same version, so we can just pick the first one
-    const releaseVersion = new ReleaseVersion({
+    commitMessageValues[0] = interpolateReleaseConfig(commitMessageValues[0], {
       version: projectVersionData.newVersion,
-      releaseTagPattern: releaseGroup.releaseTag.pattern,
-      releaseGroupName: releaseGroup.name,
-    });
-    commitMessageValues[0] = interpolate(commitMessageValues[0], {
-      version: releaseVersion.rawVersion,
     }).trim();
     return commitMessageValues;
   }
@@ -169,20 +177,20 @@ export function createCommitMessageValues(
   ) {
     const releaseGroup = releaseGroups[0];
     const releaseGroupProjectNames = Array.from(
-      releaseGroupToFilteredProjects.get(releaseGroup)
+      getReleaseGroupFilteredProjects(
+        releaseGroupToFilteredProjects,
+        releaseGroup
+      )
     );
     if (releaseGroupProjectNames.length === 1) {
       const projectVersionData = versionData[releaseGroupProjectNames[0]];
-      const releaseVersion = new ReleaseVersion({
-        version: projectVersionData.newVersion,
-        releaseTagPattern: releaseGroup.releaseTag.pattern,
-        projectName: releaseGroupProjectNames[0],
-        releaseGroupName: releaseGroup.name,
-      });
-      commitMessageValues[0] = interpolate(commitMessageValues[0], {
-        version: releaseVersion.rawVersion,
-        projectName: releaseGroupProjectNames[0],
-      }).trim();
+      commitMessageValues[0] = interpolateReleaseConfig(
+        commitMessageValues[0],
+        {
+          version: projectVersionData.newVersion,
+          projectName: releaseGroupProjectNames[0],
+        }
+      ).trim();
       return commitMessageValues;
     }
   }
@@ -228,7 +236,10 @@ export function createCommitMessageValues(
 
     // One entry for the whole group for fixed groups
     const releaseGroupProjectNames = Array.from(
-      releaseGroupToFilteredProjects.get(releaseGroup)
+      getReleaseGroupFilteredProjects(
+        releaseGroupToFilteredProjects,
+        releaseGroup
+      )
     );
     const projectVersionData = versionData[releaseGroupProjectNames[0]]; // all at the same version, so we can just pick the first one
     if (projectVersionData.newVersion !== null) {
@@ -308,7 +319,7 @@ export function createGitTagValues(
             // Create tags for both docker and semver versions
             if (projectVersionData.dockerVersion) {
               tags.push(
-                interpolate(releaseGroup.releaseTag.pattern, {
+                interpolateReleaseConfig(releaseGroup.releaseTag.pattern, {
                   version: projectVersionData.dockerVersion,
                   projectName: sanitizeProjectNameForGitTag(project),
                   releaseGroupName: releaseGroup.name,
@@ -317,7 +328,7 @@ export function createGitTagValues(
             }
             if (projectVersionData.newVersion) {
               tags.push(
-                interpolate(releaseGroup.releaseTag.pattern, {
+                interpolateReleaseConfig(releaseGroup.releaseTag.pattern, {
                   version: projectVersionData.newVersion,
                   projectName: sanitizeProjectNameForGitTag(project),
                   releaseGroupName: releaseGroup.name,
@@ -333,7 +344,7 @@ export function createGitTagValues(
                 projectVersionData.dockerVersion);
             if (version) {
               tags.push(
-                interpolate(releaseGroup.releaseTag.pattern, {
+                interpolateReleaseConfig(releaseGroup.releaseTag.pattern, {
                   version,
                   projectName: sanitizeProjectNameForGitTag(project),
                   releaseGroupName: releaseGroup.name,
@@ -347,7 +358,10 @@ export function createGitTagValues(
     }
     // For fixed groups we want one tag for the overall group
     const releaseGroupProjectNames = Array.from(
-      releaseGroupToFilteredProjects.get(releaseGroup)
+      getReleaseGroupFilteredProjects(
+        releaseGroupToFilteredProjects,
+        releaseGroup
+      )
     );
     const projectVersionData = versionData[releaseGroupProjectNames[0]]; // all at the same version, so we can just pick the first one
     if (
@@ -361,7 +375,7 @@ export function createGitTagValues(
         // Create tags for both docker and semver versions
         if (projectVersionData.dockerVersion) {
           tags.push(
-            interpolate(releaseGroup.releaseTag.pattern, {
+            interpolateReleaseConfig(releaseGroup.releaseTag.pattern, {
               version: projectVersionData.dockerVersion,
               releaseGroupName: releaseGroup.name,
             })
@@ -369,7 +383,7 @@ export function createGitTagValues(
         }
         if (projectVersionData.newVersion) {
           tags.push(
-            interpolate(releaseGroup.releaseTag.pattern, {
+            interpolateReleaseConfig(releaseGroup.releaseTag.pattern, {
               version: projectVersionData.newVersion,
               releaseGroupName: releaseGroup.name,
             })
@@ -382,7 +396,7 @@ export function createGitTagValues(
           : (projectVersionData.newVersion ?? projectVersionData.dockerVersion);
         if (version) {
           tags.push(
-            interpolate(releaseGroup.releaseTag.pattern, {
+            interpolateReleaseConfig(releaseGroup.releaseTag.pattern, {
               version,
               releaseGroupName: releaseGroup.name,
             })

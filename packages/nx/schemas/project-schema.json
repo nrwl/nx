@@ -38,6 +38,11 @@
       "additionalProperties": {
         "type": "object",
         "properties": {
+          "...": {
+            "type": "boolean",
+            "const": true,
+            "description": "Controls merge priority against a compatible inherited target: keys before this token defer to the inherited value, and keys after it take precedence. A target with a different executor, command or script replaces the inherited target regardless. options, configurations, ultracache and metadata merge by their own rules wherever the token sits."
+          },
           "executor": {
             "description": "The function that Nx will invoke when you run this target",
             "type": "string"
@@ -103,6 +108,12 @@
                       "enum": ["ignore", "forward"],
                       "default": "ignore"
                     },
+                    "options": {
+                      "type": "string",
+                      "description": "Whether to forward task options to the dependency target.",
+                      "enum": ["ignore", "forward"],
+                      "default": "ignore"
+                    },
                     "inputs": {
                       "type": "boolean",
                       "description": "Set to false to keep a continuous dependency's inputs out of this target's hash and affected calculation. Has no effect on dependencies that are not continuous.",
@@ -163,14 +174,29 @@
                 "default": "on",
                 "description": "How this target's tasks participate. 'on' records IO and lets the recording stand in for the declared inputs and outputs. 'warn' records and reports undeclared reads and writes without applying them. 'error' is reserved for failing the task on an undeclared read or write; until per-target enforcement lands it behaves as 'warn'. 'off' records nothing."
               },
-              "ignoredReads": {
+              "collectStats": {
+                "type": "boolean",
+                "default": false,
+                "description": "Collect successful stat metadata accesses as inputs. Missing-path probes are tracked independently of this setting."
+              },
+              "includeUnstableFiles": {
+                "type": "boolean",
+                "default": true,
+                "description": "Hash recorded reads of files that `.gitignore` or `.nxignore` exclude, such as dependency outputs. When enabled, Nx waits for dependencies whose outputs the task read before hashing it. Set this to `false` to hash only recorded reads of tracked files. If omitted, Nx uses the value in the task's Ultracache recording or `true` if the recording omits it too."
+              },
+              "excludeFolderStateHash": {
+                "type": "boolean",
+                "default": false,
+                "description": "Never hash the folder state of the task's project (which kinds of files each of its folders holds) beside its Ultracache configuration, even when Nx Cloud turns that on for the workspace. Use it for projects where files come and go without changing what the task does. Set it in `targetDefaults` or on every target of a project to opt the whole project out."
+              },
+              "ignoreReads": {
                 "type": "array",
                 "items": {
                   "type": "string"
                 },
                 "description": "Workspace-relative glob patterns for reads excluded from ultracache reports. The first path segment cannot contain '*', and '?', '!', '[', ']' and extglobs are not supported; anchor the pattern to a directory instead of leading with '**'."
               },
-              "ignoredWrites": {
+              "ignoreWrites": {
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -186,7 +212,7 @@
             "description": "Whether this target runs continuously until stopped"
           },
           "readyWhen": {
-            "$ref": "#/definitions/readyWhen"
+            "oneOf": [{ "$ref": "#/definitions/readyWhen" }, { "type": "null" }]
           },
           "parallelism": {
             "type": "boolean",
@@ -249,18 +275,23 @@
   },
   "definitions": {
     "readyWhen": {
-      "description": "How Nx detects that this continuous target is ready. Dependents opt in with \"waitFor\": \"ready\" on their dependsOn entry. Strings may use the {workspaceRoot}, {projectRoot}, {projectName} and {options.*} placeholders, resolved against the options the task runs with.",
+      "description": "How Nx detects that this continuous target is ready. Dependents opt in with \"waitFor\": \"ready\" on their dependsOn entry. Strings may use the {workspaceRoot}, {projectRoot}, {projectName}, {options.*}, and {env.*} placeholders, resolved against the options and environment the task runs with. A placeholder can list fallbacks, as in {options.port ?? env.PORT ?? 4200}. Set it to null to turn off a check inherited from a plugin or targetDefaults.",
       "type": "object",
       "properties": {
+        "...": {
+          "type": "boolean",
+          "const": true,
+          "description": "Merges with the inherited readyWhen instead of replacing it, so { \"...\": true, \"timeout\": 1200000 } keeps an inferred check and only gives it more time. Keys before this token defer to the inherited value; keys after it win."
+        },
         "url": {
           "type": "string",
           "description": "Ready when an HTTP or HTTPS GET gets a status from 200 to 403. A redirect counts as ready and is not followed"
         },
         "port": {
           "type": ["integer", "string"],
-          "minimum": 1,
+          "minimum": 0,
           "maximum": 65535,
-          "description": "Ready when a TCP connection to this port succeeds. A string must resolve to a port number through a placeholder such as {options.port}"
+          "description": "Ready when a TCP connection to this port succeeds. A string can be a port number, auto, or a placeholder such as {options.port}. With 0 or auto the server picks its port, so Nx runs no check and the target counts as ready once it starts"
         },
         "host": {
           "type": "string",
@@ -268,7 +299,7 @@
         },
         "command": {
           "type": "string",
-          "description": "Ready when this command, run through the shell at the workspace root, exits with code 0"
+          "description": "Ready when this command, run through the shell at the workspace root, exits with code 0. It runs with the environment the task runs with, and the task's options as JSON in NX_TASK_OPTIONS"
         },
         "logMatches": {
           "description": "Ready when every one of these substrings has appeared in the task's output",
@@ -284,20 +315,32 @@
         "timeout": {
           "type": "integer",
           "minimum": 1,
-          "default": 60000,
-          "description": "Milliseconds to wait for readiness before failing dependents that wait for it"
+          "default": 600000,
+          "description": "Milliseconds to wait for readiness before failing dependents that wait for it. Defaults to 10 minutes"
         },
         "interval": {
           "type": "integer",
           "minimum": 1,
-          "description": "Milliseconds between probe attempts. By default attempts back off from 100 to 1000 milliseconds. Unused by logMatches"
+          "default": 250,
+          "description": "Milliseconds between probe attempts. Unused by logMatches and signal"
+        },
+        "signal": {
+          "const": true,
+          "description": "Ready when the task reports it, through emitReadySignal from @nx/devkit. The webpack, Rspack, Vite and Rsbuild plugins of Nx report it once their dev server listens"
         }
       },
       "oneOf": [
-        { "required": ["url"] },
-        { "required": ["port"] },
-        { "required": ["command"] },
-        { "required": ["logMatches"] }
+        { "required": ["..."] },
+        {
+          "not": { "required": ["..."] },
+          "oneOf": [
+            { "required": ["url"] },
+            { "required": ["port"] },
+            { "required": ["command"] },
+            { "required": ["logMatches"] },
+            { "required": ["signal"] }
+          ]
+        }
       ],
       "additionalProperties": false
     },
@@ -322,6 +365,10 @@
               "includeIgnored": {
                 "type": "boolean",
                 "description": "Hash the glob straight from disk instead of the workspace file map, so gitignored or generated files can be inputs. A missing exact path still takes part in the hash. A ! negation only filters includeIgnored matches when it also sets includeIgnored: true."
+              },
+              "always": {
+                "type": "boolean",
+                "description": "Keep the files this input resolves to in the hash even when the task is hashed from its ultracache recording."
               }
             },
             "required": ["fileset"],
@@ -347,11 +394,15 @@
               },
               "dependencies": {
                 "type": "boolean",
-                "description": "Include files belonging to the input for all the project dependencies of this target."
+                "description": "Include files belonging to the input for all the project dependencies of this target. With projects, include them for the dependencies of the selected projects instead of the projects themselves."
               },
               "input": {
                 "type": "string",
                 "description": "The name of the input."
+              },
+              "always": {
+                "type": "boolean",
+                "description": "Keep the files this input resolves to in the hash even when the task is hashed from its ultracache recording."
               }
             },
             "oneOf": [
@@ -359,7 +410,10 @@
                 "required": ["projects", "input"]
               },
               {
-                "required": ["dependencies", "input"]
+                "required": ["dependencies", "input"],
+                "not": {
+                  "required": ["projects"]
+                }
               },
               {
                 "required": ["input"],
@@ -445,6 +499,10 @@
                   "type": "string"
                 },
                 "description": "Denylist of fields to exclude from the hash. Supports dot notation for nested paths."
+              },
+              "always": {
+                "type": "boolean",
+                "description": "Keep the file in the hash even when the task is hashed from its ultracache recording."
               }
             },
             "required": ["json"],

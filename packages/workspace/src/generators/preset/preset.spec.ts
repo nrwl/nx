@@ -2,8 +2,13 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 
 import { readJson, readProjectConfiguration, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { presetGenerator } from './preset';
+import { validateOptsAgainstSchema } from '@nx/devkit/internal';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { presetGenerator, supportedStyles } from './preset';
 import { Preset } from '../utils/presets';
+
+const presetSchema = require('./schema.json');
 
 describe('preset', () => {
   let tree: Tree;
@@ -200,44 +205,40 @@ describe('preset', () => {
     expect(tree.exists(`/apps/${name}/src/main.tsx`)).toBe(true);
     expect(tree.read(`apps/${name}/webpack.config.js`, 'utf-8'))
       .toMatchInlineSnapshot(`
-      "const { NxAppWebpackPlugin } = require('@nx/webpack/app-plugin');
-      const { NxReactWebpackPlugin } = require('@nx/react/webpack-plugin');
-      const { join } = require('path');
+        "const { NxAppWebpackPlugin } = require('@nx/webpack/app-plugin');
+        const { NxReactWebpackPlugin } = require('@nx/react/webpack-plugin');
+        const { join } = require('path');
 
-      module.exports = {
-        output: {
-          path: join(__dirname, '../../dist/apps/react-preset-monorepo'),
-          clean: true,
-        },
-        devServer: {
-          port: 4200,
-          historyApiFallback: {
-            index: '/index.html',
-            disableDotRule: true,
-            htmlAcceptHeaders: ['text/html', 'application/xhtml+xml'],
+        module.exports = {
+          output: {
+            path: join(__dirname, '../../dist/apps/react-preset-monorepo'),
+            clean: true,
           },
-        },
-        plugins: [
-          new NxAppWebpackPlugin({
-            tsConfig: './tsconfig.app.json',
-            compiler: 'babel',
-            main: './src/main.tsx',
-            index: './src/index.html',
-            baseHref: '/',
-            assets: ["./src/favicon.ico","./src/assets"],
-            styles: ["./src/styles.css"],
-            outputHashing: process.env['NODE_ENV'] === 'production' ? 'all' : 'none',
-            optimization: process.env['NODE_ENV'] === 'production',
-          }),
-          new NxReactWebpackPlugin({
-            // Uncomment this line if you don't want to use SVGR
-            // See: https://react-svgr.com/
-            // svgr: false
-          }),
-        ],
-      };
-      "
-    `);
+          devServer: {
+            port: 4200,
+            historyApiFallback: {
+              index: '/index.html',
+              disableDotRule: true,
+              htmlAcceptHeaders: ['text/html', 'application/xhtml+xml'],
+            },
+          },
+          plugins: [
+            new NxAppWebpackPlugin({
+              tsConfig: './tsconfig.app.json',
+              compiler: 'babel',
+              main: './src/main.tsx',
+              index: './src/index.html',
+              baseHref: '/',
+              assets: ["./src/favicon.ico","./src/assets"],
+              styles: ["./src/styles.css"],
+              outputHashing: process.env['NODE_ENV'] === 'production' ? 'all' : 'none',
+              optimization: process.env['NODE_ENV'] === 'production',
+            }),
+            new NxReactWebpackPlugin(),
+          ],
+        };
+        "
+      `);
   });
 
   it(`should create files (preset = vue-monorepo)`, async () => {
@@ -251,51 +252,53 @@ describe('preset', () => {
     expect(tree.exists(`apps/${name}/src/main.ts`)).toBe(true);
     expect(tree.read(`apps/${name}/vite.config.mts`, 'utf-8'))
       .toMatchInlineSnapshot(`
-      "/// <reference types='vitest' />
-      import { defineConfig } from 'vite';
-      import vue from '@vitejs/plugin-vue';
-      import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
-      import { nxCopyAssetsPlugin } from '@nx/vite/plugins/nx-copy-assets.plugin';
+        "/// <reference types='vitest' />
+        import { defineConfig } from 'vite';
+        import vue from '@vitejs/plugin-vue';
+        import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 
-      export default defineConfig(() => ({
-        root: import.meta.dirname,
-        cacheDir: '../../node_modules/.vite/apps/vue-preset-monorepo',
-        server:{
-          port: 4200,
-          host: 'localhost',
-        },
-        preview:{
-          port: 4300,
-          host: 'localhost',
-        },
-        plugins: [vue(), nxViteTsPaths(), nxCopyAssetsPlugin(['*.md'])],
-        // Uncomment this if you are using workers.
-        // worker: {
-        //   plugins: () => [ nxViteTsPaths() ],
-        // },
-        build: {
-          outDir: '../../dist/apps/vue-preset-monorepo',
-          emptyOutDir: true,
-          reportCompressedSize: true,
-          commonjsOptions: {
-            transformMixedEsModules: true,
+        export default defineConfig(() => ({
+          root: import.meta.dirname,
+          cacheDir: '../../node_modules/.vite/apps/vue-preset-monorepo',
+          server:{
+            port: 4200,
+            host: 'localhost',
           },
-        },
-        test: {
-          name: 'vue-preset-monorepo',
-          watch: false,
-          globals: true,
-          environment: 'jsdom',
-          include: ['{src,tests}/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
-          reporters: ['default'],
-          coverage: {
-            reportsDirectory: '../../coverage/apps/vue-preset-monorepo',
-            provider: 'v8' as const,
-          }
-        },
-      }));
-      "
-    `);
+          preview:{
+            port: 4300,
+            host: 'localhost',
+          },
+          resolve: {
+            tsconfigPaths: true,
+          },
+          plugins: [vue(), nxReadySignal()],
+          // Uncomment this if you are using workers.
+          // worker: {
+          //  plugins: [],
+          // },
+          build: {
+            outDir: '../../dist/apps/vue-preset-monorepo',
+            emptyOutDir: true,
+            reportCompressedSize: true,
+            commonjsOptions: {
+              transformMixedEsModules: true,
+            },
+          },
+          test: {
+            name: 'vue-preset-monorepo',
+            watch: false,
+            globals: true,
+            environment: 'jsdom',
+            include: ['{src,tests}/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}'],
+            reporters: ['default'],
+            coverage: {
+              reportsDirectory: '../../coverage/apps/vue-preset-monorepo',
+              provider: 'v8' as const,
+            }
+          },
+        }));
+        "
+      `);
   });
 
   it(`should create files (preset = nuxt)`, async () => {
@@ -311,6 +314,18 @@ describe('preset', () => {
     expect(readProjectConfiguration(tree, name)).toBeDefined();
   });
 
+  it(`should pass Angular-specific style options to the application generator`, async () => {
+    const name = `angular-less-preset-monorepo`;
+    await presetGenerator(tree, {
+      name,
+      preset: Preset.AngularMonorepo,
+      style: 'less',
+      linter: 'eslint',
+    });
+
+    expect(tree.exists(`/apps/${name}/src/styles.less`)).toBe(true);
+  });
+
   it(`should create files (preset = next)`, async () => {
     const name = `next-preset`;
     await presetGenerator(tree, {
@@ -322,6 +337,76 @@ describe('preset', () => {
     expect(tree.exists(`/apps/${name}/src/app/page.tsx`)).toBe(true);
   });
 
+  it.each([
+    [Preset.ReactMonorepo, 'none'],
+    [Preset.NextJs, 'none'],
+    [Preset.AngularMonorepo, 'sass'],
+    [Preset.AngularMonorepo, 'less'],
+  ])('should allow %s to validate its %s style option', (preset, style) => {
+    expect(() =>
+      validateOptsAgainstSchema(
+        {
+          name: 'my-app',
+          preset,
+          style,
+        },
+        presetSchema
+      )
+    ).not.toThrow();
+  });
+
+  it.each([
+    [Preset.AngularMonorepo, 'none'],
+    [Preset.AngularStandalone, 'SCSS'],
+    [Preset.VueMonorepo, 'less'],
+    [Preset.Nuxt, 'less'],
+    [Preset.WebComponents, 'none'],
+  ])(
+    'should reject %s with the unsupported style %s before generating files',
+    async (preset, style) => {
+      const changesBefore = tree.listChanges();
+
+      await expect(
+        presetGenerator(tree, {
+          name: 'my-app',
+          preset,
+          style,
+          linter: 'eslint',
+        })
+      ).rejects.toThrow(`Invalid style: ${style}.`);
+      expect(tree.listChanges()).toEqual(changesBefore);
+    }
+  );
+
+  it.each([
+    [Preset.AngularMonorepo, 'angular'],
+    [Preset.AngularStandalone, 'angular'],
+    [Preset.ReactMonorepo, 'react'],
+    [Preset.ReactStandalone, 'react'],
+    [Preset.NextJs, 'next'],
+    [Preset.NextJsStandalone, 'next'],
+    [Preset.VueMonorepo, 'vue'],
+    [Preset.VueStandalone, 'vue'],
+    [Preset.Nuxt, 'nuxt'],
+    [Preset.NuxtStandalone, 'nuxt'],
+    [Preset.WebComponents, 'web'],
+  ])(
+    'should accept exactly the styles the %s application generator supports',
+    (preset, pkg) => {
+      const schema = JSON.parse(
+        readFileSync(
+          join(
+            __dirname,
+            `../../../../${pkg}/src/generators/application/schema.json`
+          ),
+          'utf-8'
+        )
+      );
+
+      expect(supportedStyles[preset]).toEqual(schema.properties.style.enum);
+    }
+  );
+
   it(`should create files (preset = express)`, async () => {
     const name = `express-preset`;
     await presetGenerator(tree, {
@@ -332,6 +417,32 @@ describe('preset', () => {
 
     expect(tree.exists(`apps/${name}/src/main.ts`)).toBe(true);
     expect(tree.exists(`apps/${name}/eslint.config.mjs`)).toBe(true);
+  });
+
+  it('should pass the node bundler through (preset = node-monorepo)', async () => {
+    const name = 'node-preset';
+    await presetGenerator(tree, {
+      name,
+      preset: Preset.NodeMonorepo,
+      bundler: 'rolldown',
+      linter: 'none',
+      framework: 'none',
+    });
+
+    expect(tree.exists(`apps/${name}/rolldown.config.ts`)).toBe(true);
+  });
+
+  it('should pass the tsc bundler through instead of falling back (preset = node-monorepo)', async () => {
+    // tsc needs a TS solution workspace, so a forwarded value fails loudly.
+    await expect(
+      presetGenerator(tree, {
+        name: 'node-preset',
+        preset: Preset.NodeMonorepo,
+        bundler: 'tsc',
+        linter: 'none',
+        framework: 'none',
+      })
+    ).rejects.toThrow(/requires a TypeScript solution workspace/);
   });
 
   it('should create files (preset = react-native)', async () => {
@@ -385,11 +496,7 @@ describe('preset', () => {
             outputHashing: process.env['NODE_ENV'] === 'production' ? 'all' : 'none',
             optimization: process.env['NODE_ENV'] === 'production',
           }),
-          new NxReactWebpackPlugin({
-            // Uncomment this line if you don't want to use SVGR
-            // See: https://react-svgr.com/
-            // svgr: false
-          }),
+          new NxReactWebpackPlugin(),
         ],
       };
       "
@@ -410,8 +517,7 @@ describe('preset', () => {
       "/// <reference types='vitest' />
       import { defineConfig } from 'vite';
       import react from '@vitejs/plugin-react';
-      import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
-      import { nxCopyAssetsPlugin } from '@nx/vite/plugins/nx-copy-assets.plugin';
+      import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 
       export default defineConfig(() => ({
         root: import.meta.dirname,
@@ -424,10 +530,13 @@ describe('preset', () => {
           port: 4300,
           host: 'localhost',
         },
-        plugins: [react(), nxViteTsPaths(), nxCopyAssetsPlugin(['*.md'])],
+        resolve: {
+          tsconfigPaths: true,
+        },
+        plugins: [react(), nxReadySignal()],
         // Uncomment this if you are using workers.
         // worker: {
-        //   plugins: () => [ nxViteTsPaths() ],
+        //  plugins: [],
         // },
         build: {
           outDir: './dist/react-standalone-preset-vite',
@@ -467,8 +576,7 @@ describe('preset', () => {
       "/// <reference types='vitest' />
       import { defineConfig } from 'vite';
       import vue from '@vitejs/plugin-vue';
-      import { nxViteTsPaths } from '@nx/vite/plugins/nx-tsconfig-paths.plugin';
-      import { nxCopyAssetsPlugin } from '@nx/vite/plugins/nx-copy-assets.plugin';
+      import { nxReadySignal } from '@nx/vite/plugins/nx-ready-signal.plugin';
 
       export default defineConfig(() => ({
         root: import.meta.dirname,
@@ -481,10 +589,13 @@ describe('preset', () => {
           port: 4300,
           host: 'localhost',
         },
-        plugins: [vue(), nxViteTsPaths(), nxCopyAssetsPlugin(['*.md'])],
+        resolve: {
+          tsconfigPaths: true,
+        },
+        plugins: [vue(), nxReadySignal()],
         // Uncomment this if you are using workers.
         // worker: {
-        //   plugins: () => [ nxViteTsPaths() ],
+        //  plugins: [],
         // },
         build: {
           outDir: './dist/vue-standalone-preset',

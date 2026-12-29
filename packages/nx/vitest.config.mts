@@ -34,11 +34,6 @@ export default defineConfig({
     testTimeout: 35000,
     // Native .node bindings are not thread-safe across vitest worker threads.
     pool: 'forks',
-    // Specs that stand up native workspace contexts leave their worker slow to
-    // exit - not stuck, just past the 10s default once the pool is loaded. The
-    // pool then kills it and that file's results are lost. The jest setup hid
-    // the same slowness behind `--forceExit`.
-    teardownTimeout: 60_000,
     // Node-side (lazy require) resolution needs the same source
     // condition vite's resolve.conditions provides for imports.
     execArgv: [

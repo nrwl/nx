@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { runConfigCommand } from './run-config-command';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
@@ -40,8 +40,8 @@ export async function readYarnPolicy(
   let gateMinutes: number | null;
   let preapproved: string[];
   try {
-    gateMinutes = readGateMinutes(root);
-    preapproved = readPreapprovedPackages(root);
+    gateMinutes = await readGateMinutes(root);
+    preapproved = await readPreapprovedPackages(root);
   } catch {
     // `yarn config get` itself throws on an unparseable duration (>=4.11) or
     // when yarn cannot load; let callers fall back to a real install.
@@ -61,9 +61,7 @@ export async function readYarnPolicy(
     return { outcome: 'inactive' };
   }
 
-  if (
-    isDefaultLockfileMigrationEscape(root, pmVersion, gateMinutes, preapproved)
-  ) {
+  if (isDefaultLockfileMigrationEscape(root, pmVersion, gateMinutes)) {
     return { outcome: 'inactive' };
   }
 
@@ -86,12 +84,10 @@ export async function readYarnPolicy(
   };
 }
 
-function readGateMinutes(root: string): number | null {
-  const raw = execSync('yarn config get npmMinimalAgeGate --json', {
-    cwd: root,
-    encoding: 'utf-8',
-    windowsHide: true,
-  }).trim();
+async function readGateMinutes(root: string): Promise<number | null> {
+  const raw = (
+    await runConfigCommand('yarn config get npmMinimalAgeGate --json', root)
+  ).trim();
   if (!raw) {
     return null;
   }
@@ -99,12 +95,13 @@ function readGateMinutes(root: string): number | null {
   return typeof parsed === 'number' ? parsed : null;
 }
 
-function readPreapprovedPackages(root: string): string[] {
-  const raw = execSync('yarn config get npmPreapprovedPackages --json', {
-    cwd: root,
-    encoding: 'utf-8',
-    windowsHide: true,
-  }).trim();
+async function readPreapprovedPackages(root: string): Promise<string[]> {
+  const raw = (
+    await runConfigCommand(
+      'yarn config get npmPreapprovedPackages --json',
+      root
+    )
+  ).trim();
   if (!raw) {
     return [];
   }
@@ -125,8 +122,7 @@ function readPreapprovedPackages(root: string): string[] {
 function isDefaultLockfileMigrationEscape(
   root: string,
   pmVersion: string,
-  gateMinutes: number,
-  preapproved: string[]
+  gateMinutes: number
 ): boolean {
   if (lt(pmVersion, '4.15.0')) {
     return false;

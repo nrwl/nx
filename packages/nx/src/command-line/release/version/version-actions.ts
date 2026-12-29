@@ -1,4 +1,4 @@
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { ReleaseType } from 'semver';
 import { NxReleaseVersionConfiguration } from '../../../config/nx-json';
 import type {
@@ -12,6 +12,8 @@ import {
   requireWithTsconfigFallback,
 } from '../../../plugins/js/utils/register';
 import { interpolate } from '../../../tasks-runner/utils';
+import { interpolateReleaseConfig } from '../utils/interpolate-release-config';
+import { resolveFromWorkspace } from '../../../utils/installation-directory';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { DEFAULT_VERSION_ACTIONS_PATH } from '../config/config';
 import type { ReleaseGroupWithName } from '../config/filter-release-groups';
@@ -48,7 +50,7 @@ function resolveVersionActionsPath(
   projectGraphNode: ProjectGraphProjectNode
 ): string {
   try {
-    return require.resolve(path);
+    return resolveFromWorkspace(path);
   } catch {
     try {
       return require.resolve(join(workspaceRoot, path));
@@ -153,8 +155,8 @@ export async function resolveVersionActionsForProject(
     projectGraphNode
   );
 
-  let VersionActionsClass: VersionActionsConstructor | undefined;
-  let afterAllProjectsVersioned: AfterAllProjectsVersioned | undefined;
+  let VersionActionsClass: VersionActionsConstructor;
+  let afterAllProjectsVersioned: AfterAllProjectsVersioned;
 
   if (cachedData) {
     VersionActionsClass = cachedData.VersionActionsClass;
@@ -261,7 +263,7 @@ export abstract class VersionActions {
       this.finalConfigForProject.manifestRootsToUpdate.map((manifestRoot) => {
         return {
           ...manifestRoot,
-          path: interpolate(manifestRoot.path, {
+          path: interpolateReleaseConfig(manifestRoot.path, {
             workspaceRoot: '',
             projectRoot: this.projectGraphNode.data.root,
             projectName: this.projectGraphNode.name,
@@ -271,6 +273,11 @@ export abstract class VersionActions {
 
     // Build manifestsToUpdate but don't validate existence yet as that could break release graph construction before preVersionCommands have run
     for (const interpolatedManifestRoot of interpolatedManifestRoots) {
+      if (!this.validManifestFilenames) {
+        throw new TypeError(
+          `Project "${this.projectGraphNode.name}" has manifestRootsToUpdate configured, but its VersionActions implementation does not define any validManifestFilenames`
+        );
+      }
       for (const manifestFilename of this.validManifestFilenames) {
         const manifestPath = join(
           interpolatedManifestRoot.path,
@@ -339,7 +346,9 @@ It is also possible that the project is being processed because of a dependency 
     logText: string;
   }> {
     const isSemverRelativeBump = isRelativeVersionKeyword(newVersionInput);
-    const newVersionReasonText = BUMP_TYPE_REASON_TEXT[newVersionInputReason];
+    const reasonTexts: Record<string, string | undefined> =
+      BUMP_TYPE_REASON_TEXT;
+    const newVersionReasonText = reasonTexts[newVersionInputReason];
     if (!newVersionReasonText) {
       throw new Error(
         `Unhandled bump type reason for ${this.projectGraphNode.name} with newVersionInput ${newVersionInput} and newVersionInputReason ${newVersionInputReason}, please report this as a bug on https://github.com/nrwl/nx/issues`

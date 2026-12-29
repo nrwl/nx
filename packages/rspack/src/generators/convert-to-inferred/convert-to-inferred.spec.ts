@@ -11,6 +11,7 @@ import {
   type ProjectGraph,
   type Tree,
   detectPackageManager,
+  logger,
 } from '@nx/devkit';
 import {
   mockCjsModule,
@@ -18,7 +19,6 @@ import {
   TempFs,
 } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getRelativeProjectJsonSchemaPath } from '@nx/devkit/internal';
 import type { RspackPluginOptions } from '../../plugins/plugin';
@@ -81,20 +81,6 @@ vi.mock('nx/src/devkit-internals', async () => {
   return {
     ...actual,
     retrieveProjectConfigurations,
-    // Read the executor schema from source so this unit test does not
-    // depend on @nx/rspack being built. executors.json points `schema`
-    // at ./dist (only present after copy-assets); readTargetOptions only
-    // consumes `schema`.
-    getExecutorInformation: vi
-      .fn()
-      .mockImplementation((_pkg, executorName) => ({
-        schema: JSON.parse(
-          readFileSync(
-            join(__dirname, '../../executors', executorName, 'schema.json'),
-            'utf-8'
-          )
-        ),
-      })),
   };
 });
 
@@ -361,6 +347,110 @@ describe('convert-to-inferred', () => {
       // assert other projects were not modified
       const updatedProject2 = readProjectConfiguration(tree, project2.name);
       expect(updatedProject2.targets.build).toStrictEqual(project2BuildTarget);
+    });
+
+    it('should convert native configs without legacy wrappers or executor registrations', async () => {
+      const project = createProject(tree);
+      writeRspackConfig(
+        tree,
+        project.root,
+        `
+        const { NxAppRspackPlugin } = require('@nx/rspack/app-plugin');
+        module.exports = { plugins: [new NxAppRspackPlugin({ baseHref: '/custom/' })] };
+      `
+      );
+
+      await convertToInferred(tree, { project: project.name });
+
+      const config = readProjectConfiguration(tree, project.name);
+      expect(config.targets.build?.executor).not.toBe('@nx/rspack:rspack');
+      expect(config.targets.serve?.executor).not.toBe('@nx/rspack:dev-server');
+      const content = tree.read(`${project.root}/rspack.config.js`, 'utf-8');
+      expect(content).toContain('/custom/');
+      expect(content).toContain('src/main.tsx');
+      expect(content).toContain('devServer');
+      expect(content).not.toContain('useLegacyNxPlugin');
+    });
+
+    it('should convert a config whose options already set every build option and whose plugin has no arguments', async () => {
+      const project: ProjectConfiguration = {
+        name: 'app1',
+        root: 'apps/app1',
+        projectType: 'application',
+        targets: {
+          build: {
+            executor: '@nx/rspack:rspack',
+            options: {
+              rspackConfig: 'apps/app1/rspack.config.js',
+              main: 'apps/app1/src/main.ts',
+            },
+          },
+        },
+      };
+      addProject(tree, project.name, project);
+      fs.createFileSync(
+        `${project.root}/project.json`,
+        JSON.stringify(project)
+      );
+      writeRspackConfig(
+        tree,
+        project.root,
+        `const { NxAppRspackPlugin } = require('@nx/rspack/app-plugin');
+const options = {
+  main: './src/main.ts',
+};
+module.exports = { plugins: [new NxAppRspackPlugin] };
+`
+      );
+
+      await convertToInferred(tree, { project: project.name });
+
+      const config = tree.read(`${project.root}/rspack.config.js`, 'utf-8');
+      expect(config).toContain(
+        `build: {\n    default: {\n      main: './src/main.ts',\n    },\n  },`
+      );
+      expect(config).toContain(
+        'module.exports = { plugins: [new NxAppRspackPlugin(buildOptions)] };'
+      );
+    });
+
+    it('should quote configuration names that are not identifiers', async () => {
+      const project = createProject(tree);
+      project.targets.build.configurations['production-fr'] = {
+        sourceMap: false,
+      };
+      project.targets.serve.configurations['production-fr'] = { hmr: false };
+      updateProjectConfiguration(tree, project.name, project);
+      fs.createFileSync(
+        `${project.root}/project.json`,
+        JSON.stringify(project)
+      );
+      writeRspackConfig(tree, project.root);
+
+      await convertToInferred(tree, { project: project.name });
+
+      const config = tree.read(`${project.root}/rspack.config.js`, 'utf-8');
+      expect(config).toContain(`'production-fr': { sourceMap: false }`);
+      expect(config).toContain(`'production-fr': { hmr: false }`);
+    });
+
+    it('should keep the comments in an options object that has no properties', async () => {
+      const project = createProject(tree);
+      writeRspackConfig(
+        tree,
+        project.root,
+        `const { NxAppRspackPlugin } = require('@nx/rspack/app-plugin');
+const options = {
+  // TODO: add options once the app grows
+};
+module.exports = { plugins: [new NxAppRspackPlugin(options)] };
+`
+      );
+
+      await convertToInferred(tree, { project: project.name });
+
+      const config = tree.read(`${project.root}/rspack.config.js`, 'utf-8');
+      expect(config).toContain('// TODO: add options once the app grows');
     });
 
     it('should register plugin in nx.json', async () => {
@@ -713,6 +803,155 @@ describe('convert-to-inferred', () => {
       // assert other projects were not modified
       const updatedProject2 = readProjectConfiguration(tree, project2.name);
       expect(updatedProject2.targets.build).toStrictEqual(project2BuildTarget);
+    });
+
+    it('should keep build outputs resolvable once outputPath moves into the rspack config', async () => {
+      const project = createProject(tree);
+      project.targets.build.outputs = [
+        '{options.outputPath}',
+        '{workspaceRoot}/{options.outputPath}/stats',
+        '{workspaceRoot}/reports/{projectName}',
+      ];
+      updateProjectConfiguration(tree, project.name, project);
+      writeRspackConfig(tree, project.root);
+
+      await convertToInferred(tree, { project: project.name });
+
+      expect(readProjectConfiguration(tree, project.name).targets.build)
+        .toMatchInlineSnapshot(`
+          {
+            "configurations": {
+              "development": {},
+              "production": {},
+            },
+            "defaultConfiguration": "production",
+            "outputs": [
+              "{workspaceRoot}/dist/apps/app1",
+              "{workspaceRoot}/dist/apps/app1/stats",
+              "{workspaceRoot}/reports/{projectName}",
+            ],
+          }
+        `);
+    });
+
+    it('should not add the options to the rspack config again when a kept target is converted twice', async () => {
+      const project = createProject(tree);
+      writeRspackConfig(tree, project.root);
+      // Same-name package.json scripts keep the targets on their executors.
+      writeJson(tree, `${project.root}/package.json`, {
+        name: project.name,
+        scripts: { build: 'rspack build', serve: 'rspack serve' },
+      });
+
+      await convertToInferred(tree, { project: project.name });
+      await convertToInferred(tree, { project: project.name });
+
+      expect(tree.read(`${project.root}/rspack.config.js`, 'utf-8'))
+        .toMatchInlineSnapshot(`
+          "const { NxAppRspackPlugin } = require('@nx/rspack/app-plugin');
+          const { NxReactRspackPlugin } = require('@nx/rspack/react-plugin');
+          const { useLegacyNxPlugin } = require('@nx/rspack');
+
+          // These options were migrated by @nx/rspack:convert-to-inferred from
+          // the project.json file and merged with the options in this file
+          const configValues = {
+            build: {
+              default: {
+                outputPath: '../../dist/apps/app1',
+                index: './src/index.html',
+                main: './src/main.tsx',
+                tsConfig: './tsconfig.app.json',
+                assets: ['./src/favicon.ico', './src/assets'],
+                styles: ['./src/styles.scss'],
+              },
+              development: {
+                extractLicenses: false,
+                optimization: false,
+                sourceMap: true,
+                vendorChunk: true,
+              },
+              production: {
+                fileReplacements: [
+                  {
+                    replace: './src/environments/environment.ts',
+                    with: './src/environments/environment.prod.ts',
+                  },
+                ],
+                optimization: true,
+                outputHashing: 'all',
+                sourceMap: false,
+                namedChunks: false,
+                extractLicenses: true,
+                vendorChunk: false,
+              },
+            },
+            serve: {
+              default: {
+                hmr: true,
+                server: { type: 'https', options: { cert: './server.crt', key: './server.key' } },
+                port: 4200,
+                headers: { 'Access-Control-Allow-Origin': '*' },
+                historyApiFallback: {
+                  index: '/index.html',
+                  disableDotRule: true,
+                  htmlAcceptHeaders: ['text/html', 'application/xhtml+xml'],
+                },
+              },
+              development: { open: true },
+              production: { hmr: false },
+            },
+          };
+
+          // Determine the correct configValue to use based on the configuration
+          const configuration = process.env.NX_TASK_TARGET_CONFIGURATION || 'default';
+
+          const buildOptions = {
+            ...configValues.build.default,
+            ...configValues.build[configuration],
+          };
+          const devServerOptions = {
+            ...configValues.serve.default,
+            ...configValues.serve[configuration],
+          };
+
+          /**
+           * @type{import('@rspack/core').RspackOptionsNormalized}
+           */
+          module.exports = async () => ({
+            devServer: devServerOptions,
+            plugins: [
+              new NxAppRspackPlugin(buildOptions),
+              new NxReactRspackPlugin(),
+              // eslint-disable-next-line react-hooks/rules-of-hooks
+              await useLegacyNxPlugin(require('./rspack.config.old'), buildOptions),
+            ],
+          });
+          "
+        `);
+    });
+
+    it('should add the options when the rspack config declares its own configValues or devServerOptions', async () => {
+      const project = createProject(tree);
+      writeRspackConfig(tree, project.root);
+      const configPath = `${project.root}/rspack.config.js`;
+      tree.write(
+        configPath,
+        `${tree.read(configPath, 'utf-8')}
+function makeDevServer() {
+  const configValues = {};
+  const devServerOptions = { ...configValues };
+  return devServerOptions;
+}
+`
+      );
+
+      await convertToInferred(tree, { project: project.name });
+
+      const config = tree.read(configPath, 'utf-8');
+      expect(config).toContain('...configValues.build.default');
+      expect(config).toContain('...configValues.serve.default');
+      expect(config).toContain('port: 4200');
+      expect(config).toContain('devServer: devServerOptions');
     });
 
     it('should not touch the existing "devServer" option', async () => {
@@ -1211,6 +1450,105 @@ module.exports = composePlugins(withNx(), withReact(), (config) => {
         });
         "
       `);
+    });
+
+    it('should drop the "transformers" option and log why', async () => {
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      const project = createProject(tree, undefined, {
+        build: { transformers: ['@nestjs/swagger/plugin'] },
+      });
+      writeRspackConfig(tree, project.root);
+
+      await convertToInferred(tree, {});
+
+      expect(tree.read(`${project.root}/rspack.config.js`, 'utf-8'))
+        .toMatchInlineSnapshot(`
+          "const { NxAppRspackPlugin } = require('@nx/rspack/app-plugin');
+          const { NxReactRspackPlugin } = require('@nx/rspack/react-plugin');
+          const { useLegacyNxPlugin } = require('@nx/rspack');
+
+          // These options were migrated by @nx/rspack:convert-to-inferred from
+          // the project.json file and merged with the options in this file
+          const configValues = {
+            build: {
+              default: {
+                outputPath: '../../dist/apps/app1',
+                index: './src/index.html',
+                main: './src/main.tsx',
+                tsConfig: './tsconfig.app.json',
+                assets: ['./src/favicon.ico', './src/assets'],
+                styles: ['./src/styles.scss'],
+              },
+              development: {
+                extractLicenses: false,
+                optimization: false,
+                sourceMap: true,
+                vendorChunk: true,
+              },
+              production: {
+                fileReplacements: [
+                  {
+                    replace: './src/environments/environment.ts',
+                    with: './src/environments/environment.prod.ts',
+                  },
+                ],
+                optimization: true,
+                outputHashing: 'all',
+                sourceMap: false,
+                namedChunks: false,
+                extractLicenses: true,
+                vendorChunk: false,
+              },
+            },
+            serve: {
+              default: {
+                hmr: true,
+                server: { type: 'https', options: { cert: './server.crt', key: './server.key' } },
+                port: 4200,
+                headers: { 'Access-Control-Allow-Origin': '*' },
+                historyApiFallback: {
+                  index: '/index.html',
+                  disableDotRule: true,
+                  htmlAcceptHeaders: ['text/html', 'application/xhtml+xml'],
+                },
+              },
+              development: { open: true },
+              production: { hmr: false },
+            },
+          };
+
+          // Determine the correct configValue to use based on the configuration
+          const configuration = process.env.NX_TASK_TARGET_CONFIGURATION || 'default';
+
+          const buildOptions = {
+            ...configValues.build.default,
+            ...configValues.build[configuration],
+          };
+          const devServerOptions = {
+            ...configValues.serve.default,
+            ...configValues.serve[configuration],
+          };
+
+          /**
+           * @type{import('@rspack/core').RspackOptionsNormalized}
+           */
+          module.exports = async () => ({
+            devServer: devServerOptions,
+            plugins: [
+              new NxAppRspackPlugin(buildOptions),
+              new NxReactRspackPlugin(),
+              // eslint-disable-next-line react-hooks/rules-of-hooks
+              await useLegacyNxPlugin(require('./rspack.config.old'), buildOptions),
+            ],
+          });
+          "
+        `);
+      expect(
+        warn.mock.calls.some((call) =>
+          String(call[0]).includes('The "transformers" option was removed')
+        )
+      ).toBe(true);
+      warn.mockRestore();
     });
   });
 });

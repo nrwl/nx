@@ -51,7 +51,6 @@ if (
 const excludedPackages = [
   '@nx/conformance',
   '@nx/owners',
-  '@nx/key',
   '@nx/s3-cache',
   '@nx/azure-cache',
   '@nx/gcs-cache',
@@ -65,6 +64,7 @@ module.exports = function (modulePath, options) {
   // Only use custom resolution for workspace packages
   // Let default resolver handle published packages and everything else
   const workspacePackages = [
+    '@nx/rolldown',
     '@nx/rollup',
     '@nx/eslint',
     '@nx/vite',

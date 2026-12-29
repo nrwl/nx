@@ -16,13 +16,11 @@ import {
   parseTargetString,
   ProjectConfiguration,
   ProjectGraph,
-  readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
   toJS,
   Tree,
   updateJson,
-  updateProjectConfiguration,
   writeJson,
 } from '@nx/devkit';
 import {
@@ -40,11 +38,14 @@ import {
 import { join } from 'path';
 import { addLinterToCyProject } from '../../utils/add-linter';
 import { assertSupportedCypressVersion } from '../../utils/assert-supported-cypress-version';
-import { addDefaultE2EConfig } from '../../utils/config';
+import {
+  addDefaultE2EConfig,
+  renderE2EPresetOptions,
+} from '../../utils/config';
 import type { NxCypressE2EPresetOptions } from '../../../plugins/cypress-preset';
-import { warnCypressExecutorGenerating } from '../../utils/deprecation';
 import {
   getInstalledCypressMajorVersion,
+  nxVersion,
   versions,
 } from '../../utils/versions';
 import { addBaseCypressSetup } from '../base-setup/base-setup';
@@ -57,10 +58,6 @@ export interface CypressE2EConfigSchema {
   js?: boolean;
   skipFormat?: boolean;
   enableTypedLinting?: boolean;
-  /**
-   * @deprecated Use `enableTypedLinting` instead. This option will be removed in Nx v24.
-   */
-  setParserOptionsProject?: boolean;
   skipPackageJson?: boolean;
   bundler?: 'webpack' | 'vite' | 'none';
   devServerTarget?: string;
@@ -72,7 +69,6 @@ export interface CypressE2EConfigSchema {
   webServerCommands?: Record<string, string>;
   ciWebServerCommand?: string;
   ciBaseUrl?: string;
-  addPlugin?: boolean;
 }
 
 type NormalizedSchema = Awaited<ReturnType<typeof normalizeOptions>>;
@@ -81,10 +77,7 @@ export function configurationGenerator(
   tree: Tree,
   options: CypressE2EConfigSchema
 ) {
-  return configurationGeneratorInternal(tree, {
-    addPlugin: false,
-    ...options,
-  });
+  return configurationGeneratorInternal(tree, options);
 }
 
 export async function configurationGeneratorInternal(
@@ -105,22 +98,11 @@ export async function configurationGeneratorInternal(
         skipFormat: true,
       })
     );
-  } else if (opts.addPlugin) {
+  } else {
     await addPlugin(tree, projectGraph, false);
   }
 
-  const nxJson = readNxJson(tree);
-  const hasPlugin = nxJson.plugins?.some((p) =>
-    typeof p === 'string'
-      ? p === '@nx/cypress/plugin'
-      : p.plugin === '@nx/cypress/plugin'
-  );
-
-  await addFiles(tree, opts, projectGraph, hasPlugin);
-  if (!hasPlugin) {
-    warnCypressExecutorGenerating();
-    addTarget(tree, opts, projectGraph);
-  }
+  await addFiles(tree, opts, projectGraph);
 
   const projectTsConfigPath = joinPathFragments(
     opts.projectRoot,
@@ -195,6 +177,7 @@ function ensureDependencies(tree: Tree, options: NormalizedSchema) {
   const pkgVersions = versions(tree);
 
   const devDependencies: Record<string, string> = {
+    '@nx/cypress': nxVersion,
     '@types/node': pkgVersions.typesNodeVersion,
   };
 
@@ -252,13 +235,9 @@ In this case you need to provide a devServerTarget,'<projectName>:<targetName>[:
     throw new Error('Either baseUrl or devServerTarget must be provided');
   }
 
-  const nxJson = readNxJson(tree);
-  options.addPlugin ??=
-    process.env.NX_ADD_PLUGINS !== 'false' &&
-    nxJson.useInferencePlugins !== false;
-
   return {
     ...options,
+    directory: options.directory,
     bundler: options.bundler ?? 'webpack',
     projectRoot: projectConfig.root,
     rootProject: options.rootProject ?? projectConfig.root === '.',
@@ -300,8 +279,7 @@ async function promptForMissingServeData(projectName: string) {
 async function addFiles(
   tree: Tree,
   options: NormalizedSchema,
-  projectGraph: ProjectGraph,
-  hasPlugin: boolean
+  projectGraph: ProjectGraph
 ) {
   const projectConfig = readProjectConfiguration(tree, options.project);
 
@@ -334,19 +312,19 @@ async function addFiles(
   );
   // A pre-existing config may be user-authored, so we AST-merge our e2e block
   // into it below. A fresh one is generated complete by base-setup, so it never
-  // needs AST parsing - loading tsquery crashes under TypeScript 7.
+  // needs AST parsing.
   const cypressConfigExists = tree.exists(cyFile);
 
-  let webServerCommands: Record<string, string>;
+  let webServerCommands: Record<string, string> | undefined;
 
-  let ciWebServerCommand: string;
-  let ciBaseUrl: string;
+  let ciWebServerCommand: string | undefined;
+  let ciBaseUrl: string | undefined;
 
-  if (hasPlugin && options.webServerCommands && options.ciWebServerCommand) {
+  if (options.webServerCommands && options.ciWebServerCommand) {
     webServerCommands = options.webServerCommands;
     ciWebServerCommand = options.ciWebServerCommand;
     ciBaseUrl = options.ciBaseUrl;
-  } else if (hasPlugin && options.devServerTarget) {
+  } else if (options.devServerTarget) {
     webServerCommands = {};
 
     webServerCommands.default = 'nx run ' + options.devServerTarget;
@@ -372,6 +350,15 @@ async function addFiles(
     }
   }
 
+  if (typeof options.port === 'number') {
+    if (webServerCommands) {
+      for (const name of Object.keys(webServerCommands)) {
+        webServerCommands[name] += ` --port=${options.port}`;
+      }
+    }
+    if (ciWebServerCommand) ciWebServerCommand += ` --port=${options.port}`;
+  }
+
   const e2ePresetOptions: NxCypressE2EPresetOptions = {
     cypressDir: options.directory,
     bundler: options.bundler === 'vite' ? 'vite' : undefined,
@@ -379,6 +366,11 @@ async function addFiles(
     ciWebServerCommand,
     ciBaseUrl,
   };
+
+  const renderedPreset = renderE2EPresetOptions(
+    e2ePresetOptions,
+    options.baseUrl
+  );
 
   addBaseCypressSetup(tree, {
     project: options.project,
@@ -388,18 +380,19 @@ async function addFiles(
     // Generate a fresh config already containing the e2e preset (base-setup
     // no-ops when a config already exists - see the merge below).
     e2ePreset: {
-      presetOptions: JSON.stringify(e2ePresetOptions, null, 2)
-        .split('\n')
-        .join('\n    '),
-      baseUrl: options.baseUrl,
+      presetOptions: renderedPreset.presetOptions.split('\n').join('\n    '),
+      baseUrl: renderedPreset.baseUrl,
     },
   });
 
-  if (cypressConfigExists) {
+  const existingConfig = cypressConfigExists
+    ? tree.read(cyFile, 'utf-8')
+    : null;
+  if (existingConfig !== null) {
     tree.write(
       cyFile,
       await addDefaultE2EConfig(
-        tree.read(cyFile, 'utf-8'),
+        existingConfig,
         e2ePresetOptions,
         options.baseUrl
       )
@@ -409,65 +402,6 @@ async function addFiles(
   if (options.js) {
     toJS(tree);
   }
-}
-
-function addTarget(
-  tree: Tree,
-  opts: NormalizedSchema,
-  projectGraph: ProjectGraph
-) {
-  const projectConfig = readProjectConfiguration(tree, opts.project);
-  projectConfig.targets ??= {};
-  projectConfig.targets.e2e = {
-    executor: '@nx/cypress:cypress',
-    options: {
-      cypressConfig: joinPathFragments(
-        projectConfig.root,
-        `cypress.config.${opts.js ? 'js' : 'ts'}`
-      ),
-      testingType: 'e2e',
-    },
-  };
-  if (opts.devServerTarget) {
-    const parsedTarget = parseTargetString(opts.devServerTarget, projectGraph);
-
-    projectConfig.targets.e2e.options = {
-      ...projectConfig.targets.e2e.options,
-      devServerTarget: opts.devServerTarget,
-      port: opts.port,
-    };
-
-    const devServerProjectConfig = readProjectConfiguration(
-      tree,
-      parsedTarget.project
-    );
-    // Add production e2e target if serve target is found
-    if (
-      parsedTarget.configuration !== 'production' &&
-      devServerProjectConfig.targets?.[parsedTarget.target]?.configurations?.[
-        'production'
-      ]
-    ) {
-      projectConfig.targets.e2e.configurations ??= {};
-      projectConfig.targets.e2e.configurations['production'] = {
-        devServerTarget: `${parsedTarget.project}:${parsedTarget.target}:production`,
-      };
-    }
-    // Add ci/static e2e target if serve target is found
-    if (devServerProjectConfig.targets?.['serve-static']) {
-      projectConfig.targets.e2e.configurations ??= {};
-      projectConfig.targets.e2e.configurations.ci = {
-        devServerTarget: `${parsedTarget.project}:serve-static`,
-      };
-    }
-  } else if (opts.baseUrl) {
-    projectConfig.targets.e2e.options = {
-      ...projectConfig.targets.e2e.options,
-      baseUrl: opts.baseUrl,
-    };
-  }
-
-  updateProjectConfiguration(tree, opts.project, projectConfig);
 }
 
 function createPackageJson(tree: Tree, options: NormalizedSchema) {
@@ -480,7 +414,7 @@ function createPackageJson(tree: Tree, options: NormalizedSchema) {
 
   const importPath = resolveImportPath(
     tree,
-    projectConfig.name,
+    projectConfig.name ?? options.project,
     projectConfig.root
   );
 
@@ -500,7 +434,7 @@ function ignoreTestOutput(tree: Tree): void {
     logger.warn(`Couldn't find a root .gitignore file to update.`);
   }
 
-  let content = tree.read('.gitignore', 'utf-8');
+  let content = tree.read('.gitignore', 'utf-8') ?? '';
   if (/^test-output$/gm.test(content)) {
     return;
   }

@@ -17,13 +17,12 @@ import {
   getPackageManagerCommand,
   joinPathFragments,
   ProjectConfiguration,
-  readJsonFile,
   type TargetConfiguration,
 } from '@nx/devkit';
 import { getLockFileName } from '@nx/js';
 import { type AppConfig } from '@remix-run/dev';
 import { dirname, join } from 'path';
-import { existsSync, readdirSync, readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { loadViteDynamicImport } from '../utils/executor-utils';
 import {
   addBuildAndWatchDepsTargets,
@@ -33,11 +32,21 @@ export interface RemixPluginOptions {
   buildTargetName?: string;
   devTargetName?: string;
   startTargetName?: string;
-  typecheckTargetName?: string;
   buildDepsTargetName?: string;
   watchDepsTargetName?: string;
   serveStaticTargetName?: string;
 }
+
+type NormalizedRemixPluginOptions = RemixPluginOptions &
+  Required<
+    Pick<
+      RemixPluginOptions,
+      | 'buildTargetName'
+      | 'devTargetName'
+      | 'startTargetName'
+      | 'serveStaticTargetName'
+    >
+  >;
 
 type RemixTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'>;
 
@@ -84,7 +93,6 @@ export const createNodes: CreateNodes<RemixPluginOptions> = [
               targetsCache,
               isUsingTsSolutionSetup,
               pmc,
-              entries[idx].siblingFiles,
               entries[idx].remixCompiler,
               projectHashes[idx] + configFile
             ),
@@ -119,34 +127,31 @@ export const createNodesV2 = createNodes;
 
 async function createNodesInternal(
   configFilePath: string,
-  options: RemixPluginOptions,
+  options: NormalizedRemixPluginOptions,
   context: CreateNodesContext,
   targetsCache: PluginCache<RemixTargets>,
   isUsingTsSolutionSetup: boolean,
   pmc: ReturnType<typeof getPackageManagerCommand>,
-  siblingFiles: string[],
   remixCompiler: RemixCompiler,
   hash: string
 ) {
   const projectRoot = dirname(configFilePath);
 
-  if (!targetsCache.has(hash)) {
-    targetsCache.set(
-      hash,
-      await buildRemixTargets(
-        configFilePath,
-        projectRoot,
-        options,
-        context,
-        siblingFiles,
-        remixCompiler,
-        isUsingTsSolutionSetup,
-        pmc
-      )
+  let cached = targetsCache.get(hash);
+  if (!cached) {
+    cached = await buildRemixTargets(
+      configFilePath,
+      projectRoot,
+      options,
+      context,
+      remixCompiler,
+      isUsingTsSolutionSetup,
+      pmc
     );
+    targetsCache.set(hash, cached);
   }
 
-  const { targets, metadata } = targetsCache.get(hash);
+  const { targets, metadata } = cached;
 
   const project: ProjectConfiguration = {
     root: projectRoot,
@@ -164,21 +169,15 @@ async function createNodesInternal(
 async function buildRemixTargets(
   configFilePath: string,
   projectRoot: string,
-  options: RemixPluginOptions,
+  options: NormalizedRemixPluginOptions,
   context: CreateNodesContext,
-  siblingFiles: string[],
   remixCompiler: RemixCompiler,
   isUsingTsSolutionSetup: boolean,
   pmc: ReturnType<typeof getPackageManagerCommand>
 ) {
   const namedInputs = getNamedInputs(projectRoot, context);
   const { buildDirectory, assetsBuildDirectory, serverBuildPath } =
-    await getBuildPaths(
-      configFilePath,
-      projectRoot,
-      context.workspaceRoot,
-      remixCompiler
-    );
+    await getBuildPaths(configFilePath, context.workspaceRoot, remixCompiler);
 
   const targets: Record<string, TargetConfiguration> = {};
   targets[options.buildTargetName] = buildTarget(
@@ -191,7 +190,6 @@ async function buildRemixTargets(
     isUsingTsSolutionSetup
   );
   targets[options.devTargetName] = devTarget(
-    serverBuildPath,
     projectRoot,
     remixCompiler,
     namedInputs,
@@ -213,15 +211,6 @@ async function buildRemixTargets(
     namedInputs,
     isUsingTsSolutionSetup
   );
-  targets[options.typecheckTargetName] = typecheckTarget(
-    options.typecheckTargetName,
-    projectRoot,
-    namedInputs,
-    siblingFiles,
-    isUsingTsSolutionSetup,
-    pmc
-  );
-
   addBuildAndWatchDepsTargets(
     context.workspaceRoot,
     projectRoot,
@@ -292,7 +281,6 @@ function buildInputs(namedInputs: {
 }
 
 function devTarget(
-  serverBuildPath: string,
   projectRoot: string,
   remixCompiler: RemixCompiler,
   namedInputs: { [inputName: string]: any[] },
@@ -347,62 +335,14 @@ function startTarget(
   return startTarget;
 }
 
-function typecheckTarget(
-  typecheckTargetName: string,
-  projectRoot: string,
-  namedInputs: { [inputName: string]: any[] },
-  siblingFiles: string[],
-  isUsingTsSolutionSetup: boolean,
-  pmc: ReturnType<typeof getPackageManagerCommand>
-): TargetConfiguration {
-  const hasTsConfigAppJson = siblingFiles.includes('tsconfig.app.json');
-  const typecheckTarget: TargetConfiguration = {
-    cache: true,
-    inputs: [
-      ...('production' in namedInputs
-        ? ['production', '^production']
-        : ['default', '^default']),
-      { externalDependencies: ['typescript'] },
-    ],
-    command: isUsingTsSolutionSetup
-      ? `tsc --build --emitDeclarationOnly`
-      : `tsc${hasTsConfigAppJson ? ` -p tsconfig.app.json` : ``} --noEmit`,
-    options: {
-      cwd: projectRoot,
-    },
-    metadata: {
-      description: `Runs type-checking for the project.`,
-      technologies: ['typescript'],
-      help: {
-        command: isUsingTsSolutionSetup
-          ? `${pmc.exec} tsc --build --help`
-          : `${pmc.exec} tsc${
-              hasTsConfigAppJson ? ` -p tsconfig.app.json` : ``
-            } --help`,
-        example: isUsingTsSolutionSetup
-          ? { args: ['--force'] }
-          : { options: { noEmit: true } },
-      },
-    },
-  };
-
-  if (isUsingTsSolutionSetup) {
-    typecheckTarget.dependsOn = [`^${typecheckTargetName}`];
-    typecheckTarget.syncGenerators = ['@nx/js:typescript-sync'];
-  }
-
-  return typecheckTarget;
-}
-
 async function getBuildPaths(
   configFilePath: string,
-  projectRoot: string,
   workspaceRoot: string,
   remixCompiler: RemixCompiler
 ): Promise<{
   buildDirectory: string;
-  assetsBuildDirectory?: string;
-  serverBuildPath?: string;
+  assetsBuildDirectory: string;
+  serverBuildPath: string;
 }> {
   const configPath = join(workspaceRoot, configFilePath);
   if (remixCompiler === RemixCompiler.IsClassic) {
@@ -443,15 +383,16 @@ async function getBuildPaths(
   }
 }
 
-function normalizeOptions(options: RemixPluginOptions) {
+function normalizeOptions(
+  options: RemixPluginOptions | undefined
+): NormalizedRemixPluginOptions {
   options ??= {};
-  options.buildTargetName ??= 'build';
-  options.devTargetName ??= 'dev';
-  options.startTargetName ??= 'start';
-  options.typecheckTargetName ??= 'typecheck';
-  options.serveStaticTargetName ??= 'serve-static';
-
-  return options;
+  return Object.assign(options, {
+    buildTargetName: options.buildTargetName ?? 'build',
+    devTargetName: options.devTargetName ?? 'dev',
+    startTargetName: options.startTargetName ?? 'start',
+    serveStaticTargetName: options.serveStaticTargetName ?? 'serve-static',
+  });
 }
 
 function determineIsRemixVite(configFilePath: string, workspaceRoot: string) {
@@ -486,7 +427,6 @@ enum RemixCompiler {
 interface RemixEntry {
   configFile: string;
   projectRoot: string;
-  siblingFiles: string[];
   remixCompiler: RemixCompiler;
 }
 
@@ -518,7 +458,7 @@ async function filterRemixConfigs(
         if (remixCompiler === RemixCompiler.IsNotRemix) {
           return null;
         }
-        return { configFile, projectRoot, siblingFiles, remixCompiler };
+        return { configFile, projectRoot, remixCompiler };
       } catch (e) {
         preErrors.push([configFile, e as Error]);
         return null;

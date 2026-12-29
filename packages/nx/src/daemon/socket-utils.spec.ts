@@ -1,7 +1,12 @@
-import type { Socket } from 'net';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'fs';
+import { createServer, type Server, type Socket } from 'net';
+import { platform, tmpdir } from 'os';
+import { join } from 'path';
 import type { Mock } from 'vitest';
 import { deserialize as v8_deserialize } from 'v8';
+import { decodeMessagePack, MESSAGE_PACK_MARKER } from '../utils/message-pack';
 import {
+  connectToDaemonSocket,
   getForkedProcessOsSocketPath,
   getFullOsSocketPath,
   getPluginOsSocketPath,
@@ -44,6 +49,137 @@ describe('socket paths', () => {
     expect(getForkedProcessSocketPath as Mock).toHaveBeenCalledWith('7');
   });
 });
+
+(platform() === 'win32' ? describe.skip : describe)(
+  'connectToDaemonSocket',
+  () => {
+    let base: string;
+    let server: Server;
+    let accepted: number;
+
+    const listenIn = async (dir: string) => {
+      const socketPath = join(dir, 'd.sock');
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(socketPath, resolve);
+      });
+      return socketPath;
+    };
+
+    const dial = (socketPath: string) =>
+      new Promise<NodeJS.ErrnoException | null>((resolve) => {
+        const socket = connectToDaemonSocket(socketPath, () => {
+          socket.destroy();
+          resolve(null);
+        });
+        socket.once('error', resolve);
+      });
+
+    beforeEach(() => {
+      base = mkdtempSync(join(tmpdir(), 'nx-dial-'));
+      accepted = 0;
+      server = createServer((socket) => {
+        accepted++;
+        socket.destroy();
+      });
+    });
+
+    afterEach(async () => {
+      await new Promise((resolve) => server.close(resolve));
+      rmSync(base, { recursive: true, force: true });
+    });
+
+    it('should connect to a socket in an owner-only directory of ours', async () => {
+      expect(await dial(await listenIn(base))).toBeNull();
+    });
+
+    it('should not dial a socket whose directory belongs to another user', async () => {
+      // Every level above it must stay acceptable under the faked uid, so this
+      // reaches the directory's own check: root owns /tmp.
+      const dir = mkdtempSync('/tmp/nx-dial-');
+      const socketPath = await listenIn(dir);
+      const getuid = vi
+        .spyOn(process, 'getuid')
+        .mockReturnValue(process.getuid!() + 1);
+
+      try {
+        const error = await dial(socketPath);
+
+        // Not a permission errno: the client stops polling on those, and the
+        // daemon it starts instead rewrites the record.
+        expect(error?.code).toBe('ENOENT');
+        expect(error?.message).toContain(socketPath);
+        expect(error?.message).toContain('not by you');
+        expect(accepted).toBe(0);
+      } finally {
+        getuid.mockRestore();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('should not dial a socket whose directory other users can reach', async () => {
+      const socketPath = await listenIn(base);
+      chmodSync(base, 0o755);
+
+      expect((await dial(socketPath))?.code).toBe('ENOENT');
+      expect(accepted).toBe(0);
+    });
+
+    it('should not dial through a symlink standing in for the directory', async () => {
+      const real = join(base, 'real');
+      mkdirSync(real, { mode: 0o700 });
+      await listenIn(real);
+      symlinkSync(real, join(base, 'link'));
+
+      expect((await dial(join(base, 'link', 'd.sock')))?.code).toBe('ENOENT');
+      expect(accepted).toBe(0);
+    });
+
+    it('should not dial when another user can swap a level above the directory', async () => {
+      const shared = join(base, 'shared');
+      const dir = join(shared, 'd');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(shared, 0o777);
+      const socketPath = await listenIn(dir);
+
+      const error = await dial(socketPath);
+
+      expect(error?.code).toBe('ENOENT');
+      expect(error?.message).toContain(`${shared} is writable by other users`);
+      expect(accepted).toBe(0);
+    });
+
+    it('should dial under a sticky level others can write, as in /tmp', async () => {
+      const shared = join(base, 'shared');
+      const dir = join(shared, 'd');
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(shared, 0o1777);
+
+      expect(await dial(await listenIn(dir))).toBeNull();
+    });
+
+    it('should report a directory that is gone as ENOENT', async () => {
+      expect((await dial(join(base, 'gone', 'd.sock')))?.code).toBe('ENOENT');
+    });
+
+    (process.getuid?.() === 0 ? it.skip : it)(
+      'should keep the errno when the directory cannot be looked into',
+      async () => {
+        const locked = join(base, 'locked');
+        mkdirSync(join(locked, 'sockets'), { recursive: true });
+        chmodSync(locked, 0o000);
+
+        try {
+          expect((await dial(join(locked, 'sockets', 'd.sock')))?.code).toBe(
+            'EACCES'
+          );
+        } finally {
+          chmodSync(locked, 0o700);
+        }
+      }
+    );
+  }
+);
 
 describe('serializeWithFallback', () => {
   // JSON.stringify throws on a BigInt; v8 serializes it fine.
@@ -95,44 +231,90 @@ describe('serializeWithFallback', () => {
     const circularWithFunction: any = { fn: () => {} };
     circularWithFunction.self = circularWithFunction;
 
-    expect(() => serializeWithFallback(circularWithFunction, 'json')).toThrow(
-      'could not be cloned'
+    let error: Error;
+    try {
+      serializeWithFallback(circularWithFunction, 'json');
+    } catch (e) {
+      error = e;
+    }
+
+    expect(error.message).toContain(
+      'Data could not be serialized using either json or v8 serialization.'
     );
+    expect(error.message).toMatch(
+      /json failed with: TypeError: Converting circular structure[\s\S]*\n\s+at /
+    );
+    expect(error.message).toMatch(
+      /v8 failed with: Error: .* could not be cloned\.\n\s+at /
+    );
+    expect((error.cause as Error).message).toContain('could not be cloned');
   });
 });
 
 describe('serialize', () => {
-  const jsonHostile = { value: 1n };
-
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
-  it('does not fall back when a format is forced', () => {
-    // `processInBackground` forces JSON because its payloads cannot be cloned
-    // by v8 - silently switching formats there would trade one failure for
-    // another, less obvious one.
-    expect(() => serialize(jsonHostile, 'json')).toThrow(
-      'Do not know how to serialize a BigInt'
-    );
-    expect(() => serialize({ fn: () => {} }, 'v8')).toThrow(
-      'could not be cloned'
-    );
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
-  it('honours a forced format when the v8 serializer is enabled', () => {
-    const previous = process.env.NX_USE_V8_SERIALIZER;
-    process.env.NX_USE_V8_SERIALIZER = 'true';
+  it('uses JSON by default', () => {
+    expect(serialize({ a: 1 }).toString('utf8')).toBe('{"a":1}');
+  });
 
-    try {
-      expect(serialize({ a: 1 }, 'json').toString('utf8')).toBe('{"a":1}');
-    } finally {
-      if (previous === undefined) {
-        delete process.env.NX_USE_V8_SERIALIZER;
-      } else {
-        process.env.NX_USE_V8_SERIALIZER = previous;
+  it('uses v8 when the binary serializer is enabled', () => {
+    vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
+
+    expect(v8_deserialize(serialize({ a: 1 }))).toEqual({ a: 1 });
+  });
+
+  it('falls back to v8 when JSON cannot represent the data', () => {
+    expect(v8_deserialize(serialize({ value: 1n }))).toEqual({ value: 1n });
+  });
+
+  describe('under NX_NATIVE_EXPERIMENT', () => {
+    beforeEach(() => {
+      vi.stubEnv('NX_NATIVE_EXPERIMENT', 'true');
+    });
+
+    it('uses MessagePack when the binary serializer is enabled', () => {
+      vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
+
+      const payload = serialize({ a: 1 });
+      expect(payload[0]).toBe(MESSAGE_PACK_MARKER);
+      expect(decodeMessagePack(payload)).toEqual({ a: 1 });
+    });
+
+    it('falls back to MessagePack when JSON cannot represent the data', () => {
+      const payload = serialize({ value: 1n });
+      expect(payload[0]).toBe(MESSAGE_PACK_MARKER);
+      expect(decodeMessagePack(payload)).toEqual({ value: 1n });
+    });
+
+    it('writes an unpaired surrogate as U+FFFD rather than fall back to JSON', () => {
+      vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
+
+      const payload = serialize({ value: 1n, path: 'a\uD800b' });
+
+      expect(payload[0]).toBe(MESSAGE_PACK_MARKER);
+      expect(decodeMessagePack(payload)).toEqual({
+        value: 1n,
+        path: 'a\uFFFDb',
+      });
+    });
+
+    it('does not fall back to JSON, which a MessagePack client cannot read', () => {
+      let deep: unknown = 'leaf';
+      for (let i = 0; i < 600; i++) {
+        deep = [deep];
       }
-    }
+
+      expect(() => serializeWithFallback(deep, 'msgpack')).toThrow(
+        /could not be serialized using msgpack/
+      );
+    });
   });
 });
 
@@ -143,21 +325,10 @@ describe('sendMessage', () => {
       write: (data: Buffer) => writes.push(data),
     } as unknown as Socket;
 
-    sendMessage(socket, { a: 1 }, 'json');
+    sendMessage(socket, { a: 1 });
 
     const [header, payload] = writes;
     expect(header.toString('ascii')).toBe(`NX_MSG_${payload.length}:`);
     expect(payload.toString('utf8')).toBe('{"a":1}');
-  });
-
-  it('passes the forced format through to the serializer', () => {
-    const writes: Buffer[] = [];
-    const socket = {
-      write: (data: Buffer) => writes.push(data),
-    } as unknown as Socket;
-
-    sendMessage(socket, { a: 1 }, 'v8');
-
-    expect(writes[1][0]).toBe(0xff);
   });
 });

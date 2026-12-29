@@ -1,0 +1,8 @@
+import { BootstrapContext, bootstrapApplication } from '@angular/platform-browser';
+import { <%= appSymbolName %> } from './app/<%= appFileName %>';
+import { config } from './app/app.config.server';
+
+const bootstrap = (context: BootstrapContext) =>
+  bootstrapApplication(<%= appSymbolName %>, config, context);
+
+export default bootstrap;

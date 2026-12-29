@@ -21,8 +21,8 @@ import { connect, Server, Socket } from 'net';
 import { unlinkSync } from 'fs';
 import {
   consumeMessagesFromSocket,
-  writeMessage,
   parseMessage,
+  writeMessage,
 } from '../utils/consume-messages-from-socket';
 import { Serializable } from 'child_process';
 import { isWindows, sendMessage } from '../daemon/socket-utils';
@@ -41,7 +41,12 @@ function cleanupSocketFile(path: string): void {
 }
 
 export interface PseudoIPCMessage {
-  type: 'TO_CHILDREN_FROM_PARENT' | 'TO_PARENT_FROM_CHILDREN' | 'CHILD_READY';
+  type:
+    | 'TO_CHILDREN_FROM_PARENT'
+    | 'TO_PARENT_FROM_CHILDREN'
+    | 'CHILD_READY'
+    // From the native orchestrator: `child.disconnect()`
+    | 'DISCONNECT_CHILD';
   id: string | undefined;
   message: Serializable;
 }
@@ -95,8 +100,9 @@ export class PseudoIPCServer {
             }
           } else if (type === 'CHILD_READY') {
             const childId = message as string;
-            if (this.childReadyMap.has(childId)) {
-              this.childReadyMap.get(childId)();
+            const resolveChildReady = this.childReadyMap.get(childId);
+            if (resolveChildReady) {
+              resolveChildReady();
             }
           }
         },
@@ -154,33 +160,39 @@ export class PseudoIPCServer {
 }
 
 export class PseudoIPCClient {
-  private socket: Socket | undefined = connect(this.path);
+  private readonly socket: Socket = connect(this.path);
 
   constructor(private path: string) {}
 
+  // Always JSON, which the native orchestrator reads: a message came over
+  // Node's IPC as JSON anyway
+  private send(message: Partial<PseudoIPCMessage>) {
+    writeMessage(this.socket, Buffer.from(JSON.stringify(message)));
+  }
+
   sendMessageToParent(message: Serializable) {
-    sendMessage(this.socket, { type: 'TO_PARENT_FROM_CHILDREN', message });
+    this.send({ type: 'TO_PARENT_FROM_CHILDREN', message });
   }
 
   notifyChildIsReady(id: string) {
-    sendMessage(this.socket, {
-      type: 'CHILD_READY',
-      message: id,
-    } as PseudoIPCMessage);
+    this.send({ type: 'CHILD_READY', message: id });
   }
 
   onMessageFromParent(
     forkId: string,
     onMessage: (message: Serializable) => void,
     onClose: () => void = () => {},
-    onError: (err: Error) => void = (err) => {}
+    onError: (err: Error) => void = (err) => {},
+    onDisconnect: () => void = () => {}
   ) {
     this.socket.on(
       'data',
       consumeMessagesFromSocket(async (rawMessage) => {
         const { id, type, message } =
           parseMessage<PseudoIPCMessage>(rawMessage);
-        if (type === 'TO_CHILDREN_FROM_PARENT') {
+        if (type === 'DISCONNECT_CHILD') {
+          onDisconnect();
+        } else if (type === 'TO_CHILDREN_FROM_PARENT') {
           if (id && id === forkId) {
             onMessage(message);
           } else if (id === undefined) {
@@ -196,7 +208,18 @@ export class PseudoIPCClient {
     return this;
   }
 
+  unref() {
+    this.socket?.unref();
+    return this;
+  }
+
   close() {
     this.socket?.destroy();
+  }
+
+  /** Calls `done` once what was sent is written */
+  end(done: () => void) {
+    if (this.socket.destroyed) done();
+    else this.socket.end(done);
   }
 }

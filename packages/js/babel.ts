@@ -1,6 +1,5 @@
 import { dirname } from 'path';
 import { parse } from 'semver';
-import { logger } from '@nx/devkit';
 
 /*
  * Babel preset to provide TypeScript support and module/nomodule for Nx.
@@ -13,37 +12,37 @@ export interface NxWebBabelPresetOptions {
     legacy?: boolean;
   };
   loose?: boolean;
-  /** @deprecated Use `loose` option instead of `classProperties.loose`
-   */
-  classProperties?: {
-    loose?: boolean;
-  };
+}
+
+interface NxBabelCaller {
+  isModern?: boolean;
+  isTest?: boolean;
+  isNxPackage?: boolean;
+  emitDecoratorMetadata?: boolean;
 }
 
 module.exports = function (api: any, options: NxWebBabelPresetOptions = {}) {
   api.assertVersion(7);
 
-  const isModern = api.caller((caller) => caller?.isModern);
-
-  // use by @nx/cypress react component testing to prevent core js build issues
-  const isTest = api.caller((caller) => caller?.isTest);
-
-  // This is set by `@nx/rollup:rollup` executor
-  const isNxPackage = api.caller((caller) => caller?.isNxPackage);
-
-  const emitDecoratorMetadata = api.caller(
-    (caller) => caller?.emitDecoratorMetadata ?? true
+  const isModern = api.caller(
+    (caller: NxBabelCaller | undefined) => caller?.isModern
   );
 
-  // Determine settings  for `@babel//babel-plugin-transform-class-properties`,
-  // so that we can sync the `loose` option with `@babel/preset-env`.
-  // TODO(v21): Remove classProperties since it's no longer needed, now that the class props transform is in preset-env.
-  const loose = options.classProperties?.loose ?? options.loose ?? true;
-  if (options.classProperties) {
-    logger.warn(
-      `Use =\`loose\` option instead of \`classProperties.loose\`. The \`classProperties\` option will be removed in Nx 20`
-    );
-  }
+  // use by @nx/cypress react component testing to prevent core js build issues
+  const isTest = api.caller(
+    (caller: NxBabelCaller | undefined) => caller?.isTest
+  );
+
+  // This is set by `@nx/rollup:rollup` executor
+  const isNxPackage = api.caller(
+    (caller: NxBabelCaller | undefined) => caller?.isNxPackage
+  );
+
+  const emitDecoratorMetadata = api.caller(
+    (caller: NxBabelCaller | undefined) => caller?.emitDecoratorMetadata ?? true
+  );
+
+  const loose = options.loose ?? true;
 
   const plugins = [
     !isNxPackage
@@ -122,7 +121,7 @@ module.exports = function (api: any, options: NxWebBabelPresetOptions = {}) {
 };
 
 function createBabelPresetEnvOptions(
-  useBuiltIns: string | boolean,
+  useBuiltIns: string | boolean | undefined,
   isModern: boolean,
   loose: boolean
 ) {
@@ -152,7 +151,11 @@ function findCoreJsVersion(): string | null {
   try {
     // nx-ignore-next-line
     const v = require('core-js/package.json').version;
-    const { major, minor } = parse(v);
+    const parsed = parse(v);
+    if (!parsed) {
+      return null;
+    }
+    const { major, minor } = parsed;
     return `${major}.${minor}`;
   } catch (e) {
     return null;

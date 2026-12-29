@@ -1,6 +1,7 @@
 use crate::native::glob::{NxGlobSet, build_glob_set};
 use crate::native::project_graph::types::{Project, ProjectGraph};
 use hashbrown::HashSet;
+use napi::bindgen_prelude::External;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -15,13 +16,14 @@ enum ProjectPatternType {
     Directory,
     Unlabeled,
 }
-impl From<&str> for ProjectPatternType {
-    fn from(value: &str) -> Self {
-        match value {
-            "name" => ProjectPatternType::Name,
-            "tag" => ProjectPatternType::Tag,
-            "directory" => ProjectPatternType::Directory,
-            _ => ProjectPatternType::Unlabeled,
+impl ProjectPatternType {
+    fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "name" => Some(ProjectPatternType::Name),
+            "tag" => Some(ProjectPatternType::Tag),
+            "directory" => Some(ProjectPatternType::Directory),
+            "unlabeled" => Some(ProjectPatternType::Unlabeled),
+            _ => None,
         }
     }
 }
@@ -112,6 +114,33 @@ pub fn find_matching_projects<'a>(
     Ok(matched_projects.iter().copied().collect())
 }
 
+/// The patterns that select no project when matched alone, as the task hasher
+/// checks an `always` input. `!` patterns are skipped.
+pub fn find_unmatched_patterns<'a>(
+    patterns: &[&'a str],
+    project_graph: &ProjectGraph,
+) -> anyhow::Result<Vec<&'a str>> {
+    let mut unmatched = vec![];
+    for pattern in patterns.iter().filter(|p| !p.starts_with('!')) {
+        if find_matching_projects(&[*pattern], project_graph)?.is_empty() {
+            unmatched.push(*pattern);
+        }
+    }
+    Ok(unmatched)
+}
+
+#[napi]
+pub fn unmatched_project_patterns(
+    project_graph: &External<Arc<ProjectGraph>>,
+    patterns: Vec<String>,
+) -> anyhow::Result<Vec<String>> {
+    let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
+    Ok(find_unmatched_patterns(&patterns, project_graph)?
+        .into_iter()
+        .map(String::from)
+        .collect())
+}
+
 fn parse_string_pattern<'a>(
     pattern: &'a str,
     projects: &HashMap<String, Project>,
@@ -137,10 +166,17 @@ fn parse_string_pattern<'a>(
         let index_of_first_separator =
             index_of_first_potential_separator.expect("separator was already checked");
         let (prefix, value) = pattern.split_at(index_of_first_separator);
-        ProjectPattern {
-            exclude: is_exclude,
-            pattern_type: prefix.into(),
-            value: &value[1..],
+        match ProjectPatternType::from_label(prefix) {
+            Some(pattern_type) => ProjectPattern {
+                exclude: is_exclude,
+                pattern_type,
+                value: &value[1..],
+            },
+            None => ProjectPattern {
+                exclude: is_exclude,
+                pattern_type: ProjectPatternType::Unlabeled,
+                value: pattern,
+            },
         }
     }
 }
@@ -263,6 +299,7 @@ mod tests {
             .iter()
             .map(|(name, root, tags)| {
                 let project = Project {
+                    target_groups: None,
                     root: root.to_string(),
                     named_inputs: None,
                     tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
@@ -299,5 +336,25 @@ mod tests {
         assert_eq!(matching(&["directory:libs/b("], &graph), ["b"]);
         assert!(matching(&["name:a("], &graph).is_empty());
         assert!(matching(&["c("], &graph).is_empty());
+    }
+
+    #[test]
+    fn an_unknown_prefix_is_part_of_the_pattern() {
+        let graph = graph(&[
+            ("dev.nx.maven:core", "maven/core", &[]),
+            ("dev.nx.maven:plugin", "maven/plugin", &[]),
+            (":gradle-lib", "gradle/lib", &[]),
+            ("app", "apps/app", &[]),
+        ]);
+        assert_eq!(
+            matching(&["dev.nx.maven:*"], &graph),
+            ["dev.nx.maven:core", "dev.nx.maven:plugin"]
+        );
+        assert_eq!(
+            matching(&["*", "!dev.nx.maven:*"], &graph),
+            [":gradle-lib", "app"]
+        );
+        assert_eq!(matching(&[":gradle-*"], &graph), [":gradle-lib"]);
+        assert!(matching(&["typo:app"], &graph).is_empty());
     }
 }

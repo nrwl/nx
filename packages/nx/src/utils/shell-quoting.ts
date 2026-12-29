@@ -21,6 +21,13 @@
 const SHELL_META_CHARS = /[|&;<>()$`\\!"'*?[\]{}~#\s]/;
 
 /**
+ * A line break ends a cmd.exe command line whatever the quoting, so no quoted
+ * run can carry one. POSIX single quotes hold a newline fine, which is why the
+ * refusal in `quoteShellArg` is Windows-only.
+ */
+export const LINE_BREAK = /[\r\n]/;
+
+/**
  * Check if a string contains shell metacharacters that require quoting.
  * These characters have special meaning in shell and would be interpreted
  * incorrectly if not quoted (e.g., | for pipe, & for background, etc.)
@@ -52,10 +59,16 @@ export function isAlreadyQuoted(str: string): boolean {
  * @throws on Windows when the argument contains a double quote, which ends that
  * run, since cmd.exe recognizes no backslash escape. Carrying one means
  * caret-escaping every metacharacter instead, doubled for a `.cmd` shim, which
- * this path does not implement.
+ * this path does not implement. Also throws on a line break, which ends the
+ * command line itself and so survives no quoting at all.
  */
 export function quoteShellArg(arg: string): string {
   const isWindows = process.platform === 'win32';
+  if (isWindows && LINE_BREAK.test(arg)) {
+    throw new Error(
+      `Cannot safely pass ${arg} to cmd.exe as a single argument: a line break inside it would end the command line and leave the rest of the argument to be read as commands. Remove the line break and run the command again.`
+    );
+  }
   if (isWindows && arg.includes('"')) {
     throw new Error(
       `Cannot safely pass ${arg} to cmd.exe as a single argument: a double quote inside it would end the quoting and leave the rest of the argument to be read as commands. Remove the double quote and run the command again.`
@@ -75,4 +88,28 @@ export function quoteShellArg(arg: string): string {
       // so they have to be doubled to survive as themselves.
       `"${arg.replace(/(\\+)$/, '$1$1')}"`
     : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+
+export function wrapArgIntoQuotesIfNeeded(arg: string): string {
+  if (arg.startsWith('--') && arg.includes('=')) {
+    // Split only on first '=' to handle values containing '='
+    const eqIndex = arg.indexOf('=');
+    const key = arg.substring(0, eqIndex);
+    const value = arg.substring(eqIndex + 1);
+    if (needsShellQuoting(value) && !isAlreadyQuoted(value)) {
+      return `${key}=${wrapInDoubleQuotes(value)}`;
+    }
+    return arg;
+  } else if (needsShellQuoting(arg) && !isAlreadyQuoted(arg)) {
+    return wrapInDoubleQuotes(arg);
+  } else {
+    return arg;
+  }
+}
+
+function wrapInDoubleQuotes(value: string): string {
+  // Backslashes before a quote or the closing quote would escape it, so
+  // double them to keep them literal.
+  const escaped = value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  return `"${escaped}"`;
 }

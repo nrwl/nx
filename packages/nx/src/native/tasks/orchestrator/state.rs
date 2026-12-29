@@ -1,0 +1,93 @@
+use super::*;
+
+/// What the host knows about a task up front, so the schedule never waits on JS
+#[derive(Clone)]
+pub struct TaskStatic {
+    /// `getExecutorForTask`, or why it threw
+    pub batch_info: Result<(bool, bool), String>,
+    pub has_ready_when_config: bool,
+    /// `hashTaskOverrides`
+    pub overrides_hash: String,
+    /// `hashTaskCommand`, set when the task has no custom hasher and may hash in Rust
+    pub command_hash: Option<String>,
+    /// `getOwnerTargetForTask`, where it found an atomized target group
+    pub env_owner_target: Option<(String, Option<String>)>,
+    /// Whether its output streams as it comes, for its output style
+    pub stream_output: bool,
+    /// The options `runTask` combines for a run-commands task, as JSON
+    pub run_commands_options: Option<String>,
+    /// The message its fork waits for, for any task that runs something
+    pub fork_message: Option<String>,
+    /// `!pipeOutputCapture`: under `NX_NATIVE_COMMAND_RUNNER=false`, its fork
+    /// writes its own output
+    pub direct_output: bool,
+    /// What `getReadyWhenInputs` reads, unless its overrides failed to stringify
+    pub ready_when: Option<Arc<ReadyWhenInputs>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OrchestratorConfig {
+    /// Where spawned tasks' pids go for process metrics
+    pub task_processes: Option<TaskProcessRegistrar>,
+    pub notify_task_pids: bool,
+    pub parallel: usize,
+    pub bail: bool,
+    /// `skipNxCache` is unset or false
+    pub do_not_skip_cache: bool,
+    /// `captureStderr`
+    pub capture_stderr: bool,
+    pub tui_enabled: bool,
+    /// `isCI()`
+    pub ci: bool,
+    /// `printsTaskOutput(resolvedOutputStyle)`: the style is not `summary`
+    pub prints_task_output: bool,
+    /// `printsFullTaskOutput`, as the batch fold reads it
+    pub prints_full_task_output: bool,
+    /// `shouldGroupBatchOutput()`
+    pub group_batch_output: bool,
+    /// `PseudoTerminal.isSupported()` and `NX_NATIVE_COMMAND_RUNNER` allow a pty
+    pub pty_supported: bool,
+    /// `picocolors`' `isColorSupported` in the host
+    pub color_supported: bool,
+    pub workspace_root: std::path::PathBuf,
+    pub process_env: ProcessEnv,
+    /// Something subscribes to task hash inputs, in `task_io`
+    pub collect_task_inputs: bool,
+    pub cache_failures: bool,
+    pub batch_option: Option<bool>,
+    pub initiating_task_ids: HashSet<String>,
+    /// `initiatingTasks` as given, not expanded through noops
+    pub initiating_tasks: HashSet<String>,
+    /// `initiatingProject`, without which a streamed fork gets no pty
+    pub initiating_project: Option<String>,
+    /// The socket for ready signals, or why JS could not make one; `None`
+    /// fails a signal check
+    pub ready_signal_socket: Option<Result<String, String>>,
+    pub hashing_deferred_task_ids: HashSet<String>,
+    /// Probed producers by task id, read from the full graph
+    pub probed_producers: HashMap<String, Vec<String>>,
+    /// `getReadyProducerIds` for each task, from the full graph
+    pub ready_producers: HashMap<String, Vec<String>>,
+    /// The readyWhen of producers outside this graph that tasks here wait on
+    pub producer_ready_whens: HashMap<String, ProducerReadyWhen>,
+    /// Producers anything in the full graph waits on (`hasReadyWaiter`)
+    pub waited_producers: HashSet<String>,
+    /// Producers in `ready_producers` whose check may report a URL
+    pub ready_url_producers: HashSet<String>,
+    /// Children this thread spawned, shared with the JS thread's exit hook
+    pub live_pids: LivePids,
+    /// The TUI, for pty tasks spawned here
+    pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
+    /// `process.execPath`
+    pub exec_path: String,
+    /// `forkedNodeArgv(cli)`, through `fork.js` on Windows, which forked
+    /// executors run
+    pub fork_argv: Vec<String>,
+    /// Where forked executors run
+    pub fork_cwd: String,
+    pub batch_worker: Option<BatchWorker>,
+}
+
+pub(super) type SharedHash = Shared<LocalBoxFuture<'static, Result<Option<String>, String>>>;
+pub(super) type SharedUnit = Shared<LocalBoxFuture<'static, ()>>;
+pub(super) type SharedCleanup = Shared<LocalBoxFuture<'static, Result<(), String>>>;

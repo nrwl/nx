@@ -43,7 +43,7 @@ describe('handleHashTasks', () => {
       dependencies: {},
       continuousDependencies: {},
     },
-    perTaskEnvs: {},
+    taskEnvs: { envs: [{ CI: 'true' }], envIndexByTask: { 'a:build': 0 } },
     cwd: '/w',
     collectInputs: false,
   };
@@ -105,7 +105,7 @@ describe('handleHashTasks', () => {
     expect(hashTasks).toHaveBeenLastCalledWith(
       base.tasks,
       base.taskGraph,
-      base.perTaskEnvs,
+      { 'a:build': { CI: 'true' } },
       base.cwd,
       false,
       undefined

@@ -56,7 +56,7 @@ The configuration directory must also contain a `package.json` or `project.json`
 
 ### View inferred tasks
 
-To view inferred tasks for a project, open the [project details view](/docs/concepts/mental-model#inferred-tasks) in Nx Console or run `nx show project my-project --web` in the command line.
+To view inferred tasks for a project, open the [project details view](/docs/features/run-tasks#inferred-tasks) in Nx Console or run `nx show project my-project --web` in the command line.
 
 ### @nx/playwright configuration
 
@@ -88,18 +88,51 @@ The Playwright docs suggest setting `reuseExistingServer` to `!process.env.CI`.
 Set it to `true` instead, since Nx already runs the web server as a task dependency.
 With `false`, Nx skips that task and Playwright starts its own server inside each Playwright task.
 
-If that `webServer` also sets a `port` or `url`, Nx infers an extra task, named
-`<targetName>--wait-for-webserver` (`e2e--wait-for-webserver` by default), that waits for the
-server to be ready.
-The atomized CI tasks share that task when it would wait for the same servers, depend on the
-same serve tasks, and load the same env files.
-Otherwise they get their own `<ciTargetName>--wait-for-webserver` task.
-Playwright then finds the server already running and reuses it.
+The Playwright tasks wait for the serve task's [`readyWhen` check](/docs/reference/project-configuration#wait-for-a-continuous-task-to-be-ready) before Playwright starts, so Playwright finds the server running and reuses it.
+The Vite, webpack, Rspack, Rsbuild, Angular, Next.js, Expo, Nuxt, React Router, React Native, and Storybook plugins infer `readyWhen` on the server targets they can check.
+Generated Angular dev server, Angular Storybook, and `@nx/web:file-server` targets set it too.
+So do the Next.js `serve-custom-server` target and the `serve` target of generated Express, Fastify, Koa, and NestJS apps.
+A `storybook dev` target without a set port counts as ready once it has started, and an Angular Storybook target waits for its port.
+For the details, see [wait for Storybook to be ready](/docs/technologies/test-tools/storybook/introduction#wait-for-storybook-to-be-ready).
+The tasks get the address the server reported in the `NX_READY_URL` environment variable, which
+generated Playwright configs use for `baseURL` and `webServer.url`.
+To make another serve target report readiness, see [signal readiness from the task](/docs/reference/project-configuration#signal-readiness-from-the-task).
 
-The `webServerTimeout` option sets how long, in milliseconds, that task waits before failing.
-Set the `waitForWebServer` option to `false` to opt out of that task.
-For the `webServer` shapes Nx leaves to Playwright and for how Nx caches and re-infers the server
-address, see [Playwright web server readiness](/docs/kb/playwright-web-server-readiness).
+For the `webServer` shapes Nx leaves to Playwright, see [Playwright web server readiness](/docs/kb/playwright-web-server-readiness).
+
+{% aside type="caution" title="Serve targets without a readyWhen" %}
+A serve target without a `readyWhen`, such as a `run-commands` server or a community executor, counts as ready as soon as it starts.
+Playwright then probes the server once, and when the probe misses it starts the server itself, next to the one Nx started, which fails with `EADDRINUSE` or runs a second copy on another port.
+Set `readyWhen` on that target, or set the `waitForWebServer` plugin option to `true` to infer a `<targetName>--wait-for-webserver` task that probes the server's `port` or `url` before the tests run, as earlier versions did.
+The same applies when `waitForServerReady` is `false`, which the Nx 24 beta migrations wrote: remove it, or turn `waitForWebServer` on.
+{% /aside %}
+
+To start the Playwright tasks as soon as the serve task starts instead, set the `waitForServerReady` plugin option to `false`.
+`waitForServerReady`, `waitForWebServer`, `webServerTimeout`, and the `@nx/playwright:wait-for-webserver` executor are deprecated and will be removed in Nx 25.
+
+In a Playwright config you wrote yourself, pass the address through `getReadyUrl` from `@nx/devkit`
+for both `baseURL` and `webServer.url`.
+It returns the address unchanged when Nx reports none, and otherwise moves it to the reported port:
+
+```ts
+// apps/myapp-e2e/playwright.config.ts
+import { defineConfig } from '@playwright/test';
+import { getReadyUrl, workspaceRoot } from '@nx/devkit';
+
+const baseURL = getReadyUrl('http://localhost:4200');
+
+export default defineConfig({
+  use: { baseURL },
+  webServer: {
+    command: 'npx nx run myapp:serve',
+    url: baseURL,
+    reuseExistingServer: true,
+    cwd: workspaceRoot,
+  },
+});
+```
+
+With `webServer.url` set the same way, Playwright reuses the server Nx started instead of starting another.
 
 ### Splitting E2E tests
 
@@ -109,7 +142,98 @@ The `ciTargetName` task uses the [Atomizer](/docs/kb/split-e2e-tasks).
 
 Both options accept task names as strings. To run the non-atomized suite in CI, invoke the `targetName` task (the default is `e2e`) instead of the `ciTargetName` task.
 
+An atomized task reruns when the app, any project the app depends on, or any test file changes.
+To scope it to the code its test file exercises, see
+[skip unaffected split e2e tests](/docs/kb/skip-unaffected-e2e-tests).
+
 Use `include` and `exclude` glob patterns on the plugin entry to scope inference. A [target defaults](/docs/reference/nx-json#target-defaults) `plugin` filter must use the exact identifier `@nx/playwright/plugin`.
+
+### Installing browsers
+
+The plugin infers one `playwright-install` task on the workspace root.
+Every `e2e` task and atomized task depends on it, so the browsers are in place before the tests
+start.
+If the install fails, the tests don't run.
+
+The task downloads all the default Playwright browsers.
+To download fewer, list the ones your tests use in the `installBrowsers` plugin option:
+
+```json frame="none"
+// nx.json
+{
+  "plugins": [
+    {
+      "plugin": "@nx/playwright/plugin",
+      "options": {
+        "installBrowsers": {
+          "browsers": ["chromium", "firefox"]
+        }
+      }
+    }
+  ]
+}
+```
+
+The option is an object with these keys:
+
+- `targetName` sets the task name.
+  The default is `playwright-install`.
+- `browsers` lists the browsers to install by their `playwright install` names.
+  The default is all the default Playwright browsers.
+- `withDeps` controls the system packages the browsers need.
+  The default is `true` on Linux in CI and `false` elsewhere.
+- `onlyShell` installs only the Chromium headless shell, as `playwright install --only-shell` does.
+  Use it when your tests run Chromium headless.
+  The default is `false`.
+  It needs Playwright 1.49 or later.
+
+Plugin entries with the same task name share one task, so give them the same `installBrowsers` value.
+When the projects of one entry need other browsers or system packages, set a different `targetName`
+in that entry to give them their own task.
+
+Set `installBrowsers` to `false` to stop inferring the task.
+Do that when your tests only use a browser Playwright doesn't download, such as Google Chrome or a
+remote browser.
+If you migrated your workspace from a version before Nx 24.2, the migration set the option to `false`
+so your workspace keeps installing the browsers as before.
+With the [agentic flow](/docs/features/automate-updating-dependencies), an AI agent then checks how
+your CI installs the browsers.
+The agent turns the task back on only when your workspace has no CI configuration, when your CI
+runs no Playwright tasks, or when the task would install the same browsers as your CI.
+In the last case, the agent also sets `browsers`, `withDeps`, and `onlyShell` to match your CI.
+If the option is still `false` and you want Nx to install the browsers, remove it.
+
+The task runs the Playwright version installed at the workspace root, so your e2e projects need to
+use that version.
+It isn't cached, and Playwright downloads nothing when the browsers are already installed.
+By default, the task keeps unused browser versions.
+Set `PLAYWRIGHT_SKIP_BROWSER_GC=0` to let Playwright remove them.
+
+The task reads environment variables from the shell and from the `.env` files at the workspace root.
+It doesn't read the `.env` files of your e2e projects.
+Set `PLAYWRIGHT_BROWSERS_PATH`, as an absolute path, and any proxy or download host in the shell or in
+the root `.env`, so the install and the tests use the same values.
+The task skips the install in these cases:
+
+- `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD` is set.
+- On Linux and macOS, the user running it can't write to the browsers folder.
+
+On Linux in CI, the task first installs the system packages, as `playwright install --with-deps` does.
+From Playwright 1.60, it doesn't run apt when Playwright finds every package installed.
+It skips the packages in these cases:
+
+- The CI user has no root or passwordless sudo, so Playwright would ask for a password.
+- The Playwright version is older than 1.60 and can't check which packages are missing.
+
+To run apt in those cases too, set `withDeps` to `true`.
+That also installs the packages on developer machines, where Playwright may ask for a password.
+You can keep `playwright install --with-deps` in your CI workflow instead.
+Keep it on Windows Server, where it installs the `Server-Media-Foundation` feature for Chromium and
+the task doesn't by default.
+
+A `dependsOn` list you set for the Playwright tasks in `targetDefaults` or in a project
+configuration replaces the inferred one, install task included, unless it contains the
+[spread token](/docs/reference/project-configuration#spread-token).
 
 ## E2E testing
 
@@ -134,6 +258,58 @@ Pass `--webServerCommand` and `--webServerAddress` to skip the prompts.
 ```shell
 nx g @nx/playwright:configuration --project=your-app-name --webServerCommand="npx nx serve your-project-name" --webServerAddress="http://localhost:4200"
 ```
+
+### Choosing the web server per environment
+
+Most application generators pass two servers to the Playwright configuration: the dev server for
+local runs and a production build for CI.
+The generated config reads the `CI` environment variable and picks between them.
+
+```ts frame="none"
+import { getReadyUrl, workspaceRoot } from '@nx/devkit';
+
+const isCI = !!process.env['CI'];
+// getReadyUrl moves the address to the port the server task reported.
+const webServerAddress = getReadyUrl(
+  isCI ? 'http://localhost:4300' : 'http://localhost:4200'
+);
+
+export default defineConfig({
+  // ... rest of the config
+  webServer: {
+    command: isCI
+      ? 'npx nx run <your-app-name>:preview'
+      : 'npx nx run <your-app-name>:dev',
+    url: webServerAddress,
+    reuseExistingServer: true,
+    cwd: workspaceRoot,
+  },
+});
+```
+
+The dev server avoids a rebuild on every change, and the CI run tests the output you ship.
+
+These applications run against the dev server in CI as well:
+
+- React applications that use React Router (`--useReactRouter`)
+- Expo applications
+
+Web applications generated with `--bundler=none` have no dev server, so they run against
+`serve-static` locally as well.
+
+Pass `--ciWebServerCommand` and `--ciWebServerAddress` to choose the CI side yourself.
+Each one defaults to its local counterpart, so leaving both unset generates a config with a single
+server.
+
+```shell
+nx g @nx/playwright:configuration --project=<your-app-name> --webServerCommand="npx nx run <your-app-name>:dev" --webServerAddress="http://localhost:4200" --ciWebServerCommand="npx nx run <your-app-name>:preview" --ciWebServerAddress="http://localhost:4300"
+```
+
+The inferred Playwright targets include the `CI` environment variable in their inputs, so local and
+CI runs don't share cached results.
+An `inputs` list you set for these targets in `targetDefaults` or in a project configuration
+replaces the inferred inputs unless it contains `"..."`.
+Add `{ "env": "CI" }` to that list, or add `"..."` to keep the inferred inputs.
 
 ### Testing applications
 
@@ -160,7 +336,7 @@ terminal. Test output such as reports, screenshots, and videos will be accessibl
 If a test passes and fails without a code change, use the [flaky Playwright test guide](/docs/technologies/test-tools/playwright/guides/flaky-tests) to reproduce the failure, inspect its trace, and fix its cause.
 
 {% aside type="note" title="Output Caching" %}
-If changing the output directory or report output, make sure to update the [target outputs](/docs/concepts/how-caching-works#what-is-cached) so the artifacts are correctly cached
+If changing the output directory or report output, make sure to update the [target outputs](/docs/features/cache-task-results#what-nx-caches) so the artifacts are correctly cached
 {% /aside %}
 
 ### Watching for changes
@@ -266,10 +442,10 @@ By default Nx, provides a `nxE2EPreset` with predefined configuration for Playwr
 ```ts frame="none"
 import { defineConfig } from '@playwright/test';
 import { nxE2EPreset } from '@nx/playwright/preset';
-import { workspaceRoot } from '@nx/devkit';
+import { getReadyUrl, workspaceRoot } from '@nx/devkit';
 
 // For CI, you may want to set BASE_URL to the deployed application.
-const baseURL = process.env['BASE_URL'] || 'http://localhost:4200';
+const baseURL = process.env['BASE_URL'] || getReadyUrl('http://localhost:4200');
 
 /**
  * Read environment variables from file.
@@ -288,7 +464,6 @@ export default defineConfig({
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: 'on-first-retry',
   },
-  /* Run your local dev server before starting the tests */
   webServer: {
     command: 'npx nx serve <your-app-name>',
     url: baseURL,
@@ -298,31 +473,18 @@ export default defineConfig({
 });
 ```
 
-This preset sets up the `outputDir` and [HTML reporter](https://playwright.dev/docs/test-reporters#html-reporter) to output in `dist/.playwright/<path-to-project-root>` and sets up chromium, firefox, webkit browsers to be used a browser targets. If you want to use mobile and/or branded browsers you can pass those options into the preset function
-
-```ts frame="none"
-export default defineConfig({
-  ...nxE2EPreset(__filename, {
-    testDir: './e2e',
-    includeMobileBrowsers: true, // includes mobile Chrome and Safari
-    includeBrandedBrowsers: true, // includes Google Chrome and Microsoft Edge
-  }),
-  // other settings
-});
-```
+This preset sets up the `outputDir` and [HTML reporter](https://playwright.dev/docs/test-reporters#html-reporter) to output in `dist/.playwright/<path-to-project-root>`.
 
 If you want to override any settings within the `nxE2EPreset`, You can define them after the preset like so
 
 ```ts frame="none"
 const config = nxE2EPreset(__filename, {
   testDir: './e2e',
-  includeMobileBrowsers: true, // includes mobile Chrome and Safari
-  includeBrandedBrowsers: true, // includes Google Chrome and Microsoft Edge
 });
 export default defineConfig({
-  ...config
+  ...config,
   retries: 3,
-  reporters: [...config.reporters, /* other reporter settings */],
+  reporter: [...config.reporter /* other reporter settings */],
 });
 ```
 

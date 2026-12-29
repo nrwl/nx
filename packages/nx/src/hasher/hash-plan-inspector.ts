@@ -14,6 +14,7 @@ import {
   ProjectGraph as NativeProjectGraph,
 } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
+import { nativeTaskGraph } from './native-task-hasher-impl';
 import { createProjectRootMappings } from '../project-graph/utils/find-project-for-path';
 import { createTaskGraph } from '../tasks-runner/create-task-graph';
 import { splitArgsIntoNxArgsAndOverrides } from '../utils/command-line-utils';
@@ -23,7 +24,7 @@ import { workspaceRoot } from '../utils/workspace-root';
 export class HashPlanInspector {
   private readonly projectGraphRef: ExternalObject<NativeProjectGraph>;
   private planner: HashPlanner;
-  private inspector: NativeHashPlanInspector;
+  private inspector: NativeHashPlanInspector | undefined;
   private readonly nxJson: NxJsonConfiguration;
 
   constructor(
@@ -44,11 +45,22 @@ export class HashPlanInspector {
       map,
       false
     );
+    if (!externalReferences) {
+      throw new Error('Workspace context returned no external references.');
+    }
     this.inspector = new NativeHashPlanInspector(
       externalReferences.allWorkspaceFiles,
       externalReferences.projectFiles,
+      externalReferences.ignoredIndex,
       this.workspaceRootPath
     );
+  }
+
+  private getInspector(): NativeHashPlanInspector {
+    if (!this.inspector) {
+      throw new Error('HashPlanInspector.init() must be called first.');
+    }
+    return this.inspector;
   }
 
   /**
@@ -74,9 +86,12 @@ export class HashPlanInspector {
     // Generate task IDs for ALL tasks in the task graph (including dependencies)
     const taskIds = Object.keys(taskGraph.tasks);
 
-    const plansReference = this.planner.getPlansReference(taskIds, taskGraph);
+    const plansReference = this.planner.getPlansReference(
+      taskIds,
+      nativeTaskGraph(taskGraph)
+    );
 
-    return this.inspector.inspect(plansReference);
+    return this.getInspector().inspect(plansReference);
   }
 
   /**
@@ -109,7 +124,7 @@ export class HashPlanInspector {
       this.projectGraph,
       extraTargetDependencies,
       [project],
-      nxArgs.targets,
+      [target],
       nxArgs.configuration,
       overrides,
       excludeTaskDependencies
@@ -118,8 +133,11 @@ export class HashPlanInspector {
     // Generate task IDs for ALL tasks in the task graph (including dependencies)
     const taskIds = Object.keys(taskGraph.tasks);
 
-    const plansReference = this.planner.getPlansReference(taskIds, taskGraph);
-    return this.inspector.inspect(plansReference);
+    const plansReference = this.planner.getPlansReference(
+      taskIds,
+      nativeTaskGraph(taskGraph)
+    );
+    return this.getInspector().inspect(plansReference);
   }
 
   /**
@@ -150,14 +168,17 @@ export class HashPlanInspector {
       this.projectGraph,
       extraTargetDependencies,
       [project],
-      nxArgs.targets,
+      [target],
       nxArgs.configuration,
       overrides,
       excludeTaskDependencies
     );
 
     const taskIds = Object.keys(taskGraph.tasks);
-    const plansReference = this.planner.getPlansReference(taskIds, taskGraph);
-    return this.inspector.inspectInputs(plansReference);
+    const plansReference = this.planner.getPlansReference(
+      taskIds,
+      nativeTaskGraph(taskGraph)
+    );
+    return this.getInspector().inspectInputs(plansReference);
   }
 }

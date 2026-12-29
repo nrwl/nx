@@ -30,7 +30,8 @@ vi.mock('../execute-migration', () => ({
 
 const mockCommit = vi.fn();
 const mockCheckpoint = vi.fn();
-vi.mock('../migrate-commits', () => ({
+vi.mock('../migrate-commits', async () => ({
+  ...(await vi.importActual('../migrate-commits')),
   commitMigrationIfRequested: (...args: unknown[]) => mockCommit(...args),
   commitCheckpointBeforeMigrations: (...args: unknown[]) =>
     mockCheckpoint(...args),
@@ -41,6 +42,7 @@ const mockGetGitCurrentBranch = vi.fn();
 const mockGetGitRepositoryStatus = vi.fn();
 const mockGetLatestCommitSha = vi.fn();
 const mockGetPathCommitExposure = vi.fn();
+const mockGetPathHeadStatus = vi.fn();
 const mockGetWorkingTreeStatus = vi.fn();
 const mockIsAncestorCommit = vi.fn();
 const mockResetWorkingTree = vi.fn();
@@ -54,6 +56,7 @@ vi.mock('../../../utils/git-utils', async () => ({
   getLatestCommitSha: (...args: unknown[]) => mockGetLatestCommitSha(...args),
   getPathCommitExposure: (...args: unknown[]) =>
     mockGetPathCommitExposure(...args),
+  getPathHeadStatus: (...args: unknown[]) => mockGetPathHeadStatus(...args),
   getWorkingTreeStatus: (...args: unknown[]) =>
     mockGetWorkingTreeStatus(...args),
   // The gitignore fallback invoked at init consumes the boolean probe; keep it
@@ -109,7 +112,12 @@ import { output } from '../../../utils/output';
 import { nxVersion } from '../../../utils/versions';
 import { runStepHandoffPath } from '../agentic/handoff';
 import {
+  activeRunForClassic,
   activeRunToReplace,
+  deleteRunForStartFresh,
+  holdRunToContinue,
+  prepareSingleMigrationRun,
+  refuseNewRunAlongsideLiveRun,
   runOrchestratorInit,
   runOrchestratorReconcile,
   runOrchestratorResume,
@@ -180,6 +188,7 @@ describe('orchestrator', () => {
     mockGetGitRepositoryStatus.mockReset().mockReturnValue('git');
     mockGetLatestCommitSha.mockReset().mockReturnValue(null);
     mockGetPathCommitExposure.mockReset().mockReturnValue('ignored');
+    mockGetPathHeadStatus.mockReset().mockReturnValue('unknown');
     mockGetWorkingTreeStatus.mockReset().mockReturnValue('clean');
     mockIsAncestorCommit.mockReset().mockReturnValue(false);
     mockResetWorkingTree.mockReset();
@@ -297,6 +306,7 @@ describe('orchestrator', () => {
       validate?: boolean;
       gitRefAtInit?: string;
       issues?: MigrateRunIssue[];
+      singleMigration?: boolean;
     }
   ): string {
     const dir = runDir(root, runId);
@@ -332,6 +342,7 @@ describe('orchestrator', () => {
       commits: opts.commits ?? [],
       ...(opts.issues ? { issues: opts.issues } : {}),
       ...(opts.checkpointFailed ? { checkpointFailed: true } : {}),
+      ...(opts.singleMigration ? { singleMigration: true } : {}),
       analytics: {
         startEmitted: opts.startEmitted ?? true,
         completeEmitted: opts.completeEmitted ?? false,
@@ -339,6 +350,12 @@ describe('orchestrator', () => {
     };
     writeRunState(dir, state);
     return dir;
+  }
+
+  function runDirNames(): string[] {
+    return readdirSync(migrateRunsDir(root), { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name);
   }
 
   function handoffPathIn(dir: string, pkg: string, name: string): string {
@@ -659,6 +676,33 @@ describe('orchestrator', () => {
       expect(state.checkpointFailed).toBeUndefined();
     });
 
+    it('does not mark the run when only the uncommitted plan and prompt files remain', async () => {
+      // The checkpoint leaves them out, so a probe that counted them would
+      // rule out clean retries for the whole run.
+      mockGetPathHeadStatus.mockReturnValue('absent');
+      mockGetWorkingTreeStatus.mockImplementation(
+        (_root: string, excludePaths: string[] = []) =>
+          excludePaths.includes('migrations.json') &&
+          excludePaths.includes('tools/ai-migrations')
+            ? 'clean'
+            : 'dirty'
+      );
+
+      await runOrchestratorInit({
+        root,
+        migrationsJson: { migrations: [genMig('@nx/js', 'a')] },
+        createCommits: true,
+        commitPrefix: 'chore: [nx migration] ',
+        skipInstall: false,
+        installedNxVersion: '23.0.0',
+        validate: undefined,
+        finalValidation: undefined,
+      });
+
+      const { state } = findActiveRun(root).active;
+      expect(state.checkpointFailed).toBeUndefined();
+    });
+
     it('marks the run when the tree is dirty but the checkpoint commit does not land', async () => {
       // commitCheckpointBeforeMigrations swallows commit failures with a
       // warning; a still-dirty tree afterwards is the only evidence.
@@ -707,7 +751,7 @@ describe('orchestrator', () => {
       expect(state.checkpointFailed).toBe(true);
     });
 
-    it('adds the .gitignore entry at init when the hoisted ignore migration is planned but has not run yet', async () => {
+    it('adds the .gitignore entry at init when the ignore migration is planned but has not run yet', async () => {
       // The run dir is created before any migration executes; without the
       // entry, a retry-clean's `git clean` or a checkpoint retry could eat the
       // run's own scratch.
@@ -1009,24 +1053,56 @@ describe('orchestrator', () => {
       expect(block.payload.next).toBe(`npx nx migrate --run-id=${runId}`);
     });
 
-    it('refuses a migration id that is not shell-safe, naming it', async () => {
-      await expect(
-        runOrchestratorInit({
-          root,
-          migrationsJson: {
-            migrations: [genMig('@nx/js', "evil'; rm -rf ~")],
-          },
-          createCommits: false,
-          commitPrefix: 'chore: [nx migration] ',
-          skipInstall: false,
-          installedNxVersion: '23.0.0',
-          validate: undefined,
-          finalValidation: undefined,
-        })
-      ).rejects.toThrow(
-        `The migration id '@nx/js:evil'; rm -rf ~' contains characters that are not shell-safe`
-      );
-      expect(findActiveRun(root).active).toBeNull();
+    it.each([
+      [
+        'is not shell-safe',
+        [genMig('@nx/js', "evil'; rm -rf ~")],
+        `The migration id '@nx/js:evil'; rm -rf ~' contains characters that are not shell-safe. Orchestrated runs require shell-safe migration ids. To run the plan without orchestration, re-run with --agentic=false.`,
+      ],
+      [
+        'is listed twice',
+        [genMig('@nx/js', 'a'), genMig('@nx/js', 'b'), genMig('@nx/js', 'a')],
+        `The migration id '@nx/js:a' is listed more than once in the plan. Orchestrated runs require each migration id once. To run the plan without orchestration, re-run with --agentic=false.`,
+      ],
+    ])(
+      'refuses a migration id that %s, naming it and the way to run the plan',
+      async (_label, migrations, message) => {
+        await expect(
+          runOrchestratorInit({
+            root,
+            migrationsJson: { migrations },
+            createCommits: false,
+            commitPrefix: 'chore: [nx migration] ',
+            skipInstall: false,
+            installedNxVersion: '23.0.0',
+            validate: undefined,
+            finalValidation: undefined,
+          })
+        ).rejects.toThrow(message);
+        expect(findActiveRun(root).active).toBeNull();
+      }
+    );
+
+    it('starts a run whose plan has one migration name under two packages', async () => {
+      await runOrchestratorInit({
+        root,
+        migrationsJson: {
+          migrations: [genMig('@nx/js', 'a'), genMig('@nx/react', 'a')],
+        },
+        createCommits: false,
+        commitPrefix: 'chore: [nx migration] ',
+        skipInstall: false,
+        installedNxVersion: '23.0.0',
+        validate: undefined,
+        finalValidation: undefined,
+      });
+
+      expect(
+        findActiveRun(root)
+          .active.state.steps.filter((s) => s.kind === 'migration')
+          .map((s) => s.migrationId)
+          .sort()
+      ).toEqual(['@nx/js:a', '@nx/react:a']);
     });
 
     it('announces the run it resumed and how far along it is', async () => {
@@ -1126,35 +1202,45 @@ describe('orchestrator', () => {
       );
     });
 
-    it('validates migration ids before deleting the active run for --start-fresh', async () => {
-      const migrationsJson = {
-        migrations: [genMig('@nx/js', "evil'; rm -rf ~")],
-      };
-      // The active run carries a safe id because no init could have created it
-      // otherwise; the unsafe one arrives with this invocation's plan.
-      setupRun('run-1', {
-        steps: [migStep('step-1', '@nx/js:a', 'pending')],
-        plan: migrationsJson.migrations,
-      });
+    it.each([
+      [
+        'not shell-safe',
+        [genMig('@nx/js', "evil'; rm -rf ~")],
+        `The migration id '@nx/js:evil'; rm -rf ~' contains characters that are not shell-safe`,
+      ],
+      [
+        'listed twice',
+        [genMig('@nx/js', 'a'), genMig('@nx/js', 'a')],
+        `The migration id '@nx/js:a' is listed more than once in the plan`,
+      ],
+    ])(
+      'refuses an id that is %s before deleting the active run for --start-fresh',
+      async (_label, migrations, message) => {
+        // The active run carries an id init accepts because no init could have
+        // created it otherwise; the refused one arrives with this invocation's
+        // plan.
+        setupRun('run-1', {
+          steps: [migStep('step-1', '@nx/js:a', 'pending')],
+          plan: migrations,
+        });
 
-      await expect(
-        runOrchestratorInit({
-          root,
-          migrationsJson,
-          createCommits: false,
-          commitPrefix: 'chore: [nx migration] ',
-          skipInstall: false,
-          installedNxVersion: '23.0.0',
-          validate: undefined,
-          finalValidation: undefined,
-          onExistingRun: 'start-fresh',
-        })
-      ).rejects.toThrow(
-        `The migration id '@nx/js:evil'; rm -rf ~' contains characters that are not shell-safe`
-      );
+        await expect(
+          runOrchestratorInit({
+            root,
+            migrationsJson: { migrations },
+            createCommits: false,
+            commitPrefix: 'chore: [nx migration] ',
+            skipInstall: false,
+            installedNxVersion: '23.0.0',
+            validate: undefined,
+            finalValidation: undefined,
+            onExistingRun: 'start-fresh',
+          })
+        ).rejects.toThrow(message);
 
-      expect(activeRunDirNames()).toEqual(['run-1']);
-    });
+        expect(activeRunDirNames()).toEqual(['run-1']);
+      }
+    );
 
     it('repeats a non-default migrations path in the start-fresh command of the report', async () => {
       const migrationsJson = { migrations: [genMig('@nx/js', 'a')] };
@@ -1445,12 +1531,6 @@ describe('orchestrator', () => {
     });
     const sha = (n: number) => n.toString(16).padStart(40, '0');
 
-    function runDirNames(): string[] {
-      return readdirSync(migrateRunsDir(root), { withFileTypes: true })
-        .filter((e) => e.isDirectory())
-        .map((e) => e.name);
-    }
-
     it('records the checked-out branch on a new run', async () => {
       mockGetGitCurrentBranch.mockReturnValue('feature/upgrade');
       await runOrchestratorInit(initInput({ migrations: [] }));
@@ -1458,14 +1538,6 @@ describe('orchestrator', () => {
     });
 
     it('reports the facts of the active run and the two ways forward, deciding nothing', async () => {
-      const plan = {
-        migrations: [
-          genMig('@nx/js', 'a'),
-          genMig('@nx/js', 'b'),
-          genMig('@nx/js', 'c'),
-          genMig('@nx/js', 'd'),
-        ],
-      };
       const dir = setupRun('run-1', {
         steps: [
           migStep('step-1', '@nx/js:a', 'succeeded'),
@@ -1577,11 +1649,10 @@ describe('orchestrator', () => {
             '  activity: no other nx migrate process is working on it',
             '  issues: 1 unresolved',
             '  other active runs on disk: run-2',
-            '  plan overlap: 1 of the applied migrations is still in the plan; a new run applies it again',
+            '  plan overlap: 1 of the applied migrations is still in the plan; running the plan applies it again',
             '',
             'To continue the run: npx nx migrate --run-migrations --agentic --run-id=run-1 --create-commits',
             'To start fresh (deletes the run record, then runs the whole plan again): npx nx migrate --run-migrations --start-fresh --run-id=run-1',
-            'Run either command with NX_MIGRATE_ORCHESTRATOR=true set in the environment.',
           ],
         },
       ]);
@@ -1616,7 +1687,7 @@ describe('orchestrator', () => {
           '  branch: unknown',
           `  commits: newest recorded commit ${sha(2).slice(0, 10)} is of unknown reachability from HEAD (0 of 1 reachable, 1 could not be checked)`,
           '  worker: none running',
-          '  plan overlap: 0 of the applied migrations are still in the plan; a new run applies them again',
+          '  plan overlap: 0 of the applied migrations are still in the plan; running the plan applies them again',
         ])
       );
       expect(mockGetAncestorStatus).not.toHaveBeenCalled();
@@ -2070,6 +2141,105 @@ describe('orchestrator', () => {
       });
     });
 
+    describe('classic loop', () => {
+      it('finds no run without creating the runs directory', () => {
+        expect(activeRunForClassic(root, ['@nx/js:a'])).toBeNull();
+        expect(existsSync(migrateRunsDir(root))).toBe(false);
+      });
+
+      it('holds the active run it reports, so a start-fresh elsewhere refuses to delete it', () => {
+        const dir = setupRun('run-1', {
+          steps: [migStep('step-1', '@nx/js:a', 'succeeded')],
+        });
+
+        expect(activeRunForClassic(root, ['@nx/js:a'])).toMatchObject({
+          runId: 'run-1',
+          facts: { otherHolders: [], appliedStillPlanned: 1 },
+        });
+
+        const names = readdirSync(join(dir, 'activity'));
+        expect(names).toEqual([
+          expect.stringMatching(
+            new RegExp(`^${process.pid}-[0-9a-f]{8}\\.lock$`)
+          ),
+        ]);
+        expect(new FileLock(join(dir, 'activity', names[0])).check()).toBe(
+          true
+        );
+      });
+
+      it('deletes the run it holds, directory and all', () => {
+        setupRun('run-1', {
+          steps: [migStep('step-1', '@nx/js:a', 'succeeded')],
+        });
+        activeRunForClassic(root, ['@nx/js:a']);
+
+        deleteRunForStartFresh(root, 'run-1');
+
+        expect(runDirNames()).toEqual([]);
+        expect(logged.map((l) => l.title)).toContain(
+          'Deleted the record of migrate run run-1.'
+        );
+      });
+
+      it.each<[string, () => () => void, string]>([
+        [
+          'another process holds the run',
+          () => {
+            const dir = runDir(root, 'run-1');
+            mkdirSync(join(dir, 'activity'));
+            const holder = new FileLock(
+              join(dir, 'activity', '4242-beef.lock')
+            );
+            holder.lock();
+            return () => holder.unlock();
+          },
+          "Not deleting migrate run 'run-1': process 4242 is still working on it (an agent session, a reconcile, or a step). Wait for it to end, then re-run the command.",
+        ],
+        [
+          'the run completed',
+          () => {
+            const dir = runDir(root, 'run-1');
+            writeRunState(dir, { ...readRunState(dir), status: 'completed' });
+            return () => {};
+          },
+          "Not starting fresh: no migrate run 'run-1' is active, so there is nothing to replace.",
+        ],
+        [
+          'another run became the active one',
+          () => {
+            const dir = runDir(root, 'run-1');
+            writeRunState(dir, { ...readRunState(dir), status: 'completed' });
+            setupRun('run-2', {
+              steps: [migStep('step-1', '@nx/js:a', 'pending')],
+            });
+            return () => {};
+          },
+          "Not starting fresh: migrate run 'run-2' became active while this command was starting. Re-run the command to see it.",
+        ],
+      ])(
+        'refuses to delete, keeping every record, when %s',
+        (_label, arrange, message) => {
+          setupRun('run-1', {
+            steps: [migStep('step-1', '@nx/js:a', 'succeeded')],
+          });
+          const release = arrange();
+
+          try {
+            expect(() => deleteRunForStartFresh(root, 'run-1')).toThrow(
+              message
+            );
+          } finally {
+            release();
+          }
+
+          expect(existsSync(join(runDir(root, 'run-1'), 'run.json'))).toBe(
+            true
+          );
+        }
+      );
+    });
+
     it('refuses to continue while another process holds the run, and reports that process', async () => {
       const migrationsJson = { migrations: [genMig('@nx/js', 'a')] };
       const dir = setupRun('run-1', {
@@ -2145,6 +2315,287 @@ describe('orchestrator', () => {
       ).toThrow("Invalid run id 'bad;id'.");
       expect(existsSync(join(dir, 'activity'))).toBe(false);
       expect(existsSync(runDir(root, 'missing'))).toBe(false);
+    });
+  });
+
+  describe('single migration runs', () => {
+    const singleInit = (
+      extra: Partial<Parameters<typeof runOrchestratorInit>[0]> = {}
+    ) => ({
+      root,
+      migrationsJson: { migrations: [genMig('@nx/js', 'a')] },
+      createCommits: false,
+      commitPrefix: 'chore: [nx migration] ',
+      skipInstall: false,
+      installedNxVersion: '23.0.0',
+      validate: undefined as boolean | undefined,
+      finalValidation: false,
+      emitAgentInstructions: false,
+      singleMigration: true,
+      ...extra,
+    });
+    const pendingStep = () => [migStep('step-1', '@nx/js:a', 'pending')];
+
+    function holdAs(dir: string, pid: number): FileLock {
+      mkdirSync(join(dir, 'activity'), { recursive: true });
+      const holder = new FileLock(join(dir, 'activity', `${pid}-cafe.lock`));
+      holder.lock();
+      return holder;
+    }
+
+    it('starts a marked run alongside an idle active run, without the existing-run report or init analytics', async () => {
+      setupRun('run-1', { steps: pendingStep() });
+
+      const result = await runOrchestratorInit(singleInit());
+
+      expect(result.kind).toBe('ready');
+      const { runId } = result as Extract<typeof result, { kind: 'ready' }>;
+      expect(readRunState(runDir(root, runId)).singleMigration).toBe(true);
+      expect(findActiveRun(root).active.runId).toBe('run-1');
+      expect(mockExistingRun).not.toHaveBeenCalled();
+      expect(mockInit).not.toHaveBeenCalled();
+    });
+
+    it('warns about idle active runs and unreadable run dirs, ignoring finished runs', () => {
+      setupRun('run-1', { steps: pendingStep() });
+      setupRun('run-0', { steps: pendingStep(), status: 'completed' });
+      mkdirSync(runDir(root, 'corrupt'), { recursive: true });
+      writeFileSync(join(runDir(root, 'corrupt'), 'run.json'), 'nope');
+
+      prepareSingleMigrationRun(root);
+
+      expect((output.warn as Mock).mock.calls.map(([m]) => m)).toEqual([
+        {
+          title: 'Ignoring 1 migrate run directory that could not be read.',
+          bodyLines: [
+            expect.stringMatching(
+              /^\.nx\/migrate-runs\/corrupt: Corrupt run state/
+            ),
+          ],
+        },
+        {
+          title:
+            "This migration won't be recorded into the active migrate run 'run-1'.",
+          bodyLines: ['Continuing that run may apply the migration again.'],
+        },
+      ]);
+    });
+
+    it('removes --run-migration records no process holds, finished or not', () => {
+      setupRun('left', { steps: pendingStep(), singleMigration: true });
+      setupRun('done', {
+        steps: pendingStep(),
+        singleMigration: true,
+        status: 'completed',
+      });
+      setupRun('run-1', { steps: pendingStep() });
+
+      prepareSingleMigrationRun(root);
+
+      expect(runDirNames()).toEqual(['run-1']);
+    });
+
+    it.each([
+      [
+        'another --run-migration run',
+        () =>
+          setupRun('run-1', { steps: pendingStep(), singleMigration: true }),
+        'Not running the migration while an nx migrate --run-migration run (.nx/migrate-runs/run-1) is in use: process 999 is still working on it. Wait for it to end, then re-run the command.',
+      ],
+      [
+        'a run being started',
+        () => {
+          mkdirSync(runDir(root, 'run-1'), { recursive: true });
+          return runDir(root, 'run-1');
+        },
+        'Another nx migrate process is starting a run (.nx/migrate-runs/run-1). Wait for it to finish, then re-run the command.',
+      ],
+      [
+        'a run whose run.json cannot be read',
+        () => {
+          mkdirSync(runDir(root, 'run-1'), { recursive: true });
+          writeFileSync(join(runDir(root, 'run-1'), 'run.json'), 'nope');
+          return runDir(root, 'run-1');
+        },
+        "Not running the migration while migrate run 'run-1' is in use: process 999 is still working on it. Wait for it to end, then re-run the command.",
+      ],
+    ])('refuses while another process works on %s', (_, setup, message) => {
+      const holder = holdAs(setup(), 999);
+      try {
+        expect(() => prepareSingleMigrationRun(root)).toThrow(message);
+      } finally {
+        holder.unlock();
+      }
+    });
+
+    it('runs alongside a finished run another process still holds', () => {
+      const holder = holdAs(
+        setupRun('run-1', { steps: pendingStep(), status: 'completed' }),
+        999
+      );
+      try {
+        expect(() => prepareSingleMigrationRun(root)).not.toThrow();
+      } finally {
+        holder.unlock();
+      }
+    });
+
+    it('refuses a new run under WASM while a lock file marks a run being started', () => {
+      const holder = holdAs(runDir(root, 'run-2'), 999);
+      wasm.active = true;
+      try {
+        expect(() => refuseNewRunAlongsideLiveRun(root)).toThrow(
+          'Not running the migrations: the WASM build cannot tell whether another nx migrate process is working on the run being started in .nx/migrate-runs/run-2. Re-run the command with the native nx binary, or make sure no nx migrate process is acting on it, remove .nx/migrate-runs/run-2, then re-run the command.'
+        );
+      } finally {
+        holder.unlock();
+      }
+    });
+
+    it('refuses under WASM, which cannot tell whether a process works on an active run', () => {
+      setupRun('run-1', { steps: pendingStep() });
+      wasm.active = true;
+
+      expect(() => prepareSingleMigrationRun(root)).toThrow(
+        "Not running the migration: the WASM build cannot tell whether another nx migrate process is working on migrate run 'run-1'. Re-run the command with the native nx binary, or make sure no nx migrate process is acting on it, remove .nx/migrate-runs/run-1, then re-run the command."
+      );
+    });
+
+    it.each<[string, () => Promise<unknown>, unknown]>([
+      [
+        'an init',
+        () => runOrchestratorInit(singleInit({ singleMigration: false })),
+        expect.objectContaining({ kind: 'ready' }),
+      ],
+      [
+        'the classic loop',
+        async () => activeRunForClassic(root, ['@nx/js:a']),
+        null,
+      ],
+    ])(
+      'refuses %s while another process works on a --run-migration run, not once none does',
+      async (_, start, unheld) => {
+        const holder = holdAs(
+          setupRun('run-1', { steps: pendingStep(), singleMigration: true }),
+          999
+        );
+        try {
+          await expect(start()).rejects.toThrow(
+            'Not running the migrations while an nx migrate --run-migration run (.nx/migrate-runs/run-1) is in use: process 999 is still working on it. Wait for it to end, then re-run the command.'
+          );
+        } finally {
+          holder.unlock();
+        }
+        expect(await start()).toEqual(unheld);
+      }
+    );
+
+    it('refuses the classic loop under WASM while a --run-migration record exists', () => {
+      setupRun('run-1', { steps: pendingStep(), singleMigration: true });
+      wasm.active = true;
+
+      expect(() => activeRunForClassic(root, ['@nx/js:a'])).toThrow(
+        'Not running the migrations: the WASM build cannot tell whether another nx migrate process is working on an nx migrate --run-migration run (.nx/migrate-runs/run-1). Re-run the command with the native nx binary, or make sure no nx migrate process is acting on it, remove .nx/migrate-runs/run-1, then re-run the command.'
+      );
+    });
+
+    it.each<[string, string, () => unknown, () => string, string]>([
+      [
+        'a continue',
+        'a --run-migration run',
+        () => holdRunToContinue(root, 'run-1'),
+        () =>
+          setupRun('run-2', { steps: pendingStep(), singleMigration: true }),
+        "Not continuing migrate run 'run-1' while an nx migrate --run-migration run (.nx/migrate-runs/run-2) is in use: process 999 is still working on it. Wait for it to end, then re-run the command.",
+      ],
+      [
+        'a reconcile',
+        'a run it is starting',
+        () => runOrchestratorReconcile({ root, runId: 'run-1' }),
+        () => {
+          mkdirSync(runDir(root, 'run-2'), { recursive: true });
+          return runDir(root, 'run-2');
+        },
+        'Another nx migrate process is starting a run (.nx/migrate-runs/run-2). Wait for it to finish, then re-run the command.',
+      ],
+    ])(
+      'refuses %s of a run while another process works on %s',
+      async (_claimed, _other, claim, other, message) => {
+        setupRun('run-1', { steps: pendingStep() });
+        const holder = holdAs(other(), 999);
+        try {
+          await expect(async () => claim()).rejects.toThrow(message);
+        } finally {
+          holder.unlock();
+        }
+      }
+    );
+
+    it('reconciles a --run-migration run while its own parent holds it', async () => {
+      const dir = setupRun('run-1', {
+        steps: pendingStep(),
+        plan: [genMig('@nx/js', 'a')],
+        singleMigration: true,
+      });
+      const holder = holdAs(dir, 999);
+      try {
+        await runOrchestratorReconcile({ root, runId: 'run-1' });
+      } finally {
+        holder.unlock();
+      }
+
+      expect(parseBlocks().map((b) => b.action)).toEqual(['next-step']);
+    });
+
+    it('refuses under the creation lock a run that another process took during the start confirmation', async () => {
+      const dir = setupRun('run-1', { steps: pendingStep() });
+      let holder: FileLock | undefined;
+      const confirmStart = async () => {
+        holder = holdAs(dir, 999);
+        return true;
+      };
+
+      try {
+        await expect(
+          runOrchestratorInit(singleInit({ confirmStart }))
+        ).rejects.toThrow(
+          "Not running the migration while migrate run 'run-1' is in use: process 999 is still working on it."
+        );
+      } finally {
+        holder?.unlock();
+      }
+      expect(runDirNames()).toEqual(['run-1']);
+    });
+
+    it('reports no orchestrator analytics while driving a --run-migration run', async () => {
+      const dir = setupRun('run-1', {
+        steps: pendingStep(),
+        plan: [genMig('@nx/js', 'a')],
+        singleMigration: true,
+      });
+
+      // Rejected: no step is failed or died.
+      await runOrchestratorReconcile({
+        root,
+        runId: 'run-1',
+        stepAction: 'skip',
+      });
+      await runOrchestratorReconcile({ root, runId: 'run-1' });
+      const state = readRunState(dir);
+      writeRunState(dir, {
+        ...state,
+        steps: [{ ...state.steps[0], status: 'succeeded' }],
+      });
+      await runOrchestratorReconcile({ root, runId: 'run-1' });
+
+      expect(parseBlocks().map((b) => b.action)).toEqual([
+        'error',
+        'next-step',
+        'complete',
+      ]);
+      expect(mockDispense).not.toHaveBeenCalled();
+      expect(mockStepDispensed).not.toHaveBeenCalled();
+      expect(mockComplete).not.toHaveBeenCalled();
     });
   });
 
@@ -5460,7 +5911,7 @@ describe('orchestrator', () => {
       vi.spyOn(process, 'kill').mockImplementation(() => {
         throw Object.assign(new Error('no such process'), { code: 'ESRCH' });
       });
-      const dir = setupRun('run-1', {
+      setupRun('run-1', {
         steps: [
           migStep('step-1', '@nx/js:prior', 'skipped'),
           migStep('step-2', '@nx/js:gen', 'running', {
@@ -6867,6 +7318,34 @@ describe('orchestrator', () => {
         });
       }
     );
+
+    it("gives up on a single run's failed step without minting an issue", async () => {
+      vi.spyOn(process, 'kill').mockReturnValue(true as never);
+      mockGetLatestCommitSha.mockReturnValue(REF);
+      const dir = setupRun('run-1', {
+        steps: [restorableFailure('failed')],
+        createCommits: true,
+        plan: [genMig('@nx/js', 'gen')],
+        singleMigration: true,
+      });
+
+      await runOrchestratorReconcile({ root, runId: 'run-1' });
+
+      const menu = lastBlock().payload.instructions;
+      expect(menu).toContain('The failure is listed in the completion report.');
+      expect(menu).not.toContain('run issue');
+
+      await runOrchestratorReconcile({
+        root,
+        runId: 'run-1',
+        stepAction: 'unresolved',
+      });
+
+      const state = readRunState(dir);
+      expect(state.steps[0].status).toBe('unresolved');
+      expect(state.steps[0].unresolvedIssueId).toBeUndefined();
+      expect(state.issues ?? []).toEqual([]);
+    });
 
     it.each(['failed', 'died'] as const)(
       'refuses giving up on a %s step whose commit may be in history before its reset runs',

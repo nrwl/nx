@@ -1,9 +1,12 @@
 import { E2eTestRunner, UnitTestRunner } from '../../../utils/test-runners';
 import type { Schema } from '../schema';
 import { LinterType } from '@nx/js';
-import { NxCloudOnBoardingStatus } from '@nx/devkit/internal';
 
 export interface NormalizedSchema extends Schema {
+  name: string;
+  bundler: 'webpack' | 'esbuild' | 'rspack';
+  ssr: boolean;
+  zoneless: boolean;
   linter: LinterType;
   unitTestRunner: UnitTestRunner;
   e2eTestRunner: E2eTestRunner;

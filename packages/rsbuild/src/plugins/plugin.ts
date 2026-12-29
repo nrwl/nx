@@ -1,5 +1,6 @@
 import {
   getNamedInputs,
+  getReadyCheckReadyWhen,
   calculateHashesForCreateNodes,
   PluginCache,
   hashObject,
@@ -18,24 +19,30 @@ import {
   detectPackageManager,
   normalizePath,
 } from '@nx/devkit';
-import {
-  isUsingTsSolutionSetup as _isUsingTsSolutionSetup,
-  addBuildAndWatchDepsTargets,
-} from '@nx/js/internal';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
 import { getLockFileName } from '@nx/js';
 import { readdirSync } from 'fs';
-import { join, dirname, isAbsolute, relative } from 'path';
-import { minimatch } from 'minimatch';
+import { basename, dirname, isAbsolute, join, relative } from 'path';
 import type { RsbuildConfig } from '@rsbuild/core';
 export interface RsbuildPluginOptions {
   buildTargetName?: string;
   devTargetName?: string;
   previewTargetName?: string;
   inspectTargetName?: string;
-  typecheckTargetName?: string;
   buildDepsTargetName?: string;
   watchDepsTargetName?: string;
 }
+
+type NormalizedRsbuildPluginOptions = RsbuildPluginOptions &
+  Required<
+    Pick<
+      RsbuildPluginOptions,
+      | 'buildTargetName'
+      | 'devTargetName'
+      | 'previewTargetName'
+      | 'inspectTargetName'
+    >
+  >;
 
 type RsbuildTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'>;
 
@@ -50,7 +57,6 @@ export const createNodes: CreateNodes<RsbuildPluginOptions> = [
       `rsbuild-${optionsHash}.hash`
     );
     const targetsCache = new PluginCache<RsbuildTargets>(cachePath);
-    const isUsingTsSolutionSetup = _isUsingTsSolutionSetup();
     const packageManager = detectPackageManager(context.workspaceRoot);
     const pmc = getPackageManagerCommand(packageManager);
     const lockFileName = getLockFileName(packageManager);
@@ -64,7 +70,7 @@ export const createNodes: CreateNodes<RsbuildPluginOptions> = [
 
       const projectHashes = await calculateHashesForCreateNodes(
         entries.map((e) => e.projectRoot),
-        { ...normalizedOptions, isUsingTsSolutionSetup },
+        normalizedOptions,
         context,
         entries.map(() => [lockFileName])
       );
@@ -79,9 +85,7 @@ export const createNodes: CreateNodes<RsbuildPluginOptions> = [
               normalizedOptions,
               ctx,
               targetsCache,
-              isUsingTsSolutionSetup,
               pmc,
-              entries[idx].tsConfigFiles,
               projectHashes[idx]
             ),
           entries.map((e) => e.configFile),
@@ -115,32 +119,27 @@ export const createNodesV2 = createNodes;
 
 async function createNodesInternal(
   configFilePath: string,
-  normalizedOptions: RsbuildPluginOptions,
+  normalizedOptions: NormalizedRsbuildPluginOptions,
   context: CreateNodesContext,
   targetsCache: PluginCache<RsbuildTargets>,
-  isUsingTsSolutionSetup: boolean,
   pmc: ReturnType<typeof getPackageManagerCommand>,
-  tsConfigFiles: string[],
   hash: string
 ) {
   const projectRoot = dirname(configFilePath);
 
-  if (!targetsCache.has(hash)) {
-    targetsCache.set(
-      hash,
-      await createRsbuildTargets(
-        configFilePath,
-        projectRoot,
-        normalizedOptions,
-        tsConfigFiles,
-        isUsingTsSolutionSetup,
-        context,
-        pmc
-      )
+  let cached = targetsCache.get(hash);
+  if (!cached) {
+    cached = await createRsbuildTargets(
+      configFilePath,
+      projectRoot,
+      normalizedOptions,
+      context,
+      pmc
     );
+    targetsCache.set(hash, cached);
   }
 
-  const { targets, metadata } = targetsCache.get(hash);
+  const { targets, metadata } = cached;
 
   return {
     projects: {
@@ -156,9 +155,7 @@ async function createNodesInternal(
 async function createRsbuildTargets(
   configFilePath: string,
   projectRoot: string,
-  options: RsbuildPluginOptions,
-  tsConfigFiles: string[],
-  isUsingTsSolutionSetup: boolean,
+  options: NormalizedRsbuildPluginOptions,
   context: CreateNodesContext,
   pmc: ReturnType<typeof getPackageManagerCommand>
 ): Promise<RsbuildTargets> {
@@ -204,7 +201,11 @@ async function createRsbuildTargets(
     options: { cwd: projectRoot, args: ['--mode=production'] },
     cache: true,
     dependsOn: [`^${options.buildTargetName}`],
-    inputs: [...buildInputs],
+    inputs: [
+      ...buildInputs,
+      // A dependency consumed as built is read from its build's outputs.
+      { dependentTasksOutputFiles: '**/*', transitive: true },
+    ],
     outputs: buildOutputs,
     metadata: {
       technologies: ['rsbuild'],
@@ -220,6 +221,8 @@ async function createRsbuildTargets(
     },
   };
 
+  const signals = await loadsReadySignalPlugin(rsbuildConfig.content.plugins);
+
   targets[options.devTargetName] = {
     continuous: true,
     inputs: [...buildInputs],
@@ -228,6 +231,7 @@ async function createRsbuildTargets(
       cwd: projectRoot,
       args: ['--mode=development'],
     },
+    readyWhen: getServerReadyWhen(configFilePath, 'dev', signals),
   };
 
   targets[options.previewTargetName] = {
@@ -239,6 +243,7 @@ async function createRsbuildTargets(
       cwd: projectRoot,
       args: ['--mode=production'],
     },
+    readyWhen: getServerReadyWhen(configFilePath, 'preview', signals),
   };
 
   targets[options.inspectTargetName] = {
@@ -247,47 +252,6 @@ async function createRsbuildTargets(
       cwd: projectRoot,
     },
   };
-
-  if (tsConfigFiles.length) {
-    const tsConfigToUse =
-      ['tsconfig.app.json', 'tsconfig.lib.json', 'tsconfig.json'].find((t) =>
-        tsConfigFiles.includes(t)
-      ) ?? tsConfigFiles[0];
-    targets[options.typecheckTargetName] = {
-      cache: true,
-      inputs: [
-        ...('production' in namedInputs
-          ? ['production', '^production']
-          : ['default', '^default']),
-        { externalDependencies: ['typescript'] },
-      ],
-      command: isUsingTsSolutionSetup
-        ? `tsc --build --emitDeclarationOnly`
-        : `tsc -p ${tsConfigToUse} --noEmit`,
-      options: { cwd: joinPathFragments(projectRoot) },
-      metadata: {
-        description: `Runs type-checking for the project.`,
-        technologies: ['typescript'],
-        help: {
-          command: isUsingTsSolutionSetup
-            ? `${pmc.exec} tsc --build --help`
-            : `${pmc.exec} tsc -p ${tsConfigToUse} --help`,
-          example: isUsingTsSolutionSetup
-            ? { args: ['--force'] }
-            : { options: { noEmit: true } },
-        },
-      },
-    };
-
-    if (isUsingTsSolutionSetup) {
-      targets[options.typecheckTargetName].dependsOn = [
-        `^${options.typecheckTargetName}`,
-      ];
-      targets[options.typecheckTargetName].syncGenerators = [
-        '@nx/js:typescript-sync',
-      ];
-    }
-  }
 
   addBuildAndWatchDepsTargets(
     context.workspaceRoot,
@@ -327,7 +291,7 @@ function normalizeOutputPath(
   projectRoot: string,
   workspaceRoot: string,
   path: 'dist'
-): string | undefined {
+): string {
   if (!outputPath) {
     if (projectRoot === '.') {
       return `{projectRoot}/${path}`;
@@ -350,7 +314,6 @@ function normalizeOutputPath(
 interface RsbuildEntry {
   configFile: string;
   projectRoot: string;
-  tsConfigFiles: string[];
 }
 
 async function filterRsbuildConfigs(
@@ -374,11 +337,7 @@ async function filterRsbuildConfigs(
         ) {
           return null;
         }
-        const tsConfigFiles =
-          siblingFiles.filter((p) =>
-            minimatch(p, 'tsconfig*{.json,.*.json}')
-          ) ?? [];
-        return { configFile, projectRoot, tsConfigFiles };
+        return { configFile, projectRoot };
       } catch (e) {
         preErrors.push([configFile, e as Error]);
         return null;
@@ -391,12 +350,43 @@ async function filterRsbuildConfigs(
   };
 }
 
-function normalizeOptions(options: RsbuildPluginOptions): RsbuildPluginOptions {
-  options ??= {};
-  options.buildTargetName ??= 'build';
-  options.devTargetName ??= 'dev';
-  options.previewTargetName ??= 'preview';
-  options.inspectTargetName ??= 'inspect';
-  options.typecheckTargetName ??= 'typecheck';
-  return options;
+function normalizeOptions(
+  options: RsbuildPluginOptions | undefined
+): NormalizedRsbuildPluginOptions {
+  return {
+    ...options,
+    buildTargetName: options?.buildTargetName ?? 'build',
+    devTargetName: options?.devTargetName ?? 'dev',
+    previewTargetName: options?.previewTargetName ?? 'preview',
+    inspectTargetName: options?.inspectTargetName ?? 'inspect',
+  };
+}
+
+// A config that loads pluginNxReadySignal() reports when the server listens.
+// Otherwise the check loads the config when the task runs, with the task's
+// env and options, and waits for the server's port.
+function getServerReadyWhen(
+  configFilePath: string,
+  command: 'dev' | 'preview',
+  signals: boolean
+): TargetConfiguration['readyWhen'] {
+  return signals
+    ? { signal: true }
+    : getReadyCheckReadyWhen(
+        '@nx/rsbuild/ready-check',
+        basename(configFilePath),
+        command
+      );
+}
+
+// Rsbuild's plugins option nests arrays and promises, and allows falsy entries
+async function loadsReadySignalPlugin(plugins: unknown): Promise<boolean> {
+  const plugin = await plugins;
+  if (Array.isArray(plugin)) {
+    for (const entry of plugin) {
+      if (await loadsReadySignalPlugin(entry)) return true;
+    }
+    return false;
+  }
+  return (plugin as { name?: unknown } | null)?.name === 'nx:ready-signal';
 }

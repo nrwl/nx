@@ -1,6 +1,6 @@
 import {
   formatFiles,
-  getProjects,
+  readProjectConfiguration,
   joinPathFragments,
   ProjectConfiguration,
   Tree,
@@ -20,8 +20,9 @@ import {
 import { getUiFramework } from '../../utils/framework';
 import componentStoryGenerator from '../component-story/component-story';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export interface StorybookStoriesSchema {
   project: string;
@@ -147,8 +148,7 @@ export async function storiesGenerator(
 ) {
   assertSupportedReactVersion(host);
 
-  const projects = getProjects(host);
-  const projectConfiguration = projects.get(schema.project);
+  const projectConfiguration = readProjectConfiguration(host, schema.project);
   schema.interactionTests = schema.interactionTests ?? true;
   schema.uiFramework ??= getUiFramework(host, schema.project);
   await createAllStories(host, schema, projectConfiguration);
@@ -159,17 +159,6 @@ export async function storiesGenerator(
 }
 
 async function isNextJsProject(tree: Tree, config: ProjectConfiguration) {
-  const {
-    findStorybookAndBuildTargetsAndCompiler,
-  }: typeof import('@nx/storybook/src/utils/utilities') = require('@nx/storybook/src/utils/utilities');
-
-  const { nextBuildTarget } = findStorybookAndBuildTargetsAndCompiler(
-    config.targets
-  );
-  if (nextBuildTarget) {
-    return true;
-  }
-
   for (const configFile of ['next.config.js', 'next.config.ts']) {
     if (tree.exists(join(config.root, configFile))) {
       return true;

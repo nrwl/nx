@@ -19,7 +19,6 @@ export async function initRsbuild(
   }: typeof import('@nx/rsbuild/generators') = require('@nx/rsbuild/generators');
   const initTask = await initGenerator(tree, {
     skipPackageJson: options.skipPackageJson,
-    addPlugin: true,
     skipFormat: true,
   });
   tasks.push(initTask);
@@ -65,7 +64,9 @@ export async function setupRsbuildConfiguration(
     addSourceDefine(tree, pathToConfigFile, 'import.meta.vitest', 'undefined');
   }
 
-  const deps = { '@rsbuild/plugin-react': versions.rsbuildPluginReactVersion };
+  const deps: Record<string, string> = {
+    '@rsbuild/plugin-react': versions.rsbuildPluginReactVersion,
+  };
 
   addBuildPlugin(
     tree,

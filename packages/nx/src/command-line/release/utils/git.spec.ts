@@ -2,9 +2,13 @@ import type { Mock } from 'vitest';
 import {
   extractReferencesFromCommit,
   getLatestGitTagForPattern,
+  gitPush,
   parseConventionalCommitsMessage,
+  parseGitCommit,
+  parseVersionPlanCommit,
   sanitizeProjectNameForGitTag,
 } from './git';
+import { execCommand } from './exec-command';
 import { RepoGitTags } from './repository-git-tags';
 
 vi.mock('./exec-command', () => ({
@@ -34,6 +38,9 @@ my-lib-5@1.1.1
 my-lib-5@1.1.0-alpha.3
 my-lib-5@1.1.0-alpha.2
 my-lib-5@1.1.0
+my-lib-6@1.0.0-feature-x-develop.1
+my-lib-6@1.0.0-develop.0
+my-lib-6@0.9.0
 lib-only-pre-release@1.2.4-beta.1
 lib-only-pre-release@1.2.4-beta.1+build.1
 my-group@1.5.0
@@ -79,6 +86,50 @@ describe('git utils', () => {
         breaking: true,
       });
     });
+
+    it.each([
+      [
+        'fix(js): type of readJson(): T',
+        {
+          type: 'fix',
+          scope: 'js',
+          description: 'type of readJson(): T',
+          breaking: false,
+        },
+      ],
+      [
+        'feat(core)!: drop foo(): bar',
+        {
+          type: 'feat',
+          scope: 'core',
+          description: 'drop foo(): bar',
+          breaking: true,
+        },
+      ],
+      [
+        'feat(core): support run(x)!: y',
+        {
+          type: 'feat',
+          scope: 'core',
+          description: 'support run(x)!: y',
+          breaking: false,
+        },
+      ],
+      [
+        'docs(nxdev): Revert "docs(nxdev): flavors banner"',
+        {
+          type: 'docs',
+          scope: 'nxdev',
+          description: 'Revert "docs(nxdev): flavors banner"',
+          breaking: false,
+        },
+      ],
+    ])(
+      'should end the scope at the first closing parenthesis in "%s"',
+      (message, result) => {
+        expect(parseConventionalCommitsMessage(message)).toEqual(result);
+      }
+    );
 
     it('should classify a non-conventional message as invalid', () => {
       expect(
@@ -237,6 +288,22 @@ Fixes #36014`,
       `);
     });
 
+    it.each(['my_group/my.project', 'Group/sub.group/project_1'])(
+      'should match a GitLab merge request in %s',
+      (project) => {
+        const references = extractReferencesFromCommit({
+          message: "Merge branch 'feature' into 'main'",
+          body: `See merge request ${project}!12`,
+          shortHash: 'abc123',
+          author: { name: 'Test Author', email: 'test@example.com' },
+        });
+        expect(references).toContainEqual({
+          type: 'pull-request',
+          value: '!12',
+        });
+      }
+    );
+
     it('should match GitLab style merge request references', () => {
       const references = extractReferencesFromCommit({
         message: "Merge branch 'mr-to-fix-issue' into 'main'",
@@ -258,6 +325,74 @@ See merge request nx-release-test/nx-release-test!2`,
           },
         ]
       `);
+    });
+  });
+
+  describe('parseVersionPlanCommit', () => {
+    const author = { name: 'Test Author', email: 'test@example.com' };
+    const authorsOf = (body: string) =>
+      parseVersionPlanCommit({
+        message: 'chore: add version plan',
+        body,
+        shortHash: 'abc123',
+        author,
+      }).authors;
+
+    it('should read co-authors from Co-authored-by trailers', () => {
+      expect(
+        authorsOf(`Some description
+
+Co-authored-by: John Doe <john@example.com>
+co-authored-by:Jane Doe<jane@example.com>
+  CO-AUTHORED-BY:   Indented Person   < indented@example.com >
+Co-authored-by: <missing-name@example.com>
+Co-authored-by: No Email
+Co-authored-by: Jim <Jimbo> Doe <jim@example.com>`)
+      ).toEqual([
+        author,
+        { name: 'John Doe', email: 'john@example.com' },
+        { name: 'Jane Doe', email: 'jane@example.com' },
+        { name: 'Indented Person', email: 'indented@example.com' },
+        { name: '', email: 'missing-name@example.com' },
+        { name: 'Jim <Jimbo> Doe', email: 'jim@example.com' },
+      ]);
+    });
+
+    it('should parse long malformed Co-authored-by trailers in linear time', () => {
+      const n = 200_000;
+      const start = performance.now();
+      const authors = authorsOf(
+        [
+          `Co-authored-by: ${'<'.repeat(n)}`,
+          `Co-authored-by:${' '.repeat(n)}x`,
+          `Co-authored-by: ${'a'.repeat(n)}`,
+          'co-authored-by:'.repeat(n / 10),
+          `Co-authored-by: ${'<\r'.repeat(n / 2)}`,
+          `Co-authored-by: ${'<\u2028'.repeat(n / 2)}`,
+          'Co-authored-by: John Doe <john@example.com>',
+        ].join('\n')
+      );
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(authors).toEqual([
+        author,
+        { name: 'John Doe', email: 'john@example.com' },
+      ]);
+    });
+  });
+
+  describe('parseGitCommit', () => {
+    it.each([
+      ['BREAKING CHANGE: the old api is gone', true],
+      ['BREAKING-CHANGE: the old api is gone', true],
+      ['Refs: #123', false],
+    ])('should read the footer "%s" as breaking: %s', (footer, isBreaking) => {
+      const commit = parseGitCommit({
+        message: 'feat(lib): drop the old api',
+        body: `Some context.\n\n${footer}\n"\n\nM\tlibs/lib/src/index.ts\n`,
+        shortHash: 'abc123',
+        author: { name: 'Test Author', email: 'test@example.com' },
+      });
+      expect(commit?.isBreaking).toBe(isBreaking);
     });
   });
 
@@ -550,6 +685,13 @@ See merge request nx-release-test/nx-release-test!2`,
           expectedVersion: '1.1.1',
           preid: 'alpha',
         },
+        {
+          pattern: '{projectName}@{version}',
+          projectName: 'my-lib-6',
+          expectedTag: 'my-lib-6@1.0.0-develop.0',
+          expectedVersion: '1.0.0-develop.0',
+          preid: 'develop',
+        },
       ];
 
       it.each(releaseTagPatternTestCases)(
@@ -616,6 +758,22 @@ See merge request nx-release-test/nx-release-test!2`,
 
       expect(result).toEqual(null);
     });
+
+    it('should throw when the pattern reads an environment variable', async () => {
+      await expect(
+        getLatestGitTagForPattern(
+          'v{version}-{env.CHANNEL}',
+          {},
+          mockResolveTags,
+          {
+            requireSemver: true,
+            strictPreid: false,
+          }
+        )
+      ).rejects.toThrow(
+        "Release configuration 'v{version}-{env.CHANNEL}' is invalid. It can't read environment variables"
+      );
+    });
   });
 
   describe('sanitizeProjectNameForGitTag', () => {
@@ -681,6 +839,46 @@ See merge request nx-release-test/nx-release-test!2`,
       expect(sanitizeProjectNameForGitTag(':apps:backend:api-service')).toBe(
         'apps/backend/api-service'
       );
+    });
+  });
+
+  describe('gitPush', () => {
+    const gitRemote =
+      'https://x-access-token:s3cr3t-token@github.com/nrwl/nx.git';
+
+    beforeEach(() => {
+      (execCommand as Mock).mockReset();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should redact remote URL credentials in the verbose command echo', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      await gitPush({ gitRemote, dryRun: true, verbose: true });
+
+      const printed = logSpy.mock.calls.flat().join('\n');
+      expect(printed).toContain(
+        'git push --follow-tags --no-verify --atomic https://***@github.com/nrwl/nx.git'
+      );
+      expect(printed).not.toContain('s3cr3t-token');
+    });
+
+    it('should redact remote URL credentials in a push error', async () => {
+      (execCommand as Mock).mockImplementationOnce(() =>
+        Promise.reject(
+          `fatal: The current branch main has no upstream branch.\n    git push --set-upstream ${gitRemote} main\n`
+        )
+      );
+
+      const error = await gitPush({ gitRemote }).catch((e) => e);
+
+      expect(error.message).toContain(
+        'git push --set-upstream https://***@github.com/nrwl/nx.git main'
+      );
+      expect(error.message).not.toContain('s3cr3t-token');
     });
   });
 });

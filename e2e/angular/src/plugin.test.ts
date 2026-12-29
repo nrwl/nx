@@ -7,6 +7,7 @@ import {
   isVerboseE2ERun,
   logInfo,
   newProject,
+  removeFile,
   runCLI,
   runCommand,
   tmpProjPath,
@@ -99,6 +100,21 @@ describe('Angular Crystal Plugin', () => {
     expect(runCLI(`build ${ngOrg1Lib1}`)).toContain(
       'Nx read the output from the cache instead of running the command for 1 out of 1 tasks'
     );
+    // only the project's own angular.json entry is an input
+    updateJson(`projects/${ngOrg1App1}/angular.json`, (json) => {
+      json.projects[ngOrg1App1].prefix = 'changed';
+      return json;
+    });
+    expect(runCLI(`build ${ngOrg1Lib1}`)).toContain(
+      'Nx read the output from the cache instead of running the command for 1 out of 1 tasks'
+    );
+    updateJson(`projects/${ngOrg1App1}/angular.json`, (json) => {
+      json.projects[ngOrg1Lib1].prefix = 'changed';
+      return json;
+    });
+    expect(runCLI(`build ${ngOrg1Lib1}`)).not.toContain(
+      'Nx read the output from the cache'
+    );
 
     // test
     expect(
@@ -144,7 +160,7 @@ function runNgNew(projectName: string, cwd: string): void {
   const packageManager = getSelectedPackageManager();
   const pmc = getPackageManagerCommand({ packageManager });
 
-  const command = `${pmc.runUninstalledPackage} @angular/cli@${angularDevkitVersion} new ${projectName} --package-manager=${packageManager}`;
+  const command = `${pmc.runUninstalledPackage} @angular/cli@${angularDevkitVersion} new ${projectName} --package-manager=${packageManager} --skip-install`;
   const fullCwd = join(tmpProjPath(), cwd);
   ensureDirSync(fullCwd);
   execSync(command, {
@@ -168,6 +184,11 @@ function runNgNew(projectName: string, cwd: string): void {
     updateAngularDependencies(json.devDependencies ?? {});
     return json;
   });
+
+  if (packageManager === 'pnpm') {
+    // Share the root lockfile so the root graph can hash these dependencies.
+    removeFile(join(cwd, projectName, 'pnpm-workspace.yaml'));
+  }
 
   execSync(pmc.install, {
     cwd: join(fullCwd, projectName),

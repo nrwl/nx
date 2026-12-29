@@ -24,7 +24,7 @@ This documentation site leverages Astro's static site generation capabilities wi
 
 ## Information Architecture Principles
 
-When creating or reorganizing documentation, follow these 7 principles to determine where content belongs.
+When creating or reorganizing documentation, follow these 6 principles to determine where content belongs.
 
 ### 1. Progressive Disclosure (The "Journey" Rule)
 
@@ -41,36 +41,29 @@ When creating or reorganizing documentation, follow these 7 principles to determ
 - **Concept:** Separate **Learning** (Narrative/Guides) from **Looking Up** (Reference/API).
 - **The Test:** _Is the user here to learn a workflow (Guide) or look up a flag syntax (Reference)?_
 
-### 4. The Pen & Paper Test (The "Theory" Rule)
+### 4. Universal vs. Specific (The "Placement" Rule)
 
-- **Concept:** Distinguish Architecture from Features to keep "Core Concepts" pure.
-- **The Test:** _Can I explain this using only a pen and paper?_
-- **Yes:** It goes in **How Nx Works** (Architecture).
-- **No (I need a terminal):** It goes in **Platform Features** (Feature).
-
-### 5. Universal vs. Specific (The "Placement" Rule)
-
-- **Concept:** Distinguish Platform features from Ecosystem tools to prevent "Features" from becoming a junk drawer.
+- **Concept:** Distinguish Core features from Ecosystem tools to prevent "Features" from becoming a junk drawer.
 - **The Test:** _Does this feature apply to EVERY user (e.g., Caching, Agents)?_
-- **Yes:** **Platform Features**.
+- **Yes:** **Core features**, or **CI features** when it only applies in CI.
 - **No (Only React users):** **Technologies**.
 
-### 6. The Golden Path (The "One Way" Rule)
+### 5. The Golden Path (The "One Way" Rule)
 
 - **Concept:** Feature pages teach the default workflow. Limit flags and variants to the ones a reader needs to make a decision.
 - **The Test:** _Would a first-time user need this sentence to succeed or to choose? If not, it belongs in the corresponding Knowledge Base guide._
 
-### 7. One Page Per Feature (The "Don't Make Me Hunt" Rule)
+### 6. One Page Per Feature (The "Don't Make Me Hunt" Rule)
 
 - **Concept:** A feature page answers most of what a new reader arrives with. Specifics fan out to Knowledge Base guides, the questions stay on the page.
 - **The Test:** _List the questions a new reader, or an AI answering for one, would ask about this feature. Does any answer live only on another page?_
-- **Counterweight to rule 6:** Trim variants and edge cases, keep every question a reader has to answer before they can choose or start.
+- **Counterweight to rule 5:** Trim variants and edge cases, keep every question a reader has to answer before they can choose or start.
 
 ### Sidebar Structure
 
 The sidebar has 4 top-level sections that follow the user journey:
 
-1. **Getting Started** - Essential setup, tutorials, and core concepts (How Nx Works, Platform Features)
+1. **Getting Started** - Essential setup, tutorials, Core features, and CI features
 2. **Technologies** - Framework and tool-specific guides (React, Angular, Node, build tools, test tools)
 3. **Knowledge Base** - Recipes, troubleshooting, and topic-specific guides
 4. **Reference** - Exhaustive facts, no narrative (CLI commands, configuration, API docs)
@@ -127,6 +120,13 @@ Fetch or parse errors fail the sync instead of publishing stale documentation.
 
 The build uses `scripts/hash-openapi-spec.mjs` as a runtime input.
 Specification changes invalidate the Nx cache without a repository change.
+
+### Nx Cloud CLI reference
+
+`/docs/reference/nx-cloud-cli` is generated before `astro build` and `astro dev` by the `prebuild-nx-cloud-cli` target.
+It runs `nx-cloud cli-reference` against cloud.nx.app and fills the placeholders in `src/content/docs/reference/_nx-cloud-cli.mdoc`.
+Edit the prose around the commands in that template, and the command text in the nx-cloud CLI.
+The generated `nx-cloud-cli.mdoc` is gitignored. When the CLI can't be reached, the target fails instead of publishing a stale page.
 
 ## Content Management
 
@@ -206,6 +206,24 @@ npx astro dev
 npx astro dev --port 3000
 ```
 
+### Running browser tests
+
+Run `pnpm nx pw-e2e astro-docs` to test the development server. Run
+`pnpm nx e2e-ci astro-docs` to test the built site with the preview server.
+Both servers use a two-minute readiness timeout for `/docs`. The check follows
+redirects and requires a final 2xx response. It verifies the URL's response and
+does not identify the process serving it.
+
+For direct Playwright invocation, start the local server first, then run
+`pnpm exec playwright test --config astro-docs/playwright.config.ts`.
+Global setup retains the same two-minute readiness check for this workflow.
+Each HTTP request has a five-second deadline.
+
+`BASE_URL` changes the browser destination only. Both Nx and direct Playwright
+invocations still require `http://localhost:4321/docs`, including when
+`BASE_URL` points to a deployment. Start the local server on port 4321 for
+these tests.
+
 ### Adding New Content
 
 #### Regular Documentation
@@ -277,6 +295,16 @@ export const sidebar = [
 - Global styles in `src/styles/global.css`
 - Component-specific styles use Tailwind utilities
 - Dark/light mode support built into Starlight and customized in `global.css`
+
+### Nx brand
+
+The docs follow the Nx brand guidelines, so `nx.dev/docs` reads as one site with `nx.dev` and the blog.
+
+- **Colors**: the brand ramps (`--color-nx-neutral-*`, `--color-nx-primary-*`, plus `cloud`, `success`, `warning` and `danger`) are defined in the `@theme` block of `global.css`. Tailwind's `slate`, `gray`, `zinc`, `blue`, `sky`, `green`, `yellow`, `amber` and `red` palettes point at them, so existing utility classes pick up the brand colors. The Starlight tokens (`--sl-color-*`) are set from the same ramps.
+- **Fonts**: Instrument Sans for text and Server Mono for code, served from `public/fonts`.
+- **Code blocks**: themes and surfaces are set in `ec.config.mjs`.
+- **Header and footer**: `src/components/layout/Header.astro` and `src/components/layout/site-nav/` are hand-built copies of the nx.dev (Framer) navbar and footer, shared with the blog (`nrwl/nx-blog`). They are always dark, like nx.dev. The header keeps the docs' own arrangement: logo, version switcher and the whole nav on the left (in line with the sidebar), search, the GitHub star count and the theme toggle on the right, with no "Get Started" pill. The theme toggle shows the active theme's icon and expands on hover or focus. The footer leaves out nx.dev's animated rays. When the Framer navbar or footer changes, update these and the blog together.
+- The header is 80px tall (64px below `50rem`), set through `--sl-nav-height`. Below `50rem` the nx.dev nav moves to the end of the sidebar menu.
 
 ## Configuration Files
 

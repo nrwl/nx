@@ -5,9 +5,12 @@
 // the named one (`new magic_string_1.MagicString(...)`), while schematics@22.0
 // and our own file-change-recorder read the default, so serve both.
 const path = require('path');
-const realMagicStringPath = require.resolve('magic-string', {
-  paths: [path.join(__dirname, '../../node_modules')],
-});
+// Absolute path: newer jest-resolve applies moduleNameMapper to
+// require.resolve('magic-string'), which would return this mock.
+const realMagicStringPath = path.join(
+  __dirname,
+  '../../node_modules/magic-string'
+);
 const MagicString = require(realMagicStringPath);
 
 // Proxy the class itself rather than an empty target, so `new MagicString(...)`

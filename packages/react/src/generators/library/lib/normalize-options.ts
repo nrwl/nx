@@ -3,11 +3,10 @@ import {
   ensureRootProjectName,
 } from '@nx/devkit/internal';
 import {
-  getProjects,
+  readProjectConfiguration,
   joinPathFragments,
   logger,
   normalizePath,
-  readNxJson,
   Tree,
 } from '@nx/devkit';
 import { assertValidStyle } from '../../../utils/assertion';
@@ -37,12 +36,6 @@ export async function normalizeOptions(
     directory: options.directory,
     importPath: options.importPath,
   });
-  const nxJson = readNxJson(host);
-  const addPlugin =
-    process.env.NX_ADD_PLUGINS !== 'false' &&
-    nxJson.useInferencePlugins !== false;
-
-  options.addPlugin ??= addPlugin;
 
   const fileName = projectNames.projectFileName;
 
@@ -71,7 +64,7 @@ export async function normalizeOptions(
   let appSourceRoot: string | undefined;
 
   if (options.appProject) {
-    const appProjectConfig = getProjects(host).get(options.appProject);
+    const appProjectConfig = readProjectConfiguration(host, options.appProject);
     const appProjectType = getProjectType(
       host,
       appProjectConfig.root,
@@ -85,7 +78,7 @@ export async function normalizeOptions(
     }
 
     appMain =
-      appProjectConfig.targets.build?.options?.main ??
+      appProjectConfig.targets?.build?.options?.main ??
       findMainEntry(host, appProjectConfig.root);
     appSourceRoot = normalizePath(getProjectSourceRoot(appProjectConfig, host));
 

@@ -2,10 +2,6 @@ import { configurationGenerator } from './src/generators/configuration/configura
 import { NxAppWebpackPlugin } from './src/plugins/nx-webpack-plugin/nx-app-webpack-plugin';
 import { useLegacyNxPlugin } from './src/plugins/use-legacy-nx-plugin/use-legacy-nx-plugin';
 
-// Lazy-loaded to avoid requiring typescript before it's installed.
-// Other generators may import this index before typescript is available.
-// This generator imports @phenomnomnominal/tsquery which requires typescript.
-// Note: This seems to only affect yarn v1.
 export function convertConfigToWebpackPluginGenerator(
   ...args: Parameters<
     typeof import('./src/generators/convert-config-to-webpack-plugin/convert-config-to-webpack-plugin').convertConfigToWebpackPluginGenerator
@@ -37,7 +33,6 @@ export type {
   AssetGlobPattern,
   FileReplacement,
 } from './src/executors/webpack/schema';
-export * from './src/executors/webpack/webpack.impl';
 export * from './src/utils/get-css-module-local-ident';
 export * from './src/utils/with-nx';
 export * from './src/utils/with-web';

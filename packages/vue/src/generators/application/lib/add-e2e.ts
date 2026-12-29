@@ -1,6 +1,5 @@
 import type { GeneratorCallback, Tree } from '@nx/devkit';
 import { E2EWebServerDetails, type PackageJson } from '@nx/devkit/internal';
-import { isTypedLintingEnabled } from '@nx/eslint/internal';
 import {
   addProjectConfiguration,
   ensurePackage,
@@ -22,7 +21,7 @@ export async function addE2e(
   const hasPlugin =
     options.bundler === 'rsbuild'
       ? await hasRsbuildPlugin(tree, options.appProjectRoot)
-      : nxJson.plugins?.find((p) =>
+      : nxJson?.plugins?.find((p) =>
           typeof p === 'string'
             ? p === '@nx/vite/plugin'
             : p.plugin === '@nx/vite/plugin'
@@ -39,10 +38,9 @@ export async function addE2e(
         options.appProjectRoot,
         `vite.config.${options.js ? 'js' : 'ts'}`
       ),
-      options.addPlugin,
       options.devServerPort ?? 4200
     );
-  } else if (options.bundler === 'rsbuild') {
+  } else {
     ensurePackage('@nx/rsbuild', nxVersion);
     // `require()` honors Module._initPaths (which ensurePackage updates); ESM
     // dynamic `import()` doesn't, so it can't see the on-demand temp install.
@@ -56,7 +54,6 @@ export async function addE2e(
         options.appProjectRoot,
         `rsbuild.config.${options.js ? 'js' : 'ts'}`
       ),
-      options.addPlugin,
       options.devServerPort ?? 4200
     );
   }
@@ -113,7 +110,6 @@ export async function addE2e(
         devServerTarget: e2eWebServerInfo.e2eDevServerTarget,
         baseUrl: e2eWebServerInfo.e2eWebServerAddress,
         jsx: true,
-        enableTypedLinting: isTypedLintingEnabled(options),
         webServerCommands: {
           default: e2eWebServerInfo.e2eWebServerCommand,
           production: e2eWebServerInfo.e2eCiWebServerCommand,
@@ -165,9 +161,10 @@ export async function addE2e(
         directory: 'src',
         js: false,
         linter: options.linter,
-        enableTypedLinting: isTypedLintingEnabled(options),
-        webServerCommand: e2eWebServerInfo.e2eCiWebServerCommand,
-        webServerAddress: e2eWebServerInfo.e2eCiBaseUrl,
+        webServerCommand: e2eWebServerInfo.e2eWebServerCommand,
+        webServerAddress: e2eWebServerInfo.e2eWebServerAddress,
+        ciWebServerCommand: e2eWebServerInfo.e2eCiWebServerCommand,
+        ciWebServerAddress: e2eWebServerInfo.e2eCiBaseUrl,
       });
 
       return e2eTask;

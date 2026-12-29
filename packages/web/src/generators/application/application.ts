@@ -161,10 +161,6 @@ async function setupBundler(tree: Tree, options: NormalizedSchema) {
     options.appProjectRoot,
     'tsconfig.app.json'
   );
-  const assets = [
-    joinPathFragments(options.appProjectRoot, 'src/favicon.ico'),
-    joinPathFragments(options.appProjectRoot, 'src/assets'),
-  ];
 
   if (options.bundler === 'webpack') {
     const { configurationGenerator } = ensurePackage<
@@ -182,55 +178,7 @@ async function setupBundler(tree: Tree, options: NormalizedSchema) {
         'webpack.config.js'
       ),
       skipFormat: true,
-      addPlugin: options.addPlugin,
     });
-    const project = readProjectConfiguration(tree, options.projectName);
-    // Only when asked: @nx/webpack:dev-server already defaults to 4200.
-    if (options.port != null && project.targets?.serve) {
-      project.targets.serve.options ??= {};
-      project.targets.serve.options.port = options.port;
-      updateProjectConfiguration(tree, options.projectName, project);
-    }
-    if (project.targets?.build) {
-      const prodConfig = project.targets.build.configurations.production;
-      const buildOptions = project.targets.build.options;
-      buildOptions.assets = assets;
-      buildOptions.index = joinPathFragments(
-        options.appProjectRoot,
-        'src/index.html'
-      );
-      buildOptions.baseHref = '/';
-      buildOptions.styles = [
-        joinPathFragments(
-          options.appProjectRoot,
-          `src/styles.${options.style}`
-        ),
-      ];
-      // We can delete that, because this projest is an application
-      // and applications have a .babelrc file in their root dir.
-      // So Nx will find it and use it
-      delete buildOptions.babelUpwardRootMode;
-      buildOptions.scripts = [];
-      prodConfig.fileReplacements = [
-        {
-          replace: joinPathFragments(
-            options.appProjectRoot,
-            `src/environments/environment.ts`
-          ),
-          with: joinPathFragments(
-            options.appProjectRoot,
-            `src/environments/environment.prod.ts`
-          ),
-        },
-      ];
-      prodConfig.optimization = true;
-      prodConfig.outputHashing = 'all';
-      prodConfig.sourceMap = false;
-      prodConfig.namedChunks = false;
-      prodConfig.extractLicenses = true;
-      prodConfig.vendorChunk = false;
-      updateProjectConfiguration(tree, options.projectName, project);
-    }
     // TODO(jack): Flush this out... no bundler should be possible for web but the experience isn't holistic due to missing features (e.g. writing index.html).
   } else if (options.bundler === 'none') {
     const project = readProjectConfiguration(tree, options.projectName);
@@ -287,6 +235,9 @@ async function addProject(tree: Tree, options: NormalizedSchema) {
 
 function setDefaults(tree: Tree, options: NormalizedSchema) {
   const nxJson = readNxJson(tree);
+  if (!nxJson) {
+    throw new Error('Cannot find nx.json');
+  }
   nxJson.generators = nxJson.generators || {};
   nxJson.generators['@nx/web:application'] = {
     style: options.style,
@@ -299,10 +250,7 @@ function setDefaults(tree: Tree, options: NormalizedSchema) {
 }
 
 export async function applicationGenerator(host: Tree, schema: Schema) {
-  return await applicationGeneratorInternal(host, {
-    addPlugin: false,
-    ...schema,
-  });
+  return await applicationGeneratorInternal(host, schema);
 }
 
 export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
@@ -335,14 +283,13 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
 
   createApplicationFiles(host, options);
 
-  let enableTypedLinting = false;
+  let enableTypedLinting: boolean | undefined = false;
   if (options.linter !== 'eslint') {
     tasks.push(
       await addLintingToProject(host, {
         linter: options.linter,
         project: options.projectName,
         unitTestRunner: options.unitTestRunner,
-        addPlugin: options.addPlugin,
       })
     );
   }
@@ -354,10 +301,9 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
     // CommonJS `require` instead of dynamic ESM `import`: `ensurePackage`
     // exposes the temp install via `Module._initPaths`, which ESM ignores.
     const {
-      isTypedLintingEnabled,
       addIgnoresToLintConfig,
     }: typeof import('@nx/eslint/internal') = require('@nx/eslint/internal');
-    enableTypedLinting = isTypedLintingEnabled(options);
+    enableTypedLinting = options.enableTypedLinting;
     const lintTask = await lintProjectGenerator(host, {
       linter: options.linter,
       project: options.projectName,
@@ -367,7 +313,6 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
       unitTestRunner: options.unitTestRunner,
       skipFormat: true,
       enableTypedLinting,
-      addPlugin: options.addPlugin,
     });
     tasks.push(lintTask);
 
@@ -397,7 +342,6 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
       includeVitest: options.unitTestRunner === 'vitest',
       inSourceTests: options.inSourceTests,
       skipFormat: true,
-      addPlugin: options.addPlugin,
       port: options.port,
     });
     tasks.push(viteTask);
@@ -433,7 +377,6 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
       coverageProvider: 'v8',
       inSourceTests: options.inSourceTests,
       skipFormat: true,
-      addPlugin: options.addPlugin,
       compiler: options.compiler,
     });
     tasks.push(vitestTask);
@@ -462,13 +405,13 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
   }
 
   const nxJson = readNxJson(host);
+  if (!nxJson) {
+    throw new Error('Cannot find nx.json');
+  }
   let hasPlugin: PluginConfiguration | undefined;
   let buildPlugin: string;
-  let buildConfigFile: string;
   if (options.bundler === 'webpack' || options.bundler === 'vite') {
     buildPlugin = `@nx/${options.bundler}/plugin`;
-    buildConfigFile =
-      options.bundler === 'webpack' ? 'webpack.config.js' : `vite.config.ts`;
     hasPlugin = nxJson.plugins?.find((p) =>
       typeof p === 'string' ? p === buildPlugin : p.plugin === buildPlugin
     );
@@ -482,16 +425,18 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
     });
   }
 
+  // Only a --bundler=none app keeps these defaults. It has no `serve` target,
+  // so `serve-static` serves local runs too.
   let e2eWebServerInfo: E2EWebServerDetails = {
     e2eWebServerAddress: `http://localhost:${options.port ?? 4200}`,
     e2eWebServerCommand: `${getPackageManagerCommand().exec} nx run ${
       options.projectName
-    }:serve`,
+    }:serve-static`,
     e2eCiWebServerCommand: `${getPackageManagerCommand().exec} nx run ${
       options.projectName
     }:serve-static`,
     e2eCiBaseUrl: `http://localhost:${options.port ?? 4200}`,
-    e2eDevServerTarget: `${options.projectName}:serve`,
+    e2eDevServerTarget: `${options.projectName}:serve-static`,
   };
 
   if (options.bundler === 'webpack') {
@@ -502,7 +447,6 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
       host,
       options.projectName,
       joinPathFragments(options.appProjectRoot, `webpack.config.js`),
-      options.addPlugin,
       // Undefined unless --port was passed, so targetDefaults still apply.
       options.port
     );
@@ -514,7 +458,6 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
       host,
       options.projectName,
       joinPathFragments(options.appProjectRoot, `vite.config.ts`),
-      options.addPlugin,
       options.port ?? 4200,
       // An explicit port serves both dev and preview, as in @nx/react:app.
       options.port
@@ -614,9 +557,10 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
       js: false,
       linter: options.linter,
       enableTypedLinting,
-      webServerCommand: e2eWebServerInfo.e2eCiWebServerCommand,
-      webServerAddress: e2eWebServerInfo.e2eCiBaseUrl,
-      addPlugin: options.addPlugin,
+      webServerCommand: e2eWebServerInfo.e2eWebServerCommand,
+      webServerAddress: e2eWebServerInfo.e2eWebServerAddress,
+      ciWebServerCommand: e2eWebServerInfo.e2eCiWebServerCommand,
+      ciWebServerAddress: e2eWebServerInfo.e2eCiBaseUrl,
     });
 
     tasks.push(playwrightTask);
@@ -634,7 +578,6 @@ export async function applicationGeneratorInternal(host: Tree, schema: Schema) {
       setupFile: 'none',
       compiler: options.compiler,
       skipFormat: true,
-      addPlugin: options.addPlugin,
     });
     tasks.push(jestTask);
   }
@@ -713,12 +656,6 @@ async function normalizeOptions(
     projectType: 'application',
     directory: options.directory,
   });
-  const nxJson = readNxJson(host);
-  const addPluginDefault =
-    process.env.NX_ADD_PLUGINS !== 'false' &&
-    nxJson.useInferencePlugins !== false;
-  options.addPlugin ??= addPluginDefault;
-
   const isUsingTsSolutionConfig = isUsingTsSolutionSetup(host);
   const appProjectName =
     !isUsingTsSolutionConfig || options.name ? projectName : importPath;

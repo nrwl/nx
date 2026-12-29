@@ -9,6 +9,7 @@ export {
   findActiveRun,
   createRun,
   TERMINAL_STEP_STATUSES,
+  migrationIdProblems,
 } from './run-state';
 export type {
   MigrateRunStatus,
@@ -27,6 +28,7 @@ export type {
   MigrateRunNoProgress,
   MigrateRunPolicy,
   MigrateRunState,
+  MigrationIdProblem,
 } from './run-state';
 
 export {
@@ -47,15 +49,24 @@ export type {
 
 export { createRunId } from './run-id';
 
+export { publishFileAtomically } from './atomic-write';
+
+export { isHeld } from './state-lock';
+
 export { pmInstallCommand } from './util';
 
 export { runSingleMigrationWorker } from './worker';
 export type { RunSingleMigrationWorkerInput } from './worker';
 
 export {
+  activeRunForClassic,
   activeRunToReplace,
+  checkRunForStartFresh,
+  checkRunsForSingleMigration,
   completionWarnings,
+  deleteRunForStartFresh,
   holdRunToContinue,
+  refuseNewRunAlongsideLiveRun,
   releaseRunToHandOff,
   runOrchestratorInit,
   runOrchestratorReconcile,

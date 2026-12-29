@@ -1,14 +1,16 @@
 import { TargetConfiguration, Tree } from '@nx/devkit';
-import { CompilerOptions } from 'typescript';
-import { statSync } from 'fs';
+import { tsquery, type TypescriptAst } from '@nx/devkit/internal';
 import { findNodes } from '@nx/js';
-import ts = require('typescript');
+import { ensureTypescript } from '@nx/js/internal';
+import type * as ts from 'typescript';
 import { versions } from './versions';
 
 export {
   storybookMajorVersion,
   getInstalledStorybookVersion,
 } from './versions';
+
+let tsModule: TypescriptAst;
 
 export const Constants = {
   addonDependencies: ['@storybook/addons'],
@@ -20,6 +22,12 @@ export const Constants = {
   coreAddonPrefix: '@storybook/addon-',
 };
 type Constants = typeof Constants;
+
+export const storybookFilePatterns = {
+  stories: '**/*.stories.@(js|jsx|ts|tsx|mdx)',
+  config: '.storybook/**/*',
+  tsconfig: 'tsconfig.storybook.json',
+};
 
 export function getStorybookVersionToInstall(tree: Tree): string {
   return versions(tree).storybookVersion;
@@ -36,41 +44,29 @@ export function safeFileDelete(tree: Tree, path: string): boolean {
 
 export type TsConfig = {
   extends: string;
-  compilerOptions: CompilerOptions;
+  compilerOptions: ts.CompilerOptions;
   files?: string[];
   include?: string[];
   exclude?: string[];
   references?: Array<{ path: string }>;
 };
 
-export function storybookConfigExistsCheck(
-  config: string,
-  projectName: string
-): void {
-  const exists = !!(config && statSync(config).isDirectory());
-
-  if (!exists) {
-    throw new Error(
-      `Could not find Storybook configuration for project ${projectName}.
-      Please generate Storybook configuration using the following command:
-
-      nx g @nx/storybook:configuration --name=${projectName}
-      `
-    );
-  }
-}
-
 export function dedupe(arr: string[]) {
   return Array.from(new Set(arr));
 }
 
-export function findStorybookAndBuildTargetsAndCompiler(targets: {
-  [targetName: string]: TargetConfiguration;
-}): {
+// `nx g --dry-run` sets this. The Storybook CLI writes to disk, so the migrate
+// generators must not run it in a dry run.
+export function isDryRun(): boolean {
+  return process.env.NX_DRY_RUN === 'true';
+}
+
+export function findStorybookAndBuildTargetsAndCompiler(
+  targets: { [targetName: string]: TargetConfiguration } | undefined
+): {
   storybookBuildTarget?: string;
   storybookTarget?: string;
   ngBuildTarget?: string;
-  nextBuildTarget?: string;
   viteBuildTarget?: string;
   otherBuildTarget?: string;
   compiler?: string;
@@ -79,24 +75,18 @@ export function findStorybookAndBuildTargetsAndCompiler(targets: {
     storybookBuildTarget?: string;
     storybookTarget?: string;
     ngBuildTarget?: string;
-    nextBuildTarget?: string;
     viteBuildTarget?: string;
     otherBuildTarget?: string;
     compiler?: string;
   } = {};
 
   const arrayOfBuilders = [
-    '@nx/js:babel',
     '@nx/js:swc',
     '@nx/js:tsc',
-    '@nx/webpack:webpack',
-    '@nx/rollup:rollup',
-    '@nx/vite:build',
     '@nx/angular:ng-packagr-lite',
     '@nx/angular:package',
     '@nx/angular:webpack-browser',
     '@nx/esbuild:esbuild',
-    '@nx/next:build',
     '@nxext/vite:build',
     '@angular-devkit/build-angular:application',
     '@angular-devkit/build-angular:browser',
@@ -105,7 +95,8 @@ export function findStorybookAndBuildTargetsAndCompiler(targets: {
   ];
 
   for (const target in targets) {
-    if (arrayOfBuilders.includes(targets[target].executor)) {
+    const executor = targets[target].executor;
+    if (executor && arrayOfBuilders.includes(executor)) {
       if (
         targets[target].executor === '@angular-devkit/build-angular:browser' ||
         targets[target].executor ===
@@ -121,22 +112,18 @@ export function findStorybookAndBuildTargetsAndCompiler(targets: {
          * better served by build-storybook, which can carry those options.
          */
         returnObject.ngBuildTarget = target;
-      } else if (targets[target].executor.includes('vite')) {
+      } else if (executor.includes('vite')) {
         returnObject.viteBuildTarget = target;
-      } else if (targets[target].executor.includes('next')) {
-        returnObject.nextBuildTarget = target;
       } else {
         returnObject.otherBuildTarget = target;
       }
       returnObject.compiler = targets[target].options?.compiler;
     } else if (
-      targets[target].executor === '@storybook/angular:start-storybook' ||
-      targets[target].executor === '@nx/storybook:storybook'
+      targets[target].executor === '@storybook/angular:start-storybook'
     ) {
       returnObject.storybookTarget = target;
     } else if (
-      targets[target].executor === '@storybook/angular:build-storybook' ||
-      targets[target].executor === '@nx/storybook:build'
+      targets[target].executor === '@storybook/angular:build-storybook'
     ) {
       returnObject.storybookBuildTarget = target;
     } else if (targets[target].options?.compiler) {
@@ -153,21 +140,25 @@ export function isTheFileAStory(tree: Tree, path: string): boolean {
   let fileIsStory = false;
   if (ext === '.tsx' || ext === '.ts') {
     const file = getTsSourceFile(tree, path);
-    const importArray = findNodes(file, [ts.SyntaxKind.ImportDeclaration]);
+    const importArray = findNodes(file, [
+      tsModule.SyntaxKind.ImportDeclaration,
+    ]);
     let nodeContainsStorybookImport = false;
     let nodeContainsStoryImport = false;
-    importArray.forEach((importNode: ts.ImportClause) => {
-      const importPath = findNodes(importNode, [ts.SyntaxKind.StringLiteral]);
-      importPath.forEach((importPath: ts.StringLiteral) => {
+    importArray.forEach((importNode: ts.Node) => {
+      const importPath = findNodes(importNode, [
+        tsModule.SyntaxKind.StringLiteral,
+      ]);
+      importPath.forEach((importPath: ts.Node) => {
         if (importPath.getText()?.includes('@storybook/')) {
           nodeContainsStorybookImport = true;
         }
       });
       const importSpecifiers = findNodes(importNode, [
-        ts.SyntaxKind.ImportSpecifier,
-        ts.SyntaxKind.NamespaceImport,
+        tsModule.SyntaxKind.ImportSpecifier,
+        tsModule.SyntaxKind.NamespaceImport,
       ]);
-      importSpecifiers.forEach((importSpecifier: ts.ImportSpecifier) => {
+      importSpecifiers.forEach((importSpecifier: ts.Node) => {
         if (
           importSpecifier.getText() === 'Story' ||
           importSpecifier.getText() === 'Meta' ||
@@ -200,12 +191,78 @@ export function getTsSourceFile(host: Tree, path: string): ts.SourceFile {
     throw new Error(`Could not read TS file (${path}).`);
   }
   const content = buffer.toString();
-  const source = ts.createSourceFile(
+  tsModule ??= ensureTypescript();
+  const source = tsModule.createSourceFile(
     path,
     content,
-    ts.ScriptTarget.Latest,
+    tsModule.ScriptTarget.Latest,
     true
   );
 
   return source;
+}
+
+/**
+ * Reads the framework package from a Storybook main config's source without
+ * running it. Returns undefined when the config doesn't name one literally.
+ */
+export function parseStorybookFramework(mainTsJs: string): string | undefined {
+  const importDeclarations = tsquery.query(
+    mainTsJs,
+    'ImportDeclaration:has(ImportSpecifier:has([text="StorybookConfig"]))'
+  )?.[0];
+
+  if (!importDeclarations) {
+    return parseFrameworkName(mainTsJs);
+  }
+
+  const storybookConfigImportPackage = tsquery.query(
+    importDeclarations,
+    'StringLiteral'
+  )?.[0];
+
+  const frameworkPackage = stringLiteralValue(storybookConfigImportPackage);
+
+  if (frameworkPackage === '@storybook/core-common') {
+    return parseFrameworkName(mainTsJs);
+  }
+
+  return frameworkPackage;
+}
+
+function parseFrameworkName(mainTsJs: string) {
+  const frameworkPropertyAssignment = tsquery.query(
+    mainTsJs,
+    `PropertyAssignment:has(Identifier:has([text="framework"]))`
+  )?.[0];
+
+  if (!frameworkPropertyAssignment) {
+    return undefined;
+  }
+
+  const propertyAssignments = tsquery.query(
+    frameworkPropertyAssignment,
+    `PropertyAssignment:has(Identifier:has([text="name"]))`
+  );
+
+  const namePropertyAssignment = propertyAssignments?.find((expression) => {
+    return expression.getText().startsWith('name');
+  });
+
+  if (!namePropertyAssignment) {
+    const storybookConfigImportPackage = tsquery.query(
+      frameworkPropertyAssignment,
+      'StringLiteral'
+    )?.[0];
+    return stringLiteralValue(storybookConfigImportPackage);
+  }
+
+  return stringLiteralValue(
+    tsquery.query(namePropertyAssignment, `StringLiteral`)?.[0]
+  );
+}
+
+function stringLiteralValue(node: { getText(): string } | undefined) {
+  const value = node?.getText();
+  return value?.slice(1, -1);
 }

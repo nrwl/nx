@@ -22,17 +22,21 @@ export default async function dockerReleasePublish(
   schema: DockerReleasePublishSchema,
   context: ExecutorContext
 ) {
-  const projectVersionData = schema.nxReleaseVersionData?.[context.projectName];
+  const projectName = context.projectName;
+  if (!projectName) {
+    throw new Error('The Docker release-publish executor requires a project.');
+  }
+  const projectVersionData = schema.nxReleaseVersionData?.[projectName];
   if (projectVersionData?.dockerVersion === null) {
     console.warn(
-      `Skipped Docker image for project "${context.projectName}", because no new Docker version was resolved for this project.`
+      `Skipped Docker image for project "${projectName}", because no new Docker version was resolved for this project.`
     );
     return {
       success: true,
     };
   }
 
-  const projectConfig = context.projectGraph.nodes[context.projectName];
+  const projectConfig = context.projectGraph.nodes[projectName];
   const options = await normalizeOptions(projectConfig, schema);
   if (!options.dryRun) {
     const digest = await dockerPush(options.imageReference, options.quiet);
@@ -57,15 +61,12 @@ async function normalizeOptions(
 ): Promise<NormalizedDockerReleasePublishSchema> {
   return {
     quiet: schema.quiet ?? false,
-    imageReference: await findImageReference(projectConfig, schema),
+    imageReference: await findImageReference(projectConfig),
     dryRun: process.env.NX_DRY_RUN === 'true' || schema.dryRun || false,
   };
 }
 
-async function findImageReference(
-  projectConfig: ProjectGraphProjectNode,
-  schema: DockerReleasePublishSchema
-) {
+async function findImageReference(projectConfig: ProjectGraphProjectNode) {
   let imageRef = readVersionFromFile(projectConfig.data.root);
   if (imageRef) {
     if (await checkDockerImageExistsLocally(imageRef)) {
@@ -75,6 +76,9 @@ async function findImageReference(
       `Could not find Docker Image ${imageRef}. Did you run 'nx release version'?`
     );
   }
+  throw new Error(
+    `No Docker image reference found for ${projectConfig.name}. Did you run 'nx release version'?`
+  );
 }
 
 function readVersionFromFile(projectRoot: string) {

@@ -1,4 +1,10 @@
-import { applyChangesToString, ChangeType, Tree } from '@nx/devkit';
+import {
+  applyChangesToString,
+  ChangeType,
+  Tree,
+  type StringChange,
+} from '@nx/devkit';
+import type { TypescriptAst } from '@nx/devkit/internal';
 import { findNodes } from '@nx/js';
 import { TargetFlags } from './generator-utils';
 import type {
@@ -12,17 +18,21 @@ export function ensureViteConfigIsCorrect(
   tree: Tree,
   path: string,
   buildConfigString: string,
-  buildConfigObject: {},
+  buildConfigObject: Record<string, unknown>,
   imports: string[],
   plugins: string[],
   testConfigString: string,
-  testConfigObject: {},
+  testConfigObject: Record<string, unknown>,
   cacheDir: string,
-  projectAlreadyHasViteTargets?: TargetFlags
+  projectAlreadyHasViteTargets?: TargetFlags,
+  resolveTsconfigPaths?: boolean
 ): boolean {
   const fileContent = tree.read(path, 'utf-8');
+  if (fileContent === null) {
+    throw new Error(`Cannot find ${path}.`);
+  }
 
-  let updatedContent = undefined;
+  let updatedContent: string | undefined;
 
   if (!projectAlreadyHasViteTargets?.test && testConfigString?.length) {
     updatedContent = handleBuildOrTestNode(
@@ -53,6 +63,10 @@ export function ensureViteConfigIsCorrect(
     );
   }
 
+  if (resolveTsconfigPaths) {
+    updatedContent = addTsconfigPathsResolution(updatedContent ?? fileContent);
+  }
+
   if (updatedContent) {
     tree.write(path, updatedContent);
     return true;
@@ -61,13 +75,52 @@ export function ensureViteConfigIsCorrect(
   }
 }
 
+// Strings escape their newlines, so this only joins JSON.stringify's own lines.
+function toInlineJson(value: unknown): string {
+  return JSON.stringify(value, null, 1).replace(/\n */g, ' ');
+}
+
+// Inserts the text before the property. Comments keep covering the same
+// code, except that a multi-line text moves the property off a line it
+// shares, and out from under a comment that follows code on the line above.
+function insertBeforeProperty(
+  content: string,
+  property: Node,
+  text: string
+): string {
+  const { ensureTypescript } = require('@nx/devkit/internal');
+  const ts: TypescriptAst = ensureTypescript();
+  const start = property.getStart();
+  const linePrefix = content.slice(
+    content.lastIndexOf('\n', start - 1) + 1,
+    start
+  );
+  const sharesLine = linePrefix.trim() !== '';
+  // A comment ending the line above may cover the property's line, and code
+  // before the property shares it. A single-line text joins that line intact.
+  if (
+    !text.trim().includes('\n') &&
+    (sharesLine || ts.getTrailingCommentRanges(content, property.pos)?.length)
+  ) {
+    return `${content.slice(0, start)}${text.trim()} ${content.slice(start)}`;
+  }
+  // A multi-line text splits the shared line anyway, so put it on own lines.
+  if (sharesLine) {
+    const indentation = linePrefix.match(/^[ \t]*/)?.[0] ?? '';
+    return `${content.slice(0, start).trimEnd()}\n${indentation}${text.trim()}\n${indentation}${content.slice(start)}`;
+  }
+  const anchor =
+    ts.getLeadingCommentRanges(content, property.pos)?.[0]?.pos ?? start;
+  return `${content.slice(0, anchor)}${text.trimStart()}\n${linePrefix}${content.slice(anchor)}`;
+}
+
 function handleBuildOrTestNode(
   updatedFileContent: string,
   configContentString: string,
-  configContentObject: {},
+  configContentObject: Record<string, unknown>,
   name: 'build' | 'test'
 ): string | undefined {
-  const { tsquery } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
   const buildOrTestNode = tsquery.query(
     updatedFileContent,
     `PropertyAssignment:has(Identifier[name="${name}"])`
@@ -99,21 +152,21 @@ function handleBuildOrTestNode(
           configContentObject
         )) {
           // NOTE: Watch for formatting.
-          if (propName === 'coverage') {
+          if (propName === 'coverage' && isRecord(propValue)) {
             let propString = `    '${propName}': {\n`;
             for (const [pName, pValue] of Object.entries(propValue)) {
               if (pName === 'provider') {
-                propString += `    '${pName}': ${pValue} as const,\n`;
+                propString += `      '${pName}': ${pValue} as const,\n`;
               } else {
-                propString += `    '${pName}': '${pValue}',\n`;
+                propString += `      '${pName}': '${pValue}',\n`;
               }
             }
-            propString += `}`;
+            propString += `    },`;
             updatedPropsString += `${propString}\n`;
-          } else if (propName === 'lib') {
+          } else if (propName === 'lib' && isRecord(propValue)) {
             let propString = `    '${propName}': {\n`;
             for (const [pName, pValue] of Object.entries(propValue)) {
-              if (pName === 'formats') {
+              if (pName === 'formats' && Array.isArray(pValue)) {
                 propString += `      '${pName}': [${pValue
                   .map((format: string) => `'${format}' as const`)
                   .join(', ')}],\n`;
@@ -124,7 +177,7 @@ function handleBuildOrTestNode(
             propString += `    },`;
             updatedPropsString += `${propString}\n`;
           } else {
-            updatedPropsString += `    '${propName}': ${JSON.stringify(
+            updatedPropsString += `    '${propName}': ${toInlineJson(
               propValue
             )},\n`;
           }
@@ -163,13 +216,11 @@ ${updatedPropsString}  }`;
         );
 
         if (propertyAssignments.length) {
-          return applyChangesToString(updatedFileContent, [
-            {
-              type: ChangeType.Insert,
-              index: propertyAssignments[0].getStart(),
-              text: configContentString,
-            },
-          ]);
+          return insertBeforeProperty(
+            updatedFileContent,
+            propertyAssignments[0],
+            configContentString
+          );
         } else {
           return applyChangesToString(updatedFileContent, [
             {
@@ -216,7 +267,7 @@ function transformCurrentBuildObject(
   if (!returnStatements?.[index]) {
     return undefined;
   }
-  const { tsquery } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
   const currentBuildObject = tsquery
     .query(returnStatements[index], 'ObjectLiteralExpression')?.[0]
     .getText();
@@ -229,7 +280,7 @@ function transformCurrentBuildObject(
     (_node: Node) => {
       return `{
         ...${currentBuildObject},
-        ...${JSON.stringify(buildConfigObject)}
+        ...${toInlineJson(buildConfigObject)}
       }`;
     }
   );
@@ -255,23 +306,26 @@ function transformConditionalConfig(
   appFileContent: string,
   buildConfigObject: {}
 ): string | undefined {
-  const { tsquery } = require('@phenomnomnominal/tsquery');
-  const { SyntaxKind } = require('typescript');
+  const { tsquery, ensureTypescript } = require('@nx/devkit/internal');
+  const { SyntaxKind } = ensureTypescript();
   const functionBlock = tsquery.query(conditionalConfig[0], 'Block');
   const ifStatement = tsquery.query(functionBlock?.[0], 'IfStatement');
 
   const binaryExpressions = tsquery.query(ifStatement?.[0], 'BinaryExpression');
 
   const buildExists = binaryExpressions?.find(
-    (binaryExpression) => binaryExpression.getText() === `command === 'build'`
+    (binaryExpression: Node) =>
+      binaryExpression.getText() === `command === 'build'`
   );
 
   const buildExistsExpressionIndex = binaryExpressions?.findIndex(
-    (binaryExpression) => binaryExpression.getText() === `command === 'build'`
+    (binaryExpression: Node) =>
+      binaryExpression.getText() === `command === 'build'`
   );
 
   const serveExists = binaryExpressions?.find(
-    (binaryExpression) => binaryExpression.getText() === `command === 'serve'`
+    (binaryExpression: Node) =>
+      binaryExpression.getText() === `command === 'serve'`
   );
 
   const elseKeywordExists = findNodes(ifStatement?.[0], SyntaxKind.ElseKeyword);
@@ -300,7 +354,7 @@ function transformConditionalConfig(
           index: functionBlockStart + 1,
           text: `
             if (command === 'build') {
-              return ${JSON.stringify(buildConfigObject)}
+              return ${toInlineJson(buildConfigObject)}
             }
             `,
         },
@@ -328,7 +382,7 @@ function handlePluginNode(
   imports: string[],
   plugins: string[]
 ): string | undefined {
-  const { tsquery } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
   const file = tsquery.ast(appFileContent);
   const pluginsNode = tsquery.query(
     file,
@@ -346,13 +400,10 @@ function handlePluginNode(
           node,
           'ArrayLiteralExpression'
         ) as ArrayLiteralExpression[];
-        let updatedPluginsString = '';
-
         const existingPluginNodes = found?.[0].elements ?? [];
-
-        for (const plugin of existingPluginNodes) {
-          updatedPluginsString += `${plugin.getText()}, `;
-        }
+        const updatedPlugins = existingPluginNodes.map((plugin) =>
+          plugin.getText()
+        );
 
         for (const plugin of plugins) {
           if (
@@ -360,11 +411,11 @@ function handlePluginNode(
               node.getText().includes(plugin)
             )
           ) {
-            updatedPluginsString += `${plugin}, `;
+            updatedPlugins.push(plugin);
           }
         }
 
-        return `plugins: [${updatedPluginsString}]`;
+        return `plugins: [${updatedPlugins.join(', ')}]`;
       }
     );
     writeFile = true;
@@ -394,13 +445,11 @@ function handlePluginNode(
         );
 
         if (propertyAssignments.length) {
-          appFileContent = applyChangesToString(appFileContent, [
-            {
-              type: ChangeType.Insert,
-              index: propertyAssignments[0].getStart(),
-              text: `plugins: [${plugins.join(', ')}],`,
-            },
-          ]);
+          appFileContent = insertBeforeProperty(
+            appFileContent,
+            propertyAssignments[0],
+            `plugins: [${plugins.join(', ')}],`
+          );
           writeFile = true;
         } else {
           appFileContent = applyChangesToString(appFileContent, [
@@ -443,14 +492,14 @@ function handlePluginNode(
 }
 
 function filterImport(appFileContent: string, imports: string[]): string[] {
-  const { tsquery } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
   const file = tsquery.ast(appFileContent);
   const importNodes = tsquery.query(
     file,
     ':matches(ImportDeclaration, VariableStatement)'
   );
 
-  const importsArrayExisting = importNodes?.map((node) => {
+  const importsArrayExisting = importNodes?.map((node: Node) => {
     return node.getText().slice(0, -1);
   });
 
@@ -459,8 +508,203 @@ function filterImport(appFileContent: string, imports: string[]): string[] {
   });
 }
 
+/**
+ * Enables Vite's native `resolve.tsconfigPaths`, which replaced the removed
+ * `nxViteTsPaths` plugin. Returns the file unchanged when it is already set or
+ * when the config's shape hides the object we would have to edit.
+ */
+export function addTsconfigPathsResolution(appFileContent: string): string {
+  const { tsquery, ensureTypescript } = require('@nx/devkit/internal');
+  const tsModule: TypescriptAst = ensureTypescript();
+
+  const file = tsquery.ast(appFileContent);
+  const config = findConfigObject(tsModule, tsquery, file);
+  if (!config || config.properties.some(tsModule.isSpreadAssignment))
+    return appFileContent;
+
+  const existingResolve = config.properties.find(
+    (prop): prop is import('typescript').PropertyAssignment =>
+      tsModule.isPropertyAssignment(prop) &&
+      stripQuotes(prop.name.getText()) === 'resolve'
+  );
+
+  if (existingResolve) {
+    const target = existingResolve.initializer;
+    if (
+      !tsModule.isObjectLiteralExpression(target) ||
+      target.properties.some(tsModule.isSpreadAssignment)
+    )
+      return appFileContent;
+    if (
+      target.properties.some(
+        (prop) =>
+          prop.name && stripQuotes(prop.name.getText()) === 'tsconfigPaths'
+      )
+    ) {
+      return appFileContent;
+    }
+    return applyChangesToString(appFileContent, [
+      {
+        type: ChangeType.Insert,
+        index: target.getStart() + 1,
+        text: `\n    tsconfigPaths: true,`,
+      },
+    ]);
+  }
+
+  return applyChangesToString(appFileContent, [
+    {
+      type: ChangeType.Insert,
+      index: config.getStart() + 1,
+      text: `\n  resolve: {\n    tsconfigPaths: true,\n  },`,
+    },
+  ]);
+}
+
+export function hasTsconfigPathsResolution(content: string): boolean {
+  const { tsquery, ensureTypescript } = require('@nx/devkit/internal');
+  const tsModule: TypescriptAst = ensureTypescript();
+  const config = findConfigObject(tsModule, tsquery, tsquery.ast(content));
+  if (!config || config.properties.some(tsModule.isSpreadAssignment))
+    return false;
+  const resolve = config.properties.find(
+    (prop) =>
+      tsModule.isPropertyAssignment(prop) &&
+      stripQuotes(prop.name.getText()) === 'resolve'
+  );
+  if (
+    !resolve ||
+    !tsModule.isPropertyAssignment(resolve) ||
+    !tsModule.isObjectLiteralExpression(resolve.initializer)
+  )
+    return false;
+  if (resolve.initializer.properties.some(tsModule.isSpreadAssignment))
+    return false;
+  return resolve.initializer.properties.some(
+    (prop) =>
+      tsModule.isPropertyAssignment(prop) &&
+      stripQuotes(prop.name.getText()) === 'tsconfigPaths' &&
+      prop.initializer.kind === tsModule.SyntaxKind.TrueKeyword
+  );
+}
+
+export function addTsconfigPathsPlugin(
+  content: string,
+  commonJs = false
+): string {
+  if (content.includes('vite-tsconfig-paths')) return content;
+  const { tsquery, ensureTypescript } = require('@nx/devkit/internal');
+  const tsModule: TypescriptAst = ensureTypescript();
+  const config = findConfigObject(tsModule, tsquery, tsquery.ast(content));
+  if (!config || config.properties.some(tsModule.isSpreadAssignment))
+    return content;
+  const plugins = config.properties.find(
+    (prop) => prop.name && stripQuotes(prop.name.getText()) === 'plugins'
+  );
+  if (
+    plugins &&
+    (!tsModule.isPropertyAssignment(plugins) ||
+      !tsModule.isArrayLiteralExpression(plugins.initializer))
+  )
+    return content;
+  const changes: StringChange[] = [
+    {
+      type: ChangeType.Insert,
+      index: plugins
+        ? (
+            plugins as import('typescript').PropertyAssignment
+          ).initializer.getStart() + 1
+        : config.getStart() + 1,
+      text: plugins
+        ? 'tsconfigPaths({ loose: true }), '
+        : '\nplugins: [tsconfigPaths({ loose: true })],',
+    },
+    {
+      type: ChangeType.Insert,
+      index: 0,
+      text: commonJs
+        ? "const tsconfigPaths = require('vite-tsconfig-paths').default;\n"
+        : "import tsconfigPaths from 'vite-tsconfig-paths';\n",
+    },
+  ];
+  return applyChangesToString(content, changes);
+}
+
+/**
+ * The object literal a Vite config ultimately exports. Handles `defineConfig`
+ * called with an object or with a factory, and a bare default export. Returns
+ * undefined when the config is assembled somewhere we cannot follow.
+ */
+export function findConfigObject(
+  tsModule: TypescriptAst,
+  tsquery: any,
+  file: import('typescript').SourceFile
+): import('typescript').ObjectLiteralExpression | undefined {
+  const exportAssignment = tsquery.query(file, 'ExportAssignment')[0] as
+    | import('typescript').ExportAssignment
+    | undefined;
+  if (exportAssignment) {
+    return unwrapConfigExpression(tsModule, exportAssignment.expression);
+  }
+
+  const moduleExports = (
+    tsquery.query(
+      file,
+      'BinaryExpression'
+    ) as import('typescript').BinaryExpression[]
+  ).find(
+    (node) =>
+      node.left.getText() === 'module.exports' &&
+      node.operatorToken.kind === tsModule.SyntaxKind.EqualsToken
+  );
+  return moduleExports
+    ? unwrapConfigExpression(tsModule, moduleExports.right)
+    : undefined;
+}
+
+function unwrapConfigExpression(
+  tsModule: TypescriptAst,
+  node: import('typescript').Node | undefined
+): import('typescript').ObjectLiteralExpression | undefined {
+  if (!node) return undefined;
+  if (tsModule.isParenthesizedExpression(node)) {
+    return unwrapConfigExpression(tsModule, node.expression);
+  }
+  if (tsModule.isObjectLiteralExpression(node)) return node;
+  if (
+    tsModule.isCallExpression(node) &&
+    node.expression.getText() === 'defineConfig'
+  ) {
+    return unwrapConfigExpression(tsModule, node.arguments[0]);
+  }
+  if (tsModule.isArrowFunction(node) || tsModule.isFunctionExpression(node)) {
+    if (!tsModule.isBlock(node.body)) {
+      return unwrapConfigExpression(tsModule, node.body);
+    }
+    // Only a single, unconditional return is safe to edit.
+    if (
+      node.body.statements.some(
+        (statement) =>
+          !tsModule.isReturnStatement(statement) &&
+          !tsModule.isVariableStatement(statement) &&
+          !tsModule.isExpressionStatement(statement)
+      )
+    )
+      return undefined;
+    const returns = node.body.statements.filter(tsModule.isReturnStatement);
+    return returns.length === 1
+      ? unwrapConfigExpression(tsModule, returns[0].expression)
+      : undefined;
+  }
+  return undefined;
+}
+
+function stripQuotes(text: string): string {
+  return text.replace(/^['"`]|['"`]$/g, '');
+}
+
 function handleCacheDirNode(appFileContent: string, cacheDir: string): string {
-  const { tsquery } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
 
   const file = tsquery.ast(appFileContent);
   const cacheDirNode = tsquery.query(
@@ -493,13 +737,11 @@ function handleCacheDirNode(appFileContent: string, cacheDir: string): string {
         );
 
         if (propertyAssignments.length) {
-          appFileContent = applyChangesToString(appFileContent, [
-            {
-              type: ChangeType.Insert,
-              index: propertyAssignments[0].getStart(),
-              text: cacheDir,
-            },
-          ]);
+          appFileContent = insertBeforeProperty(
+            appFileContent,
+            propertyAssignments[0],
+            cacheDir
+          );
         } else {
           appFileContent = applyChangesToString(appFileContent, [
             {
@@ -532,4 +774,8 @@ function handleCacheDirNode(appFileContent: string, cacheDir: string): string {
   }
 
   return appFileContent;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }

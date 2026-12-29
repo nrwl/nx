@@ -1,4 +1,3 @@
-import type { FoundTarget } from '@nx/cypress/internal';
 import {
   addDependenciesToPackageJson,
   joinPathFragments,
@@ -8,7 +7,7 @@ import {
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import { getProjectSourceRoot } from '@nx/js/internal';
-import { getActualBundler, isComponent } from '../../../utils/ct-utils';
+import { isComponent } from '../../../utils/ct-utils';
 import { componentTestGenerator } from '../../component-test/component-test';
 import type { CypressComponentConfigurationSchema } from '../schema';
 import { nxVersion } from '@nx/devkit/internal';
@@ -17,7 +16,7 @@ export async function addFiles(
   tree: Tree,
   projectConfig: ProjectConfiguration,
   options: CypressComponentConfigurationSchema,
-  found: FoundTarget
+  buildBundler: 'vite' | 'webpack'
 ) {
   // must dynamicaly import to prevent packages not using cypress from erroring out
   // when importing react
@@ -27,7 +26,10 @@ export async function addFiles(
   }: typeof import('@nx/cypress/internal') = require('@nx/cypress/internal');
   const installedCypressMajorVersion = getInstalledCypressMajorVersion(tree);
 
-  const actualBundler = await getActualBundler(tree, options, found);
+  const actualBundler =
+    options.buildTarget !== undefined && options.bundler
+      ? options.bundler
+      : buildBundler;
 
   if (options.bundler && options.bundler !== actualBundler) {
     logger.warn(
@@ -45,11 +47,15 @@ export async function addFiles(
     'component.ts'
   );
 
-  const updatedCommandFile = await addMountDefinition(
-    tree.read(commandFile, 'utf-8')
-  );
+  const commandFileContent = tree.read(commandFile, 'utf-8');
+  if (commandFileContent === null) {
+    throw new Error(`Could not find ${commandFile}.`);
+  }
+  const updatedCommandFile = await addMountDefinition(commandFileContent);
   const moduleSpecifier =
-    installedCypressMajorVersion >= 14 ? 'cypress/react' : 'cypress/react18';
+    installedCypressMajorVersion !== null && installedCypressMajorVersion >= 14
+      ? 'cypress/react'
+      : 'cypress/react18';
   tree.write(
     commandFile,
     `import { mount } from '${moduleSpecifier}';\n${updatedCommandFile}`
@@ -82,7 +88,7 @@ export async function addFiles(
   }
 
   if (options.generateTests) {
-    const filePaths = [];
+    const filePaths: string[] = [];
     const sourceRoot = getProjectSourceRoot(projectConfig, tree);
     visitNotIgnoredFiles(tree, sourceRoot, (filePath) => {
       if (isComponent(tree, filePath)) {

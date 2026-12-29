@@ -107,14 +107,17 @@ async function createNodesInternal(
 ) {
   const projectRoot = dirname(configFilePath);
 
-  if (!targetsCache.has(hash)) {
-    targetsCache.set(
-      hash,
-      await createDockerTargets(projectRoot, normalizedOptions, context)
+  let dockerTargets = targetsCache.get(hash);
+  if (!dockerTargets) {
+    dockerTargets = await createDockerTargets(
+      projectRoot,
+      normalizedOptions,
+      context
     );
+    targetsCache.set(hash, dockerTargets);
   }
 
-  const { targets, metadata } = targetsCache.get(hash);
+  const { targets, metadata } = dockerTargets;
 
   return {
     projects: {
@@ -164,10 +167,12 @@ export function getProjectNameFromPath(
   workspaceRoot: string
 ): string {
   const root = projectRoot === '.' ? workspaceRoot : projectRoot;
+  // Docker image names allow only these characters, and the name goes unquoted
+  // into the inferred targets' shell commands.
   const normalized = root
     .replace(/^[\\/]/, '')
-    .replace(/[\\/\s]+/g, '-')
-    .toLowerCase();
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-');
   return normalized.length > 128 ? normalized.slice(-128) : normalized;
 }
 
@@ -375,7 +380,7 @@ async function createDockerTargets(
 }
 
 function normalizePluginOptions(
-  options: DockerPluginOptions
+  options: DockerPluginOptions | undefined
 ): NormalizedDockerPluginOptions {
   const normalizeTarget = (
     target: string | DockerTargetOptions | undefined,

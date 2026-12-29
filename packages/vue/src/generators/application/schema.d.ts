@@ -16,13 +16,8 @@ export interface Schema {
   js?: boolean;
   strict?: boolean;
   enableTypedLinting?: boolean;
-  /**
-   * @deprecated Use `enableTypedLinting` instead. This option will be removed in Nx v24.
-   */
-  setParserOptionsProject?: boolean;
   skipPackageJson?: boolean;
   rootProject?: boolean;
-  addPlugin?: boolean;
   nxCloudToken?: string;
   useTsSolution?: boolean;
   useProjectJson?: boolean;
@@ -31,6 +26,7 @@ export interface Schema {
 export interface NormalizedSchema extends Omit<Schema, 'useTsSolution'> {
   // `normalizeOptions` always resolves this, so it is no longer optional.
   linter: LinterType;
+  bundler: 'vite' | 'rsbuild';
   projectName: string;
   appProjectRoot: string;
   importPath: string;

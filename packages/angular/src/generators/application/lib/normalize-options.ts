@@ -1,19 +1,12 @@
-import { joinPathFragments, readNxJson, type Tree } from '@nx/devkit';
+import { joinPathFragments, type Tree } from '@nx/devkit';
 import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
 } from '@nx/devkit/internal';
 import { normalizeLinterOption } from '@nx/js/internal';
 import { E2eTestRunner, UnitTestRunner } from '../../../utils/test-runners';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import type { Schema } from '../schema';
 import type { NormalizedSchema } from './normalized-schema';
-
-function arePluginsExplicitlyDisabled(host: Tree) {
-  const { useInferencePlugins } = readNxJson(host);
-  const addPluginEnvVar = process.env.NX_ADD_PLUGINS;
-  return useInferencePlugins === false || addPluginEnvVar === 'false';
-}
 
 function validateBundler(bundler: string): 'esbuild' | 'webpack' | 'rspack' {
   if (['esbuild', 'webpack', 'rspack'].includes(bundler)) {
@@ -26,10 +19,9 @@ function validateBundler(bundler: string): 'esbuild' | 'webpack' | 'rspack' {
 
 export async function normalizeOptions(
   host: Tree,
-  options: Partial<Schema>,
-  isRspack?: boolean
+  options: Schema
 ): Promise<NormalizedSchema> {
-  await ensureRootProjectName(options as Schema, 'application');
+  await ensureRootProjectName(options, 'application');
   const { projectName: appProjectName, projectRoot: appProjectRoot } =
     await determineProjectNameAndRootOptions(host, {
       name: options.name,
@@ -48,22 +40,14 @@ export async function normalizeOptions(
 
   const bundler = validateBundler(options.bundler ?? 'esbuild');
 
-  const addPlugin =
-    options.addPlugin ?? (!arePluginsExplicitlyDisabled(host) && isRspack);
-
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(host);
-  const zonelessDefaultValue = angularMajorVersion >= 21 ? true : false;
   const unitTestRunner =
     options.unitTestRunner ??
-    (angularMajorVersion >= 21 && bundler === 'esbuild'
+    (bundler === 'esbuild'
       ? UnitTestRunner.VitestAngular
-      : angularMajorVersion >= 21
-        ? UnitTestRunner.VitestAnalog
-        : UnitTestRunner.Jest);
+      : UnitTestRunner.VitestAnalog);
 
   // Set defaults and then overwrite with user options
   return {
-    addPlugin,
     style: 'css',
     routing: true,
     inlineStyle: false,
@@ -73,7 +57,6 @@ export async function normalizeOptions(
     e2eTestRunner: E2eTestRunner.Playwright,
     strict: true,
     standalone: true,
-    directory: appProjectRoot,
     ...options,
     // Resolved after the spread, so the `=== 'none'` and `!== 'eslint'` guards
     // downstream see a concrete linter. Both read `undefined` as "some linter,
@@ -93,6 +76,6 @@ export async function normalizeOptions(
     ),
     ssr: options.ssr ?? false,
     unitTestRunner,
-    zoneless: options.zoneless ?? zonelessDefaultValue,
+    zoneless: options.zoneless ?? true,
   };
 }

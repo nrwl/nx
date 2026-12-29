@@ -1,5 +1,5 @@
 import { formatFiles, type Tree } from '@nx/devkit';
-import { ast, query } from '@phenomnomnominal/tsquery';
+import { tsquery } from '@nx/devkit/internal';
 import type { PropertyAssignment } from 'typescript';
 import { cypressProjectConfigs } from '../../utils/migrations';
 
@@ -11,27 +11,28 @@ const SELECTOR =
 
 export default async function removeExperimentalPromptCommand(tree: Tree) {
   for await (const { cypressConfigPath } of cypressProjectConfigs(tree)) {
-    if (!tree.exists(cypressConfigPath)) {
+    const contents = tree.exists(cypressConfigPath)
+      ? tree.read(cypressConfigPath, 'utf-8')
+      : null;
+    if (contents === null) {
       continue;
     }
-
-    const contents = tree.read(cypressConfigPath, 'utf-8');
     if (!contents.includes('experimentalPromptCommand')) {
       continue;
     }
 
-    const sourceFile = ast(contents);
+    const sourceFile = tsquery.ast(contents);
     // `:has()` may match nested PropertyAssignments (e.g. an outer object whose
     // value contains the flag). Restrict to ones whose own `name` is the flag.
-    const propAssigns = query<PropertyAssignment>(sourceFile, SELECTOR).filter(
-      (p) => {
+    const propAssigns = tsquery
+      .query<PropertyAssignment>(sourceFile, SELECTOR)
+      .filter((p) => {
         const name = p.name;
         return (
           // Identifier name has `.text`; StringLiteral name does too.
           'text' in name && name.text === 'experimentalPromptCommand'
         );
-      }
-    );
+      });
     if (propAssigns.length === 0) {
       continue;
     }

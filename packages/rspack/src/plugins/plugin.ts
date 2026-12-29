@@ -1,10 +1,12 @@
 import {
   getNamedInputs,
+  getReadyCheckReadyWhen,
   PluginCache,
   hashFile,
   hashObject,
   workspaceDataDirectory,
 } from '@nx/devkit/internal';
+import { sendsReadySignal } from '../utils/dev-server-ready-signal';
 import {
   CreateNodesContext,
   createNodesFromFiles,
@@ -22,13 +24,23 @@ import {
 } from '@nx/devkit';
 import { getLockFileName, getRootTsConfigPath } from '@nx/js';
 import {
+  BUN_INSTALL_SETTINGS_INPUTS,
   isUsingTsSolutionSetup,
   pnpmInstallSettingsInputsForInferredTarget,
+  shouldIncludeBunInstallSettingsInputs,
   shouldIncludePnpmMajorRuntimeInput,
   addBuildAndWatchDepsTargets,
 } from '@nx/js/internal';
-import { existsSync, readdirSync } from 'fs';
-import { dirname, extname, isAbsolute, join, relative, resolve } from 'path';
+import { readdirSync } from 'fs';
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from 'path';
 import { readRspackOptions } from '../utils/read-rspack-options';
 import { resolveUserDefinedRspackConfig } from '../utils/resolve-user-defined-rspack-config';
 export interface RspackPluginOptions {
@@ -39,6 +51,17 @@ export interface RspackPluginOptions {
   buildDepsTargetName?: string;
   watchDepsTargetName?: string;
 }
+
+type NormalizedRspackPluginOptions = RspackPluginOptions &
+  Required<
+    Pick<
+      RspackPluginOptions,
+      | 'buildTargetName'
+      | 'serveTargetName'
+      | 'previewTargetName'
+      | 'serveStaticTargetName'
+    >
+  >;
 
 type RspackTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'>;
 
@@ -61,6 +84,11 @@ export const createNodes: CreateNodes<RspackPluginOptions> = [
       packageManager,
       context.workspaceRoot
     );
+    const includeBunInstallSettingsInputs =
+      shouldIncludeBunInstallSettingsInputs(
+        packageManager,
+        context.workspaceRoot
+      );
     try {
       return await createNodesFromFiles(
         (configFile, options, context) =>
@@ -73,7 +101,8 @@ export const createNodes: CreateNodes<RspackPluginOptions> = [
             packageManager,
             pmc,
             lockFileName,
-            includePnpmMajorRuntimeInput
+            includePnpmMajorRuntimeInput,
+            includeBunInstallSettingsInputs
           ),
         configFilePaths,
         options,
@@ -92,14 +121,15 @@ export const createNodesV2 = createNodes;
 
 async function createNodesInternal(
   configFilePath: string,
-  options: RspackPluginOptions,
+  options: RspackPluginOptions | undefined,
   context: CreateNodesContext,
   targetsCache: PluginCache<RspackTargets>,
   isTsSolutionSetup: boolean,
   packageManager: PackageManager,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   lockFileName: string,
-  includePnpmMajorRuntimeInput: boolean
+  includePnpmMajorRuntimeInput: boolean,
+  includeBunInstallSettingsInputs: boolean
 ) {
   const projectRoot = dirname(configFilePath);
   // Do not create a project if package.json and project.json isn't there.
@@ -126,30 +156,35 @@ async function createNodesInternal(
   const nodeHash = hashArray([
     hashFile(join(context.workspaceRoot, configFilePath)),
     lockFileHash,
-    hashObject({ ...options, isTsSolutionSetup, includePnpmMajorRuntimeInput }),
+    hashObject({
+      ...options,
+      isTsSolutionSetup,
+      includePnpmMajorRuntimeInput,
+      includeBunInstallSettingsInputs,
+    }),
     hashObject(packageJson),
   ]);
   // We do not want to alter how the hash is calculated, so appending the config file path to the hash
   // to prevent vite/vitest files overwriting the target cache created by the other
   const hash = `${nodeHash}_${configFilePath}`;
 
-  if (!targetsCache.has(hash)) {
-    targetsCache.set(
-      hash,
-      await createRspackTargets(
-        configFilePath,
-        projectRoot,
-        normalizedOptions,
-        context,
-        isTsSolutionSetup,
-        packageManager,
-        pmc,
-        includePnpmMajorRuntimeInput
-      )
+  let rspackTargets = targetsCache.get(hash);
+  if (!rspackTargets) {
+    rspackTargets = await createRspackTargets(
+      configFilePath,
+      projectRoot,
+      normalizedOptions,
+      context,
+      isTsSolutionSetup,
+      packageManager,
+      pmc,
+      includePnpmMajorRuntimeInput,
+      includeBunInstallSettingsInputs
     );
+    targetsCache.set(hash, rspackTargets);
   }
 
-  const { targets, metadata } = targetsCache.get(hash);
+  const { targets, metadata } = rspackTargets;
 
   return {
     projects: {
@@ -165,12 +200,13 @@ async function createNodesInternal(
 async function createRspackTargets(
   configFilePath: string,
   projectRoot: string,
-  options: RspackPluginOptions,
+  options: NormalizedRspackPluginOptions,
   context: CreateNodesContext,
   isTsSolutionSetup: boolean,
   packageManager: PackageManager,
   pmc: ReturnType<typeof getPackageManagerCommand>,
-  includePnpmMajorRuntimeInput: boolean
+  includePnpmMajorRuntimeInput: boolean,
+  includeBunInstallSettingsInputs: boolean
 ): Promise<RspackTargets> {
   const namedInputs = getNamedInputs(projectRoot, context);
 
@@ -189,7 +225,7 @@ async function createRspackTargets(
     }
   }
 
-  const targets = {};
+  const targets: Record<string, TargetConfiguration> = {};
 
   const env: NodeJS.ProcessEnv = {};
   const isTsConfig = ['.ts', '.cts', '.mts'].includes(extname(configFilePath));
@@ -227,17 +263,37 @@ async function createRspackTargets(
     dependsOn: [`^${options.buildTargetName}`],
     inputs: [
       ...buildInputs,
-      // The build can emit a pruned pnpm deploy output (NxAppRspackPlugin
-      // with generatePackageJson), whose install settings come from these
-      // otherwise-unhashed root sources.
+      // A dependency consumed as built is read from its build's outputs.
+      { dependentTasksOutputFiles: '**/*', transitive: true },
+      // The build can emit a pruned pnpm or Bun deploy output
+      // (NxAppRspackPlugin with generatePackageJson), whose install settings
+      // come from these otherwise-unhashed root sources.
       ...(packageManager === 'pnpm'
         ? pnpmInstallSettingsInputsForInferredTarget(
             includePnpmMajorRuntimeInput
           )
         : []),
+      ...(includeBunInstallSettingsInputs ? BUN_INSTALL_SETTINGS_INPUTS : []),
     ],
     outputs,
+    metadata: {
+      technologies: ['rspack'],
+      description: 'Runs Rspack build',
+      help: {
+        command: `${pmc.exec} rspack build --help`,
+        example: {
+          options: {
+            json: 'stats.json',
+          },
+        },
+      },
+    },
   };
+
+  const devServerReadyWhen = getDevServerReadyWhen(
+    configFilePath,
+    rspackOptions
+  );
 
   targets[options.serveTargetName] = {
     continuous: true,
@@ -247,6 +303,19 @@ async function createRspackTargets(
       cwd: projectRoot,
       args: ['--node-env=development'],
       env,
+    },
+    readyWhen: devServerReadyWhen,
+    metadata: {
+      technologies: ['rspack'],
+      description: 'Starts Rspack dev server',
+      help: {
+        command: `${pmc.exec} rspack serve --help`,
+        example: {
+          options: {
+            port: 4201,
+          },
+        },
+      },
     },
   };
 
@@ -259,6 +328,19 @@ async function createRspackTargets(
       args: ['--node-env=production'],
       env,
     },
+    readyWhen: devServerReadyWhen,
+    metadata: {
+      technologies: ['rspack'],
+      description: 'Starts Rspack dev server in production mode',
+      help: {
+        command: `${pmc.exec} rspack serve --help`,
+        example: {
+          options: {
+            port: 4201,
+          },
+        },
+      },
+    },
   };
 
   targets[options.serveStaticTargetName] = {
@@ -270,6 +352,7 @@ async function createRspackTargets(
       buildTarget: options.buildTargetName,
       spa: true,
     },
+    readyWhen: { signal: true },
   };
 
   // for `convert-to-inferred` we need to leave the port undefined or the options will not match
@@ -304,19 +387,27 @@ async function createRspackTargets(
   return { targets, metadata: {} };
 }
 
-function normalizeOptions(options: RspackPluginOptions): RspackPluginOptions {
+function normalizeOptions(
+  options: RspackPluginOptions | undefined
+): NormalizedRspackPluginOptions {
   options ??= {};
   options.buildTargetName ??= 'build';
   options.serveTargetName ??= 'serve';
   options.previewTargetName ??= 'preview';
   options.serveStaticTargetName ??= 'serve-static';
-  return options;
+  return {
+    ...options,
+    buildTargetName: options.buildTargetName,
+    serveTargetName: options.serveTargetName,
+    previewTargetName: options.previewTargetName,
+    serveStaticTargetName: options.serveStaticTargetName,
+  };
 }
 
 function normalizeOutputPath(
   outputPath: string | undefined,
   projectRoot: string
-): string | undefined {
+): string {
   if (!outputPath) {
     // If outputPath is undefined, use rspack's default `dist` directory.
     if (projectRoot === '.') {
@@ -341,4 +432,24 @@ function normalizeOutputPath(
       }
     }
   }
+}
+
+// A dev server whose config loads NxAppRspackPlugin, NxReadySignalPlugin or
+// @nx/angular-rspack's NgRspackPlugin reports when it listens. Otherwise the
+// check reads the config when the task runs, with the task's env and options,
+// and waits for the dev server's port.
+function getDevServerReadyWhen(
+  configFilePath: string,
+  configs: { devServer?: unknown; plugins?: unknown[] }[]
+): TargetConfiguration['readyWhen'] {
+  // `rspack serve` starts one dev server, for the first config with devServer
+  const signals = sendsReadySignal(
+    configs.find((config) => config.devServer) ?? configs[0] ?? {}
+  );
+  return signals
+    ? { signal: true }
+    : getReadyCheckReadyWhen(
+        '@nx/rspack/ready-check',
+        basename(configFilePath)
+      );
 }

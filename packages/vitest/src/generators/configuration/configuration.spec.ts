@@ -43,15 +43,58 @@ describe('@nx/vitest:configuration', () => {
     });
   }
 
-  // These go through the real generator flow rather than versions() directly,
-  // so they catch the ordering the analog write depends on.
+  it.each([
+    { packageName: 'react', expectsReact: true },
+    { packageName: 'react-dom', expectsReact: false },
+  ])(
+    'should add React SWC only for a React package dependency ($packageName)',
+    async ({ packageName, expectsReact }) => {
+      const target = `npm:${packageName}@18.3.1`;
+      projectGraph.externalNodes = {
+        [target]: {
+          name: target,
+          type: 'npm',
+          data: { packageName, version: '18.3.1' },
+        },
+      };
+      projectGraph.dependencies.mylib = [
+        { source: 'mylib', target, type: 'static' },
+      ];
+
+      expect(
+        readJson(tree, 'package.json').devDependencies?.[
+          '@vitejs/plugin-react-swc'
+        ]
+      ).toBeUndefined();
+
+      await configurationGenerator(tree, {
+        project: 'mylib',
+        compiler: 'swc',
+        skipFormat: true,
+      });
+
+      const config =
+        tree.read('libs/mylib/vite.config.mts', 'utf-8') ??
+        tree.read('libs/mylib/vitest.config.mts', 'utf-8');
+      expect(
+        config.includes("import react from '@vitejs/plugin-react-swc'")
+      ).toBe(expectsReact);
+      expect(config.includes('react()')).toBe(expectsReact);
+      expect(
+        readJson(tree, 'package.json').devDependencies?.[
+          '@vitejs/plugin-react-swc'
+        ]
+      ).toEqual(expectsReact ? expect.any(String) : undefined);
+    }
+  );
+
+  // These go through the real generator flow rather than versions() directly.
   describe('dependency selection', () => {
     it('should install vitest 5 and matching companions in a fresh workspace', async () => {
       await configurationGenerator(tree, {
         project: 'mylib',
         uiFramework: 'none',
         coverageProvider: 'v8',
-        addPlugin: false,
         skipFormat: true,
       });
 
@@ -63,11 +106,15 @@ describe('@nx/vitest:configuration', () => {
     });
 
     it('should hold vitest, coverage and ui at 4 together for angular', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies['@angular/build'] = '~21.2.0';
+        return json;
+      });
+
       await configurationGenerator(tree, {
         project: 'mylib',
         uiFramework: 'angular',
         coverageProvider: 'v8',
-        addPlugin: false,
         skipFormat: true,
       });
 
@@ -76,6 +123,47 @@ describe('@nx/vitest:configuration', () => {
       expect(devDependencies.vitest).toBe('^4.0.0');
       expect(devDependencies['@vitest/coverage-v8']).toBe('^4.0.0');
       expect(devDependencies['@vitest/ui']).toBe('^4.0.0');
+    });
+
+    it('should not resolve vitest versions when skipping package.json', async () => {
+      setVitestVersion('~5.0.1');
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies['@angular/build'] = '~22.1.0';
+        return json;
+      });
+
+      await expect(
+        configurationGenerator(tree, {
+          project: 'mylib',
+          uiFramework: 'none',
+          coverageProvider: 'v8',
+          skipPackageJson: true,
+          skipFormat: true,
+        })
+      ).resolves.not.toThrow();
+      expect(tree.exists('libs/mylib/vitest.config.mts')).toBe(true);
+    });
+
+    it('should keep vitest 5 when the angular packages peer it', async () => {
+      setVitestVersion('~5.0.1');
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies['@angular/build'] = '~22.2.2';
+        json.devDependencies['@analogjs/vitest-angular'] = '~2.8.0';
+        return json;
+      });
+
+      await configurationGenerator(tree, {
+        project: 'mylib',
+        uiFramework: 'none',
+        coverageProvider: 'v8',
+        skipFormat: true,
+      });
+
+      const { devDependencies } = readJson(tree, 'package.json');
+      expect(devDependencies.vitest).toBe('~5.0.1');
+      expect(devDependencies['@vitest/coverage-v8']).toBe(
+        vitestCoverageV8Version
+      );
     });
   });
 
@@ -88,7 +176,6 @@ describe('@nx/vitest:configuration', () => {
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -117,7 +204,6 @@ describe('@nx/vitest:configuration', () => {
         coverageProvider: 'v8',
         passWithNoTests,
         skipPackageJson: true,
-        addPlugin: false,
         skipFormat: true,
       });
 
@@ -150,7 +236,6 @@ export default defineConfig({
       coverageProvider: 'v8',
       passWithNoTests: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -168,7 +253,6 @@ export default defineConfig({
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -188,7 +272,6 @@ export default defineConfig({
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -212,7 +295,6 @@ export default defineConfig({
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -239,7 +321,6 @@ export default defineConfig(() => ({ test: { globals: true } }));
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -270,7 +351,6 @@ export default defineConfig({
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -301,7 +381,6 @@ export default defineConfig({
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -332,7 +411,6 @@ export default defineConfig({
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -365,7 +443,6 @@ export default defineConfig(() => ({ plugins: [] }));
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -389,7 +466,6 @@ export default defineConfig(() => ({ plugins: [] }));
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 
@@ -408,7 +484,6 @@ export default defineConfig(() => ({ plugins: [] }));
       coverageProvider: 'v8',
       skipViteConfig: true,
       skipPackageJson: true,
-      addPlugin: false,
       skipFormat: true,
     });
 

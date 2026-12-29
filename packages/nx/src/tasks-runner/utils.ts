@@ -28,22 +28,41 @@ import { serializeOverridesIntoCommandLine } from '../utils/serialize-overrides-
 import { splitTargetFromNodes } from '../utils/split-target';
 import { workspaceRoot } from '../utils/workspace-root';
 import { isTuiEnabled } from './is-tui-enabled';
+import {
+  parseTokens,
+  readPath,
+  resolveToken,
+  type TokenNode,
+  type TokenScope,
+} from './tokens';
 
 export type NormalizedTargetDependencyConfig = TargetDependencyConfig & {
   projects: string[];
 };
+
+export function getDependsOnEntries(
+  { project, target }: { project: string; target: string },
+  extraTargetDependencies: Record<string, (TargetDependencyConfig | string)[]>,
+  projectGraph: ProjectGraph
+): (TargetDependencyConfig | string)[] {
+  return (
+    projectGraph.nodes[project].data?.targets?.[target]?.dependsOn ??
+    // This is passed into `run-command` from programmatic invocations
+    extraTargetDependencies[target] ??
+    []
+  );
+}
 
 export function getDependencyConfigs(
   { project, target }: { project: string; target: string },
   extraTargetDependencies: Record<string, (TargetDependencyConfig | string)[]>,
   projectGraph: ProjectGraph,
   allTargetNames: string[]
-): NormalizedTargetDependencyConfig[] | undefined {
-  return (
-    projectGraph.nodes[project].data?.targets[target]?.dependsOn ??
-    // This is passed into `run-command` from programmatic invocations
-    extraTargetDependencies[target] ??
-    []
+): NormalizedTargetDependencyConfig[] {
+  return getDependsOnEntries(
+    { project, target },
+    extraTargetDependencies,
+    projectGraph
   ).flatMap((config) =>
     normalizeDependencyConfigDefinition(
       config,
@@ -76,18 +95,19 @@ export function normalizeDependencyConfigProjects(
   graph: ProjectGraph
 ): NormalizedTargetDependencyConfig {
   assertNotLegacyProjectsString(dependencyConfig, currentProject, graph);
-  const noStringConfig =
+  const { projects, ...rest } =
     normalizeTargetDependencyWithStringProjects(dependencyConfig);
 
-  if (noStringConfig.projects) {
-    dependencyConfig.projects = findMatchingProjects(
-      noStringConfig.projects,
-      graph.nodes
-    );
-  } else if (!noStringConfig.dependencies) {
-    dependencyConfig.projects = [currentProject];
+  if (projects) {
+    return {
+      ...rest,
+      projects: findMatchingProjects([...projects], graph.nodes),
+    };
   }
-  return dependencyConfig as NormalizedTargetDependencyConfig;
+  if (!rest.dependencies) {
+    return { ...rest, projects: [currentProject] };
+  }
+  return rest as NormalizedTargetDependencyConfig;
 }
 
 function assertNotLegacyProjectsString(
@@ -176,6 +196,16 @@ export function expandWildcardTargetConfiguration(
     allTargetNames
   );
 
+  // A bracket expression never matches its own literal text, so an atomized
+  // target such as `test-ci--src/app/[id]/page.test.ts` matches nothing here.
+  // Treat a pattern that matches no target as the target name it spells out.
+  if (
+    !matchingTargets.length &&
+    allTargetNames.includes(dependencyConfig.target)
+  ) {
+    return [dependencyConfig];
+  }
+
   return matchingTargets.map((t) => ({
     ...dependencyConfig,
     target: t,
@@ -224,26 +254,11 @@ export function normalizeTargetDependencyWithStringProjects(
   dependencyConfig: TargetDependencyConfig
 ): Omit<TargetDependencyConfig, 'projects'> & { projects?: string[] } {
   if (typeof dependencyConfig.projects === 'string') {
-    dependencyConfig.projects = [dependencyConfig.projects];
+    return { ...dependencyConfig, projects: [dependencyConfig.projects] };
   }
   return dependencyConfig as Omit<TargetDependencyConfig, 'projects'> & {
     projects?: string[];
   };
-}
-
-class InvalidOutputsError extends Error {
-  constructor(
-    public outputs: string[],
-    public invalidOutputs: Set<string>
-  ) {
-    super(InvalidOutputsError.createMessage(invalidOutputs));
-  }
-
-  private static createMessage(invalidOutputs: Set<string>) {
-    const invalidOutputsList =
-      '\n - ' + Array.from(invalidOutputs).join('\n - ');
-    return `The following outputs are invalid:${invalidOutputsList}\nPlease run "nx repair" to repair your configuration`;
-  }
 }
 
 function assertOutputsAreValidType(outputs: unknown) {
@@ -334,11 +349,13 @@ export function getOutputsForTargetAndConfiguration(
 
   const { target, configuration } = taskTarget;
 
-  const targetConfiguration = node.data.targets[target];
+  const targetConfiguration = node.data.targets?.[target];
 
   const options = {
     ...targetConfiguration?.options,
-    ...targetConfiguration?.configurations?.[configuration],
+    ...(configuration !== undefined
+      ? targetConfiguration?.configurations?.[configuration]
+      : undefined),
     ...overrides,
   };
 
@@ -347,23 +364,14 @@ export function getOutputsForTargetAndConfiguration(
 
     const result = new Set<string>();
     for (const output of targetConfiguration.outputs) {
-      // A leading `!` is negation, not part of the path: strip it so
-      // `{workspaceRoot}` still sits where interpolate requires it.
-      const isNegated = output.startsWith('!');
-      const interpolatedOutput = interpolate(
-        isNegated ? output.substring(1) : output,
-        {
-          projectRoot: node.data.root,
-          projectName: node.name,
-          project: { ...node.data, name: node.name }, // this is legacy
-          options,
-        }
-      );
+      const interpolatedOutput = interpolateOutput(output, node, options);
       if (
         !!interpolatedOutput &&
         !interpolatedOutput.match(/{(projectRoot|workspaceRoot|(options.*))}/)
       ) {
-        result.add(isNegated ? `!${interpolatedOutput}` : interpolatedOutput);
+        result.add(
+          output.startsWith('!') ? `!${interpolatedOutput}` : interpolatedOutput
+        );
       }
     }
     return Array.from(result);
@@ -387,46 +395,111 @@ export function getOutputsForTargetAndConfiguration(
 }
 
 /**
- * Matches portions of a string which need to be interpolated.
- * Matches anything within curly braces, excluding the braces.
+ * Resolves the tokens in a configured output, without its leading `!`. A token
+ * with no value stays as written.
  */
-const replacementRegex = /{([\s\S]+?)}/g;
+export function interpolateOutput(
+  output: string,
+  node: ProjectGraphProjectNode,
+  options: Record<string, unknown>
+): string {
+  // A leading `!` is negation, not part of the path: strip it so
+  // `{workspaceRoot}` still sits where interpolate requires it.
+  return interpolate(output.startsWith('!') ? output.substring(1) : output, {
+    projectRoot: node.data.root,
+    projectName: node.name,
+    project: { ...node.data, name: node.name }, // this is legacy
+    options,
+  });
+}
 
-export function interpolate(template: string, data: any): string {
-  // Path is absolute or doesn't need interpolation
-  if (template.startsWith('/') || !replacementRegex.test(template)) {
+/**
+ * Resolves Nx tokens in a path, where each token names a key of `data`
+ * (`{projectRoot}/dist`, `{options.outputPath ?? dist/{projectRoot}}`).
+ * Paths starting with `/` are returned as written. A token with no value
+ * stays as written. `env.` is text, unless `envNotAllowed` is given: then it
+ * throws with that message.
+ */
+export function interpolate(
+  template: string,
+  data: any,
+  options?: { envNotAllowed?: (template: string) => string }
+): string {
+  if (!/{[\s\S]+?}/.test(template)) {
     return template;
   }
 
-  if (template.includes('{workspaceRoot}', 1)) {
+  const envNotAllowed = options?.envNotAllowed;
+  const scope: TokenScope = {
+    isToken: (name) => name === 'env' || Object.hasOwn(data, name),
+    read: (name, path) => readPath(data[name], path),
+    env: envNotAllowed
+      ? { reject: () => new Error(envNotAllowed(template)) }
+      : undefined,
+    noValue: (token) => token,
+  };
+  if (template.startsWith('/')) {
+    if (options?.envNotAllowed) {
+      parseTokens(template, scope);
+    }
+    return template;
+  }
+  const nodes = parseTokens(template, scope);
+  if (!isWorkspaceRootOnlyAtStart(nodes, true)) {
     throw new Error(
       `Output '${template}' is invalid. {workspaceRoot} can only be used at the beginning of the expression.`
     );
   }
 
-  const parts = template.split('/').map((s) => _interpolate(s, data));
-
-  return join(...parts).replace('{workspaceRoot}/', '');
+  return joinSegments(nodes, data, scope).replace('{workspaceRoot}/', '');
 }
 
-function _interpolate(template: string, data: any): string {
-  let res = template;
-
-  if (data.projectRoot == '.') {
-    res = res.replace('{projectRoot}', '');
-  }
-
-  return res.replace(replacementRegex, (match: string) => {
-    let value = data;
-    let path = match.slice(1, -1).trim().split('.');
-    for (let idx = 0; idx < path.length; idx++) {
-      if (!value[path[idx]]) {
-        return match;
-      }
-      value = value[path[idx]];
+// A fallback's literal only ever replaces its whole token, so a token at the
+// start can fall back to `{workspaceRoot}/...`
+function isWorkspaceRootOnlyAtStart(
+  nodes: TokenNode[],
+  atStart: boolean
+): boolean {
+  return nodes.every((node, i) => {
+    const nodeAtStart = atStart && i === 0;
+    if (node.kind === 'text') {
+      return !node.text.includes('{workspaceRoot}', nodeAtStart ? 1 : 0);
     }
-    return value;
+    return node.parts.every((part) =>
+      part.kind === 'literal'
+        ? isWorkspaceRootOnlyAtStart(part.nodes, nodeAtStart)
+        : part.name !== 'workspaceRoot' || nodeAtStart
+    );
   });
+}
+
+// Joining the `/`-separated segments normalizes a root project's
+// `{projectRoot}` away, wherever it sits
+function joinSegments(nodes: TokenNode[], data: any, scope: TokenScope) {
+  const segments = [''];
+  const append = (nodes: TokenNode[], isLiteral: boolean): string => {
+    for (const [i, node] of nodes.entries()) {
+      if (node.kind === 'text') {
+        // A literal keeps its leading `/` on the segment, as an option value
+        // does, so an absolute fallback stays absolute
+        const root =
+          isLiteral && i === 0 && node.text.startsWith('/') ? '/' : '';
+        const [first, ...rest] = node.text.substring(root.length).split('/');
+        segments[segments.length - 1] += root + first;
+        segments.push(...rest);
+      } else {
+        // Resolved before indexing `segments`: a fallback literal appends to it
+        const value =
+          data.projectRoot == '.' && node.raw === '{projectRoot}'
+            ? ''
+            : resolveToken(node, scope, (literal) => append(literal, true));
+        segments[segments.length - 1] += value;
+      }
+    }
+    return '';
+  };
+  append(nodes, false);
+  return join(...segments);
 }
 
 export function getTargetConfigurationForTask(
@@ -440,7 +513,7 @@ export function getTargetConfigurationForTask(
         `This can happen when the project graph in this environment diverges from the one the task was created from.`
     );
   }
-  return node.data.targets[task.target.target];
+  return node.data.targets?.[task.target.target];
 }
 
 export function getExecutorNameForTask(task: Task, projectGraph: ProjectGraph) {
@@ -493,9 +566,9 @@ export function getExecutorForTask(
   task: Task,
   projects: Record<string, ProjectConfiguration>
 ): ExecutorConfig & { isNgCompat: boolean; isNxExecutor: boolean } {
-  const executor =
-    projects[task.target.project]?.targets?.[task.target.target]?.executor;
-  const [nodeModule, executorName] = parseExecutor(executor);
+  const [nodeModule, executorName] = parseExecutor(
+    getExecutorString(task, projects)
+  );
 
   return getExecutorInformation(
     nodeModule,
@@ -505,7 +578,7 @@ export function getExecutorForTask(
   );
 }
 
-// TODO(v25): remove custom hasher support.
+// TODO(v25): remove custom hasher support (NXC-5052).
 export function getCustomHasher(
   task: Task,
   projects: Record<string, ProjectConfiguration>
@@ -514,10 +587,20 @@ export function getCustomHasher(
   if (!factory) {
     return null;
   }
-  warnCustomHasherDeprecation(
-    projects[task.target.project].targets[task.target.target].executor
-  );
+  warnCustomHasherDeprecation(getExecutorString(task, projects));
   return factory();
+}
+
+function getExecutorString(
+  task: Task,
+  projects: Record<string, ProjectConfiguration>
+): string {
+  const executor =
+    projects[task.target.project]?.targets?.[task.target.target]?.executor;
+  if (executor === undefined) {
+    throw new Error(`Task "${task.id}" does not define an executor.`);
+  }
+  return executor;
 }
 
 const customHasherDeprecationWarned = new Set<string>();
@@ -543,7 +626,8 @@ export function resetCustomHasherDeprecationWarnings(): void {
 }
 
 /**
- * `taskGraph` pruned to `required`, which must already hold its dependencies.
+ * `taskGraph` pruned to `required`. Edges to tasks outside it are dropped, so
+ * `required` must hold its dependencies unless they have already run.
  * Unknown ids are ignored: a sync generator can remove a task after selection.
  */
 export function pruneToSelectedTasks(
@@ -584,9 +668,9 @@ function removeIdsFromTaskGraph<T>(
   dependencies: Record<string, TaskGraphEdge[]>;
   continuousDependencies: Record<string, TaskGraphEdge[]>;
 } {
-  const filteredMapWithIds = {};
-  const dependencies = {};
-  const continuousDependencies = {};
+  const filteredMapWithIds: Record<string, T> = {};
+  const dependencies: Record<string, TaskGraphEdge[]> = {};
+  const continuousDependencies: Record<string, TaskGraphEdge[]> = {};
   const removedSet = new Set(ids);
   for (let id of Object.keys(mapWithIds)) {
     if (!removedSet.has(id)) {
@@ -668,7 +752,7 @@ export function getSerializedArgsForTask(task: Task, isVerbose: boolean) {
 
 export function shouldStreamOutput(
   task: Task,
-  initiatingProject: string | null
+  initiatingProject: string | null | undefined
 ): boolean {
   // For now, disable streaming output on the JS side when running the TUI
   if (isTuiEnabled()) return false;
@@ -681,6 +765,13 @@ export function shouldStreamOutput(
 
 export function isCacheableTask(task: Task): boolean {
   return task.cache;
+}
+
+export function getTaskHash(task: Task): string {
+  if (task.hash === undefined) {
+    throw new Error(`Task ${task.id} has not been hashed`);
+  }
+  return task.hash;
 }
 
 function longRunningTask(task: Task) {

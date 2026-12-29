@@ -49,8 +49,11 @@ export async function useLegacyNxPlugin(
 
   const projectGraph = readCachedProjectGraph();
   const projectName = process.env.NX_TASK_TARGET_PROJECT;
-  const project = projectGraph.nodes[projectName];
   const targetName = process.env.NX_TASK_TARGET_TARGET;
+  if (projectName === undefined || targetName === undefined) {
+    throw new Error('useLegacyNxPlugin must run inside an Nx task.');
+  }
+  const project = projectGraph.nodes[projectName];
 
   const context: ExecutorContext = {
     cwd: process.cwd(),
@@ -60,7 +63,7 @@ export async function useLegacyNxPlugin(
     projectsConfigurations:
       readProjectsConfigurationFromProjectGraph(projectGraph),
     nxJsonConfiguration: readNxJson(workspaceRoot),
-    target: project.data.targets[targetName],
+    target: project.data.targets?.[targetName],
     targetName: targetName,
     projectName: projectName,
   };
@@ -75,13 +78,18 @@ export async function useLegacyNxPlugin(
     apply(compiler: Compiler) {
       compiler.hooks.beforeCompile.tapPromise('NxLegacyAsyncPlugin', () => {
         return new Promise<void>((resolve) => {
-          fn(compiler.options as Configuration, ctx).then((updated) => {
-            // Merge options back shallowly since it's a fully functional configuration.
-            // Most likely, the user modified the config in place, but this guarantees that updates are applied if users did something like:
-            // `return { ...config, plugins: [...config.plugins, new MyPlugin()] }`
-            Object.assign(compiler.options, updated);
-            resolve();
-          });
+          // Legacy functions are typed to take `Configuration` but mutate the
+          // normalized options in place. From webpack 5.111 the two types
+          // conflict (`output.copy`), and the public signature can't widen.
+          fn(compiler.options as unknown as Configuration, ctx).then(
+            (updated) => {
+              // Merge options back shallowly since it's a fully functional configuration.
+              // Most likely, the user modified the config in place, but this guarantees that updates are applied if users did something like:
+              // `return { ...config, plugins: [...config.plugins, new MyPlugin()] }`
+              Object.assign(compiler.options, updated);
+              resolve();
+            }
+          );
         });
       });
     },

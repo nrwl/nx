@@ -3,6 +3,7 @@ import { type PluginConfiguration } from '../../config/nx-json';
 import { customDimensions, PERF_SPAN_SAMPLE_RATE } from '../../analytics';
 import {
   AggregateCreateNodesError,
+  coerceToError,
   isAggregateCreateNodesError,
 } from '../error-types';
 import type { RawProjectGraphDependency } from '../project-graph-builder';
@@ -16,12 +17,13 @@ import type {
   ProjectsMetadata,
 } from './public-api';
 import { isIsolationEnabled } from './isolation/enabled';
-import { isDaemonEnabled } from '../../daemon/client/client';
+import { handleImport } from '../../utils/handle-import';
 import {
   rehydrateTerminalOutputs,
   type MaybeStubbedPostTasksExecutionContext,
 } from './task-results-stub';
 import type { NxPluginCapabilities } from './nx-plugin-capabilities';
+import type { HookCallOptions } from './isolation/plugin-lifecycle-manager';
 
 /**
  * NOTE: Avoid using `import type` with this class. It causes issues with
@@ -36,7 +38,8 @@ export class LoadedNxPlugin {
     // the result's context.
     fn: (
       matchedFiles: string[],
-      context: CreateNodesContext
+      context: CreateNodesContext,
+      options?: HookCallOptions
     ) => Promise<
       Array<readonly [plugin: string, file: string, result: CreateNodesResult]>
     >,
@@ -107,27 +110,41 @@ export class LoadedNxPlugin {
       ];
     }
 
-    /**
-     * Wraps the plugin-provided createNodes function to provide performance
-     * measurement and error handling.
-     */
     if (this.createNodes) {
       const inner = this.createNodes[1];
       this.createNodes[1] = async (...args) => {
         performance.mark(`${plugin.name}:createNodes - start`);
         let projectCount = 0;
         try {
-          const result = await inner(...args);
+          const result = (await inner(...args)).map(
+            ([pluginName, file, r]) =>
+              [pluginName, file, withoutUndefinedValues(r)] as const
+          );
           for (const [, , r] of result) {
             projectCount += Object.keys(r.projects ?? {}).length;
           }
           return result;
         } catch (e) {
           if (isAggregateCreateNodesError(e)) {
-            throw e;
+            const partialResults = e.partialResults.map(
+              ([file, r]) => [file, withoutUndefinedValues(r)] as const
+            );
+            if (
+              partialResults.every(([, r], i) => r === e.partialResults[i][1])
+            ) {
+              throw e;
+            }
+            // Fresh tuples, as the constructor coerces each error in place.
+            throw new AggregateCreateNodesError(
+              e.errors.map(([file, error]): [string | null, Error] => [
+                file,
+                error,
+              ]),
+              partialResults
+            );
           }
           // The underlying plugin errored out. We can't know any partial results.
-          throw new AggregateCreateNodesError([[null, e]], []);
+          throw new AggregateCreateNodesError([[null, coerceToError(e)]], []);
         } finally {
           performance.mark(`${plugin.name}:createNodes - end`);
           performance.measure(`${plugin.name}:createNodes`, {
@@ -145,21 +162,33 @@ export class LoadedNxPlugin {
       };
     }
 
-    if (plugin.createDependencies) {
+    const { createDependencies, createMetadata, preTasksExecution } = plugin;
+
+    if (createDependencies) {
       this.createDependencies = async (context) =>
-        plugin.createDependencies(this.options, context);
+        createDependencies.call(plugin, this.options, context);
     }
 
-    if (plugin.createMetadata) {
+    if (createMetadata) {
       this.createMetadata = async (graph, context) =>
-        plugin.createMetadata(graph, this.options, context);
+        createMetadata.call(plugin, graph, this.options, context);
     }
 
-    if (plugin.preTasksExecution) {
+    if (preTasksExecution) {
       this.preTasksExecution = async (context: PreTasksExecutionContext) => {
-        const updates = {};
+        const updates: NodeJS.ProcessEnv = {};
         let originalEnv = process.env;
-        if (isIsolationEnabled() || isDaemonEnabled()) {
+        // Imported on use: the client is a large module, and a plugin worker
+        // has its answer from `isIsolationEnabled` first.
+        if (
+          isIsolationEnabled() ||
+          (
+            await handleImport<typeof import('../../daemon/client')>(
+              '../../daemon/client.js',
+              __dirname
+            )
+          ).isDaemonEnabled()
+        ) {
           process.env = new Proxy<NodeJS.ProcessEnv>(originalEnv, {
             set: (target, key: string, value) => {
               target[key] = value;
@@ -168,7 +197,7 @@ export class LoadedNxPlugin {
             },
           });
         }
-        await plugin.preTasksExecution(this.options, context);
+        await preTasksExecution.call(plugin, this.options, context);
         // This doesn't revert env changes, as the proxy still updates
         // originalEnv, rather it removes the proxy.
         process.env = originalEnv;
@@ -177,14 +206,16 @@ export class LoadedNxPlugin {
       };
     }
 
-    if (plugin.postTasksExecution) {
+    const { postTasksExecution } = plugin;
+    if (postTasksExecution) {
       // The single rehydration point: every transport hands its context
       // straight here, so a context bound for an isolated plugin stays stubbed
       // across that second hop rather than being read and re-stubbed.
       this.postTasksExecution = async (
         context: MaybeStubbedPostTasksExecutionContext
       ) =>
-        plugin.postTasksExecution(
+        postTasksExecution.call(
+          plugin,
           this.options,
           await rehydrateTerminalOutputs(context)
         );
@@ -200,4 +231,49 @@ export class LoadedNxPlugin {
       hasPostTasksExecution: !!this.postTasksExecution,
     };
   }
+}
+
+export type LoadedNxPluginWith<K extends keyof LoadedNxPlugin> =
+  LoadedNxPlugin & { readonly [P in K]-?: NonNullable<LoadedNxPlugin[P]> };
+
+/**
+ * Drops `undefined` values (`null` in arrays) like the default JSON transport,
+ * so results from in-process plugins or the v8 serializer can't override an
+ * earlier plugin's value with `undefined`. Copies what it changes instead of
+ * writing to plugin-owned objects.
+ */
+function withoutUndefinedValues<T>(value: T): T {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    let copy: unknown[] | undefined;
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
+      const normalized =
+        item === undefined ? null : withoutUndefinedValues(item);
+      if (!copy && normalized !== item) {
+        copy = value.slice(0, i);
+      }
+      copy?.push(normalized);
+    }
+    return (copy ?? value) as T;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  let entries: Array<[string, unknown]> | undefined;
+  for (let i = 0; i < keys.length; i++) {
+    const item = record[keys[i]];
+    const normalized =
+      item === undefined ? undefined : withoutUndefinedValues(item);
+    if (!entries && (item === undefined || normalized !== item)) {
+      entries = keys.slice(0, i).map((key) => [key, record[key]]);
+    }
+    if (entries && normalized !== undefined) {
+      entries.push([keys[i], normalized]);
+    }
+  }
+  // `Object.fromEntries` defines own properties, so a `__proto__` key stays
+  // a key instead of setting the copy's prototype.
+  return (entries ? Object.fromEntries(entries) : value) as T;
 }

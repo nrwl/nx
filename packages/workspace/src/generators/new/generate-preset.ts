@@ -1,15 +1,10 @@
-import {
-  addDependenciesToPackageJson,
-  getPackageManagerCommand,
-  Tree,
-} from '@nx/devkit';
+import { addDependenciesToPackageJson, Tree } from '@nx/devkit';
 import { Preset } from '../utils/presets';
 import {
   angularCliVersion,
   nxVersion,
   typescriptVersion,
 } from '../../utils/versions';
-import { getNpmPackageVersion } from '../utils/get-npm-package-version';
 import { NormalizedSchema } from './new';
 import { join } from 'path';
 import yargsParser from 'yargs-parser';
@@ -26,22 +21,29 @@ export function addPresetDependencies(
   const { dependencies, dev } = presetDependencies;
   return addDependenciesToPackageJson(
     host,
-    dependencies,
-    dev,
+    withVersions(dependencies),
+    withVersions(dev),
     join(options.directory, 'package.json'),
     true
   );
 }
 
-// Install scripts each preset dependency pulls in transitively. `nx new`
-// installs the preset dependencies before the preset generator runs, so the
-// generators that would otherwise record these decisions come too late.
+function withVersions(
+  deps: Record<string, string | null | undefined>
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(deps).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string'
+    )
+  );
+}
+
+// Bootstrap dependencies need build script decisions before generation.
+// pnpm 10 also needs decisions for packages added during preset generation.
 const presetDependencyBuildScripts: Record<string, Record<string, boolean>> = {
   '@nx/angular-rspack': {
-    // Its @nx/angular-rspack-compiler dependency patches `@angular/build`
-    // versions below 20.2.0, so that one has to run. The rest come from the
-    // compiler's `@angular/build` and `@rsbuild/core` peers.
-    '@nx/angular-rspack-compiler': true,
+    // These come from the `@angular/build` and `@rsbuild/core` peers of its
+    // @nx/angular-rspack-compiler dependency.
     'core-js': false,
     esbuild: false,
     lmdb: false,
@@ -82,6 +84,17 @@ export function getPresetBuildScripts(
     }
   }
 
+  if (
+    (options.preset === Preset.AngularMonorepo ||
+      options.preset === Preset.AngularStandalone) &&
+    options.bundler === 'rspack'
+  ) {
+    Object.assign(
+      buildScripts,
+      presetDependencyBuildScripts['@nx/angular-rspack']
+    );
+  }
+
   // A third-party preset's install script is unvetted, and pnpm 10 does not run
   // it today, so deny it rather than opting in on pnpm 11.
   if (options.isCustomPreset) {
@@ -104,7 +117,6 @@ export function generatePreset(host: Tree, opts: NormalizedSchema) {
     stdio: 'inherit',
     cwd: newWorkspaceRoot,
   };
-  const pmc = getPackageManagerCommand();
   const nxInstallationPaths = getNxRequirePaths(newWorkspaceRoot);
   const nxBinForNewWorkspaceRoot = require.resolve('nx/bin/nx', {
     paths: nxInstallationPaths,
@@ -174,13 +186,13 @@ export function generatePreset(host: Tree, opts: NormalizedSchema) {
       opts.skipInstall ? `--skipInstall` : null,
       opts.workspaces !== false ? `--workspaces` : `--no-workspaces`,
       opts.useProjectJson ? `--useProjectJson` : null,
-    ].filter((e) => !!e);
+    ].filter((e): e is string => !!e);
   }
 }
 
 // `typescript` is pinned here rather than left to `@nx/js:init` so it lands in
-// package.json before the first install. Otherwise npm resolves tsquery's
-// `typescript: >3.0.0` peer to 7.x, whose entry point dropped the compiler API.
+// package.json before the first install. Otherwise npm resolves the unbounded
+// `typescript` peer of tools like ts-loader to a version Nx doesn't support.
 export function getPresetDependencies({
   preset,
   presetVersion,
@@ -190,8 +202,8 @@ export function getPresetDependencies({
 }: NormalizedSchema) {
   switch (preset) {
     // Generates no project, but a plugin installed later (`npm i -D
-    // @nx/react`) pulls tsquery in and hoists typescript 7 unless the pin is
-    // already in package.json.
+    // @nx/webpack`) brings such a peer and hoists that typescript unless the
+    // pin is already in package.json.
     case Preset.Apps:
       return {
         dependencies: {},
@@ -224,7 +236,6 @@ export function getPresetDependencies({
           '@angular-devkit/core': angularCliVersion,
           '@nx/angular': nxVersion,
           '@nx/rspack': bundler === 'rspack' ? nxVersion : undefined,
-          '@nx/angular-rspack': bundler === 'rspack' ? nxVersion : undefined,
           typescript: typescriptVersion,
         },
       };
@@ -323,11 +334,7 @@ export function getPresetDependencies({
     default: {
       return {
         dev: {},
-        dependencies: {
-          [preset]:
-            process.env['NX_E2E_PRESET_VERSION'] ??
-            getNpmPackageVersion(preset, presetVersion),
-        },
+        dependencies: { [preset]: presetVersion },
       };
     }
   }

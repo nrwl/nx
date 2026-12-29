@@ -6,7 +6,6 @@ import {
   updateJson,
   GeneratorCallback,
 } from '@nx/devkit';
-import { isTypedLintingEnabled } from '@nx/eslint/internal';
 
 import { nxVersion } from '../../../utils/versions';
 import { NormalizedSchema } from './normalize-options';
@@ -61,13 +60,13 @@ export async function addJest(
     (json) => {
       json.compilerOptions.jsx = 'react';
       // Override exclude so typed linting doesn't fail on jest.config.ts and jest.config.cts.
-      if (isTypedLintingEnabled(options)) {
+      if (options.enableTypedLinting) {
         const tsConfig = readJson(
           host,
           joinPathFragments(options.appProjectRoot, 'tsconfig.json')
         );
         json.exclude = tsConfig.exclude.filter(
-          (e) => e !== 'jest.config.ts' && e !== 'jest.config.cts'
+          (e: string) => e !== 'jest.config.ts' && e !== 'jest.config.cts'
         );
       }
       return json;

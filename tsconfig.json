@@ -8,6 +8,9 @@
       "path": "./packages/angular"
     },
     {
+      "path": "./packages/conformance"
+    },
+    {
       "path": "./packages/create-nx-plugin"
     },
     {
@@ -83,6 +86,9 @@
       "path": "./packages/rollup"
     },
     {
+      "path": "./packages/rolldown"
+    },
+    {
       "path": "./packages/rsbuild"
     },
     {
@@ -129,6 +135,9 @@
     },
     {
       "path": "./tools/documentation/create-embeddings"
+    },
+    {
+      "path": "./tools/e2e-recordings"
     },
     {
       "path": "./tools/workspace-plugin"
@@ -225,9 +234,6 @@
     },
     {
       "path": "./e2e/esbuild"
-    },
-    {
-      "path": "./e2e/nx-init"
     },
     {
       "path": "./e2e/release"
@@ -341,7 +347,16 @@
       "path": "./packages/oxlint"
     },
     {
+      "path": "./packages/owners"
+    },
+    {
       "path": "./e2e/oxlint"
+    },
+    {
+      "path": "./e2e/conformance"
+    },
+    {
+      "path": "./e2e/owners"
     }
   ],
   "extends": "./tsconfig.base.json",

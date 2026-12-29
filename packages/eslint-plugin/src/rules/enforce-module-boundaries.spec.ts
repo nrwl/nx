@@ -1827,6 +1827,157 @@ Violation detected in:
     }
   );
 
+  it.each`
+    lastEdge                  | shouldError
+    ${DependencyType.dynamic} | ${true}
+    ${DependencyType.static}  | ${false}
+  `(
+    'should check a library lazy-loaded through many shared lazy-loaded libraries (last edge: $lastEdge)',
+    ({ lastEdge, shouldError }) => {
+      // 20 layers of two libraries that each lazy-load both libraries of the
+      // next layer, so there are 2^20 dynamic paths from mylibName onwards.
+      const layers = 20;
+      const lib = (name: string, root: string) => ({
+        name,
+        type: 'lib' as const,
+        data: { root, tags: [], implicitDependencies: [], targets: {} },
+      });
+      const layer = (i: number) => [`lazy${i}a`, `lazy${i}b`];
+      const nodes: ProjectGraph['nodes'] = {
+        mylibName: lib('mylibName', 'libs/mylib'),
+        otherName: lib('otherName', 'libs/other'),
+      };
+      const dependencies: ProjectGraph['dependencies'] = {
+        mylibName: [
+          {
+            source: 'mylibName',
+            target: 'otherName',
+            type: DependencyType.static,
+          },
+          ...layer(0).map((target) => ({
+            source: 'mylibName',
+            target,
+            type: DependencyType.dynamic,
+          })),
+        ],
+      };
+      for (let i = 0; i < layers; i++) {
+        for (const name of layer(i)) {
+          nodes[name] = lib(name, `libs/${name}`);
+          dependencies[name] =
+            i === layers - 1
+              ? [{ source: name, target: 'otherName', type: lastEdge }]
+              : layer(i + 1).map((target) => ({
+                  source: name,
+                  target,
+                  type: DependencyType.dynamic,
+                }));
+        }
+      }
+
+      let dependencyReads = 0;
+      const countedDependencies = new Proxy(dependencies, {
+        get(target, key, receiver) {
+          dependencyReads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+
+      const failures = runRule(
+        {},
+        `${process.cwd()}/proj/libs/mylib/src/main.ts`,
+        'import { someValue } from "@mycompany/other";',
+        { nodes, dependencies: countedDependencies },
+        {
+          mylibName: [
+            createFile(`libs/mylib/src/main.ts`, [
+              ['otherName', DependencyType.static],
+            ]),
+          ],
+          otherName: [createFile(`libs/other/src/index.ts`)],
+        }
+      );
+
+      expect(failures.map((f) => f.message.split('\n')[0])).toEqual(
+        shouldError
+          ? ['Static imports of lazy-loaded libraries are forbidden.']
+          : []
+      );
+      // Walking each lazy-load path separately reads dependencies millions of times here.
+      expect(dependencyReads).toBeLessThan(10 * Object.keys(nodes).length);
+    }
+  );
+
+  it('should scan the projects once per target and forbidden tags, however many imports use them', () => {
+    // Lints a file with `imports` imports of the same library and returns how
+    // often the project list was scanned.
+    const scans = (imports: number) => {
+      const lib = (name: string, root: string, tags: string[]) => ({
+        name,
+        type: 'lib' as const,
+        data: { root, tags, implicitDependencies: [], targets: {} },
+      });
+      let scanCount = 0;
+      const nodes = new Proxy(
+        {
+          mylibName: lib('mylibName', 'libs/mylib', ['public']),
+          otherName: lib('otherName', 'libs/other', ['private']),
+        },
+        {
+          ownKeys(target) {
+            scanCount++;
+            return Reflect.ownKeys(target);
+          },
+        }
+      );
+
+      const failures = runRule(
+        {
+          depConstraints: [
+            { sourceTag: 'public', notDependOnLibsWithTags: ['internal'] },
+            { sourceTag: 'public', notDependOnLibsWithTags: ['private'] },
+          ],
+        },
+        `${process.cwd()}/proj/libs/mylib/src/main.ts`,
+        Array.from(
+          { length: imports },
+          (_, i) => `import { a${i} } from '@mycompany/other';`
+        ).join('\n'),
+        {
+          nodes,
+          dependencies: {
+            mylibName: [
+              {
+                source: 'mylibName',
+                target: 'otherName',
+                type: DependencyType.static,
+              },
+            ],
+          },
+        },
+        {
+          mylibName: [
+            createFile(`libs/mylib/src/main.ts`, [
+              ['otherName', DependencyType.static],
+            ]),
+          ],
+          otherName: [createFile(`libs/other/src/index.ts`)],
+        }
+      );
+
+      expect(failures.map((f) => f.message.split('\n')[0])).toEqual(
+        Array.from(
+          { length: imports },
+          () =>
+            'A project tagged with "public" can not depend on libs tagged with "private"'
+        )
+      );
+      return scanCount;
+    };
+
+    expect(scans(20)).toEqual(scans(1));
+  });
+
   it('should not error when statically importing dynamic dependencies if it belongs to different entry point', () => {
     const failures = runRule(
       {},
@@ -2035,6 +2186,207 @@ Violation detected in:
     expect(failures.length).toEqual(2);
     expect(failures[0].message).toEqual(message);
     expect(failures[1].message).toEqual(message);
+  });
+
+  describe('atomized e2e specs with "@nx-ignore-server-inputs"', () => {
+    const projectGraph: ProjectGraph = {
+      nodes: {
+        shopE2eName: {
+          name: 'shopE2eName',
+          type: 'e2e',
+          data: {
+            root: 'apps/shop-e2e',
+            tags: ['scope:e2e'],
+            implicitDependencies: [],
+            targets: {
+              'e2e-ci--src/checkout.spec.ts': {
+                metadata: {
+                  testFileDirectives: {
+                    file: 'apps/shop-e2e/src/checkout.spec.ts',
+                    'ignore-server-inputs': true,
+                  },
+                },
+              },
+              'test-ci--src/unit.spec.ts': {},
+            },
+          },
+        },
+        myappName: {
+          name: 'myappName',
+          type: 'app',
+          data: {
+            root: 'apps/myapp',
+            tags: [],
+            implicitDependencies: [],
+            targets: {},
+          },
+        },
+        otherName: {
+          name: 'otherName',
+          type: 'lib',
+          data: {
+            root: 'libs/other',
+            tags: [],
+            implicitDependencies: [],
+            targets: {},
+          },
+        },
+        implName: {
+          name: 'implName',
+          type: 'lib',
+          data: {
+            root: 'libs/impl',
+            tags: [],
+            implicitDependencies: [],
+            targets: {},
+          },
+        },
+        myappE2eName: {
+          name: 'myappE2eName',
+          type: 'e2e',
+          data: {
+            root: 'apps/myapp-e2e',
+            tags: [],
+            implicitDependencies: [],
+            targets: {},
+          },
+        },
+      },
+      externalNodes: {
+        'npm:npm-package': {
+          name: 'npm:npm-package',
+          type: 'npm',
+          data: { packageName: 'npm-package', version: '2.3.4' },
+        },
+      },
+      dependencies: {
+        shopE2eName: [
+          {
+            source: 'shopE2eName',
+            target: 'otherName',
+            type: DependencyType.dynamic,
+          },
+          {
+            source: 'shopE2eName',
+            target: 'otherName',
+            type: DependencyType.static,
+          },
+        ],
+      },
+    };
+    const fileMap: ProjectFileMap = {
+      shopE2eName: [
+        createFile('apps/shop-e2e/src/checkout.spec.ts', [
+          ['otherName', DependencyType.static],
+          ['otherName', DependencyType.dynamic],
+        ]),
+        createFile('apps/shop-e2e/src/support.ts', [
+          ['otherName', DependencyType.static],
+          ['otherName', DependencyType.dynamic],
+        ]),
+      ],
+      myappName: [createFile('apps/myapp/src/index.ts')],
+      otherName: [createFile('libs/other/src/index.ts')],
+      implName: [createFile('libs/impl/src/index.ts')],
+      myappE2eName: [createFile('apps/myapp-e2e/src/index.ts')],
+    };
+    const imports = `
+      import '../../myapp/src/index';
+      import '@mycompany/myapp';
+      import '@mycompany/other';
+      import '@mycompany/impl';
+      import '@mycompany/myapp-e2e';
+      import 'npm-package';
+    `;
+    const allChecks = [
+      'noRelativeOrAbsoluteImportsAcrossLibraries',
+      'noImportsOfApps',
+      'noImportsOfLazyLoadedLibraries',
+      'onlyTagsConstraintViolation',
+      'noImportsOfE2e',
+      'bannedExternalImportsViolation',
+    ];
+
+    it.each([
+      [
+        'skips the path, app, lazy-loaded and tag checks in a spec with the directive',
+        'src/checkout.spec.ts',
+        `// @nx-ignore-server-inputs\n${imports}`,
+        ['noImportsOfE2e', 'bannedExternalImportsViolation'],
+      ],
+      [
+        'checks a spec without the directive',
+        'src/checkout.spec.ts',
+        imports,
+        allChecks,
+      ],
+      [
+        'checks a spec with only "@nx-depends-on"',
+        'src/checkout.spec.ts',
+        `// @nx-depends-on: otherName\n${imports}`,
+        allChecks,
+      ],
+      [
+        'checks a spec whose directive has a value',
+        'src/checkout.spec.ts',
+        `// @nx-ignore-server-inputs: false\n${imports}`,
+        allChecks,
+      ],
+      [
+        'checks a spec whose split task does not apply the directive',
+        'src/unit.spec.ts',
+        `// @nx-ignore-server-inputs\n${imports}`,
+        allChecks,
+      ],
+      [
+        'checks a file with the directive that no atomized target runs',
+        'src/support.ts',
+        `// @nx-ignore-server-inputs\n${imports}`,
+        allChecks,
+      ],
+      [
+        'checks a file with the directive that the graph does not list yet',
+        'src/new.spec.ts',
+        `// @nx-ignore-server-inputs\n${imports}`,
+        allChecks,
+      ],
+      [
+        'checks imports that are not bare in a spec with the directive',
+        'src/checkout.spec.ts',
+        `// @nx-ignore-server-inputs
+          import { a } from '../../myapp/src/index';
+          import type { B } from '@mycompany/myapp';
+          import {} from '@mycompany/myapp';
+          import { someValue } from '@mycompany/other';
+          import * as impl from '@mycompany/impl';
+        `,
+        [
+          'noRelativeOrAbsoluteImportsAcrossLibraries',
+          'noImportsOfApps',
+          'noImportsOfApps',
+          'noImportsOfLazyLoadedLibraries',
+          'onlyTagsConstraintViolation',
+        ],
+      ],
+    ])('%s', (_, file, content, messageIds) => {
+      const failures = runRule(
+        {
+          depConstraints: [
+            {
+              sourceTag: 'scope:e2e',
+              onlyDependOnLibsWithTags: ['scope:e2e'],
+              bannedExternalImports: ['npm-package'],
+            },
+          ],
+        },
+        `${process.cwd()}/proj/apps/shop-e2e/${file}`,
+        content,
+        projectGraph,
+        fileMap
+      );
+
+      expect(failures.map((failure) => failure.messageId)).toEqual(messageIds);
+    });
   });
 
   it('should error when absolute path within project detected', () => {

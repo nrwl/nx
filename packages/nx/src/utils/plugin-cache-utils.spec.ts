@@ -287,6 +287,51 @@ describe('plugin-cache-utils', () => {
     });
   });
 
+  describe('skipping unchanged writes', () => {
+    const content = JSON.stringify(
+      { entries: { a: '1', b: '2' }, accessOrder: ['a', 'b'] },
+      null,
+      2
+    );
+    const read = () => readFileSync(cachePath, 'utf-8');
+
+    beforeEach(() => writeFileSync(cachePath, content));
+
+    it.each([[['b']], [['a', 'b']]])(
+      'should not write when reading %j leaves the order unchanged',
+      (keys) => {
+        const cache = new PluginCache<string>(cachePath);
+        keys.forEach((key) => cache.get(key));
+        cache.writeToDisk();
+
+        expect(read()).toBe(content);
+      }
+    );
+
+    it('should write when the access order changed', () => {
+      const cache = new PluginCache<string>(cachePath);
+      cache.get('a');
+      cache.writeToDisk();
+
+      expect(JSON.parse(read()).accessOrder).toEqual(['b', 'a']);
+    });
+
+    it('should write when an existing entry is replaced in place', () => {
+      const cache = new PluginCache<string>(cachePath);
+      cache.set('b', 'updated');
+      cache.writeToDisk();
+
+      expect(JSON.parse(read()).entries.b).toBe('updated');
+    });
+
+    it('should replace a corrupted file', () => {
+      writeFileSync(cachePath, 'not json');
+      new PluginCache<string>(cachePath).writeToDisk();
+
+      expect(JSON.parse(read())).toEqual({ entries: {}, accessOrder: [] });
+    });
+  });
+
   describe('safeWriteFileCache', () => {
     it('should write data successfully', () => {
       const cachePath = join(tempDir, 'cache.json');

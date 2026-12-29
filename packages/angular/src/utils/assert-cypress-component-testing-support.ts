@@ -1,11 +1,13 @@
 import { getDependencyVersionFromPackageJson, type Tree } from '@nx/devkit';
 import {
+  getNpmAliasRange,
   getResolvedPackageVersion,
   getSatisfyingInstalledPackageVersion,
 } from '@nx/devkit/internal';
-import { coerce, lt, subset, validRange } from 'semver';
+import { coerce, gte, lt, subset, validRange } from 'semver';
 
 const minCypressVersion = '15.20.1';
+const minWebpackDevServer6CypressVersion = '16.4.0';
 
 /**
  * Asserts the workspace's Cypress version can run Component Testing against its
@@ -13,6 +15,27 @@ const minCypressVersion = '15.20.1';
  */
 export function assertCypressComponentTestingSupport(tree: Tree): void {
   const angularVersion = getResolvedPackageVersion(tree, '@angular/core');
+  // Cypress loads webpack-dev-server from build-angular, so its version decides
+  // this check. Angular core stands in when build-angular isn't declared.
+  const buildAngularVersion =
+    getResolvedPackageVersion(tree, '@angular-devkit/build-angular') ??
+    angularVersion;
+  if (
+    buildAngularVersion &&
+    gte(coerce(buildAngularVersion)?.version ?? buildAngularVersion, '22.2.0')
+  ) {
+    const found = findCypressBelow(tree, minWebpackDevServer6CypressVersion);
+    if (found) {
+      throw new Error(
+        `Cypress Component Testing with Angular 22.2 and higher requires Cypress ${minWebpackDevServer6CypressVersion} or higher. ` +
+          `Found Cypress ${found}. Earlier Cypress versions reject the webpack-dev-server 6 that @angular-devkit/build-angular 22.2 and higher installs. ` +
+          `Please upgrade Cypress. ` +
+          `See https://github.com/cypress-io/cypress/issues/34259.`
+      );
+    }
+    return;
+  }
+
   if (!angularVersion) {
     return;
   }
@@ -29,19 +52,16 @@ export function assertCypressComponentTestingSupport(tree: Tree): void {
 }
 
 /**
- * Returns the installed Cypress version, or the declared range when nothing
+ * Returns the installed Cypress version, or the declared one when nothing
  * satisfying is installed, if it cannot reach `floor`; `null` otherwise.
  *
  * A satisfying install decides. Without one, only a range capped below the
  * floor fails: `^15.17.0` installs 15.20.1+, so its lower bound cannot be
- * compared. Declarations that are not ranges (`latest`, `file:`) are not
- * gated.
+ * compared. An `npm:` alias is judged by its range. Declarations that are
+ * not ranges (`latest`, `file:`) are not gated.
  * When Cypress is not declared, the generators install `cypressVersion`.
  */
 export function findCypressBelow(tree: Tree, floor: string): string | null {
-  const {
-    cypressVersion,
-  }: typeof import('@nx/cypress/internal') = require('@nx/cypress/internal');
   const declaredCypressVersion = getDependencyVersionFromPackageJson(
     tree,
     'cypress'
@@ -59,8 +79,15 @@ export function findCypressBelow(tree: Tree, floor: string): string | null {
     return lt(release, floor) ? installedCypressVersion : null;
   }
 
-  const range = declaredCypressVersion ?? cypressVersion;
-  return validRange(range) && subset(range, `<${floor}`) ? range : null;
+  // Required only here: @nx/cypress is an optional peer, and the Angular 22.2
+  // migration calls this without it once Cypress is declared.
+  const range = declaredCypressVersion
+    ? (getNpmAliasRange(declaredCypressVersion) ?? declaredCypressVersion)
+    : (require('@nx/cypress/internal') as typeof import('@nx/cypress/internal'))
+        .cypressVersion;
+  return validRange(range) && subset(range, `<${floor}`)
+    ? (declaredCypressVersion ?? range)
+    : null;
 }
 
 function throwForUnsupportedCypress(found: string): never {

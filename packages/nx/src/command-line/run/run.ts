@@ -24,6 +24,7 @@ import {
   createPseudoTerminal,
   PseudoTerminal,
 } from '../../tasks-runner/pseudo-terminal';
+import { signalReadyAtBaseUrl } from '../../tasks-runner/readiness/executor-ready-signal';
 import { exec } from 'child_process';
 
 export interface Target {
@@ -82,6 +83,11 @@ async function parseExecutorAndTarget(
 
   if (!targetConfig) {
     throw new Error(`Cannot find target '${target}' for project '${project}'`);
+  }
+  if (!targetConfig.executor) {
+    throw new Error(
+      `Target '${target}' for project '${project}' has no executor`
+    );
   }
 
   const [nodeModule, executor] = parseExecutor(targetConfig.executor);
@@ -154,7 +160,7 @@ async function runExecutorInternal<T extends { success: boolean }>(
   projectsConfigurations: ProjectsConfigurations,
   nxJsonConfiguration: NxJsonConfiguration,
   projectGraph: ProjectGraph,
-  taskGraph: TaskGraph,
+  taskGraph: TaskGraph | undefined,
   isVerbose: boolean
 ): Promise<AsyncIterableIterator<T>> {
   validateProject(projectsConfigurations, project);
@@ -305,16 +311,18 @@ export function run(
     const projectsConfigurations =
       readProjectsConfigurationFromProjectGraph(projectGraph);
     return iteratorToProcessStatusCode(
-      await runExecutorInternal(
-        targetDescription,
-        overrides,
-        root,
-        cwd,
-        projectsConfigurations,
-        readNxJson(),
-        projectGraph,
-        taskGraph,
-        isVerbose
+      signalReadyAtBaseUrl(
+        await runExecutorInternal(
+          targetDescription,
+          overrides,
+          root,
+          cwd,
+          projectsConfigurations,
+          readNxJson(),
+          projectGraph,
+          taskGraph,
+          isVerbose
+        )
       )
     );
   });

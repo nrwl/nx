@@ -1,7 +1,7 @@
 import { gte, valid } from 'semver';
 import {
   detectPackageManager,
-  getPackageManagerVersion,
+  getPackageManagerVersionSafeAsync,
   type PackageManager,
 } from '../package-manager';
 import { workspaceRoot } from '../workspace-root';
@@ -63,10 +63,11 @@ export async function readMinReleaseAgePolicy(
 ): Promise<MinReleaseAgePolicyReadResult> {
   const packageManager = detectPackageManager(root);
 
-  let pmVersion: string;
-  try {
-    pmVersion = getPackageManagerVersion(packageManager, root);
-  } catch {
+  const pmVersion = await getPackageManagerVersionSafeAsync(
+    packageManager,
+    root
+  );
+  if (!pmVersion) {
     // Can't determine the version -> can't reason about the gate; let callers
     // fall back to a real PM install which will apply the right behavior.
     return {

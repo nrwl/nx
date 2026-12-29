@@ -229,8 +229,10 @@ class CLIOutput {
    * adding to it is that you are writing to stdout during a run without going
    * through {@link writeToStream}, {@link writeTaskOutputChunk} or
    * {@link noteExternalWrite}.
+   *
+   * @internal
    */
-  private atLineStart = true;
+  atLineStart = true;
 
   private writeToStream(str: string, stream: WriteStream = process.stdout) {
     // stdout and stderr share one cursor wherever this matters — a CI log, a
@@ -291,8 +293,18 @@ class CLIOutput {
         : chunk[chunk.length - 1] === 0x0a;
   }
 
+  /**
+   * Set while the native orchestrator writes the terminal: it alone knows
+   * where the cursor is.
+   *
+   * @internal
+   */
+  lineStartDelegate: (() => void) | undefined;
+
   private ensureLineStart() {
-    if (!this.atLineStart) {
+    if (this.lineStartDelegate) {
+      this.lineStartDelegate();
+    } else if (!this.atLineStart) {
       this.addNewline();
     }
   }
@@ -552,9 +564,10 @@ class CLIOutput {
    * The batch's own output is copied straight from the file it was captured
    * into, so an arbitrarily long log costs a fixed amount of memory here.
    * Nothing is withheld: this rendering is chosen because the whole log was
-   * asked for, because no task claimed any of it, or because a task failed or
-   * was stopped — in which case repeating claimed bytes beside the per-task
-   * blocks is deliberate (see TaskOrchestrator.printGroupedBatchOutput).
+   * asked for, because no task claimed any of it, or because a task failed,
+   * was stopped or was never reached — in which case repeating claimed bytes
+   * beside the per-task blocks is deliberate (see
+   * TaskOrchestrator.printGroupedBatchOutput).
    */
   logBatchGroup(
     label: string,
@@ -623,7 +636,7 @@ class CLIOutput {
 
   private getCommandWithStatus(
     message: string,
-    taskStatus: TaskStatus
+    taskStatus: TaskStatus | undefined
   ): string {
     const commandOutput =
       pc.dim('> ') + this.formatCommand(this.normalizeMessage(message));
@@ -645,11 +658,7 @@ class CLIOutput {
       case 'remote-cache':
         return '🔁';
       default: {
-        // The repo compiles with `strict: false`, so a `: string` return type
-        // alone does not reject a fallthrough - `undefined` stays assignable.
-        // This does: a new `TaskStatus` member fails to narrow to `never` here.
-        // Worth the lines because the gap already shipped once, rendering
-        // `::group::undefined > nx run ...` for a stopped task.
+        // A new `TaskStatus` member fails to narrow to `never` here.
         const unhandled: never = taskStatus;
         void unhandled;
         // Returning `unhandled` would print the status text where an icon goes
@@ -671,7 +680,10 @@ class CLIOutput {
     }
   }
 
-  private addTaskStatus(taskStatus: TaskStatus, commandOutput: string) {
+  private addTaskStatus(
+    taskStatus: TaskStatus | undefined,
+    commandOutput: string
+  ) {
     if (taskStatus === 'local-cache') {
       return `${commandOutput}  ${pc.dim('[local cache]')}`;
     } else if (taskStatus === 'remote-cache') {
@@ -699,14 +711,24 @@ class CLIOutput {
     this.addNewline();
   }
 
+  /**
+   * Waits until everything written to stdout and stderr so far has reached the
+   * pipe. Writes to a pipe are asynchronous and `process.exit` does not wait
+   * for them.
+   */
   drain(): Promise<void> {
-    return new Promise((resolve) => {
-      if (process.stdout.writableNeedDrain) {
-        process.stdout.once('drain', resolve);
-      } else {
-        resolve();
-      }
-    });
+    const flush = (stream: NodeJS.WriteStream) =>
+      new Promise<void>((resolve) => {
+        if (stream.writableLength === 0) {
+          resolve();
+        } else {
+          // The callback runs once every write queued before it is flushed.
+          stream.write('', () => resolve());
+        }
+      });
+    return Promise.all([flush(process.stdout), flush(process.stderr)]).then(
+      () => undefined
+    );
   }
 }
 

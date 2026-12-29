@@ -17,7 +17,7 @@ import {
   updateJson,
   updateNxJson,
 } from '@nx/devkit';
-import { upsertTargetDefault } from '@nx/devkit/internal';
+import { upsertTargetDefault, type TypescriptAst } from '@nx/devkit/internal';
 import { initGenerator as jsInitGenerator } from '@nx/js';
 import {
   ensureTypescript,
@@ -41,7 +41,6 @@ import {
   versions,
 } from '../../utils/versions';
 import { assertSupportedVitestVersion } from '../../utils/assert-supported-vitest-version';
-import { clean, coerce, major } from 'semver';
 import type {
   ExportAssignment,
   Expression,
@@ -50,7 +49,7 @@ import type {
   SourceFile,
 } from 'typescript';
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 // Must match `vitestWorkspaceFiles` in ../../plugins/plugin.ts, or the guards
 // here and inference disagree about what counts as an existing workspace file.
@@ -99,11 +98,7 @@ export function configurationGenerator(
   schema: VitestGeneratorSchema,
   hasPlugin = false
 ) {
-  return configurationGeneratorInternal(
-    tree,
-    { addPlugin: false, ...schema },
-    hasPlugin
-  );
+  return configurationGeneratorInternal(tree, schema, hasPlugin);
 }
 
 export async function configurationGeneratorInternal(
@@ -134,8 +129,8 @@ export async function configurationGeneratorInternal(
 
   tasks.push(await jsInitGenerator(tree, { ...schema, skipFormat: true }));
 
-  // Written before init so version selection sees it: analog peers vitest 4,
-  // and init is what picks the vitest version.
+  // Written before init, whose vitest version selection reads the declared
+  // Analog version.
   if (uiFramework === 'angular' && !schema.skipPackageJson) {
     tasks.push(
       addDependenciesToPackageJson(
@@ -153,7 +148,6 @@ export async function configurationGeneratorInternal(
 
   const initTask = await initGenerator(tree, {
     skipFormat: true,
-    addPlugin: schema.addPlugin,
     projectRoot: root,
     viteVersion: schema.viteVersion,
     skipPackageJson: schema.skipPackageJson,
@@ -173,54 +167,18 @@ export async function configurationGeneratorInternal(
 
       const setupFile = joinPathFragments(root, relativeTestSetupPath);
       if (!tree.exists(setupFile)) {
-        const angularMajorVersion = getAngularMajorVersion(tree);
         const zoneless =
           schema.zoneless ?? isZonelessProject(tree, schema.project);
 
-        if (angularMajorVersion >= 21) {
-          tree.write(
-            setupFile,
-            `import '@angular/compiler';
+        tree.write(
+          setupFile,
+          `import '@angular/compiler';
 import '@analogjs/vitest-angular/setup-snapshots';
 import { setupTestBed } from '@analogjs/vitest-angular/setup-testbed';
 
 setupTestBed(${zoneless ? '' : '{ zoneless: false }'});
 `
-          );
-        } else if (angularMajorVersion === 20) {
-          tree.write(
-            setupFile,
-            `import '@angular/compiler';
-import '@analogjs/vitest-angular/${zoneless ? 'setup-snapshots' : 'setup-zone'}';
-import {
-  BrowserTestingModule,
-  platformBrowserTesting,
-} from '@angular/platform-browser/testing';
-import { getTestBed } from '@angular/core/testing';
-
-getTestBed().initTestEnvironment(
-  BrowserTestingModule,
-  platformBrowserTesting(),
-);
-`
-          );
-        } else {
-          tree.write(
-            setupFile,
-            `import '@analogjs/vitest-angular/${zoneless ? 'setup-snapshots' : 'setup-zone'}';
-import {
-  BrowserDynamicTestingModule,
-  platformBrowserDynamicTesting,
-} from '@angular/platform-browser-dynamic/testing';
-import { getTestBed } from '@angular/core/testing';
-
-getTestBed().initTestEnvironment(
-  BrowserDynamicTestingModule,
-  platformBrowserDynamicTesting(),
-);
-`
-          );
-        }
+        );
       }
 
       createOrEditViteConfig(
@@ -305,13 +263,13 @@ getTestBed().initTestEnvironment(
     updateNxJson(tree, nxJson);
   }
 
-  const devDependencies = await getCoverageProviderDependency(
-    tree,
-    schema.coverageProvider
-  );
-  devDependencies['@types/node'] = typesNodeVersion;
-
   if (!schema.skipPackageJson) {
+    const devDependencies = await getCoverageProviderDependency(
+      tree,
+      schema.coverageProvider
+    );
+    devDependencies['@types/node'] = typesNodeVersion;
+
     const installDependenciesTask = addDependenciesToPackageJson(
       tree,
       {},
@@ -447,7 +405,7 @@ function updateTsConfig(
   tree: Tree,
   options: VitestGeneratorSchema,
   projectRoot: string,
-  projectType: ProjectType
+  projectType: ProjectType | undefined
 ) {
   const setupFile = tryFindSetupFile(tree, projectRoot);
 
@@ -475,7 +433,9 @@ function updateTsConfig(
       (json) => {
         if (
           json.references &&
-          !json.references.some((r) => r.path === './tsconfig.spec.json')
+          !json.references.some(
+            (r: { path: string }) => r.path === './tsconfig.spec.json'
+          )
         ) {
           json.references.push({
             path: './tsconfig.spec.json',
@@ -603,28 +563,6 @@ function tryFindSetupFile(tree: Tree, projectRoot: string) {
   }
 }
 
-function getAngularMajorVersion(tree: Tree): number {
-  const angularVersion = getDependencyVersionFromPackageJson(
-    tree,
-    '@angular/core'
-  );
-
-  if (!angularVersion) {
-    // assume the latest version will be installed
-    return 21;
-  }
-
-  const cleanedAngularVersion =
-    clean(angularVersion) ?? coerce(angularVersion)?.version;
-
-  if (typeof cleanedAngularVersion !== 'string') {
-    // assume the latest version will be installed
-    return 21;
-  }
-
-  return major(cleanedAngularVersion);
-}
-
 function isZonelessProject(tree: Tree, projectName: string): boolean {
   const project = readProjectConfiguration(tree, projectName);
 
@@ -655,7 +593,7 @@ function findBuildTarget(project: {
         '@nx/angular:application',
         '@nx/angular:browser-esbuild',
         '@nx/angular:webpack-browser',
-      ].includes(target.executor)
+      ].includes(target.executor ?? '')
     ) {
       return target;
     }
@@ -706,7 +644,7 @@ function rootConfigDeclaresProjects(
   configPath: string
 ): 'declares' | 'missing' | 'unknown' {
   ts ??= ensureTypescript();
-  const { tsquery } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
 
   let sourceFile: SourceFile;
   try {

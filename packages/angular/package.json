@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": false,
   "type": "commonjs",
-  "description": "The Nx Plugin for Angular contains executors, generators, and utilities for managing Angular applications and libraries within an Nx workspace. It provides: \n\n- Integration with libraries such as Storybook, Jest, ESLint, Playwright and Cypress. \n\n- Generators to help scaffold code quickly (like: Micro Frontends, Libraries, both internal to your codebase and publishable to npm) \n\n- Single Component Application Modules (SCAMs) \n\n- NgRx helpers. \n\n- Utilities for automatic workspace refactoring.",
+  "description": "The Nx Plugin for Angular contains executors, generators, and utilities for managing Angular applications and libraries within an Nx workspace. It provides: \n\n- Integration with libraries such as Storybook, Jest, ESLint, Playwright and Cypress. \n\n- Generators to help scaffold code quickly (like: Micro Frontends, Libraries, both internal to your codebase and publishable to npm) \n\n- NgRx helpers. \n\n- Utilities for automatic workspace refactoring.",
   "repository": {
     "type": "git",
     "url": "https://github.com/nrwl/nx.git",
@@ -23,6 +23,7 @@
     "dist",
     "!dist/tsconfig.tsbuildinfo",
     "!dist/package.json",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -31,10 +32,6 @@
     ".": {
       "types": "./dist/types/nx-angular.d.ts",
       "default": "./dist/fesm2022/nx-angular.mjs"
-    },
-    "./mf": {
-      "types": "./dist/types/nx-angular-mf.d.ts",
-      "default": "./dist/fesm2022/nx-angular-mf.mjs"
     },
     "./package.json": {
       "default": "./package.json"
@@ -45,6 +42,7 @@
     "./generators": "./dist/generators.js",
     "./executors": "./dist/executors.js",
     "./plugin": "./dist/plugin.js",
+    "./ready-check": "./dist/ready-check.js",
     "./tailwind": "./dist/tailwind.js",
     "./plugins/component-testing": "./dist/plugins/component-testing.js",
     "./internal": "./dist/internal.js",
@@ -64,6 +62,7 @@
   },
   "homepage": "https://nx.dev",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "generators": "./generators.json",
   "ng-update": {
     "requirements": {},
@@ -74,15 +73,13 @@
     "@nx/devkit": "workspace:*",
     "@nx/eslint": "workspace:*",
     "@nx/js": "workspace:*",
-    "@nx/web": "workspace:*",
-    "@phenomnomnominal/tsquery": "catalog:typescript",
-    "@typescript-eslint/type-utils": "catalog:eslint",
     "jsonc-parser": "catalog:",
     "magic-string": "~0.30.2",
     "picocolors": "catalog:",
     "picomatch": "catalog:",
     "semver": "catalog:",
-    "tslib": "catalog:typescript"
+    "tslib": "catalog:typescript",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@nx/storybook": "workspace:*",
@@ -94,15 +91,15 @@
     "@angular-devkit/build-angular": "catalog:angular-supported-versions",
     "@angular-devkit/core": "catalog:angular-supported-versions",
     "@angular-devkit/schematics": "catalog:angular-supported-versions",
+    "@angular/compiler-cli": "catalog:angular-supported-versions",
     "@nx/cypress": "workspace:*",
     "@nx/playwright": "workspace:*",
     "@schematics/angular": "catalog:angular-supported-versions",
-    "@nx/module-federation": "workspace:*",
     "@nx/rspack": "workspace:*",
     "@nx/webpack": "workspace:*",
     "ng-packagr": "catalog:angular-supported-versions",
     "rxjs": "catalog:angular-supported-versions",
-    "webpack-merge": "^5.8.0"
+    "webpack-merge": "^5.8.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "@angular/build": {
@@ -111,13 +108,13 @@
     "@angular-devkit/build-angular": {
       "optional": true
     },
+    "@angular/compiler-cli": {
+      "optional": true
+    },
     "@nx/cypress": {
       "optional": true
     },
     "@nx/playwright": {
-      "optional": true
-    },
-    "@nx/module-federation": {
       "optional": true
     },
     "@nx/rspack": {

@@ -193,22 +193,23 @@ export type TargetUltracacheSettings = Spreadable<TaskUltracacheSettings>;
 export interface ReadyWhenOptions {
   /**
    * Milliseconds to wait for readiness before failing dependents that wait
-   * for it. Default is 60000.
+   * for it. Default is 600000 (10 minutes).
    */
   timeout?: number;
 
   /**
-   * Milliseconds between probe attempts. By default attempts back off from
-   * 100 to 1000 milliseconds. Unused by `logMatches`.
+   * Milliseconds between probe attempts. Default is 250. Unused by
+   * `logMatches` and `signal`.
    */
   interval?: number;
 }
 
 /**
  * Readiness probe of a continuous target. Exactly one of `url`, `port`,
- * `command` or `logMatches` must be set. Strings may use the `{workspaceRoot}`,
- * `{projectRoot}`, `{projectName}` and `{options.*}` placeholders, resolved
- * against the options the task runs with.
+ * `command`, `logMatches` or `signal` must be set. Strings may use the `{workspaceRoot}`,
+ * `{projectRoot}`, `{projectName}`, `{options.*}` and `{env.*}` placeholders,
+ * resolved against the options and environment the task runs with. A
+ * placeholder can list fallbacks, as in `{options.port ?? env.PORT ?? 4200}`.
  */
 export type ReadyWhen =
   | ({
@@ -220,9 +221,10 @@ export type ReadyWhen =
     } & ReadyWhenOptions)
   | ({
       /**
-       * Ready when a TCP connection to the port succeeds. A string must
-       * resolve to a port number through a placeholder such as
-       * `{options.port}`.
+       * Ready when a TCP connection to the port succeeds. A string can be a
+       * port number, `"auto"`, or a placeholder such as `{options.port}`.
+       * With `0` or `"auto"` the server picks its port, so Nx runs no check
+       * and the target counts as ready once it starts.
        */
       port: number | string;
 
@@ -234,7 +236,8 @@ export type ReadyWhen =
   | ({
       /**
        * Ready when the command, run through the shell at the workspace root,
-       * exits with code 0.
+       * exits with code 0. It runs with the env the task runs with, and the
+       * task's options as JSON in `NX_TASK_OPTIONS`.
        */
       command: string;
     } & ReadyWhenOptions)
@@ -244,7 +247,16 @@ export type ReadyWhen =
        * output.
        */
       logMatches: string | string[];
-    } & ReadyWhenOptions);
+    } & ReadyWhenOptions)
+  | {
+      /**
+       * Ready when the task reports it with `emitReadySignal` from
+       * `@nx/devkit`.
+       */
+      signal: true;
+
+      timeout?: number;
+    };
 
 export interface TargetDependencyConfig {
   /**
@@ -293,12 +305,28 @@ export interface TargetDependencyConfig {
 // in sync with the Rust/napi-generated shapes. Some variants (fileset/input
 // discrimination, workingDirectory literal union) carry richer TS semantics
 // than their native counterparts and will need a layered type to preserve.
+/**
+ * `always`: the files the input resolves to stay in the hash even when the task
+ * is hashed from its ultracache recording.
+ * `dependencies` with `projects`: the selected projects' dependencies (as `^input`
+ * resolves for each), not the projects themselves.
+ */
 export type InputDefinition =
-  | { input: string; projects: string | string[] }
-  | { input: string; dependencies: true }
-  | { input: string }
-  | { fileset: string; includeIgnored?: boolean }
-  | { fileset: string; dependencies: true; includeIgnored?: boolean }
+  | {
+      input: string;
+      projects: string | string[];
+      dependencies?: boolean;
+      always?: boolean;
+    }
+  | { input: string; dependencies: true; always?: boolean }
+  | { input: string; always?: boolean }
+  | { fileset: string; includeIgnored?: boolean; always?: boolean }
+  | {
+      fileset: string;
+      dependencies: true;
+      includeIgnored?: boolean;
+      always?: boolean;
+    }
   | { runtime: string }
   | { externalDependencies: string[] }
   | { dependentTasksOutputFiles: string; transitive?: boolean }
@@ -382,9 +410,10 @@ export interface TargetConfiguration<T = any> {
   /**
    * How Nx detects that this continuous target is ready. Only honored when
    * `continuous` is true; dependents opt in with `waitFor: 'ready'` on their
-   * `dependsOn` entry.
+   * `dependsOn` entry. `null` turns off a check inherited from a plugin or
+   * `targetDefaults`.
    */
-  readyWhen?: ReadyWhen;
+  readyWhen?: ReadyWhen | null;
 
   /**
    * List of generators to run before the target to ensure the workspace
@@ -393,13 +422,12 @@ export interface TargetConfiguration<T = any> {
   syncGenerators?: string[];
 
   /**
-   * Spread token used when merging target configurations. When set to `true`,
-   * base (inferred) values take priority over this target's values for any
-   * shared keys — effectively "only add new keys without overwriting inferred
-   * values". Keys that do not exist in the base target are still added.
-   *
-   * The position of `'...'` in the object's key order follows standard
-   * last-write-wins semantics with {@link https://nx.dev/reference/project-configuration#spread-token}.
+   * Spread token used when merging with a compatible base (inferred) target.
+   * Keys before it defer to the base value; keys after it win. In project
+   * configuration, a target with a different executor, command or script
+   * replaces the base regardless. `options`, `configurations`, `ultracache`
+   * and `metadata` merge by their own rules wherever the token sits.
+   * See {@link https://nx.dev/reference/project-configuration#spread-token}.
    */
   '...'?: true;
 }

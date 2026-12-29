@@ -261,10 +261,9 @@ A task that writes outside its declared outputs leaves those files missing on th
 
 Prefer tooling that derives inputs from your build configuration rather than asking you to list them
 by hand.
-To enforce the declarations instead of trusting them, Nx Cloud
-[task sandboxing](/docs/kb/sandboxing) confines each task to its declared inputs
-and outputs and reports a violation when it reads or writes anything else, so an undeclared
-dependency surfaces on the run that introduced it.
+To stop relying on the declarations, Nx Cloud [Ultracache](/docs/features/ci-features/remote-cache#ultracache) records the files each task
+reads in CI and hashes later runs from that record, and reports any read it can't record on the run
+that introduced it.
 
 Nx caches task results locally with inputs inferred from your tool configuration.
 Sharing those results across machines needs Nx Cloud
@@ -306,26 +305,26 @@ bins can't be configured optimally for every case.
 
 Dynamic distribution assigns ready tasks to whichever agent is free, respecting the task graph, and
 moves artifacts between agents through the shared cache.
-Nx Cloud does this with [Nx Agents](/docs/features/ci-features/distribute-task-execution), from the
+Nx Cloud does this with [Workers](/docs/features/ci-features/distribute-task-execution), from the
 same commands you already run.
 Declare the shape of the run once:
 
 ```yaml
-# .nx/ci-config.yaml
-dte:
-  distribute-on: 5 linux-medium-js
-lifecycle:
-  stop-after:
-    - lint
-    - test
-    - build
+# .nx/pipelines/ci.yaml
+worker-templates:
+  default:
+    workers: 5 linux-medium-js
+    stop-after:
+      - lint
+      - test
+      - build
 ```
 
 Then start the agents before your tasks:
 
 ```yaml
 # .github/workflows/ci.yml
-- run: npx nx-cloud start-nx-agents
+- run: npx nx-cloud start-workers
 
 - run: npx nx affected -t lint test build
 ```
@@ -339,7 +338,7 @@ Heavy targets like `e2e` and `build` need more memory than `lint`.
 work gets large machines and everything else runs on cheap ones.
 
 For a side-by-side comparison of running on one machine against distributing across many, see
-[parallelization and distribution](/docs/concepts/ci-concepts/building-blocks-fast-ci).
+[parallelization and distribution](/docs/features/ci-features#building-blocks-of-fast-ci).
 
 ## Split slow tasks into smaller ones
 
@@ -420,6 +419,7 @@ The cost objection is that a queue runs CI again for every merge.
 Affected pruning and a remote cache make that affordable, since the queue run is mostly cache hits
 and only the tasks the combination invalidated actually execute.
 Point change detection at the merge commit the queue produces, not at the pull request head.
+[Nx Cloud CI runs on GitHub merge queues](/docs/kb/nx-cloud-ci-merge-queues) and sets `NX_BASE` to the base commit of each merge group.
 
 ## Define clear ownership and boundaries
 
@@ -446,7 +446,7 @@ it, and caches task results locally.
 That much is free and needs no account.
 
 Nx Cloud adds the parts that need a service behind them, including the remote cache, distribution
-across Nx Agents, file-level task splitting, and flaky task detection.
+across Workers, file-level task splitting, and flaky task detection.
 Both layer onto the CI provider you already use rather than replacing it.
 
 Connect an existing workspace:

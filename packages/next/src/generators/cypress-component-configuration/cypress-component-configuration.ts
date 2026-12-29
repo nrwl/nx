@@ -7,7 +7,6 @@ import {
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
-  updateProjectConfiguration,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import { getProjectSourceRoot } from '@nx/js/internal';
@@ -22,10 +21,7 @@ export function cypressComponentConfiguration(
   tree: Tree,
   options: CypressComponentConfigurationGeneratorSchema
 ) {
-  return cypressComponentConfigurationInternal(tree, {
-    addPlugin: false,
-    ...options,
-  });
+  return cypressComponentConfigurationInternal(tree, options);
 }
 
 export async function cypressComponentConfigurationInternal(
@@ -45,7 +41,6 @@ export async function cypressComponentConfigurationInternal(
       skipFormat: true,
       framework: 'next',
       jsx: true,
-      addPlugin: options.addPlugin,
     })
   );
 
@@ -56,7 +51,6 @@ export async function cypressComponentConfigurationInternal(
   tasks.push(
     await webpackInitGenerator(tree, {
       skipFormat: true,
-      addPlugin: options.addPlugin,
     })
   );
   const {
@@ -67,17 +61,6 @@ export async function cypressComponentConfigurationInternal(
   );
 
   const projectConfig = readProjectConfiguration(tree, options.project);
-  if (
-    projectConfig.targets?.['component-test']?.executor ===
-    '@nx/cypress:cypress'
-  ) {
-    projectConfig.targets['component-test'].options = {
-      ...projectConfig.targets['component-test'].options,
-      skipServe: true,
-    };
-    updateProjectConfiguration(tree, options.project, projectConfig);
-  }
-
   await addFiles(tree, projectConfig, options);
 
   if (!options.skipFormat) {
@@ -105,19 +88,27 @@ async function addFiles(
     'component.ts'
   );
 
-  const updatedCommandFile = await addMountDefinition(
-    tree.read(ctFile, 'utf-8')
-  );
+  const ctFileContent = tree.read(ctFile, 'utf-8');
+  if (ctFileContent === null) {
+    throw new Error(`Could not find ${ctFile}.`);
+  }
+  const updatedCommandFile = await addMountDefinition(ctFileContent);
   const moduleSpecifier =
-    installedCypressMajorVersion >= 14 ? 'cypress/react' : 'cypress/react18';
+    installedCypressMajorVersion !== null && installedCypressMajorVersion >= 14
+      ? 'cypress/react'
+      : 'cypress/react18';
   tree.write(
     ctFile,
     `import { mount } from '${moduleSpecifier}';\nimport './styles.ct.css';\n${updatedCommandFile}`
   );
 
   const cyFile = joinPathFragments(projectConfig.root, 'cypress.config.ts');
+  const cyFileContent = tree.read(cyFile, 'utf-8');
+  if (cyFileContent === null) {
+    throw new Error(`Could not find ${cyFile}.`);
+  }
   const updatedCyConfig = await addDefaultCTConfig(
-    tree.read(cyFile, 'utf-8'),
+    cyFileContent,
     undefined,
     '@nx/next/plugins/component-testing',
     installedCypressMajorVersion
@@ -147,7 +138,7 @@ ${
   );
 
   if (opts.generateTests) {
-    const filePaths = [];
+    const filePaths: string[] = [];
     const sourceRoot = getProjectSourceRoot(projectConfig, tree);
     visitNotIgnoredFiles(tree, sourceRoot, (filePath) => {
       const fromProjectRootPath = relative(projectConfig.root, filePath);

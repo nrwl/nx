@@ -3,14 +3,18 @@ import { ExecutorContext } from '../../config/misc-interfaces';
 import type { Task } from '../../config/task-graph';
 import { isTuiEnabled } from '../../tasks-runner/is-tui-enabled';
 import { PseudoTerminal } from '../../tasks-runner/pseudo-terminal';
+import { resolveTokens } from '../../tasks-runner/tokens';
 import { createTaskId } from '../../tasks-runner/utils';
 import { NoopChildProcess } from '../../tasks-runner/running-tasks/noop-child-process';
 import {
+  calculateCwd,
   ParallelRunningTasks,
+  processEnv,
   runSingleCommandWithPseudoTerminal,
   SeriallyRunningTasks,
 } from './running-tasks';
-import { isAlreadyQuoted, needsShellQuoting } from '../../utils/shell-quoting';
+import { logger } from '../../utils/logger';
+import { wrapArgIntoQuotesIfNeeded } from '../../utils/shell-quoting';
 
 export const LARGE_BUFFER = 1024 * 1000000;
 export type Json = {
@@ -56,6 +60,7 @@ const propKeys = [
   'parallel',
   'no-parallel',
   'readyWhen',
+  'readyWhenStatus',
   'cwd',
   'args',
   'envFile',
@@ -101,26 +106,35 @@ export default async function (
 export async function runCommands(
   options: RunCommandsOptions,
   context: ExecutorContext,
-  task?: Pick<Task, 'id' | 'ultracache'>
+  task?: Pick<Task, 'id' | 'ultracache' | 'continuous'>,
+  baseEnv?: NodeJS.ProcessEnv,
+  warn: (message: string) => void = (message) => logger.warn(message)
 ) {
-  const normalized = normalizeOptions(options);
-
-  if (normalized.readyWhenStatus.length && !normalized.parallel) {
-    throw new Error(
-      'ERROR: Bad executor config for run-commands - "readyWhen" can only be used when "parallel=true".'
+  // The orchestrator's in-process path passes the task with a stub context,
+  // so prefer it.
+  const resolvedTaskId =
+    task?.id ??
+    createTaskId(
+      String(context.projectName),
+      String(context.targetName),
+      context.configurationName
     );
-  }
+  let env: NodeJS.ProcessEnv;
+  const normalized = normalizeOptions(
+    options,
+    () =>
+      (env ??= processEnv(
+        options.color,
+        calculateCwd(options.cwd, context),
+        options.env ?? {},
+        options.envFile,
+        baseEnv
+      )),
+    resolvedTaskId,
+    warn
+  );
 
-  if (
-    options.commands.find(
-      (c: any) => c.prefix || c.prefixColor || c.color || c.bgColor
-    ) &&
-    !options.parallel
-  ) {
-    throw new Error(
-      'ERROR: Bad executor config for run-commands - "prefix", "prefixColor", "color" and "bgColor" can only be set when "parallel=true".'
-    );
-  }
+  checkParallelOnlyOptions(normalized);
 
   // Handle empty commands array - return immediately with success
   if (normalized.commands.length === 0) {
@@ -142,41 +156,43 @@ export async function runCommands(
   const tuiEnabled = isTuiEnabled();
 
   try {
-    // The orchestrator's in-process path passes the task with a stub context,
-    // so prefer it. `runExecutor` can name a target the task graph does not
-    // hold, hence the project lookup; `convert-nx-executor` has neither graph,
-    // and only then is the config unknowable, which counts as tracked.
-    const resolvedTaskId =
-      task?.id ??
-      createTaskId(
-        context.projectName,
-        context.targetName,
-        context.configurationName
-      );
+    // `runExecutor` can name a target the task graph does not hold, hence the
+    // project lookup; `convert-nx-executor` has neither graph, and only then
+    // is the config unknowable, which counts as tracked and discrete.
+    // `projectGraph` is typed as present, but `convert-nx-executor` passes
+    // null for both graphs.
+    const targetConfiguration =
+      context.projectName && context.targetName
+        ? context.projectGraph?.nodes?.[context.projectName]?.data.targets?.[
+            context.targetName
+          ]
+        : undefined;
     const resolvedTask = task ??
       context.taskGraph?.tasks?.[resolvedTaskId] ?? {
         id: resolvedTaskId,
-        // Both graphs are typed as present, but `convert-nx-executor` passes
-        // null for each.
-        ultracache:
-          context.projectName && context.targetName
-            ? context.projectGraph?.nodes?.[context.projectName]?.data
-                .targets?.[context.targetName]?.ultracache
-            : undefined,
+        ultracache: targetConfiguration?.ultracache,
+        continuous: targetConfiguration?.continuous,
       };
-    const runningTask = isSingleCommandAndCanUsePseudoTerminal
+    // The pseudo terminal runner ignores readyWhen, which keeps a continuous
+    // task running past the match. A discrete task must end there.
+    const usePtyRunner =
+      isSingleCommandAndCanUsePseudoTerminal &&
+      (!normalized.readyWhenStatus.length || resolvedTask.continuous === true);
+    const runningTask = usePtyRunner
       ? await runSingleCommandWithPseudoTerminal(
           normalized,
           context,
-          resolvedTask
+          resolvedTask,
+          baseEnv
         )
       : options.parallel
-        ? new ParallelRunningTasks(normalized, context, resolvedTask)
+        ? new ParallelRunningTasks(normalized, context, resolvedTask, baseEnv)
         : new SeriallyRunningTasks(
             normalized,
             context,
             tuiEnabled,
-            resolvedTask
+            resolvedTask,
+            baseEnv
           );
     return runningTask;
   } catch (e) {
@@ -184,13 +200,36 @@ export async function runCommands(
       console.error(e);
     }
     throw new Error(
-      `ERROR: Something went wrong in run-commands - ${e.message}`
+      `ERROR: Something went wrong in run-commands - ${e instanceof Error ? e.message : String(e)}`
     );
   }
 }
 
-function normalizeOptions(
-  options: RunCommandsOptions
+export function checkParallelOnlyOptions(
+  normalized: NormalizedRunCommandsOptions
+) {
+  if (normalized.readyWhenStatus.length && !normalized.parallel) {
+    throw new Error(
+      'ERROR: Bad executor config for run-commands - "readyWhen" can only be used when "parallel=true".'
+    );
+  }
+  if (
+    normalized.commands.find(
+      (c) => c.prefix || c.prefixColor || c.color || c.bgColor
+    ) &&
+    !normalized.parallel
+  ) {
+    throw new Error(
+      'ERROR: Bad executor config for run-commands - "prefix", "prefixColor", "color" and "bgColor" can only be set when "parallel=true".'
+    );
+  }
+}
+
+export function normalizeOptions(
+  options: RunCommandsOptions,
+  env: () => NodeJS.ProcessEnv,
+  taskId: string,
+  warn: (message: string) => void
 ): NormalizedRunCommandsOptions {
   if (options.readyWhen && typeof options.readyWhen === 'string') {
     options.readyWhenStatus = [
@@ -214,15 +253,56 @@ function normalizeOptions(
     ];
     options.parallel = options.readyWhenStatus?.length > 0;
   } else {
+    if (!options.commands) {
+      throw new Error(
+        'ERROR: Bad executor config for run-commands - either "command" or "commands" must be set.'
+      );
+    }
     options.commands = options.commands.map((c) =>
       typeof c === 'string' ? { command: c } : c
     );
   }
 
-  if (options.args && Array.isArray(options.args)) {
-    options.args = options.args.join(' ');
-  }
+  Object.assign(options, normalizeArgs(options));
 
+  const normalized = options as NormalizedRunCommandsOptions;
+  let forwardsUnknownOptions = false;
+  normalized.commands.forEach((c) => {
+    const forwardAllArgs = c.forwardAllArgs ?? options.forwardAllArgs ?? true;
+    forwardsUnknownOptions ||=
+      c.command.indexOf('{args.') === -1 &&
+      (c.command.indexOf('{args}') > -1 || forwardAllArgs);
+    c.command = interpolateArgsIntoCommand(
+      c.command,
+      normalized,
+      forwardAllArgs,
+      env
+    );
+  });
+  if (forwardsUnknownOptions) {
+    for (const option of droppedUnknownOptions(normalized)) {
+      warn(
+        `Option "${option}" was not forwarded to the command for ${taskId} because its value is an object or array. Use "args" to pass extra values to the command.`
+      );
+    }
+  }
+  return normalized;
+}
+
+/** The options `interpolateArgsIntoCommand` reads, from the task's options. */
+export function normalizeArgs(
+  options: RunCommandsOptions
+): Pick<
+  NormalizedRunCommandsOptions,
+  | 'args'
+  | 'parsedArgs'
+  | '__unparsed__'
+  | 'unknownOptions'
+  | 'unparsedCommandArgs'
+> {
+  const args = Array.isArray(options.args)
+    ? options.args.join(' ')
+    : options.args;
   const unparsedCommandArgs = yargsParser(options.__unparsed__, {
     configuration: {
       'parse-numbers': false,
@@ -231,27 +311,19 @@ function normalizeOptions(
       'camel-case-expansion': false,
     },
   });
-  options.unknownOptions = Object.keys(options)
+  const unknownOptions = Object.keys(options)
     .filter(
       (p) => propKeys.indexOf(p) === -1 && unparsedCommandArgs[p] === undefined
     )
-    .reduce((m, c) => ((m[c] = options[c]), m), {});
+    .reduce<Record<string, unknown>>((m, c) => ((m[c] = options[c]), m), {});
 
-  options.parsedArgs = parseArgs(
+  return {
+    args,
+    __unparsed__: options.__unparsed__,
+    unknownOptions,
+    parsedArgs: parseArgs(unparsedCommandArgs, unknownOptions, args),
     unparsedCommandArgs,
-    options.unknownOptions,
-    options.args as string
-  );
-  options.unparsedCommandArgs = unparsedCommandArgs;
-
-  (options as NormalizedRunCommandsOptions).commands.forEach((c) => {
-    c.command = interpolateArgsIntoCommand(
-      c.command,
-      options as NormalizedRunCommandsOptions,
-      c.forwardAllArgs ?? options.forwardAllArgs ?? true
-    );
-  });
-  return options as NormalizedRunCommandsOptions;
+  };
 }
 
 export function interpolateArgsIntoCommand(
@@ -264,7 +336,8 @@ export function interpolateArgsIntoCommand(
     | 'unknownOptions'
     | 'unparsedCommandArgs'
   >,
-  forwardAllArgs: boolean
+  forwardAllArgs: boolean,
+  env: () => NodeJS.ProcessEnv = () => process.env
 ): string {
   if (command.indexOf('{args.') > -1 && command.indexOf('{args}') > -1) {
     throw new Error(
@@ -272,10 +345,17 @@ export function interpolateArgsIntoCommand(
     );
   }
   if (command.indexOf('{args.') > -1) {
-    const regex = /{args\.([^}]+)}/g;
-    return command.replace(regex, (_, group: string) =>
-      opts.parsedArgs[group] !== undefined ? opts.parsedArgs[group] : ''
-    );
+    return resolveTokens(command, {
+      isToken: (name) => name === 'args',
+      // Overrides are parsed without dot-notation, so `{args.a.b}` reads the
+      // `--a.b` override
+      read: (_, path) =>
+        path !== undefined && Object.hasOwn(opts.parsedArgs, path)
+          ? opts.parsedArgs[path]
+          : undefined,
+      env: { read: env },
+      noValue: () => '',
+    });
   } else if (command.indexOf('{args}') > -1) {
     const regex = /{args}/g;
     const args = [
@@ -307,6 +387,25 @@ export function interpolateArgsIntoCommand(
   }
 }
 
+// `null` unsets an option, so it is skipped without a warning. A dotted flag
+// such as `--a.b=1` reaches the command through `__unparsed__`.
+function droppedUnknownOptions(
+  opts: Pick<
+    NormalizedRunCommandsOptions,
+    'parsedArgs' | 'unknownOptions' | 'unparsedCommandArgs'
+  >
+) {
+  const unparsedKeys = Object.keys(opts.unparsedCommandArgs ?? {});
+  const unknownOptions = opts.unknownOptions ?? {};
+  return Object.keys(unknownOptions).filter(
+    (k) =>
+      typeof unknownOptions[k] === 'object' &&
+      unknownOptions[k] !== null &&
+      opts.parsedArgs[k] === unknownOptions[k] &&
+      !unparsedKeys.some((u) => u.startsWith(`${k}.`))
+  );
+}
+
 function unknownOptionsToArgsArray(
   opts: Pick<
     NormalizedRunCommandsOptions,
@@ -317,13 +416,14 @@ function unknownOptionsToArgsArray(
     | 'unparsedCommandArgs'
   >
 ) {
-  return Object.keys(opts.unknownOptions ?? {})
+  const unknownOptions = opts.unknownOptions ?? {};
+  return Object.keys(unknownOptions)
     .filter(
       (k) =>
-        typeof opts.unknownOptions[k] !== 'object' &&
-        opts.parsedArgs[k] === opts.unknownOptions[k]
+        typeof unknownOptions[k] !== 'object' &&
+        opts.parsedArgs[k] === unknownOptions[k]
     )
-    .map((k) => `--${k}=${opts.unknownOptions[k]}`)
+    .map((k) => `--${k}=${unknownOptions[k]}`)
     .map(wrapArgIntoQuotesIfNeeded);
 }
 
@@ -396,7 +496,7 @@ function rejoinQuotedFragments(args: string[]): string[] {
 
 function parseArgs(
   unparsedCommandArgs: { [k: string]: string },
-  unknownOptions: { [k: string]: string },
+  unknownOptions: Record<string, unknown>,
   args?: string
 ) {
   if (!args) {
@@ -454,29 +554,4 @@ function filterPropKeysFromUnParsedOptions(
     }
   }
   return parsedOptions;
-}
-
-function wrapArgIntoQuotesIfNeeded(arg: string): string {
-  if (arg.includes('=')) {
-    // Split only on first '=' to handle values containing '='
-    const eqIndex = arg.indexOf('=');
-    const key = arg.substring(0, eqIndex);
-    const value = arg.substring(eqIndex + 1);
-    if (
-      key.startsWith('--') &&
-      needsShellQuoting(value) &&
-      !isAlreadyQuoted(value)
-    ) {
-      // Escape any existing double quotes in the value before wrapping
-      const escaped = value.replace(/"/g, '\\"');
-      return `${key}="${escaped}"`;
-    }
-    return arg;
-  } else if (needsShellQuoting(arg) && !isAlreadyQuoted(arg)) {
-    // Escape any existing double quotes in the value before wrapping
-    const escaped = arg.replace(/"/g, '\\"');
-    return `"${escaped}"`;
-  } else {
-    return arg;
-  }
 }

@@ -1,4 +1,6 @@
 import type { MockInstance } from 'vitest';
+import * as childProcess from 'child_process';
+import { join } from 'path';
 import { readJson, Tree, writeJson } from '@nx/devkit';
 import * as devkit from '@nx/devkit';
 import { createTree } from '@nx/devkit/testing';
@@ -13,6 +15,28 @@ import { Preset } from '../utils/presets';
 import { newGenerator, NormalizedSchema } from './new';
 import * as getNpmPackageVersion from './../utils/get-npm-package-version';
 import * as generatePreset from './generate-preset';
+
+vi.mock('child_process', { spy: true });
+
+// Hoisted so the mock factory and the tests share one function without a
+// static import: specs outside packages/nx may not import nx/src directly.
+const { packageRegistryView, pinnedPnpmVersion } = vi.hoisted(() => ({
+  packageRegistryView: vi.fn(),
+  // Set by a test to skip the `pnpm --version` probe the helper runs when the
+  // generated package.json carries no packageManager pin.
+  pinnedPnpmVersion: { value: undefined as string | undefined },
+}));
+vi.mock('nx/src/utils/package-manager', async (importOriginal) => {
+  const original = await importOriginal<{
+    getPackageManagerVersion: (...args: unknown[]) => string;
+  }>();
+  return {
+    ...original,
+    packageRegistryView,
+    getPackageManagerVersion: (...args: unknown[]) =>
+      pinnedPnpmVersion.value ?? original.getPackageManagerVersion(...args),
+  };
+});
 
 const DEFAULT_PACKAGE_VERSION = '1.0.0';
 
@@ -57,6 +81,7 @@ describe('new', () => {
 
   afterEach(() => {
     vi.resetAllMocks();
+    pinnedPnpmVersion.value = undefined;
     tempFs.cleanup();
   });
 
@@ -89,8 +114,33 @@ describe('new', () => {
     expect(generatePresetSpy).toHaveBeenCalled();
   });
 
+  it('uses the native workspace path for the package manager preinstall command', async () => {
+    pinnedPnpmVersion.value = '4.19.0';
+    const task = await newGenerator(tree, {
+      ...defaultOptions,
+      name: 'my-workspace',
+      directory: 'my-workspace',
+      appName: 'app',
+      packageManager: 'yarn',
+    });
+    tree.root = 'D:\\projects';
+
+    vi.spyOn(devkit, 'getPackageManagerCommand').mockReturnValue({
+      preInstall: 'yarn set version 4.19.0',
+    } as ReturnType<typeof devkit.getPackageManagerCommand>);
+    const execSyncSpy = vi.spyOn(childProcess, 'execSync').mockReturnValue('');
+
+    await task();
+
+    expect(execSyncSpy).toHaveBeenCalledWith(
+      'yarn set version 4.19.0',
+      expect.objectContaining({ cwd: join('D:\\projects', 'my-workspace') })
+    );
+  });
+
   describe('--preset', () => {
     it('should generate necessary npm dependencies for empty preset', async () => {
+      vi.spyOn(devkit, 'getPackageManagerVersion').mockReturnValue('10.0.0');
       await newGenerator(tree, {
         ...defaultOptions,
         name: 'my-workspace',
@@ -221,27 +271,32 @@ describe('new', () => {
       });
     });
 
-    it('should generate necessary npm dependencies for angular preset', async () => {
-      await newGenerator(tree, {
-        ...defaultOptions,
-        name: 'my-workspace',
-        directory: 'my-workspace',
-        appName: 'app',
-        preset: Preset.AngularMonorepo,
-      });
+    it.each([
+      ['webpack', {}],
+      ['rspack', { '@nx/rspack': nxVersion }],
+    ] as const)(
+      'should generate bootstrap dependencies for angular preset with %s',
+      async (bundler, expectedBundlerDependencies) => {
+        await newGenerator(tree, {
+          ...defaultOptions,
+          name: 'my-workspace',
+          directory: 'my-workspace',
+          appName: 'app',
+          preset: Preset.AngularMonorepo,
+          bundler,
+        });
 
-      const { devDependencies, dependencies } = readJson(
-        tree,
-        'my-workspace/package.json'
-      );
-      expect(devDependencies).toStrictEqual({
-        '@angular-devkit/core': angularCliVersion,
-        '@nx/angular': nxVersion,
-        '@nx/workspace': nxVersion,
-        nx: nxVersion,
-        typescript: typescriptVersion,
-      });
-    });
+        const { devDependencies } = readJson(tree, 'my-workspace/package.json');
+        expect(devDependencies).toStrictEqual({
+          ...expectedBundlerDependencies,
+          '@angular-devkit/core': angularCliVersion,
+          '@nx/angular': nxVersion,
+          '@nx/workspace': nxVersion,
+          nx: nxVersion,
+          typescript: typescriptVersion,
+        });
+      }
+    );
 
     describe('custom presets', () => {
       let originalValue;
@@ -299,6 +354,56 @@ describe('new', () => {
         }
       );
 
+      it('should record the build-script decisions a preset declares before the first pnpm install', async () => {
+        // No terminal to ask in, so a declared `true` is recorded as blocked.
+        process.env.NX_INTERACTIVE = 'false';
+        pinnedPnpmVersion.value = '11.22.0';
+        packageRegistryView.mockResolvedValue(
+          JSON.stringify({ esbuild: false, workerd: true })
+        );
+
+        await newGenerator(tree, {
+          ...defaultOptions,
+          name: 'my-workspace',
+          directory: 'my-workspace',
+          appName: 'app',
+          preset: '3rd-party-package@1.1.2',
+          packageManager: 'pnpm',
+        });
+
+        expect(packageRegistryView).toHaveBeenCalledWith(
+          '3rd-party-package',
+          '1.1.2',
+          ['pnpm.allowBuilds', '--json']
+        );
+        expect(
+          load(readFile(tree, 'my-workspace/pnpm-workspace.yaml'))
+        ).toStrictEqual({
+          autoInstallPeers: true,
+          allowBuilds: {
+            nx: true,
+            '3rd-party-package': false,
+            esbuild: false,
+            workerd: false,
+          },
+        });
+        delete process.env.NX_INTERACTIVE;
+        pinnedPnpmVersion.value = undefined;
+      });
+
+      it('should not query the registry for a preset when not using pnpm', async () => {
+        await newGenerator(tree, {
+          ...defaultOptions,
+          name: 'my-workspace',
+          directory: 'my-workspace',
+          appName: 'app',
+          preset: '3rd-party-package',
+          packageManager: 'npm',
+        });
+
+        expect(packageRegistryView).not.toHaveBeenCalled();
+      });
+
       it('should deny the build script of a custom preset on pnpm 11', async () => {
         process.env['NX_E2E_PRESET_VERSION'] = '1.1.1';
         vi.spyOn(devkit, 'getPackageManagerVersion').mockReturnValue('11.22.0');
@@ -313,7 +418,7 @@ describe('new', () => {
         });
 
         expect(
-          load(tree.read('my-workspace/pnpm-workspace.yaml', 'utf-8'))
+          load(readFile(tree, 'my-workspace/pnpm-workspace.yaml'))
         ).toStrictEqual({
           autoInstallPeers: true,
           allowBuilds: { nx: true, '3rd-party-package': false },
@@ -348,15 +453,14 @@ describe('new', () => {
   it('should throw an error when the directory is not empty', async () => {
     tree.write('my-workspace/file.txt', '');
 
-    try {
-      await newGenerator(tree, {
+    await expect(
+      newGenerator(tree, {
         ...defaultOptions,
         name: 'my-workspace',
         directory: 'my-workspace',
         appName: 'app',
-      });
-      fail('Generating into a non-empty directory should error.');
-    } catch (e) {}
+      })
+    ).rejects.toThrow('is not an empty directory.');
   });
 
   it('should not throw for a non-empty directory when skipEmptyDirCheck is set', async () => {
@@ -373,3 +477,11 @@ describe('new', () => {
     ).resolves.toBeDefined();
   });
 });
+
+function readFile(tree: Tree, path: string): string {
+  const content = tree.read(path, 'utf-8');
+  if (content === null) {
+    throw new Error(`${path} does not exist`);
+  }
+  return content;
+}

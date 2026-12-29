@@ -10,7 +10,6 @@ import {
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
-  updateProjectConfiguration,
 } from '@nx/devkit';
 import { relative } from 'path';
 import {
@@ -96,8 +95,6 @@ export async function cypressComponentConfiguration(
     await baseCyCTConfig(tree, {
       project: options.project,
       skipFormat: true,
-      addPlugin: false,
-      addExplicitTargets: true,
       skipPackageJson: options.skipPackageJson,
     })
   );
@@ -131,9 +128,11 @@ async function addFiles(
   const { addMountDefinition } = <typeof import('@nx/cypress/internal')>(
     require('@nx/cypress/internal')
   );
-  const updatedCmpContents = await addMountDefinition(
-    tree.read(componentFile, 'utf-8')
-  );
+  const componentFileContents = tree.read(componentFile, 'utf-8');
+  if (componentFileContents === null) {
+    throw new Error(`Cannot find the file "${componentFile}".`);
+  }
+  const updatedCmpContents = await addMountDefinition(componentFileContents);
   tree.write(
     componentFile,
     `import { mount } from '${mountModule}';\n${updatedCmpContents}`
@@ -154,7 +153,7 @@ async function addFiles(
     );
   }
 
-  let ctTask: GeneratorCallback;
+  let ctTask: GeneratorCallback | undefined;
   for (const info of componentInfo) {
     if (info === undefined) {
       continue;
@@ -188,9 +187,10 @@ async function configureCypressCT(
   tree: Tree,
   options: CypressComponentConfigSchema
 ) {
-  let found: FoundTarget = { target: options.buildTarget, config: undefined };
-
-  if (!options.buildTarget) {
+  let found: FoundTarget;
+  if (options.buildTarget) {
+    found = { target: options.buildTarget, config: undefined };
+  } else {
     const { findBuildConfig } = <typeof import('@nx/cypress/internal')>(
       require('@nx/cypress/internal')
     );
@@ -229,21 +229,10 @@ async function configureCypressCT(
     }
   }
 
-  const ctConfigOptions: NxComponentTestingOptions = {};
+  const ctConfigOptions: NxComponentTestingOptions = {
+    buildTarget: found.target,
+  };
   const projectConfig = readProjectConfiguration(tree, options.project);
-  if (
-    projectConfig.targets?.['component-test']?.executor ===
-    '@nx/cypress:cypress'
-  ) {
-    projectConfig.targets['component-test'].options = {
-      ...projectConfig.targets['component-test'].options,
-      skipServe: true,
-      devServerTarget: found.target,
-    };
-    updateProjectConfiguration(tree, options.project, projectConfig);
-  } else {
-    ctConfigOptions.buildTarget = found.target;
-  }
 
   const {
     addDefaultCTConfig,
@@ -254,8 +243,12 @@ async function configureCypressCT(
     tree,
     projectConfig.root
   );
+  const cypressConfigContents = tree.read(cypressConfigPath, 'utf-8');
+  if (cypressConfigContents === null) {
+    throw new Error(`Cannot find the file "${cypressConfigPath}".`);
+  }
   const updatedCyConfig = await addDefaultCTConfig(
-    tree.read(cypressConfigPath, 'utf-8'),
+    cypressConfigContents,
     ctConfigOptions,
     '@nx/angular/plugins/component-testing',
     getInstalledCypressMajorVersion(tree)

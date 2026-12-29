@@ -19,13 +19,11 @@ import { cypressComponentConfigGenerator } from './cypress-component-configurati
 
 let projectGraph: ProjectGraph;
 const mocks = vi.hoisted(() => ({
-  readTargetOptions: vi.fn().mockImplementation(() => ({})),
   createProjectGraphAsync: vi.fn().mockImplementation(async () => projectGraph),
   getInstalledCypressMajorVersion: vi.fn(),
 }));
 vi.mock('@nx/devkit', async () => ({
   ...(await vi.importActual<any>('@nx/devkit')),
-  readTargetOptions: mocks.readTargetOptions,
   createProjectGraphAsync: mocks.createProjectGraphAsync,
 }));
 vi.mock('@nx/cypress/internal', async () => ({
@@ -37,7 +35,6 @@ vi.mock('@nx/cypress/internal', async () => ({
 const cjsRequire = createRequire(import.meta.url);
 mockCjsModule(import.meta.url, '@nx/devkit', {
   ...cjsRequire('@nx/devkit'),
-  readTargetOptions: mocks.readTargetOptions,
   createProjectGraphAsync: mocks.createProjectGraphAsync,
 });
 mockCjsModule(import.meta.url, '@nx/cypress/internal', {
@@ -56,7 +53,6 @@ describe('React:CypressComponentTestConfiguration', () => {
     ReturnType<typeof getInstalledCypressMajorVersion>
   > = getInstalledCypressMajorVersion as never;
   // TODO(@jaysoo): Turn this back to adding the plugin
-  let originalEnv: string;
 
   beforeEach(() => {
     tree = createTreeWithEmptyWorkspace();
@@ -66,13 +62,7 @@ describe('React:CypressComponentTestConfiguration', () => {
       dependencies: {},
     };
 
-    originalEnv = process.env.NX_ADD_PLUGINS;
-    process.env.NX_ADD_PLUGINS = 'false';
     mockedInstalledCypressVersion.mockReturnValue(14);
-  });
-
-  afterEach(() => {
-    process.env.NX_ADD_PLUGINS = originalEnv;
   });
 
   afterAll(() => {
@@ -152,7 +142,7 @@ describe('React:CypressComponentTestConfiguration', () => {
       unitTestRunner: 'none',
       component: true,
     });
-    // --build-target still needs to build the graph in order for readTargetOptions to work
+    // --build-target still needs the graph to parse the target string
     projectGraph = {
       nodes: {
         'my-app': {
@@ -188,15 +178,7 @@ describe('React:CypressComponentTestConfiguration', () => {
 
     expect(
       readProjectConfiguration(tree, 'some-lib').targets['component-test']
-    ).toEqual({
-      executor: '@nx/cypress:cypress',
-      options: {
-        cypressConfig: 'some-lib/cypress.config.ts',
-        devServerTarget: 'my-app:build',
-        skipServe: true,
-        testingType: 'component',
-      },
-    });
+    ).toBeUndefined();
   });
 
   it('should generate cypress component test config with project graph', async () => {
@@ -253,15 +235,7 @@ describe('React:CypressComponentTestConfiguration', () => {
 
     expect(
       readProjectConfiguration(tree, 'some-lib').targets['component-test']
-    ).toEqual({
-      executor: '@nx/cypress:cypress',
-      options: {
-        cypressConfig: 'some-lib/cypress.config.ts',
-        devServerTarget: 'my-app:build',
-        skipServe: true,
-        testingType: 'component',
-      },
-    });
+    ).toBeUndefined();
   });
 
   it('should install the vite dev server when the bundler is inferred from the build target', async () => {
@@ -435,15 +409,7 @@ describe('React:CypressComponentTestConfiguration', () => {
 
     expect(
       readProjectConfiguration(tree, 'some-lib').targets['component-test']
-    ).toEqual({
-      executor: '@nx/cypress:cypress',
-      options: {
-        cypressConfig: 'some-lib/cypress.config.ts',
-        devServerTarget: 'my-app:build',
-        skipServe: true,
-        testingType: 'component',
-      },
-    });
+    ).toBeUndefined();
   });
   it('should generate tests for existing tsx components', async () => {
     await applicationGenerator(tree, {
@@ -541,57 +507,92 @@ describe('React:CypressComponentTestConfiguration', () => {
     ).toBeFalsy();
   });
 
-  it('should throw error when an invalid --build-target is provided', async () => {
-    await applicationGenerator(tree, {
-      e2eTestRunner: 'none',
-      linter: 'eslint',
-      skipFormat: true,
-      style: 'scss',
-      unitTestRunner: 'none',
-      directory: 'my-app',
-      bundler: 'vite',
-    });
-    await libraryGenerator(tree, {
-      directory: 'some-lib',
-      style: 'scss',
-      unitTestRunner: 'none',
-      linter: 'none',
-      skipFormat: false,
-      skipTsConfig: false,
-    });
-    const appConfig = readProjectConfiguration(tree, 'my-app');
-    appConfig.targets['build'].executor = 'something/else';
-    updateProjectConfiguration(tree, 'my-app', appConfig);
-    vi.clearAllMocks();
-    projectGraph = {
-      nodes: {
-        'my-app': {
-          name: 'my-app',
-          type: 'app',
-          data: {
-            ...appConfig,
-          } as any,
+  it.each([
+    {
+      buildTarget: 'my-app:build',
+      keepViteConfig: true,
+      error:
+        '"my-app:build" is not one. It uses the "@nx/webpack:webpack" executor. Convert it to an inferred target first, for example with "nx g @nx/workspace:infer-targets --project=my-app".',
+    },
+    {
+      buildTarget: undefined,
+      keepViteConfig: true,
+      error:
+        '"my-app:build" is not one. It uses the "@nx/webpack:webpack" executor. Convert it to an inferred target first, for example with "nx g @nx/workspace:infer-targets --project=my-app".',
+    },
+    {
+      buildTarget: undefined,
+      keepViteConfig: false,
+      error:
+        'Unable to find a build target inferred by @nx/vite/plugin or @nx/webpack/plugin for project "some-lib"',
+    },
+  ])(
+    'should throw when the build target is not inferred by the vite or webpack plugin (--build-target=$buildTarget, vite config: $keepViteConfig)',
+    async ({ buildTarget, keepViteConfig, error }) => {
+      await applicationGenerator(tree, {
+        e2eTestRunner: 'none',
+        linter: 'eslint',
+        skipFormat: true,
+        style: 'scss',
+        unitTestRunner: 'none',
+        directory: 'my-app',
+        bundler: 'vite',
+      });
+      await libraryGenerator(tree, {
+        directory: 'some-lib',
+        style: 'scss',
+        unitTestRunner: 'none',
+        linter: 'none',
+        skipFormat: false,
+        skipTsConfig: false,
+      });
+      if (!keepViteConfig) {
+        for (const file of tree.children('my-app')) {
+          if (file.startsWith('vite.config.')) tree.delete(`my-app/${file}`);
+        }
+      }
+      const appConfig = readProjectConfiguration(tree, 'my-app');
+      appConfig.targets['build'] = { executor: '@nx/webpack:webpack' };
+      updateProjectConfiguration(tree, 'my-app', appConfig);
+      vi.clearAllMocks();
+      projectGraph = {
+        nodes: {
+          'my-app': {
+            name: 'my-app',
+            type: 'app',
+            data: {
+              ...appConfig,
+            } as any,
+          },
+          'some-lib': {
+            name: 'some-lib',
+            type: 'lib',
+            data: {
+              ...readProjectConfiguration(tree, 'some-lib'),
+            } as any,
+          },
         },
-        'some-lib': {
-          name: 'some-lib',
-          type: 'lib',
-          data: {
-            ...readProjectConfiguration(tree, 'some-lib'),
-          } as any,
+        dependencies: {
+          'my-app': [
+            {
+              type: DependencyType.static,
+              source: 'my-app',
+              target: 'some-lib',
+            },
+          ],
         },
-      },
-      dependencies: {},
-    };
+      };
 
-    await expect(
-      cypressComponentConfigGenerator(tree, {
-        project: 'some-lib',
-        generateTests: true,
-        buildTarget: 'my-app:build',
-      })
-    ).rejects.toThrow();
-    expect(mocks.createProjectGraphAsync).toHaveBeenCalledTimes(1);
-  });
+      await expect(
+        cypressComponentConfigGenerator(tree, {
+          project: 'some-lib',
+          generateTests: true,
+          buildTarget,
+        })
+      ).rejects.toThrow(error);
+      expect(mocks.createProjectGraphAsync).toHaveBeenCalled();
+    }
+  );
 
   it('should setup cypress config files correctly', async () => {
     await applicationGenerator(tree, {
@@ -647,43 +648,47 @@ describe('React:CypressComponentTestConfiguration', () => {
     expect(config).toMatchInlineSnapshot(`
       "const { nxComponentTestingPreset } = require('@nx/react/plugins/component-testing');
       const { defineConfig } = require('cypress');
+
       module.exports = defineConfig({
-        component: nxComponentTestingPreset(__filename, { bundler: 'vite' }),
+        component: nxComponentTestingPreset(__filename, { bundler: 'vite', buildTarget: 'my-app:build' }),
       });
       "
     `);
     expect(tree.read('some-lib/cypress/support/component.ts', 'utf-8'))
       .toMatchInlineSnapshot(`
-      "import { mount } from 'cypress/react';
-      // ***********************************************************
-      // This example support/component.ts is processed and
-      // loaded automatically before your test files.
-      //
-      // This is a great place to put global configuration and
-      // behavior that modifies Cypress.
-      //
-      // You can change the location of this file or turn off
-      // automatically serving support files with the
-      // 'supportFile' configuration option.
-      //
-      // You can read more here:
-      // https://on.cypress.io/configuration
-      // ***********************************************************
-      // Import commands.ts using ES2015 syntax:
-      import './commands';
-      // add component testing only related command here, such as mount
-      declare global {
-        // eslint-disable-next-line @typescript-eslint/no-namespace
-        namespace Cypress {
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          interface Chainable<Subject> {
-            mount: typeof mount;
+        "import { mount } from 'cypress/react';
+        // ***********************************************************
+        // This example support/component.ts is processed and
+        // loaded automatically before your test files.
+        //
+        // This is a great place to put global configuration and
+        // behavior that modifies Cypress.
+        //
+        // You can change the location of this file or turn off
+        // automatically serving support files with the
+        // 'supportFile' configuration option.
+        //
+        // You can read more here:
+        // https://on.cypress.io/configuration
+        // ***********************************************************
+
+        // Import commands.ts using ES2015 syntax:
+        import './commands';
+
+        // add component testing only related command here, such as mount
+        declare global {
+          // eslint-disable-next-line @typescript-eslint/no-namespace
+          namespace Cypress {
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            interface Chainable<Subject> {
+              mount: typeof mount;
+            }
           }
         }
-      }
-      Cypress.Commands.add('mount', mount);
-      "
-    `);
+
+        Cypress.Commands.add('mount', mount);
+        "
+      `);
   });
 
   it('should import "mount" from "cypress/react18" when cypress version is lower than v14', async () => {
@@ -740,35 +745,38 @@ describe('React:CypressComponentTestConfiguration', () => {
 
     expect(tree.read('some-lib/cypress/support/component.ts', 'utf-8'))
       .toMatchInlineSnapshot(`
-      "import { mount } from 'cypress/react18';
-      // ***********************************************************
-      // This example support/component.ts is processed and
-      // loaded automatically before your test files.
-      //
-      // This is a great place to put global configuration and
-      // behavior that modifies Cypress.
-      //
-      // You can change the location of this file or turn off
-      // automatically serving support files with the
-      // 'supportFile' configuration option.
-      //
-      // You can read more here:
-      // https://on.cypress.io/configuration
-      // ***********************************************************
-      // Import commands.ts using ES2015 syntax:
-      import './commands';
-      // add component testing only related command here, such as mount
-      declare global {
-        // eslint-disable-next-line @typescript-eslint/no-namespace
-        namespace Cypress {
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-          interface Chainable<Subject> {
-            mount: typeof mount;
+        "import { mount } from 'cypress/react18';
+        // ***********************************************************
+        // This example support/component.ts is processed and
+        // loaded automatically before your test files.
+        //
+        // This is a great place to put global configuration and
+        // behavior that modifies Cypress.
+        //
+        // You can change the location of this file or turn off
+        // automatically serving support files with the
+        // 'supportFile' configuration option.
+        //
+        // You can read more here:
+        // https://on.cypress.io/configuration
+        // ***********************************************************
+
+        // Import commands.ts using ES2015 syntax:
+        import './commands';
+
+        // add component testing only related command here, such as mount
+        declare global {
+          // eslint-disable-next-line @typescript-eslint/no-namespace
+          namespace Cypress {
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            interface Chainable<Subject> {
+              mount: typeof mount;
+            }
           }
         }
-      }
-      Cypress.Commands.add('mount', mount);
-      "
-    `);
+
+        Cypress.Commands.add('mount', mount);
+        "
+      `);
   });
 });

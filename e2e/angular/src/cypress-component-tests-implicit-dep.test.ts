@@ -1,4 +1,9 @@
-import { runCLI, shouldRunCypressTests } from '@nx/e2e-utils';
+import {
+  configureCypressComponentTesting,
+  runCLI,
+  cypressTaskEnv,
+  shouldRunCypressTests,
+} from '@nx/e2e-utils';
 import {
   setupCypressComponentTests,
   cleanupCypressComponentTests,
@@ -36,9 +41,14 @@ describe('Angular Cypress Component Tests - Implicit Dep', () => {
     updateBuilableLibTestsToAssertAppStyles(appName, buildableLibName);
 
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${buildableLibName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `${buildableLibName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${buildableLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   });
 });

@@ -1,12 +1,14 @@
 import type { Mock } from 'vitest';
 import {
   applyEmptyPresetAlias,
+  commandsObject,
   validateWorkspaceName,
   resolveSpecialFolderName,
   determineFolder,
   determinePresetOptions,
 } from './create-nx-workspace';
 import * as clack from '@clack/prompts';
+import { createWorkspace } from '../src/create-workspace';
 import { CnwError } from '../src/utils/error-utils';
 import { Preset } from '../src/utils/preset/preset';
 import { isCI } from '../src/utils/ci/is-ci';
@@ -30,6 +32,56 @@ vi.mock('@clack/prompts', () => ({
 vi.mock('../src/utils/ci/is-ci', () => ({
   isCI: vi.fn(() => false),
 }));
+
+vi.mock('../src/create-workspace', () => ({
+  createWorkspace: vi.fn(async () => ({ directory: 'myorg' })),
+}));
+vi.mock('../src/utils/nx/ab-testing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/utils/nx/ab-testing')>()),
+  recordStat: vi.fn(),
+}));
+vi.mock('../src/utils/git/git', () => ({ isGhCliAvailable: () => false }));
+
+describe('workspace CI options', () => {
+  it.each([
+    ['--template=empty', '--nxCloud=yes'],
+    ['--template=empty', '--nxCloud=nx-cloud'],
+    ['--template=empty', '--ci=nx-cloud'],
+    ['--preset=empty', '--nxCloud=yes'],
+    ['--preset=empty', '--ci=nx-cloud'],
+  ])('selects Nx Cloud CI for %s %s', async (source, flag) => {
+    vi.mocked(createWorkspace).mockClear();
+    await commandsObject.parseAsync([
+      'myorg',
+      source,
+      flag,
+      '--no-interactive',
+    ]);
+    expect(createWorkspace).toHaveBeenCalledTimes(1);
+    const [, options] = vi.mocked(createWorkspace).mock.calls[0];
+    expect(options.nxCloud).toBe('nx-cloud');
+    expect(options).not.toHaveProperty('ci');
+  });
+
+  it.each([
+    'github',
+    'gitlab',
+    'azure',
+    'bitbucket-pipelines',
+    'circleci',
+    'skip',
+  ])('keeps --ci=%s for custom presets', async (provider) => {
+    vi.mocked(createWorkspace).mockClear();
+    await commandsObject.parseAsync([
+      'myorg',
+      '--preset=empty',
+      '--no-interactive',
+      '--useGitHub',
+      `--ci=${provider}`,
+    ]);
+    expect(vi.mocked(createWorkspace).mock.calls[0][1].nxCloud).toBe(provider);
+  });
+});
 
 describe('validateWorkspaceName', () => {
   it('should allow names starting with a letter', () => {
@@ -579,7 +631,7 @@ describe('determineUnitTestRunner', () => {
         e2eTestRunner: 'jest',
         workspaceType: 'integrated',
       },
-      expected: 'jest',
+      expected: 'vitest',
       excluded: '',
     },
   };
@@ -622,4 +674,174 @@ describe('determineUnitTestRunner', () => {
       ).not.toContain(excluded);
     }
   );
+});
+
+describe('node bundler prompt', () => {
+  const base = {
+    interactive: true,
+    workspaces: true,
+    name: 'myorg',
+    linter: 'eslint',
+    stack: 'node',
+    preset: Preset.NodeMonorepo,
+    appName: 'api',
+    docker: false,
+    unitTestRunner: 'vitest',
+  } as any;
+
+  const bundlerQuestions = () =>
+    (clack.autocomplete as Mock).mock.calls.filter(([q]) =>
+      String(q?.message ?? '').includes('build your app')
+    );
+
+  beforeEach(() => {
+    (clack.autocomplete as Mock).mockReset();
+    (clack.autocomplete as Mock).mockImplementation(async ({ message }) =>
+      String(message).includes('build your app') ? 'rolldown' : 'none'
+    );
+  });
+
+  it.each(['express', 'koa', 'none'])(
+    'should ask for %s apps in a workspaces monorepo',
+    async (framework) => {
+      const result = await determinePresetOptions({ ...base, framework });
+
+      expect(result.bundler).toBe('rolldown');
+      expect(
+        bundlerQuestions()[0][0].options.map((o: { value: string }) => o.value)
+      ).toEqual(['tsc', 'rolldown']);
+    }
+  );
+
+  it('should ask right after the framework when no preset is given', async () => {
+    (clack.autocomplete as Mock).mockImplementation(async ({ message }) =>
+      String(message).includes('framework')
+        ? 'express'
+        : String(message).includes('build your app')
+          ? 'rolldown'
+          : 'none'
+    );
+    (clack.text as Mock).mockResolvedValue('api');
+
+    const result = await determinePresetOptions({
+      ...base,
+      preset: undefined,
+      appName: undefined,
+    });
+
+    const messages = (clack.autocomplete as Mock).mock.calls.map(([q]) =>
+      String(q.message)
+    );
+    expect(result.bundler).toBe('rolldown');
+    expect(messages.indexOf('How would you like to build your app?')).toBe(
+      messages.findIndex((m) => m.includes('framework')) + 1
+    );
+  });
+
+  it.each([
+    [
+      '--bundler is passed',
+      { framework: 'express', bundler: 'esbuild' },
+      'esbuild',
+    ],
+    [
+      '--no-workspaces is passed',
+      { framework: 'express', workspaces: false },
+      undefined,
+    ],
+    ['the framework is fastify', { framework: 'fastify' }, undefined],
+    ['the framework is nest', { framework: 'nest' }, undefined],
+    [
+      'the preset is node-standalone',
+      { framework: 'express', preset: Preset.NodeStandalone },
+      undefined,
+    ],
+  ])('should not ask when %s', async (_, args, expected) => {
+    const result = await determinePresetOptions({ ...base, ...args });
+
+    expect(result.bundler).toBe(expected);
+    expect(bundlerQuestions()).toHaveLength(0);
+  });
+
+  it('should default to tsc when not interactive', async () => {
+    const result = await determinePresetOptions({
+      ...base,
+      framework: 'express',
+      interactive: false,
+    });
+
+    expect(result.bundler).toBe('tsc');
+    expect(bundlerQuestions()).toHaveLength(0);
+  });
+});
+
+describe('stylesheet format prompts', () => {
+  const styleChoices = () => {
+    const question = (clack.autocomplete as Mock).mock.calls
+      .map(([q]) => q)
+      .find((q) => q?.message === 'Default stylesheet format');
+    return question.options.map((o: { value: string }) => o.value);
+  };
+
+  beforeEach(() => {
+    (clack.autocomplete as Mock).mockReset();
+    (clack.autocomplete as Mock).mockImplementation(
+      async ({ options }) => options[0].value
+    );
+  });
+
+  it.each([
+    [
+      'react',
+      Preset.ReactStandalone,
+      { bundler: 'vite', useReactRouter: false },
+    ],
+    ['react', Preset.NextJsStandalone, { nextAppDir: true, nextSrcDir: true }],
+    ['vue', Preset.VueStandalone, { unitTestRunner: 'vitest' }],
+    ['vue', Preset.NuxtStandalone, { unitTestRunner: 'vitest' }],
+  ])(
+    'should offer %s/%s only the formats its generator supports',
+    async (stack, preset, extra) => {
+      await determinePresetOptions({
+        _: [],
+        $0: '',
+        interactive: true,
+        workspaces: true,
+        name: 'myorg',
+        linter: 'eslint',
+        stack,
+        preset,
+        appName: 'app',
+        unitTestRunner: 'jest',
+        e2eTestRunner: 'playwright',
+        ...extra,
+      } as any);
+
+      expect(styleChoices()).toEqual(['css', 'scss', 'none']);
+    }
+  );
+
+  it('should offer Angular only the formats its generator supports', async () => {
+    await determinePresetOptions({
+      _: [],
+      $0: '',
+      interactive: true,
+      workspaces: true,
+      name: 'myorg',
+      linter: 'eslint',
+      stack: 'angular',
+      preset: Preset.AngularStandalone,
+      appName: 'app',
+      bundler: 'esbuild',
+      routing: true,
+      standaloneApi: true,
+      unitTestRunner: 'jest',
+      e2eTestRunner: 'playwright',
+      ssr: false,
+      zoneless: false,
+      prefix: 'app',
+    } as any);
+
+    expect(styleChoices()).toEqual(['css', 'scss', 'sass', 'less']);
+  });
 });

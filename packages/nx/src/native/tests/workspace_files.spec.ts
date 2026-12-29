@@ -1,22 +1,9 @@
 import { WorkspaceContext } from '../index';
 import { TempFs } from '../../internal-testing-utils/temp-fs';
 import { NxJsonConfiguration } from '../../config/nx-json';
-import { dirname, join } from 'path';
-import { readJsonFile } from '../../utils/fileutils';
 import { cacheDirectoryForWorkspace } from '../../utils/cache-directory';
 
 describe('Workspace Context', () => {
-  function createParseConfigurationsFunction(tempDir: string) {
-    return async (filenames: string[]) => {
-      const res = {};
-      for (const filename of filenames) {
-        const json = readJsonFile(join(tempDir, filename));
-        res[dirname(filename)] = json.name;
-      }
-      return res;
-    };
-  }
-
   it('should gather workspace file information', async () => {
     const fs = new TempFs('workspace-files');
     const nxJson: NxJsonConfiguration = {};
@@ -503,6 +490,22 @@ describe('WorkspaceContext.ready', () => {
       expect(ticks).toBeGreaterThan(0);
     } finally {
       clearInterval(timer);
+      fs.cleanup();
+    }
+  });
+
+  it('reads workspaceRoot while ready() is pending', async () => {
+    const fs = new TempFs('workspace-context-ready-root');
+    await fs.createFiles({ 'index.ts': '' });
+    const ctx = new WorkspaceContext(
+      fs.tempDir,
+      fs.tempDir + '/.nx/workspace-data'
+    );
+    try {
+      const pending = ctx.ready();
+      expect(ctx.workspaceRoot).toBe(fs.tempDir);
+      await pending;
+    } finally {
       fs.cleanup();
     }
   });

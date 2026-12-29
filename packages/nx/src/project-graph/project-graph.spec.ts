@@ -16,36 +16,40 @@ import type { LoadedNxPlugin } from './plugins/loaded-nx-plugin';
 vi.mock('../utils/workspace-context', () => {
   return {
     refreshWorkspaceContext: vi.fn(),
-    globWithWorkspaceContext: vi.fn().mockReturnValue(['file']),
-    // multiGlob returns one file list per glob group (string[][]).
-    multiGlobWithWorkspaceContext: vi.fn().mockReturnValue([['file']]),
+    globPluginFilesWithWorkspaceContext: vi.fn().mockReturnValue([['file']]),
     getNxWorkspaceFilesFromContext: vi.fn().mockReturnValue({
       projectFileMap: {},
       globalFiles: [],
       externalReferences: {},
     }),
+    hashWithWorkspaceContext: vi.fn().mockResolvedValue('lock-files-hash'),
   } satisfies Partial<typeof workspaceContext>;
 });
 
 import * as workspaceContext from '../utils/workspace-context';
 import { workspaceRoot } from '../utils/workspace-root';
 
-declare global {
-  var NX_GRAPH_CREATION: boolean;
-}
-
 type TestPlugin = Pick<LoadedNxPlugin, 'name' | 'capabilities'> & {
   createNodes: NonNullable<LoadedNxPlugin['createNodes']>;
 };
 
 describe('buildProjectGraphAndSourceMapsWithoutDaemon', () => {
+  beforeEach(() => {
+    // Keeps the build from overwriting this repo's cached project graph.
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'false');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('should throw an error if called recursively', async () => {
     const testPlugin: TestPlugin = {
       name: 'test-plugin',
       createNodes: [
         '*',
         vi.fn().mockImplementation(async () => {
-          const graph = await buildProjectGraphAndSourceMapsWithoutDaemon();
+          await buildProjectGraphAndSourceMapsWithoutDaemon();
           return [];
         }),
       ],
@@ -64,7 +68,7 @@ describe('buildProjectGraphAndSourceMapsWithoutDaemon', () => {
     }));
 
     try {
-      const p = await buildProjectGraphAndSourceMapsWithoutDaemon();
+      await buildProjectGraphAndSourceMapsWithoutDaemon();
     } catch (e) {
       const stack = (e as Error).stack?.toString() || '';
       const messageWithoutCallStack = stack.split('Call stack:')[0];
@@ -86,7 +90,7 @@ describe('buildProjectGraphAndSourceMapsWithoutDaemon', () => {
         '*',
         vi.fn().mockImplementation(async () => {
           if (!global.NX_GRAPH_CREATION) {
-            const graph = await buildProjectGraphAndSourceMapsWithoutDaemon();
+            await buildProjectGraphAndSourceMapsWithoutDaemon();
           }
           return [];
         }),
@@ -104,7 +108,7 @@ describe('buildProjectGraphAndSourceMapsWithoutDaemon', () => {
       defaultPlugins: [],
     }));
 
-    const p = await buildProjectGraphAndSourceMapsWithoutDaemon();
+    await buildProjectGraphAndSourceMapsWithoutDaemon();
     expect(testPlugin.createNodes[1]).toHaveBeenCalled();
   });
 

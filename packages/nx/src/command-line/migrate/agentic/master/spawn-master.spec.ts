@@ -4,12 +4,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
 
 vi.mock('child_process', () => ({
   spawn: vi.fn(),
@@ -194,10 +195,9 @@ describe('spawnMasterSession', () => {
     );
   });
 
-  it('strips the wrapper, gate and affected-ref variables from the child env and applies the agent env', async () => {
+  it('strips the wrapper and affected-ref variables from the child env and applies the agent env', async () => {
     process.env.NX_MIGRATE_SKIP_INSTALL = 'true';
     process.env.NX_MIGRATE_USE_LOCAL = 'true';
-    process.env.NX_MIGRATE_ORCHESTRATOR = 'true';
     process.env.NX_BASE = 'bead0005bead0005bead0005bead0005bead0005';
     process.env.NX_HEAD = 'face0006face0006face0006face0006face0006';
     process.env.UNRELATED = 'kept';
@@ -209,6 +209,7 @@ describe('spawnMasterSession', () => {
           id: 'opencode',
           displayName: 'OpenCode',
           binary: '/usr/local/bin/opencode',
+          opencodeMajor: 1,
         }),
       })
     );
@@ -216,7 +217,6 @@ describe('spawnMasterSession', () => {
     const env = mockSpawn.mock.calls[0][2].env;
     expect(env).not.toHaveProperty('NX_MIGRATE_SKIP_INSTALL');
     expect(env).not.toHaveProperty('NX_MIGRATE_USE_LOCAL');
-    expect(env).not.toHaveProperty('NX_MIGRATE_ORCHESTRATOR');
     expect(env).not.toHaveProperty('NX_BASE');
     expect(env).not.toHaveProperty('NX_HEAD');
     expect(env.UNRELATED).toBe('kept');
@@ -367,7 +367,8 @@ describe('spawnMasterSession', () => {
 
       async function agentExitsWhileRunning(
         request: InFlightOperation['request'],
-        startedAt = Date.now()
+        startedAt = Date.now(),
+        overrides: Partial<SpawnMasterSessionInput> = {}
       ) {
         const child = fakeChild({ exitAfterSpawn: false });
         mockSpawn.mockImplementation(() => child);
@@ -375,7 +376,7 @@ describe('spawnMasterSession', () => {
         const inFlight = new Promise<void>((resolve) => {
           finishInFlight = resolve;
         });
-        const pending = spawnMasterSession(input());
+        const pending = spawnMasterSession(input(overrides));
         await pollsElapsed(2);
         mockBrokerService.mockReturnValue(inFlight);
         mockBrokerInFlight = { request, startedAt, stepName: '@nx/js:gen' };
@@ -411,20 +412,29 @@ describe('spawnMasterSession', () => {
       it.each([
         [
           'install',
+          false,
           'Still running the install of @nx/js:gen for this migrate run (1m 15s so far). Press Ctrl+C to end it, and again to stop everything it started. The run can be resumed afterwards.',
         ],
         [
           'commit',
+          false,
           'Still running the commit of @nx/js:gen for this migrate run (1m 15s so far). A commit first installs any dependency changes. Press Ctrl+C to end it, and again to stop everything it started. The run can be resumed afterwards.',
         ],
+        // The record is removed when the run ends, so there is no run to resume.
+        [
+          'install',
+          true,
+          'Still running the install of @nx/js:gen (1m 15s so far). Press Ctrl+C to end it, and again to stop everything it started. Re-run the same command afterwards to run the migration again.',
+        ],
       ] as const)(
-        'names the %s still running once the agent exited, for how long, and says Ctrl+C ends it',
-        async (kind, title) => {
+        'names the %s still running once the agent exited, for how long, and says Ctrl+C ends it (single migration: %s)',
+        async (kind, singleMigration, title) => {
           const warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
 
           const { pending, finishInFlight } = await agentExitsWhileRunning(
             { kind, stepId: 'step-1', attempt: 1 },
-            Date.now() - 75_000
+            Date.now() - 75_000,
+            { singleMigration }
           );
           await pollsElapsed(2);
           const warnedWhileWaiting = warn.mock.calls.length;
@@ -698,6 +708,81 @@ describe('spawnMasterSession', () => {
       expect(await pending).toEqual({ kind: 'exited' });
       expect(child.kill).toHaveBeenCalledWith('SIGINT');
       expect(existsSync(promptedSentinel())).toBe(true);
+    });
+  });
+
+  describe('files the agent reads at startup', () => {
+    let root: string;
+    let copilotDir: string;
+
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), 'nx-master-files-'));
+      copilotDir = join(root, '.nx', 'migrate-runs', runId, 'copilot');
+      mkdirSync(join(root, '.nx', 'migrate-runs', runId), { recursive: true });
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    const copilot = agent({
+      id: 'copilot',
+      displayName: 'GitHub Copilot CLI',
+      binary: '/usr/local/bin/copilot',
+    });
+
+    it('replaces the instructions a previous session left before the agent starts', async () => {
+      delete process.env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS;
+      const instructions = join(
+        copilotDir,
+        '.github',
+        'instructions',
+        'nx-migrate.instructions.md'
+      );
+      mkdirSync(dirname(instructions), { recursive: true });
+      writeFileSync(instructions, 'stale');
+      let atSpawn: { dirs: string; content: string } | undefined;
+      mockSpawn.mockImplementation((_binary, _args, options) => {
+        const dirs = options.env.COPILOT_CUSTOM_INSTRUCTIONS_DIRS;
+        atSpawn = {
+          dirs,
+          content: readFileSync(
+            join(
+              root,
+              dirs,
+              '.github',
+              'instructions',
+              'nx-migrate.instructions.md'
+            ),
+            'utf-8'
+          ),
+        };
+        return fakeChild();
+      });
+
+      await spawnMasterSession(input({ agent: copilot, runRoot: root }));
+
+      expect(atSpawn.dirs).toBe(`.nx/migrate-runs/${runId}/copilot`);
+      expect(atSpawn.content).toMatch(sentinelPattern);
+    });
+
+    it('refuses to spawn when something else stands where a directory for them belongs', async () => {
+      writeFileSync(copilotDir, '');
+      mockSpawn.mockImplementation(() => fakeChild());
+
+      const result = await spawnMasterSession(
+        input({ agent: copilot, runRoot: root })
+      );
+
+      expect(mockSpawn).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        kind: 'spawn-failed',
+        error: expect.objectContaining({
+          message: expect.stringContaining(
+            `something other than a directory at ${copilotDir}`
+          ),
+        }),
+      });
     });
   });
 

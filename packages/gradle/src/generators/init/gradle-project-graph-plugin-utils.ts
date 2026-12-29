@@ -39,10 +39,9 @@ function ensureBuildGradleFile(
     isKotlinDsl ? 'build.gradle.kts' : 'build.gradle'
   );
 
-  let content = '';
-  if (tree.exists(buildGradleFile)) {
-    content = tree.read(buildGradleFile, 'utf-8');
-  } else {
+  let content = tree.read(buildGradleFile, 'utf-8');
+  if (content === null) {
+    content = '';
     tree.write(buildGradleFile, content);
   }
 
@@ -293,7 +292,7 @@ async function addNxProjectGraphPluginToBuildGradle(
         )
       : // Both DSL forms, so a re-run doesn't append a duplicate apply.
         new RegExp(
-          `\\s*plugin\\s*[:(]\\s*["']${gradleProjectGraphPluginName.replace(
+          `\\s*plugin\\s*[:(=]\\s*["']${gradleProjectGraphPluginName.replace(
             /\./g,
             '\\.'
           )}["']`
@@ -302,14 +301,14 @@ async function addNxProjectGraphPluginToBuildGradle(
     if (buildGradleContent.includes('allprojects {')) {
       if (!applyPluginPattern.test(buildGradleContent)) {
         const applyPlugin = versionCatalogPluginAccessor
-          ? `plugin(${versionCatalogPluginAccessor})`
+          ? `apply plugin(${versionCatalogPluginAccessor})`
           : isKotlinDsl
-            ? `plugin("${gradleProjectGraphPluginName}")`
-            : `plugin: "${gradleProjectGraphPluginName}"`;
+            ? `apply(plugin = "${gradleProjectGraphPluginName}")`
+            : `apply plugin: "${gradleProjectGraphPluginName}"`;
 
         buildGradleContent = buildGradleContent.replace(
           /allprojects\s*\{/,
-          `allprojects {\n    apply ${applyPlugin}`
+          `allprojects {\n    ${applyPlugin}`
         );
       }
     } else {

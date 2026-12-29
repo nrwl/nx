@@ -14,7 +14,7 @@ export const yargsGraphCommand: CommandModule = {
   builder: (yargs) =>
     linkToNxDevAndExamples(
       withVerbose(withAffectedOptions(withGraphOptions(yargs))),
-      'dep-graph'
+      'graph'
     )
       .option('affected', {
         type: 'boolean',

@@ -2,18 +2,17 @@ import {
   AggregatedLog,
   migrateProjectExecutorsToPlugin,
   NoTargetsToMigrateError,
+  tsquery,
 } from '@nx/devkit/internal';
 import {
   addDependenciesToPackageJson,
   createProjectGraphAsync,
   formatFiles,
-  runTasksInSerial,
   type ProjectConfiguration,
   type Tree,
   logger as devkitLogger,
 } from '@nx/devkit';
-import { ast, query } from '@phenomnomnominal/tsquery';
-import * as ts from 'typescript';
+import type * as ts from 'typescript';
 import { createNodesV2, type WebpackPluginOptions } from '../../plugins/plugin';
 import {
   webpackCliVersion,
@@ -79,7 +78,7 @@ export async function convertToInferred(tree: Tree, options: Schema) {
       .flat()
       .find((v) => v.includes('@nx/webpack:convert-config-to-webpack-plugin'));
 
-    if (convertMessage.length > 0) {
+    if (convertMessage) {
       logger.flushLogs((message) => !convertMessage.includes(message));
       throw new Error(convertMessage);
     } else {
@@ -102,31 +101,41 @@ export async function convertToInferred(tree: Tree, options: Schema) {
     await formatFiles(tree);
   }
 
-  return runTasksInSerial(installCallback, () => {
-    migrationContext.logger.flushLogs();
-  });
+  // Flushed now rather than in the callback so remove-deprecated-executors, which
+  // skips the install callback, still prints these.
+  migrationContext.logger.flushLogs();
+
+  return installCallback;
 }
 
 function skipProjectFilterFactory(tree: Tree) {
   return function skipProjectFilter(
     projectConfiguration: ProjectConfiguration
   ): false | string {
-    const buildTarget = Object.values(projectConfiguration.targets).find(
+    const buildTarget = Object.values(projectConfiguration.targets ?? {}).find(
       (target) =>
         target.executor === '@nx/webpack:webpack' ||
         target.executor === '@nrwl/webpack:webpack'
     );
-    // the projects for which this is called are guaranteed to have a build target
+    if (!buildTarget) {
+      throw new Error(
+        `No @nx/webpack:webpack target found in ${projectConfiguration.root}.`
+      );
+    }
     const webpackConfigPath = buildTarget.options.webpackConfig;
     if (!webpackConfigPath) {
       return `The webpack config path is missing in the project configuration (${projectConfiguration.root}).`;
     }
 
-    const sourceFile = ast(tree.read(webpackConfigPath, 'utf-8'));
+    const webpackConfigSource = tree.read(webpackConfigPath, 'utf-8');
+    if (webpackConfigSource === null) {
+      throw new Error(`Cannot read ${webpackConfigPath}`);
+    }
+    const sourceFile = tsquery.ast(webpackConfigSource);
 
     const composePluginsSelector =
       'CallExpression:has(Identifier[name=composePlugins])';
-    const composePlugins = query<ts.CallExpression>(
+    const composePlugins = tsquery.query<ts.CallExpression>(
       sourceFile,
       composePluginsSelector
     )[0];
@@ -137,7 +146,7 @@ function skipProjectFilterFactory(tree: Tree) {
 
     const nxAppWebpackPluginSelector =
       'PropertyAssignment:has(Identifier[name=plugins]) NewExpression:has(Identifier[name=NxAppWebpackPlugin])';
-    const nxAppWebpackPlugin = query<ts.NewExpression>(
+    const nxAppWebpackPlugin = tsquery.query<ts.NewExpression>(
       sourceFile,
       nxAppWebpackPluginSelector
     )[0];
@@ -160,6 +169,9 @@ export function createCollectingLogger(): typeof devkitLogger & {
     loggedMessages.forEach((messages, method) => {
       messages.forEach((message) => {
         if (!filter || filter(message)) {
+          if (!isLoggerMethod(method)) {
+            throw new TypeError(`logger.${method} is not a function`);
+          }
           devkitLogger[method](message);
         }
       });
@@ -170,16 +182,22 @@ export function createCollectingLogger(): typeof devkitLogger & {
     { ...devkitLogger, loggedMessages, flushLogs },
     {
       get(target, property) {
-        const originalMethod = target[property];
+        const originalMethod = Reflect.get(target, property);
 
         if (typeof originalMethod === 'function') {
-          return (...args) => {
+          return (...args: unknown[]) => {
             const message = args.join(' ');
             const propertyString = String(property);
             if (!loggedMessages.has(message)) {
               loggedMessages.set(propertyString, []);
             }
-            loggedMessages.get(propertyString).push(message);
+            const messages = loggedMessages.get(propertyString);
+            if (!messages) {
+              throw new TypeError(
+                `No messages collected for logger.${propertyString}`
+              );
+            }
+            messages.push(message);
           };
         }
 
@@ -187,4 +205,8 @@ export function createCollectingLogger(): typeof devkitLogger & {
       },
     }
   );
+}
+
+function isLoggerMethod(method: string): method is keyof typeof devkitLogger {
+  return method in devkitLogger;
 }

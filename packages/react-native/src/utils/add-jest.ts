@@ -11,9 +11,8 @@ export async function addJest(
   unitTestRunner: 'jest' | 'none',
   projectName: string,
   appProjectRoot: string,
-  js: boolean,
-  skipPackageJson: boolean,
-  addPlugin: boolean,
+  js: boolean | undefined,
+  skipPackageJson: boolean | undefined,
   runtimeTsconfigFileName: string
 ): Promise<GeneratorCallback> {
   if (unitTestRunner !== 'jest') {
@@ -34,7 +33,6 @@ export async function addJest(
     compiler: 'babel',
     skipPackageJson,
     skipFormat: true,
-    addPlugin,
     runtimeTsconfigFileName,
   });
 

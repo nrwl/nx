@@ -3,6 +3,7 @@ import '@nx/devkit/internal-testing-utils/mock-project-graph';
 import {
   getPackageManagerCommand,
   getProjects,
+  type NxJsonConfiguration,
   output,
   readJson,
   readProjectConfiguration,
@@ -14,6 +15,14 @@ import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { libraryGenerator } from './library';
 import type { LibraryGeneratorSchema } from './schema';
+
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
 
 describe('lib', () => {
   let tree: Tree;
@@ -111,6 +120,38 @@ describe('lib', () => {
       expect(compilerOptions.emitDeclarationOnly).not.toBeDefined();
     }
   );
+
+  it('should not change a typecheck-only @nx/js/typescript registration outside TS solution setups', async () => {
+    updateJson(tree, 'nx.json', (json) => {
+      json.plugins = [
+        {
+          plugin: '@nx/js/typescript',
+          options: { typecheck: { targetName: 'typecheck' } },
+        },
+      ];
+      return json;
+    });
+
+    await libraryGenerator(tree, {
+      ...defaultOptions,
+      directory: 'my-lib',
+      bundler: 'tsc',
+    });
+
+    expect(
+      readJson<NxJsonConfiguration>(tree, 'nx.json').plugins?.filter(
+        (p) => typeof p !== 'string' && p.plugin === '@nx/js/typescript'
+      )
+    ).toEqual([
+      {
+        plugin: '@nx/js/typescript',
+        options: { typecheck: { targetName: 'typecheck' } },
+      },
+    ]);
+    expect(
+      readProjectConfiguration(tree, 'my-lib').targets?.build?.executor
+    ).toBe('@nx/js:tsc');
+  });
 
   describe('configs', () => {
     it('should generate an empty ts lib using --config=npm-scripts', async () => {
@@ -472,8 +513,11 @@ describe('lib', () => {
             importPath: '@myorg/lib',
           });
         } catch (e) {
-          expect(e.message).toContain(
-            'You already have a library using the import path'
+          expect(e).toHaveProperty(
+            'message',
+            expect.stringContaining(
+              'You already have a library using the import path'
+            )
           );
         }
 
@@ -1021,8 +1065,8 @@ describe('lib', () => {
           bundler: 'none',
         });
 
-        const config = readProjectConfiguration(tree, 'my-lib');
-        expect(config.targets.build).not.toBeDefined();
+        const targets = readTargets(tree, 'my-lib');
+        expect(targets.build).not.toBeDefined();
       });
 
       it('should still generate the build target if bundler is undefined', async () => {
@@ -1032,7 +1076,7 @@ describe('lib', () => {
         });
 
         const config = readProjectConfiguration(tree, 'my-lib');
-        expect(config.targets.build).toBeDefined();
+        expect(config.targets?.build).toBeDefined();
       });
 
       it('should generate the build target', async () => {
@@ -1043,7 +1087,7 @@ describe('lib', () => {
         });
 
         const config = readProjectConfiguration(tree, 'my-lib');
-        expect(config.targets.build).toEqual({
+        expect(config.targets?.build).toEqual({
           executor: '@nx/js:tsc',
           options: {
             assets: ['my-lib/*.md'],
@@ -1063,7 +1107,7 @@ describe('lib', () => {
         });
 
         const config = readProjectConfiguration(tree, 'my-lib');
-        expect(config.targets.build).toEqual({
+        expect(config.targets?.build).toEqual({
           executor: '@nx/js:swc',
           options: {
             assets: ['my-lib/*.md'],
@@ -1092,7 +1136,7 @@ describe('lib', () => {
           bundler: 'swc',
         });
 
-        const jestConfig = tree.read('my-lib/jest.config.cts').toString();
+        const jestConfig = tree.read('my-lib/jest.config.cts', 'utf-8');
         expect(jestConfig).toContain('@swc/jest');
       });
 
@@ -1117,7 +1161,7 @@ describe('lib', () => {
         });
 
         const config = readProjectConfiguration(tree, 'my-lib');
-        expect(config.targets.build).toEqual({
+        expect(config.targets?.build).toEqual({
           executor: '@nx/js:tsc',
           options: {
             assets: ['my-lib/*.md'],
@@ -1138,7 +1182,7 @@ describe('lib', () => {
         });
 
         const config = readProjectConfiguration(tree, 'my-lib');
-        expect(config.targets.build).toEqual({
+        expect(config.targets?.build).toEqual({
           executor: '@nx/js:swc',
           options: {
             assets: ['my-lib/*.md'],
@@ -1169,7 +1213,7 @@ describe('lib', () => {
           compiler: 'swc',
         });
 
-        const jestConfig = tree.read('my-lib/jest.config.cts').toString();
+        const jestConfig = tree.read('my-lib/jest.config.cts', 'utf-8');
         expect(jestConfig).toContain('@swc/jest');
       });
 
@@ -1217,7 +1261,7 @@ describe('lib', () => {
         });
 
         const config = readProjectConfiguration(tree, 'my-lib');
-        expect(config.targets.build).toEqual({
+        expect(config.targets?.build).toEqual({
           executor: '@nx/js:tsc',
           options: {
             assets: ['my-lib/*.md'],
@@ -1239,7 +1283,7 @@ describe('lib', () => {
         });
 
         const config = readProjectConfiguration(tree, 'my-lib');
-        expect(config.targets['nx-release-publish']).toEqual({
+        expect(config.targets?.['nx-release-publish']).toEqual({
           options: {
             packageRoot: 'dist/{projectRoot}',
           },
@@ -1291,7 +1335,7 @@ describe('lib', () => {
           expect(nxJson.release).toEqual({
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1325,7 +1369,7 @@ describe('lib', () => {
             version: {
               ...existingReleaseConfig.version,
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1352,7 +1396,7 @@ describe('lib', () => {
             projects: '*',
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1379,7 +1423,7 @@ describe('lib', () => {
             projects: ['something-else', 'my-lib'],
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1407,7 +1451,7 @@ describe('lib', () => {
             projects: ['tag:one'],
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1435,7 +1479,7 @@ describe('lib', () => {
             projects: ['packages/*'],
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1462,7 +1506,7 @@ describe('lib', () => {
             projects: ['something-else', 'my-lib'],
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1489,7 +1533,7 @@ describe('lib', () => {
             projects: ['packages', 'my-lib'],
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1524,7 +1568,7 @@ describe('lib', () => {
             groups: existingReleaseConfig.groups,
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1565,7 +1609,7 @@ describe('lib', () => {
             groups: existingReleaseConfig.groups,
             version: {
               preVersionCommand: `${
-                getPackageManagerCommand().dlx
+                getPackageManagerCommand().exec
               } nx run-many -t build`,
             },
           });
@@ -1694,7 +1738,7 @@ describe('lib', () => {
       });
 
       const project = readProjectConfiguration(tree, 'my-lib');
-      expect(project.targets.build).toMatchObject({
+      expect(project.targets?.build).toMatchObject({
         executor: '@nx/esbuild:esbuild',
       });
       expect(readJson(tree, 'my-lib/.eslintrc.json').overrides).toContainEqual({
@@ -1850,7 +1894,7 @@ describe('lib', () => {
       expect(tree.exists('my-lib/README.md')).toBeTruthy();
 
       const project = readProjectConfiguration(tree, 'my-lib');
-      expect(project.targets.build.options.assets).toStrictEqual([
+      expect(project.targets?.build?.options.assets).toStrictEqual([
         'my-lib/*.md',
       ]);
     });
@@ -1866,7 +1910,7 @@ describe('lib', () => {
       expect(tree.exists('my-lib/README.md')).toBeFalsy();
 
       const project = readProjectConfiguration(tree, 'my-lib');
-      expect(project.targets.build.options.assets).toEqual([]);
+      expect(project.targets?.build?.options.assets).toEqual([]);
     });
   });
 
@@ -1938,24 +1982,12 @@ describe('lib', () => {
       expect(readJson(tree, 'my-lib/project.json')).toMatchInlineSnapshot(`
         {
           "$schema": "../node_modules/nx/schemas/project-schema.json",
+          "// targets": "to see all targets run: nx show project my-lib --web",
           "name": "my-lib",
           "projectType": "library",
           "sourceRoot": "my-lib/src",
           "tags": [],
-          "targets": {
-            "lint": {
-              "executor": "@nx/eslint:lint",
-            },
-            "test": {
-              "executor": "@nx/jest:jest",
-              "options": {
-                "jestConfig": "my-lib/jest.config.cts",
-              },
-              "outputs": [
-                "{workspaceRoot}/coverage/{projectRoot}",
-              ],
-            },
-          },
+          "targets": {},
         }
       `);
       expect(tree.exists('my-lib/package.json')).toBe(false);
@@ -2285,7 +2317,9 @@ describe('lib', () => {
           useProjectJson: false,
         });
 
-        expect(tree.exists('my-lib/tsconfig.spec.json')).toBeTruthy();
+        expect(readJson(tree, 'my-lib/tsconfig.spec.json').references).toEqual([
+          { path: './tsconfig.lib.json' },
+        ]);
         expect(tree.exists('my-lib/src/lib/my-lib.spec.ts')).toBeTruthy();
         expect(tree.exists('my-lib/jest.config.cts')).toBeTruthy();
         expect(tree.read('my-lib/jest.config.cts', 'utf-8'))
@@ -2535,7 +2569,6 @@ describe('lib', () => {
         name: 'my-lib',
         useProjectJson: false,
         bundler: 'none',
-        addPlugin: true,
       });
 
       expect(readJson(tree, 'my-lib/package.json').nx).toStrictEqual({
@@ -2550,7 +2583,6 @@ describe('lib', () => {
         name: '@proj/my-lib',
         useProjectJson: false,
         bundler: 'none',
-        addPlugin: true,
       });
 
       expect(readJson(tree, 'my-lib/package.json').nx).toBeUndefined();
@@ -2562,7 +2594,6 @@ describe('lib', () => {
         directory: 'my-lib',
         useProjectJson: false,
         bundler: 'none',
-        addPlugin: true,
       });
 
       expect(readJson(tree, 'my-lib/package.json').nx).toBeUndefined();
@@ -2574,7 +2605,6 @@ describe('lib', () => {
         directory: 'my-lib',
         useProjectJson: true,
         bundler: 'none',
-        addPlugin: true,
       });
 
       expect(readJson(tree, 'my-lib/project.json').name).toBe('@proj/my-lib');
@@ -2588,7 +2618,6 @@ describe('lib', () => {
         name: 'my-lib',
         useProjectJson: true,
         bundler: 'none',
-        addPlugin: true,
       });
 
       expect(readJson(tree, 'my-lib/project.json').name).toBe('my-lib');
@@ -2607,7 +2636,6 @@ describe('lib', () => {
         name: 'my-lib',
         useProjectJson: true,
         bundler: 'tsc',
-        addPlugin: true,
         skipFormat: true,
       });
 
@@ -2624,7 +2652,6 @@ describe('lib', () => {
         linter: 'eslint',
         bundler: 'none',
         unitTestRunner: 'none',
-        addPlugin: true,
         useProjectJson: false,
         skipFormat: true,
       });
@@ -2642,7 +2669,6 @@ describe('lib', () => {
         linter: 'eslint',
         bundler: 'none',
         unitTestRunner: 'none',
-        addPlugin: true,
         useProjectJson: false,
         skipFormat: true,
       });

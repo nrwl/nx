@@ -1,4 +1,4 @@
-import { getCatalogManager } from '@nx/devkit/internal';
+import { getCatalogManager, safeSpawn } from '@nx/devkit/internal';
 import {
   detectPackageManager,
   PackageManager,
@@ -8,7 +8,6 @@ import {
   Tree,
   workspaceRoot,
 } from '@nx/devkit';
-import { exec } from 'node:child_process';
 import { join } from 'node:path';
 import { applyEdits, FormattingOptions, modify } from 'jsonc-parser';
 import { validRange } from 'semver';
@@ -86,7 +85,7 @@ export default class JsVersionActions extends VersionActions {
     tree: Tree,
     currentVersionResolverMetadata: NxReleaseVersionConfiguration['currentVersionResolverMetadata']
   ): Promise<{
-    currentVersion: string;
+    currentVersion: string | null;
     logText: string;
   }> {
     const sourcePackageJsonPath = join(
@@ -117,40 +116,63 @@ export default class JsVersionActions extends VersionActions {
       warnFn
     );
 
-    let currentVersion = null;
+    let currentVersion: string | null = null;
     try {
       // Must be non-blocking async to allow spinner to render
       currentVersion = await new Promise<string>((resolve, reject) => {
-        exec(
-          `npm view ${packageName} version --"${registryConfigKey}=${registry}" --tag=${tag}`,
-          {
-            windowsHide: true,
-          },
-          (error, stdout, stderr) => {
-            if (error) {
-              return reject(error);
-            }
-            // Only reject on stderr if it contains actual errors, not just npm warnings
-            // npm 11+ writes "npm warn" messages to stderr even on successful commands
-            if (
-              stderr &&
-              !stderr
-                .trim()
-                .split('\n')
-                .every((line) => line.startsWith('npm warn'))
-            ) {
-              return reject(stderr);
-            }
-            return resolve(stdout.trim());
-          }
+        // registry and tag come from the workspace .npmrc, so they reach npm as
+        // arguments rather than through a shell.
+        const child = safeSpawn(
+          'npm',
+          [
+            'view',
+            packageName,
+            'version',
+            ...(registry ? [`--${registryConfigKey}=${registry}`] : []),
+            `--tag=${tag}`,
+          ],
+          { stdio: ['ignore', 'pipe', 'pipe'] }
         );
+        if (!child.stdout || !child.stderr) {
+          throw new Error('npm view was spawned without piped stdout/stderr');
+        }
+        let stdout = '';
+        let stderr = '';
+        child.stdout
+          .setEncoding('utf-8')
+          .on('data', (chunk) => (stdout += chunk));
+        child.stderr
+          .setEncoding('utf-8')
+          .on('data', (chunk) => (stderr += chunk));
+        child.on('error', reject);
+        child.on('close', (code) => {
+          if (code !== 0) {
+            return reject(
+              new Error(`npm view ${packageName} exited with code ${code}`)
+            );
+          }
+          // Only reject on stderr if it contains actual errors, not just npm warnings
+          // npm 11+ writes "npm warn" messages to stderr even on successful commands
+          if (
+            stderr &&
+            !stderr
+              .trim()
+              .split('\n')
+              .every((line) => line.startsWith('npm warn'))
+          ) {
+            return reject(stderr);
+          }
+          return resolve(stdout.trim());
+        });
       });
     } catch {}
 
     return {
       currentVersion,
       // Make troubleshooting easier by including the registry and tag data in the log text
-      logText: `"${registryConfigKey}=${registry}" tag=${tag}`,
+      logText: registry
+        ? `"${registryConfigKey}=${registry}" tag=${tag}`
+        : `the configured "${registryConfigKey}" tag=${tag}`,
     };
   }
 
@@ -306,6 +328,18 @@ export default class JsVersionActions extends VersionActions {
             let version = dependenciesToUpdate[targetProject.projectName];
             if (version !== undefined) {
               if (catalogManager?.isCatalogReference(currentVersion)) {
+                const catalogVersion = catalogManager.resolveCatalogReference(
+                  tree,
+                  dependencyName,
+                  currentVersion
+                );
+                if (
+                  manifestToUpdate.preserveLocalDependencyProtocols &&
+                  typeof catalogVersion === 'string' &&
+                  this.isLocalDependencyProtocol(catalogVersion)
+                ) {
+                  continue;
+                }
                 // collect the catalog updates so we can update the catalog definitions later
                 const catalogRef =
                   catalogManager.parseCatalogReference(currentVersion)!;
@@ -582,12 +616,17 @@ export default class JsVersionActions extends VersionActions {
 
   private readAndValidateManifest(tree: Tree, manifestPath: string): string {
     const content = tree.read(manifestPath, 'utf-8');
+    if (content === null) {
+      throw new Error(`Cannot find ${manifestPath}`);
+    }
     try {
       // Match readJson's support for comments and trailing commas while
       // retaining the original text for targeted edits.
       parseJson(content);
     } catch (error) {
-      throw new Error(`Cannot parse ${manifestPath}: ${error.message}`);
+      throw new Error(
+        `Cannot parse ${manifestPath}: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
     return content;
   }

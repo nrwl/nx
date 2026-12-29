@@ -7,7 +7,6 @@ import {
   offsetFromRoot,
   ProjectConfiguration,
   readJson,
-  readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
   Tree,
@@ -21,11 +20,10 @@ import { Linter as LinterEnum, LinterType } from '../utils/linter';
 import {
   determineEslintConfigFormat,
   findEslintFile,
-  isTypedLintingEnabled,
+  readFileOrThrow,
 } from '../utils/eslint-file';
 import { extname, join } from 'path';
 import { lintInitGenerator } from '../init/init';
-import { warnEslintExecutorGenerating } from '../../utils/deprecation';
 import type { Linter } from 'eslint';
 import { migrateConfigToMonorepoStyle } from '../init/init-migration';
 import { useFlatConfig } from '../../utils/flat-config';
@@ -41,7 +39,10 @@ import {
   BASE_ESLINT_CONFIG_FILENAMES,
 } from '../../utils/config-file';
 import { hasEslintPlugin } from '../utils/plugin';
-import { jsoncEslintParserVersion } from '../../utils/versions';
+import {
+  assertEslintrcFormatSupported,
+  jsoncEslintParserVersion,
+} from '../../utils/versions';
 import { setupRootEsLint } from './setup-root-eslint';
 import { getProjectType } from '@nx/js/internal';
 
@@ -52,42 +53,32 @@ interface LintProjectOptions {
   tsConfigPaths?: string[];
   skipFormat: boolean;
   enableTypedLinting?: boolean;
-  /**
-   * @deprecated Use `enableTypedLinting` instead. This option will be removed in Nx v24.
-   */
-  setParserOptionsProject?: boolean;
   skipPackageJson?: boolean;
   unitTestRunner?: string;
   rootProject?: boolean;
   keepExistingVersions?: boolean;
-  addPlugin?: boolean;
   eslintConfigFormat?: 'mjs' | 'cjs';
 
   /**
    * @internal
    */
-  addExplicitTargets?: boolean;
   addPackageJsonDependencyChecks?: boolean;
 }
 
 export function lintProjectGenerator(tree: Tree, options: LintProjectOptions) {
-  return lintProjectGeneratorInternal(tree, { addPlugin: false, ...options });
+  return lintProjectGeneratorInternal(tree, options);
 }
 
 export async function lintProjectGeneratorInternal(
   tree: Tree,
   options: LintProjectOptions
 ) {
-  const nxJson = readNxJson(tree);
+  // Init and the root setup skip their version checks when a root config exists.
+  assertEslintrcFormatSupported(tree);
   options.eslintConfigFormat ??= 'mjs';
-  const addPluginDefault =
-    process.env.NX_ADD_PLUGINS !== 'false' &&
-    nxJson.useInferencePlugins !== false;
-  options.addPlugin ??= addPluginDefault;
   const tasks: GeneratorCallback[] = [];
   const initTask = await lintInitGenerator(tree, {
     skipPackageJson: options.skipPackageJson,
-    addPlugin: options.addPlugin,
     eslintConfigFormat: options.eslintConfigFormat,
   });
   tasks.push(initTask);
@@ -113,35 +104,19 @@ export async function lintProjectGeneratorInternal(
     lintFilePatterns.push(`{projectRoot}/package.json`);
   }
 
-  const hasPlugin = hasEslintPlugin(tree);
-  if (hasPlugin && !options.addExplicitTargets) {
-    if (
-      lintFilePatterns &&
-      lintFilePatterns.length &&
-      lintFilePatterns.some(
-        (p) => !['./src', '{projectRoot}', projectConfig.root].includes(p)
-      )
-    ) {
-      projectConfig.targets ??= {};
-      projectConfig.targets['lint'] = {
-        command: `eslint ${lintFilePatterns
-          .join(' ')
-          .replace('{projectRoot}', projectConfig.root)}`,
-      };
-    }
-  } else {
-    warnEslintExecutorGenerating();
+  if (
+    lintFilePatterns &&
+    lintFilePatterns.length &&
+    lintFilePatterns.some(
+      (p) => !['./src', '{projectRoot}', projectConfig.root].includes(p)
+    )
+  ) {
     projectConfig.targets ??= {};
     projectConfig.targets['lint'] = {
-      executor: '@nx/eslint:lint',
+      command: `eslint ${lintFilePatterns
+        .join(' ')
+        .replace('{projectRoot}', projectConfig.root)}`,
     };
-
-    if (lintFilePatterns && lintFilePatterns.length) {
-      // only add lintFilePatterns if they are explicitly defined
-      projectConfig.targets['lint'].options = {
-        lintFilePatterns,
-      };
-    }
   }
 
   // we are adding new project which is not the root project or
@@ -179,7 +154,7 @@ export async function lintProjectGeneratorInternal(
       tree,
       options,
       projectConfig,
-      isTypedLintingEnabled(options),
+      options.enableTypedLinting,
       options.rootProject,
       addDependencyChecks
     );
@@ -223,8 +198,8 @@ function createEsLintConfiguration(
   tree: Tree,
   options: LintProjectOptions,
   projectConfig: ProjectConfiguration,
-  enableTypedLinting: boolean,
-  rootProject: boolean,
+  enableTypedLinting: boolean | undefined,
+  rootProject: boolean | undefined,
   addDependencyChecks: boolean
 ) {
   // we are only extending root for non-standalone projects or their complementary e2e apps
@@ -243,7 +218,7 @@ function createEsLintConfiguration(
       options.eslintConfigFormat = fileExtension.slice(1) as 'mjs' | 'cjs';
     } else {
       options.eslintConfigFormat = determineEslintConfigFormat(
-        tree.read(extendedRootConfig, 'utf-8')
+        readFileOrThrow(tree, extendedRootConfig)
       );
     }
   }
@@ -311,6 +286,7 @@ function createEsLintConfiguration(
   }
 
   if (useFlatConfig(tree)) {
+    const eslintConfigFormat = options.eslintConfigFormat ?? 'mjs';
     const nodes = [];
     const importMap = new Map();
     if (extendedRootConfig) {
@@ -321,21 +297,15 @@ function createEsLintConfiguration(
     // across entries and the last one wins, so this block's `project: null` only
     // neutralizes a `project` the base config sets while it comes later.
     if (enableTypedLinting) {
-      nodes.push(
-        generateTypedLintingFlatConfigOverride(options.eslintConfigFormat)
-      );
+      nodes.push(generateTypedLintingFlatConfigOverride(eslintConfigFormat));
     }
     overrides.forEach((override) => {
-      nodes.push(generateFlatOverride(override, options.eslintConfigFormat));
+      nodes.push(generateFlatOverride(override, eslintConfigFormat));
     });
-    const nodeList = createNodeList(
-      importMap,
-      nodes,
-      options.eslintConfigFormat
-    );
+    const nodeList = createNodeList(importMap, nodes, eslintConfigFormat);
     const content = stringifyNodeList(nodeList);
     tree.write(
-      join(projectConfig.root, `eslint.config.${options.eslintConfigFormat}`),
+      join(projectConfig.root, `eslint.config.${eslintConfigFormat}`),
       content
     );
   } else {
@@ -366,9 +336,7 @@ function isBuildableLibraryProject(
 ): boolean {
   return (
     getProjectType(tree, projectConfig.root, projectConfig.projectType) ===
-      'library' &&
-    projectConfig.targets?.build &&
-    !!projectConfig.targets.build
+      'library' && !!projectConfig.targets?.build
   );
 }
 
@@ -424,12 +392,9 @@ function rootHasEslintLintTarget(
   }
   for (const targetConfig of Object.values(targets)) {
     if (
-      ['@nx/eslint:lint', '@nx/linter:eslint'].includes(
-        targetConfig.executor
-      ) ||
-      (targetConfig.executor === 'nx:run-commands' &&
-        targetConfig.options?.command &&
-        targetConfig.options?.command.startsWith('eslint '))
+      targetConfig.executor === 'nx:run-commands' &&
+      targetConfig.options?.command &&
+      targetConfig.options?.command.startsWith('eslint ')
     ) {
       return true;
     }

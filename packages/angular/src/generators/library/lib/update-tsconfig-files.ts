@@ -8,7 +8,6 @@ import {
 import { getNeededCompilerOptionOverrides } from '@nx/js/internal';
 import { getDefinedCompilerOption } from '../../utils/tsconfig-utils';
 import { updateProjectRootTsConfig } from '../../utils/update-project-root-tsconfig';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import type { NormalizedSchema } from './normalized-schema';
 
 export function updateTsConfigFiles(
@@ -45,8 +44,10 @@ export function updateTsConfigFiles(
   };
 
   const rootTsConfigPath = getRootTsConfigFileName(tree);
+  if (!rootTsConfigPath) {
+    throw new Error('Cannot find the root tsconfig file.');
+  }
 
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
   // Angular warns about emitDecoratorMetadata when isolatedModules is enabled,
   // so disable it if it's set in the root tsconfig.
   if (
@@ -58,9 +59,7 @@ export function updateTsConfigFiles(
   ) {
     compilerOptions.emitDecoratorMetadata = false;
   }
-  if (angularMajorVersion >= 21) {
-    compilerOptions.moduleResolution = 'bundler';
-  }
+  compilerOptions.moduleResolution = 'bundler';
   compilerOptions.module = 'preserve';
 
   const tsconfigPath = joinPathFragments(options.projectRoot, 'tsconfig.json');
@@ -80,7 +79,6 @@ export function updateTsConfigFiles(
         ...json.angularCompilerOptions,
         strictInjectionParameters: true,
         strictInputAccessModifiers: true,
-        typeCheckHostBindings: angularMajorVersion === 20 ? true : undefined,
         strictTemplates: true,
       };
     }
@@ -96,8 +94,8 @@ export function updateTsConfigFiles(
     updateJson(tree, tsconfigSpecPath, (json) => {
       json.compilerOptions = {
         ...json.compilerOptions,
-        module: 'commonjs',
-        moduleResolution: 'node10',
+        module: compilerOptions.module,
+        moduleResolution: compilerOptions.moduleResolution,
       };
       json.compilerOptions = getNeededCompilerOptionOverrides(
         tree,
@@ -137,7 +135,10 @@ function updateProjectIvyConfig(
   host: Tree,
   options: NormalizedSchema['libraryOptions']
 ) {
-  if (options.buildable || options.publishable) {
+  if (
+    (options.buildable || options.publishable) &&
+    !options.useLibraryBuilder
+  ) {
     return updateJson(
       host,
       `${options.projectRoot}/tsconfig.lib.prod.json`,

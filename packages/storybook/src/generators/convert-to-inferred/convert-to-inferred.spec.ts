@@ -239,13 +239,6 @@ describe('Storybook - Convert To Inferred', () => {
               "config-dir": ".storybook",
               "output-dir": "../../dist/storybook/apps/app1",
             },
-            "outputs": [
-              "{projectRoot}/{options.output-dir}",
-              "{projectRoot}/storybook-static",
-              "{options.output-dir}",
-              "{options.outputDir}",
-              "{options.o}",
-            ],
           },
           "storybook": {
             "configurations": {
@@ -276,6 +269,44 @@ describe('Storybook - Convert To Inferred', () => {
       expect(storybookPlugin).toBeTruthy();
       expect(storybookPlugin.include).toEqual([`${project.root}/**/*`]);
     });
+
+    it.each([
+      { declared: '^11.0.2', installed: undefined, dropped: true },
+      { declared: '^10.0.0 || ^11.0.0', installed: '11.0.3', dropped: true },
+      { declared: '^10.0.0 || ^11.0.0', installed: '10.6.10', dropped: false },
+    ])(
+      'should drop previewUrl only on Storybook 11, which removed the --preview-url flag (storybook "$declared", $installed installed)',
+      async ({ declared, installed, dropped }) => {
+        const previewUrl = 'http://localhost:4400/iframe.html';
+        writeJson(tree, 'package.json', {
+          devDependencies: { storybook: declared },
+        });
+        if (installed) {
+          writeJson(tree, 'node_modules/storybook/package.json', {
+            version: installed,
+          });
+        }
+        const project = createTestProject(tree, undefined, { previewUrl });
+
+        await convertToInferred(tree, {
+          project: project.name,
+          skipFormat: true,
+        });
+
+        const kept = dropped ? {} : { 'preview-url': previewUrl };
+        const { targets } = readProjectConfiguration(tree, project.name);
+        expect(targets['storybook'].options).toEqual({
+          'config-dir': '.storybook',
+          port: 4400,
+          ...kept,
+        });
+        expect(targets['build-storybook'].options).toEqual({
+          'config-dir': '.storybook',
+          'output-dir': '../../dist/storybook/apps/app1',
+          ...kept,
+        });
+      }
+    );
 
     it('should add a new plugin registration when the target name differs', async () => {
       // ARRANGE
@@ -315,13 +346,6 @@ describe('Storybook - Convert To Inferred', () => {
               "config-dir": ".storybook",
               "output-dir": "../../dist/storybook/apps/app1",
             },
-            "outputs": [
-              "{projectRoot}/{options.output-dir}",
-              "{projectRoot}/storybook-static",
-              "{options.output-dir}",
-              "{options.outputDir}",
-              "{options.o}",
-            ],
           },
           "storybook": {
             "configurations": {
@@ -390,13 +414,6 @@ describe('Storybook - Convert To Inferred', () => {
               "output-dir": "../../dist/storybook/apps/app1",
               "stats-json": true,
             },
-            "outputs": [
-              "{projectRoot}/{options.output-dir}",
-              "{projectRoot}/storybook-static",
-              "{options.output-dir}",
-              "{options.outputDir}",
-              "{options.o}",
-            ],
           },
           "storybook": {
             "configurations": {
@@ -449,13 +466,6 @@ describe('Storybook - Convert To Inferred', () => {
               "config-dir": ".storybook",
               "output-dir": "../../dist/storybook/apps/app1",
             },
-            "outputs": [
-              "{projectRoot}/{options.output-dir}",
-              "{projectRoot}/storybook-static",
-              "{options.output-dir}",
-              "{options.outputDir}",
-              "{options.o}",
-            ],
           },
           "storybook": {
             "configurations": {
@@ -510,12 +520,11 @@ describe('Storybook - Convert To Inferred', () => {
         undefined,
         true
       );
-      const project2 = createTestProject(tree, {
+      createTestProject(tree, {
         appRoot: 'apps/project2',
         appName: 'project2',
       });
 
-      const project2Targets = project2.targets;
       // ACT
       await convertToInferred(tree, {
         project: project.name,
@@ -600,13 +609,6 @@ describe('Storybook - Convert To Inferred', () => {
           {
             filter: { plugin: '@nx/storybook/plugin' },
             options: { 'config-dir': '.storybook' },
-            outputs: [
-              '{projectRoot}/{options.output-dir}',
-              '{projectRoot}/storybook-static',
-              '{options.output-dir}',
-              '{options.outputDir}',
-              '{options.o}',
-            ],
           },
         ],
         storybook: [

@@ -184,6 +184,27 @@ describe('findMatchingProjects', () => {
     expect(findMatchingProjects(['a', 'b'], projectGraph)).toEqual(['a', 'b']);
   });
 
+  it('should resolve exact project names without listing every project', () => {
+    const ownKeys = vi.fn(Reflect.ownKeys);
+    const projects = new Proxy(projectGraph, { ownKeys });
+
+    expect(findMatchingProjects(['a', 'b'], projects)).toEqual(['a', 'b']);
+    expect(ownKeys).not.toHaveBeenCalled();
+  });
+
+  it('should treat "*" as every project even when a project is named "*"', () => {
+    const projects: Record<string, ProjectGraphProjectNode> = {
+      ...projectGraph,
+      '*': { name: '*', type: 'lib', data: { root: 'lib/star', tags: [] } },
+    };
+    const allProjects = Object.keys(projects);
+
+    expect(findMatchingProjects(['*'], projects)).toEqual(allProjects);
+    expect(findMatchingProjects(['!a'], projects)).toEqual(
+      allProjects.filter((name) => name !== 'a')
+    );
+  });
+
   it('should expand "*" for tags', () => {
     expect(findMatchingProjects(['tag:*'], projectGraph)).toEqual([
       'test-project',
@@ -321,6 +342,40 @@ describe('findMatchingProjects', () => {
       '@test/test-e2e',
     ]);
   });
+
+  const node = (name: string, root: string): ProjectGraphProjectNode => ({
+    name,
+    type: 'lib',
+    data: { root, tags: [] },
+  });
+
+  it('should keep an unknown prefix as part of the pattern', () => {
+    const graph = {
+      'dev.nx.maven:core': node('dev.nx.maven:core', 'maven/core'),
+      'dev.nx.maven:plugin': node('dev.nx.maven:plugin', 'maven/plugin'),
+      ':gradle-lib': node(':gradle-lib', 'gradle/lib'),
+      app: node('app', 'apps/app'),
+    };
+    expect(findMatchingProjects(['dev.nx.maven:*'], graph)).toEqual([
+      'dev.nx.maven:core',
+      'dev.nx.maven:plugin',
+    ]);
+    expect(findMatchingProjects(['!dev.nx.maven:*'], graph)).toEqual([
+      ':gradle-lib',
+      'app',
+    ]);
+    expect(findMatchingProjects([':gradle-*'], graph)).toEqual([':gradle-lib']);
+    expect(findMatchingProjects(['typo:app'], graph)).toEqual([]);
+  });
+
+  it('should match regular expression characters literally', () => {
+    const graph = {
+      '@acme/foo.bar': node('@acme/foo.bar', 'libs/foo.bar'),
+      'foo-bar': node('foo-bar', 'libs/foo-bar'),
+    };
+    expect(findMatchingProjects(['foo.bar'], graph)).toEqual(['@acme/foo.bar']);
+    expect(findMatchingProjects(['?foo'], graph)).toEqual([]);
+  });
 });
 
 const projects = [
@@ -373,8 +428,13 @@ describe.each([
   });
 });
 
+// Keep the fastest run, since a pause or preemption only adds to a run's time
 function time(fn: () => void, iterations = 1) {
-  const start = performance.now();
-  for (let i = 0; i < iterations; i++) fn();
-  return performance.now() - start;
+  let fastest = Infinity;
+  for (let run = 0; run < 10; run++) {
+    const start = performance.now();
+    for (let i = 0; i < iterations; i++) fn();
+    fastest = Math.min(fastest, performance.now() - start);
+  }
+  return fastest;
 }

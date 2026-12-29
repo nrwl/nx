@@ -1,6 +1,7 @@
 import {
   runCommand,
   selectTasksForProjects,
+  startUltracacheConfigurationsLoad,
 } from '../../tasks-runner/run-command';
 import {
   NxArgs,
@@ -50,6 +51,9 @@ export async function runMany(
 
   await connectToNxCloudIfExplicitlyAsked(nxArgs);
 
+  const ultracacheConfigurationOutcome = nxArgs.graph
+    ? undefined
+    : startUltracacheConfigurationsLoad(nxArgs, nxJson);
   const projectGraph = await createProjectGraphAsync({ exitOnError: true });
   const projects = projectsToRun(nxArgs, projectGraph);
 
@@ -83,7 +87,10 @@ export async function runMany(
     );
   } else {
     const status = await runCommand(
-      selectTasks(),
+      {
+        ...selectTasks(),
+        ultracacheConfigurationOutcome: await ultracacheConfigurationOutcome,
+      },
       projectGraph,
       { nxJson },
       nxArgs,
@@ -101,16 +108,34 @@ export function projectsToRun(
   nxArgs: NxArgs,
   projectGraph: ProjectGraph
 ): ProjectGraphProjectNode[] {
+  const { targets } = nxArgs;
+  if (!targets) {
+    throw new Error('No targets were passed with --targets (-t).');
+  }
   const selectedProjects: Record<string, ProjectGraphProjectNode> = {};
-  const validProjects = runnableForTarget(projectGraph.nodes, nxArgs.targets);
+  const validProjects = runnableForTarget(projectGraph.nodes, targets);
   const invalidProjects: string[] = [];
 
   // --all is default now, if --projects is provided, it'll override the --all
-  if (nxArgs.all && nxArgs.projects.length === 0) {
+  if (nxArgs.all && !nxArgs.projects?.length) {
     for (const projectName of validProjects) {
       selectedProjects[projectName] = projectGraph.nodes[projectName];
     }
   } else {
+    const unmatchedPatterns = (nxArgs.projects ?? []).filter(
+      (pattern) =>
+        pattern.length > 0 &&
+        !pattern.startsWith('!') &&
+        findMatchingProjects([pattern], projectGraph.nodes).length === 0
+    );
+    if (unmatchedPatterns.length > 0) {
+      throw new Error(
+        `The following --projects patterns did not match any projects in the workspace:\n${unmatchedPatterns
+          .map((pattern) => `- ${pattern}`)
+          .join('\n')}`
+      );
+    }
+
     const matchingProjects = findMatchingProjects(
       nxArgs.projects,
       projectGraph.nodes
@@ -125,7 +150,7 @@ export function projectsToRun(
 
     if (invalidProjects.length > 0) {
       output.warn({
-        title: `The following projects do not have a configuration for any of the provided targets ("${nxArgs.targets.join(
+        title: `The following projects do not have a configuration for any of the provided targets ("${targets.join(
           ', '
         )}")`,
         bodyLines: invalidProjects.map((name) => `- ${name}`),

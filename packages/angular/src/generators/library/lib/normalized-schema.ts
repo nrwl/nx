@@ -4,13 +4,13 @@ import type { LinterType } from '@nx/js';
 export interface NormalizedSchema {
   libraryOptions: {
     directory: string;
-    name?: string;
+    name: string;
     skipFormat?: boolean;
     addModuleSpec?: boolean;
     sourceDir?: string;
     buildable?: boolean;
     publishable?: boolean;
-    importPath?: string;
+    importPath: string;
     spec?: boolean;
     commonModule?: boolean;
     routing?: boolean;
@@ -20,10 +20,6 @@ export interface NormalizedSchema {
     strict?: boolean;
     compilationMode?: 'full' | 'partial';
     enableTypedLinting?: boolean;
-    /**
-     * @deprecated Use `enableTypedLinting` instead. This option will be removed in Nx v24.
-     */
-    setParserOptionsProject?: boolean;
     skipModule?: boolean;
     skipPackageJson?: boolean;
     skipPostInstall?: boolean;
@@ -41,6 +37,7 @@ export interface NormalizedSchema {
     ngCliSchematicLibRoot: string;
     standaloneComponentName: string;
     moduleTypeSeparator: '-' | '.';
+    useLibraryBuilder: boolean;
   };
   componentOptions: {
     name: string;

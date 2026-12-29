@@ -11,7 +11,6 @@ import {
   addTypedLintingToFlatConfig,
   findEslintFile,
   inspectTypedLinting,
-  isTypedLintingEnabled,
   lintConfigHasOverride,
   replaceOverridesInLintConfig,
 } from './eslint-file';
@@ -172,8 +171,8 @@ module.exports = [
       expect(readJson(tree, 'package.json').devDependencies)
         .toMatchInlineSnapshot(`
         {
-          "@eslint/compat": "^1.1.1",
-          "@eslint/eslintrc": "^3.0.0",
+          "@eslint/compat": "^2.0.5",
+          "@eslint/eslintrc": "^3.3.0",
           "eslint": "9.0.0",
         }
       `);
@@ -518,15 +517,13 @@ module.exports = [
       addIgnoresToLintConfig(tree, '', ['**/some-dir/**/*']);
 
       expect(tree.read('eslint.config.mjs', 'utf-8')).toMatchInlineSnapshot(`
-        "
-        export default [
+        "export default [
             {
                 ignores: [
                     "**/some-dir/**/*"
                 ]
             }
-        ];
-        "
+        ];"
       `);
     });
 
@@ -588,7 +585,7 @@ module.exports = [
       addIgnoresToLintConfig(tree, '', ['**/some-dir/**/*']);
 
       expect(tree.read('eslint.config.cjs', 'utf-8')).toMatchInlineSnapshot(`
-        "module.exports = [,
+        "module.exports = [
             {
                 ignores: [
                     "**/some-dir/**/*"
@@ -1712,31 +1709,6 @@ module.exports = [
           `const base = { opts: { project: true } };\nconst registry = { ...base, ...getExtra() };\nexport default [{ languageOptions: { parserOptions: registry.opts } }];`
         )
       ).toEqual(PROJECT);
-    });
-  });
-
-  describe('isTypedLintingEnabled', () => {
-    it('is enabled by the new flag', () => {
-      expect(isTypedLintingEnabled({ enableTypedLinting: true })).toBe(true);
-    });
-
-    it('falls back to the deprecated setParserOptionsProject flag', () => {
-      expect(isTypedLintingEnabled({ setParserOptionsProject: true })).toBe(
-        true
-      );
-    });
-
-    it('honors the deprecated flag even when enableTypedLinting defaults to false', () => {
-      expect(
-        isTypedLintingEnabled({
-          enableTypedLinting: false,
-          setParserOptionsProject: true,
-        })
-      ).toBe(true);
-    });
-
-    it('is disabled when neither flag is set', () => {
-      expect(isTypedLintingEnabled({})).toBe(false);
     });
   });
 

@@ -2,8 +2,9 @@ import { createGlobPatternsForDependencies as jsGenerateGlobs } from '@nx/js/int
 
 let hasWarned = false;
 
+// TODO(v25): remove the deprecated tailwind glob helpers (NXC-5174).
 /**
- * @deprecated `@nx/angular/tailwind` will be removed in Nx 24. Migrate to Tailwind CSS v4 which no longer needs glob patterns.
+ * @deprecated `@nx/angular/tailwind` will be removed in Nx 25. Migrate to Tailwind CSS v4 which no longer needs glob patterns.
  * See: https://nx.dev/docs/technologies/angular/guides/using-tailwind-css-with-angular-projects
  */
 export function createGlobPatternsForDependencies(
@@ -13,13 +14,15 @@ export function createGlobPatternsForDependencies(
   if (!hasWarned) {
     hasWarned = true;
     console.warn(
-      `\nWARNING: "@nx/angular/tailwind" is deprecated and will be removed in Nx 24.\n` +
+      `\nWARNING: "@nx/angular/tailwind" is deprecated and will be removed in Nx 25.\n` +
         `Migrate to Tailwind CSS v4 which no longer needs glob patterns for content detection.\n` +
         `See: https://nx.dev/docs/technologies/angular/guides/using-tailwind-css-with-angular-projects\n`
     );
   }
   try {
-    return jsGenerateGlobs(dirPath, fileGlobPattern);
+    return jsGenerateGlobs(dirPath, fileGlobPattern, {
+      includeLibraryBuilderEntryPoints: true,
+    });
   } catch (e) {
     /**
      * It should not be possible to reach this point when the utility is invoked as part of the normal
@@ -32,7 +35,7 @@ export function createGlobPatternsForDependencies(
      */
     console.warn(
       '\nWARNING: There was an error creating glob patterns, returning an empty array\n' +
-        `${e.message}\n`
+        `${e instanceof Error ? e.message : e}\n`
     );
     return [];
   }

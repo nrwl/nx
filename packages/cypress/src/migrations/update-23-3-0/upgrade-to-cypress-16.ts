@@ -6,7 +6,10 @@ import {
   readJson,
   type Tree,
 } from '@nx/devkit';
-import { getInstalledPackageVersion } from '@nx/devkit/internal';
+import {
+  getInstalledPackageVersion,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
 import { ensureTypescript } from '@nx/js/internal';
 import { dirname, resolve } from 'path';
 import { lt, validRange } from 'semver';
@@ -48,8 +51,9 @@ const NX_WEBPACK_CT_PRESETS = [
   '@nx/react/plugins/component-testing',
 ];
 // Re-collects the Cypress 16 migrations: below their version, above every
-// 23.2.x. `--from` is exclusive.
-const REPLAN_COMMAND = `npx nx migrate @nx/cypress@${nxVersion} --from=@nx/cypress@23.3.0-beta.0`;
+// 23.2.x. `--from` is exclusive. `--include=all` overrides nx.json and the
+// prompt: `required` skips the upgrade and `optional` rejects `--from`.
+const REPLAN_COMMAND = `npx nx migrate @nx/cypress@${nxVersion} --from=@nx/cypress@23.3.0-beta.0 --include=all`;
 const RERUN_COMMAND = `${REPLAN_COMMAND} && npx nx migrate --run-migration=@nx/cypress:upgrade-to-cypress-16`;
 
 type ComponentTestingBundler = 'vite' | 'other' | 'unknown';
@@ -60,7 +64,7 @@ type MigrationResult = {
   skipAgentic?: boolean;
 };
 
-let ts: typeof import('typescript');
+let ts: TypescriptAst;
 
 export default async function upgradeToCypress16(
   tree: Tree
@@ -137,9 +141,11 @@ async function findViteBelowFloor(tree: Tree): Promise<string[]> {
 
   const blockers: string[] = [];
   for (const cypressConfigPath of cypressConfigPaths) {
-    const bundler = tree.exists(cypressConfigPath)
-      ? getComponentTestingBundler(tree.read(cypressConfigPath, 'utf-8'))
-      : 'unknown';
+    const contents = tree.exists(cypressConfigPath)
+      ? tree.read(cypressConfigPath, 'utf-8')
+      : null;
+    const bundler =
+      contents !== null ? getComponentTestingBundler(contents) : 'unknown';
     if (bundler === 'other') {
       continue;
     }
@@ -239,6 +245,7 @@ function classifyComponent(
       return 'vite';
     }
     if (
+      presetImport === null ||
       !NX_WEBPACK_CT_PRESETS.includes(presetImport) ||
       value.arguments.some((argument) => ts.isSpreadElement(argument))
     ) {

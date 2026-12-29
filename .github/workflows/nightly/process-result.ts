@@ -1,22 +1,20 @@
 import * as fs from 'fs';
-import { MatrixItem } from './process-matrix';
-import { collectFailureDetails, JobLink } from './analyze-failures';
+import { lowestNodeLTS } from './matrix-config.ts';
+import type { MatrixItem } from './process-matrix';
+import { formatFailureReport } from './analyze-failures.ts';
 
-interface MatrixResult extends MatrixItem {
-  status: 'success' | 'failure' | 'cancelled';
+export interface MatrixResult extends MatrixItem {
+  status: 'success' | 'failure' | 'cancelled' | 'missing';
   duration: number;
-}
-
-interface ProcessedResults {
-  codeowners: string;
-  slack_message: string;
-  slack_proj_duration: string;
-  slack_pm_duration: string;
-  has_golden_failures: string;
+  test_started?: boolean;
+  check_run_id?: number;
 }
 
 function trimSpace(res: string): string {
-  return res.split('\n').map((l) => l.trim()).join('\n');
+  return res
+    .split('\n')
+    .map((l) => l.trim())
+    .join('\n');
 }
 
 function humanizeDuration(num: number): string {
@@ -30,78 +28,128 @@ function humanizeDuration(num: number): string {
   return res;
 }
 
-function processResults(combined: MatrixResult[]): ProcessedResults {
-  const failedProjects = combined.filter(c => c.status === 'failure' || c.status === 'cancelled').sort((a, b) => a.project.localeCompare(b.project));
-  const failedGoldenProjects = failedProjects.filter(c => c.is_golden);
-  const hasGoldenFailures = failedGoldenProjects.length > 0;
-  const codeowners = new Set<string>();
-  failedGoldenProjects.forEach(c => codeowners.add(c.codeowners));
+function matrixKey(item: MatrixItem): string {
+  return JSON.stringify([
+    item.project,
+    item.os,
+    item.package_manager,
+    String(item.node_version),
+  ]);
+}
 
-  let result = '';
+// The ID only adds links and log reads, so an invalid one is dropped instead
+// of failing the report.
+function parseCheckRunId(value: unknown) {
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return undefined;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
 
-  const allGoldenProjects = combined.filter(c => c.is_golden);
-  const uniqueGoldenProjects = new Set(allGoldenProjects.map(c => c.project));
-  const uniqueFailedGoldenProjects = new Set(failedGoldenProjects.map(c => c.project));
-  const goldenPassingCount = uniqueGoldenProjects.size - uniqueFailedGoldenProjects.size;
-  const goldenFailingCount = uniqueFailedGoldenProjects.size;
+function reconcileResults(
+  expected: unknown,
+  uploaded: unknown
+): MatrixResult[] {
+  if (
+    !expected ||
+    typeof expected !== 'object' ||
+    !('include' in expected) ||
+    !Array.isArray(expected.include)
+  ) {
+    throw new Error('Expected matrix must contain an include array.');
+  }
+  if (expected.include.length === 0) {
+    throw new Error('No expected matrix combinations were supplied.');
+  }
+  if (!Array.isArray(uploaded)) {
+    throw new Error('Matrix results must be an array.');
+  }
 
-  const allOtherProjects = combined.filter(c => !c.is_golden);
-  const uniqueOtherProjects = new Set(allOtherProjects.map(c => c.project));
-  const failedRegularProjects = failedProjects.filter(c => !c.is_golden);
-  const uniqueFailedOtherProjects = new Set(failedRegularProjects.map(c => c.project));
-  const otherPassingCount = uniqueOtherProjects.size - uniqueFailedOtherProjects.size;
-  const otherFailingCount = uniqueFailedOtherProjects.size;
+  const expectedByKey = new Map<string, MatrixItem>();
+  for (const item of expected.include) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      ![
+        'job_name',
+        'project',
+        'os',
+        'os_name',
+        'package_manager',
+        'codeowners',
+      ].every((key) => typeof item[key] === 'string' && item[key].length > 0) ||
+      !['string', 'number'].includes(typeof item.node_version) ||
+      !String(item.node_version).length ||
+      typeof item.os_timeout !== 'number' ||
+      !Number.isFinite(item.os_timeout)
+    ) {
+      throw new Error('Invalid expected matrix combination.');
+    }
+    const key = matrixKey(item);
+    if (expectedByKey.has(key))
+      throw new Error(`Duplicate expected matrix combination: ${key}`);
+    expectedByKey.set(key, item);
+  }
 
-  result += `\n🌟 *Golden Projects*`;
-  result += `\n✅ Passing: ${goldenPassingCount} | ❌ Failing: ${goldenFailingCount}`;
-
-  if (failedGoldenProjects.length > 0) {
-    result += `\n\n🚨 *Failed Golden Projects*`;
-    // Project names listed here — combo links added later by main() with job data
-    const seenProjects = new Set<string>();
-    failedGoldenProjects.forEach(matrix => {
-      if (!seenProjects.has(matrix.project)) {
-        seenProjects.add(matrix.project);
-        result += `\n\n*${matrix.project}*`;
-        // Placeholder — main() will replace with linked combos
-        result += `\n  {{COMBOS:${matrix.project}}}`;
-      }
+  const resultsByKey = new Map<string, MatrixResult>();
+  for (const item of uploaded) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      !['success', 'failure', 'cancelled'].includes(item.status) ||
+      typeof item.duration !== 'number' ||
+      !Number.isFinite(item.duration) ||
+      item.duration < 0 ||
+      (item.test_started !== undefined &&
+        typeof item.test_started !== 'boolean')
+    ) {
+      throw new Error('Invalid matrix result.');
+    }
+    const key = matrixKey(item);
+    if (!expectedByKey.has(key))
+      throw new Error(`Unexpected matrix result: ${key}`);
+    if (resultsByKey.has(key))
+      throw new Error(`Duplicate matrix result: ${key}`);
+    resultsByKey.set(key, {
+      ...item,
+      check_run_id: parseCheckRunId(item.check_run_id),
     });
   }
 
-  if (otherFailingCount > 0) {
-    const otherProjectCounts = new Map<string, number>();
-    failedRegularProjects.forEach(m => {
-      otherProjectCounts.set(m.project, (otherProjectCounts.get(m.project) || 0) + 1);
-    });
-    const otherSummary = [...otherProjectCounts.entries()]
-      .map(([p, c]) => `${p} (${c})`)
-      .join(', ');
-    result += `\n\n⚠️ *Failed Other Projects:* ${otherSummary}`;
-  }
+  return [...expectedByKey.entries()].map(([key, item]): MatrixResult => {
+    const result = resultsByKey.get(key);
+    if (!result) {
+      return { ...item, status: 'missing', duration: 0, test_started: false };
+    }
+    return {
+      ...item,
+      status: result.status,
+      duration: result.duration,
+      test_started: result.test_started,
+      check_run_id: result.check_run_id,
+    };
+  });
+}
 
-  if (failedProjects.length === 0) {
-    result = '🎉 *No test failures detected!* All systems green! 🟢';
-  }
-
-  const timeReport: Record<string, { min: number; max: number; minEnv: string; maxEnv: string }> = {};
-  const pmReport = { npm: 0, yarn: 0, pnpm: 0 };
+function durationReports(combined: MatrixResult[]) {
+  const timeReport: Record<
+    string,
+    { min: number; max: number; minEnv: string; maxEnv: string }
+  > = {};
   const macosProjects = ['e2e-detox', 'e2e-expo', 'e2e-react-native'];
 
-  combined.forEach(matrix => {
-    const nodeVersion = parseInt(matrix.node_version.toString());
-    if (matrix.os_name === 'Linux' && nodeVersion === 20 && matrix.package_manager in pmReport) {
-      pmReport[matrix.package_manager as keyof typeof pmReport] += matrix.duration;
-    }
+  combined.forEach((matrix) => {
+    if (matrix.test_started === false) return;
     if (matrix.os_name === 'Linux' || macosProjects.includes(matrix.project)) {
       if (timeReport[matrix.project]) {
         if (matrix.duration > timeReport[matrix.project].max) {
           timeReport[matrix.project].max = matrix.duration;
-          timeReport[matrix.project].maxEnv = `${matrix.os_name}, ${matrix.package_manager}`;
+          timeReport[matrix.project].maxEnv =
+            `${matrix.os_name}, ${matrix.package_manager}`;
         }
         if (matrix.duration < timeReport[matrix.project].min) {
           timeReport[matrix.project].min = matrix.duration;
-          timeReport[matrix.project].minEnv = `${matrix.os_name}, ${matrix.package_manager}`;
+          timeReport[matrix.project].minEnv =
+            `${matrix.os_name}, ${matrix.package_manager}`;
         }
       } else {
         timeReport[matrix.project] = {
@@ -130,28 +178,41 @@ function processResults(combined: MatrixResult[]): ProcessedResults {
     return `${section} ❌`;
   }
 
-  Object.keys(timeReport).forEach(proj => {
+  Object.keys(timeReport).forEach((proj) => {
     resultPkg += `\n| ${proj.padEnd(30)} |                           |`;
     resultPkg += `\n| ${durationIcon(proj, 'min').padStart(29)} | ${mapProjectTime(proj, 'min').padEnd(25)} |`;
     resultPkg += `\n| ${durationIcon(proj, 'max').padStart(29)} | ${mapProjectTime(proj, 'max').padEnd(25)} |`;
   });
   resultPkg += `\`\`\``;
 
-  let resultPm = `
-    \`\`\`
-    | PM   | Total time  |
-    |------|-------------|`;
-  Object.keys(pmReport).forEach(pm => {
-    resultPm += `\n| ${pm.padEnd(4)} | ${humanizeDuration(pmReport[pm as keyof typeof pmReport]).padEnd(11)} |`;
-  });
-  resultPm += `\`\`\``;
+  const baselineJobs = combined.filter(
+    (job) =>
+      job.os_name === 'Linux' &&
+      parseInt(String(job.node_version), 10) === lowestNodeLTS
+  );
+  const pmRows: string[] = [];
+  for (const pm of new Set(baselineJobs.map((job) => job.package_manager))) {
+    const jobs = baselineJobs.filter((job) => job.package_manager === pm);
+    const timed = jobs.filter((job) => job.test_started !== false);
+    const total = timed.reduce((sum, job) => sum + job.duration, 0);
+    const time = timed.length ? humanizeDuration(total) || '0s' : 'No data';
+    const count = `${timed.length}/${jobs.length}`;
+    pmRows.push(
+      `| ${pm.padEnd(4)} | ${count.padEnd(10)} | ${time.padEnd(11)} |`
+    );
+  }
+  const resultPm = pmRows.length
+    ? `Linux jobs on Node ${lowestNodeLTS}
+       \`\`\`
+       | PM   | Timed jobs | Total time  |
+       |------|------------|-------------|
+       ${pmRows.join('\n')}
+       \`\`\``
+    : `No Linux jobs on Node ${lowestNodeLTS} in the matrix.`;
 
   return {
-    codeowners: Array.from(codeowners).join(','),
-    slack_message: trimSpace(result),
     slack_proj_duration: trimSpace(resultPkg),
     slack_pm_duration: trimSpace(resultPm),
-    has_golden_failures: hasGoldenFailures.toString(),
   };
 }
 
@@ -164,7 +225,10 @@ function setOutput(key: string, value: string) {
 
   if (value.includes('\n')) {
     const delimiter = `EOF_${key}_${Date.now()}`;
-    fs.appendFileSync(outputPath, `${key}<<${delimiter}\n${value}\n${delimiter}\n`);
+    fs.appendFileSync(
+      outputPath,
+      `${key}<<${delimiter}\n${value}\n${delimiter}\n`
+    );
   } else {
     fs.appendFileSync(outputPath, `${key}=${value}\n`);
   }
@@ -175,48 +239,38 @@ async function main() {
     ? process.argv[2]
     : fs.readFileSync(0, 'utf-8').trim();
 
-  const combined: MatrixResult[] = JSON.parse(combinedInput);
-  const results = processResults(combined);
+  const runProblems = [
+    ['Matrix preparation', process.env.PREPARE_MATRIX_RESULT],
+    ['Dependency setup', process.env.PREINSTALL_RESULT],
+  ]
+    .filter(([, result]) => result && result !== 'success')
+    .map(([job, result]) =>
+      result === 'failure' ? `${job} failed.` : `${job} was ${result}.`
+    );
+  const matrixOutcome = process.env.E2E_RESULT;
 
-  // Collect detailed failure info if golden failures exist
-  if (results.has_golden_failures === 'true') {
-    try {
-      const failedProjects = [
-        ...new Set(
-          combined
-            .filter((c) => c.is_golden && (c.status === 'failure' || c.status === 'cancelled'))
-            .map((c) => c.project)
-        ),
-      ];
-      const { report, goldenJobLinks } = await collectFailureDetails(combined, failedProjects);
-
-      // Replace combo placeholders in the summary with linked combos
-      for (const [project, links] of goldenJobLinks) {
-        const placeholder = `{{COMBOS:${project}}}`;
-        const linkedCombos =
-          links.length > 0
-            ? links.map((l) => `  · <${l.url}|${l.combo}>`).join('\n')
-            : '  (no job data)';
-        results.slack_message = results.slack_message.replace(
-          placeholder,
-          linkedCombos
+  const combined =
+    process.env.PREPARE_MATRIX_RESULT &&
+    process.env.PREPARE_MATRIX_RESULT !== 'success'
+      ? []
+      : reconcileResults(
+          JSON.parse(process.env.EXPECTED_MATRIX ?? 'null'),
+          JSON.parse(combinedInput)
         );
-      }
-
-      // Remove any unreplaced placeholders (if collectFailureDetails didn't have data for a project)
-      results.slack_message = results.slack_message.replace(
-        /  \{\{COMBOS:[^}]+\}\}/g,
-        '  (no job data)'
-      );
-
-      if (report) {
-        results.slack_message += '\n\n' + report;
-      }
-    } catch (e) {
-      console.error('Failed to collect failure details (brief report will still be posted):', e);
-      results.slack_message += '\n\n⚠️ _Failed to collect detailed failure information_';
-    }
+  if (
+    matrixOutcome === 'skipped' &&
+    combined.every((job) => job.status === 'missing')
+  ) {
+    runProblems.push('No E2E jobs ran.');
   }
+  const report = runProblems.length
+    ? {
+        status: 'failure',
+        slack_message: `⚠️ Nightly incomplete. ${runProblems.join(' ')}`,
+        codeowners: '',
+      }
+    : await formatFailureReport(combined, matrixOutcome);
+  const results = { ...durationReports(combined), ...report };
 
   Object.entries(results).forEach(([key, value]) => {
     setOutput(key, value);

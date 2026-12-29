@@ -1,10 +1,9 @@
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { createHash } from 'crypto';
 import {
   existsSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
   rmSync,
   writeFileSync,
   type BigIntStats,
@@ -43,7 +42,6 @@ import {
   getGitRepositoryStatus,
   getLatestCommitSha,
   getPathCommitExposure,
-  getWorkingTreeStatus,
   type PathCommitExposure,
 } from '../../../utils/git-utils';
 import { nxVersion } from '../../../utils/versions';
@@ -69,6 +67,9 @@ import {
 import {
   commitCheckpointBeforeMigrations,
   commitMigrationIfRequested,
+  migrateCommitExcludes,
+  MIGRATE_OWNED_PATHS,
+  migrateTreeStatus,
 } from '../migrate-commits';
 import {
   reportMigrateOrchestratorComplete,
@@ -86,12 +87,13 @@ import {
   hasRunState,
   readRunState,
   migrateRunsDir,
+  NewerRunStateFormatError,
   runDir,
   runHandoffsDir,
+  runKind,
   writeRunState,
   CURRENT_RUN_STATE_FORMAT_VERSION,
   RUN_STATE_FILE_NAME,
-  SHELL_SAFE_VALUE,
   type MigrateCommitLedgerEntry,
   type MigrateRunNoProgress,
   type MigrateRunPolicy,
@@ -99,13 +101,20 @@ import {
   type MigrateStep,
   type MigrateStepPromptOutcome,
   type MigrateTreeOperation,
+  type MigrationIdProblem,
+  type UninterpretableRunDir,
   TERMINAL_STEP_STATUSES,
+  migrationIdProblems,
 } from './run-state';
 import {
-  hasAnyLiveRunActivity,
+  describeHolders,
+  findOtherLiveRuns,
   heldRunError,
   holdRunActivity,
+  isHeld,
+  listOtherRuns,
   liveRunActivityPids,
+  liveRunRefusal,
   registerRunActivity,
   releaseRunActivity,
   updateRunState,
@@ -116,6 +125,7 @@ import {
   appendCommit,
   applyStepEvent,
   commitReceipt,
+  requireStep,
   commitMayBeInHistory,
   commitResultToLedgerEntry,
   completionSummaryLines,
@@ -142,6 +152,7 @@ import {
   type PlannedMigration,
 } from '../migration-shape';
 import {
+  commitFailureRecovery,
   depsHash,
   installDepsChangedSinceDispense,
   isPidAlive,
@@ -196,7 +207,7 @@ import {
 } from './existing-run-report';
 import { detectPackageManager } from '../../../utils/package-manager';
 
-// The dark migrate orchestrator: drives a durable run one dispense at a time.
+// The migrate orchestrator: drives a durable run one dispense at a time.
 // An outer AI agent runs each dispensed command and re-invokes `nx migrate
 // --run-id=<id>` to reconcile; there is no long-lived process.
 
@@ -241,6 +252,9 @@ export interface RunOrchestratorInitInput {
   // Asked once init has decided to start a run, before any run is deleted or
   // any git side effect lands; false refuses.
   confirmStart?: () => Promise<boolean>;
+  // A `--run-migration` run: marked so discovery skips it, started alongside
+  // idle active runs, and refused while another process works on any run.
+  singleMigration?: boolean;
 }
 
 export type OrchestratorInitResult =
@@ -271,7 +285,14 @@ export interface RunOrchestratorReconcileInput {
 }
 
 const INIT_CONTINUE_HINT =
-  're-run the command, or unset NX_MIGRATE_ORCHESTRATOR to use the standard migrate flow.';
+  're-run the command, or re-run it with --agentic=false to use the standard migrate flow.';
+
+const ID_PROBLEM_REFUSALS: Record<MigrationIdProblem, string> = {
+  'not-shell-safe':
+    'contains characters that are not shell-safe. Orchestrated runs require shell-safe migration ids.',
+  duplicate:
+    'is listed more than once in the plan. Orchestrated runs require each migration id once.',
+};
 
 function continueRunHint(runId: string): string {
   return `re-run the command to continue run '${runId}'.`;
@@ -338,11 +359,10 @@ export async function runOrchestratorInit(
     onExistingRun = 'report',
     replaceRunId,
     confirmStart,
+    singleMigration = false,
   } = input;
   const migrations = (migrationsJson.migrations ?? []) as PlannedMigration[];
-  const sorted = sortMigrations(migrations.slice(), {
-    hoistHandoffGitignore: true,
-  });
+  const sorted = sortMigrations(migrations.slice());
   const plannedIds = sorted.map((m) => `${m.package}:${m.name}`);
 
   // An active run means a prior init already happened (e.g. it crashed before
@@ -350,8 +370,9 @@ export async function runOrchestratorInit(
   // and whether to continue it or replace it is the user's call, not a guess
   // from the plans. Reported before the migration id check below: this plan
   // is not being started. NewerRunStateFormatError propagates.
-  const active =
-    onExistingRun === 'start-fresh'
+  const active = singleMigration
+    ? null
+    : onExistingRun === 'start-fresh'
       ? activeRunToReplace(root, replaceRunId)
       : findActiveRunForInit(root);
   if (
@@ -378,22 +399,22 @@ export async function runOrchestratorInit(
   }
   if (existsSync(migrateRunsDir(root))) {
     withRunCreationLock(root, () => {
-      refuseLiveReservation(root);
+      refuseNewRunAlongsideLiveRun(root, singleMigration);
       if (active) {
         refuseUndeletableRun(root, active.runId, active.state);
       }
     });
   }
 
-  // Dispensed commands interpolate migration ids verbatim, so every init
-  // validates the incoming plan's ids. Before the delete below: a run must
-  // not be thrown away for a plan that cannot start.
-  for (const id of plannedIds) {
-    if (!SHELL_SAFE_VALUE.test(id)) {
-      throw new Error(
-        `The migration id '${id}' contains characters that are not shell-safe. Orchestrated runs require shell-safe migration ids.`
-      );
-    }
+  // Dispensed commands interpolate migration ids verbatim and a worker finds
+  // its step by id, so every init validates the incoming plan's ids. Before
+  // the delete below: a run must not be thrown away for a plan that cannot
+  // start.
+  const [idProblem] = migrationIdProblems(sorted);
+  if (idProblem !== undefined) {
+    throw new Error(
+      `The migration id '${idProblem.id}' ${ID_PROBLEM_REFUSALS[idProblem.problem]} To run the plan without orchestration, re-run with --agentic=false.`
+    );
   }
 
   if (confirmStart && !(await confirmStart())) {
@@ -415,19 +436,11 @@ export async function runOrchestratorInit(
     refuseUnsafeScratchExposure(scratchExposure, INIT_CONTINUE_HINT);
   }
   // Applied before the checkpoint so the entry (when it can be added) already
-  // covers older scratch by the time the checkpoint's `git add -A` runs; the
-  // fallback's standalone commit is suppressed because that checkpoint
-  // carries the edit. Unlike the classic loop, a planned ignore migration
-  // can't be deferred to: the run dir is created below, before that
-  // migration runs.
+  // covers older scratch by the time the checkpoint's `git add -A` runs.
   await applyAgenticHandoffGitignoreFallback({
     migrations: sorted,
     installedNxVersion,
-    effectiveCreateCommits: createCommits,
-    commitPrefix,
     root,
-    applyWhenPlanned: true,
-    commitStandalone: false,
   });
   if (scratchExposure === 'unignored') {
     // The fallback was the workspace's last chance at ignore coverage;
@@ -444,17 +457,20 @@ export async function runOrchestratorInit(
   // migrate would wait on this process. The .gitignore fallback is idempotent.
   let deleted = false;
   const reserved = withRunCreationLock(root, () => {
-    refuseLiveReservation(root);
-    const nowActive = findActiveRunForInit(root, active !== null);
-    if (nowActive && nowActive.runId !== active?.runId) {
-      return nowActive;
-    }
-    if (active) {
-      // Completed meanwhile (a reconcile finished it): nothing to replace.
-      if (!nowActive) {
-        throw new Error(noActiveRunToReplace(active.runId));
+    if (singleMigration) {
+      refuseNewRunAlongsideLiveRun(root, true);
+    } else {
+      const nowActive = findActiveRunForInit(root, active !== null);
+      if (nowActive && nowActive.runId !== active?.runId) {
+        return nowActive;
       }
-      deleted = deleteRunRecord(root, active.runId);
+      if (active) {
+        // Completed meanwhile (a reconcile finished it): nothing to replace.
+        if (!nowActive) {
+          throw new Error(noActiveRunToReplace(active.runId));
+        }
+        deleted = deleteRunRecord(root, active.runId);
+      }
     }
     // The snapshot must exist before run.json makes the run discoverable: a
     // crash in between must not leave an active run without its plan.
@@ -478,7 +494,7 @@ export async function runOrchestratorInit(
       emitAgentInstructions
     );
   }
-  if (deleted) {
+  if (deleted && active) {
     removeDeletedRunDir(root, active.runId);
   }
   // Checkpoint pre-existing working-tree state BEFORE run.json exists, so a
@@ -499,8 +515,7 @@ export async function runOrchestratorInit(
   // step's gitRefBefore and rules out clean retries for the whole run. A
   // failed probe counts as dirty: mistaking it for clean would let a later
   // retry-clean reset destroy the very work this flag exists to protect.
-  const checkpointFailed =
-    createCommits && getWorkingTreeStatus(root) !== 'clean';
+  const checkpointFailed = createCommits && migrateTreeStatus(root) !== 'clean';
   const branch = getGitCurrentBranch(root);
   const state: MigrateRunState = {
     formatVersion: CURRENT_RUN_STATE_FORMAT_VERSION,
@@ -524,6 +539,7 @@ export async function runOrchestratorInit(
     steps: buildSteps(sorted, finalValidation !== false),
     commits: checkpoint ? [checkpoint] : [],
     ...(checkpointFailed ? { checkpointFailed: true } : {}),
+    ...(singleMigration ? { singleMigration: true } : {}),
     analytics: { startEmitted: false, completeEmitted: false },
   };
   withRunCreationLock(root, () => {
@@ -558,9 +574,9 @@ export function runOrchestratorResume(
  * Holds the active run `runId` names and returns its state. A continue calls
  * this before the install and the agent selection: a concurrent start-fresh
  * must not delete the run meanwhile. Throws when the id names no run or a
- * finished one, and while another process holds the run: continuing would
- * open a second session over a live one. Under WASM nothing is held and no
- * holder refuses.
+ * finished one, and while another process holds the run or works on a
+ * different run: continuing would open a second session over a live one.
+ * Under WASM nothing is held and no holder refuses.
  */
 export function holdRunToContinue(
   root: string,
@@ -612,65 +628,236 @@ export function releaseRunToHandOff(root: string, runId: string): void {
   releaseRunActivity(runDir(root, runId));
 }
 
-// Reads the newest active run; null when no run is active. Uninterpretable
-// run dirs refuse a fresh start (one of them could be an active run this
-// init would compete with) but only warn when a healthy active run is found,
-// unless `refuseUninterpretable`: a start-fresh would delete that run and
-// then find only the unreadable ones. NewerRunStateFormatError propagates
-// from the read.
-function findActiveRunForInit(
+/**
+ * The active run a classic `--run-migrations` must not run over, held while
+ * the caller reports it or asks what to do; null when no run is active. Run
+ * directories that cannot be read refuse as they do for init.
+ */
+export function activeRunForClassic(
   root: string,
-  refuseUninterpretable = false
-): { runId: string; state: MigrateRunState } | null {
-  const { active, uninterpretable } = findActiveRun(root);
-  if (uninterpretable.length > 0) {
-    const noun = uninterpretable.length === 1 ? 'directory' : 'directories';
-    // A directory name is whatever is on disk and a reason quotes what it
-    // found, so neither can be trusted to stay on the line it is put on.
-    // Sanitized here rather than left to the gateway: these same lines are
-    // joined into the throw below, which leaves through handleErrors.
-    const details = uninterpretable.map(
-      (u) =>
-        `${MIGRATE_RUNS_RELATIVE_DIR}/${singleLine(u.dirName)}: ${singleLine(
-          u.reason
-        )}`
+  plannedIds: readonly string[]
+): { runId: string; facts: ExistingRunFacts } | null {
+  const active = findActiveRunForInit(root);
+  if (!active) return null;
+  // Held before the facts are read, as init's report does.
+  holdRunActivity(root, active.runId);
+  return {
+    runId: active.runId,
+    facts: collectExistingRunFacts(
+      root,
+      active.runId,
+      active.state,
+      plannedIds
+    ),
+  };
+}
+
+/**
+ * Throws when a classic start fresh could not delete the active run `runId`.
+ * Run before the commit prompt, as init does, so the user is not asked for a
+ * run that is then refused; deleteRunForStartFresh repeats the checks.
+ */
+export function checkRunForStartFresh(
+  root: string,
+  runId: string | undefined
+): void {
+  withRunCreationLock(root, () => {
+    const active = activeRunToDelete(root, runId);
+    refuseUndeletableRun(root, active.runId, active.state);
+  });
+}
+
+/**
+ * Deletes the record of the active run `runId` for a classic start fresh,
+ * under the refusals init applies before it replaces a run. The classic loop
+ * records no run of its own afterwards.
+ */
+export function deleteRunForStartFresh(root: string, runId: string): void {
+  const deleted = withRunCreationLock(root, () => {
+    activeRunToDelete(root, runId);
+    return deleteRunRecord(root, runId);
+  });
+  if (deleted) {
+    removeDeletedRunDir(root, runId);
+  }
+}
+
+// Call under the creation lock. A run that became active since the user chose
+// is refused, never deleted in place of the one they saw.
+function activeRunToDelete(
+  root: string,
+  runId: string | undefined
+): { runId: string; state: MigrateRunState } {
+  const active = findActiveRunForInit(root, true);
+  if (!active) {
+    throw new Error(noActiveRunToReplace(runId));
+  }
+  if (active.runId !== runId) {
+    throw new Error(
+      `Not starting fresh: migrate run '${active.runId}' became active while this command was starting. Re-run the command to see it.`
     );
-    if (!active || refuseUninterpretable) {
-      throw new Error(
-        [
-          `Whether a migrate run is still active could not be determined; starting a new run could re-apply migrations an unfinished run already applied.`,
-          ...details,
-          `Fix or remove the listed ${noun}, then re-run the command.`,
-        ].join('\n')
-      );
-    }
-    warnToAgent({
-      title: `Ignoring ${uninterpretable.length} migrate run ${noun} that could not be read.`,
-      bodyLines: details,
-    });
   }
   return active;
 }
 
-// A run directory without run.json but with a live activity lock is an init
-// between reserving the directory and writing run.json: the checkpoint commit
-// is in flight and no run may start alongside it. Refused at once, never
-// waited for: a git hook re-entering nx migrate during that commit would
-// otherwise wait on the process waiting for the hook. An unlocked one is the
-// remains of an init that died, which discovery ignores like any other
-// directory without run.json. Call under the creation lock.
-function refuseLiveReservation(root: string): void {
-  for (const entry of readdirSync(migrateRunsDir(root), {
-    withFileTypes: true,
-  })) {
-    if (!entry.isDirectory()) continue;
-    const dir = join(migrateRunsDir(root), entry.name);
-    if (hasRunState(dir) || !hasAnyLiveRunActivity(dir)) continue;
-    throw new Error(
-      `Another nx migrate process is starting a run (${MIGRATE_RUNS_RELATIVE_DIR}/${singleLine(
-        entry.name
-      )}). Wait for it to finish, then re-run the command.`
+// Reads the newest active run; null when no run is active. Uninterpretable
+// run dirs refuse a fresh start (one of them could be an active run this
+// invocation would compete with) but only warn when a healthy active run is
+// found, unless `refuseUninterpretable`: a start-fresh would delete that run
+// and then find only the unreadable ones. NewerRunStateFormatError propagates
+// from the read. Refuses while another process works on a run it wouldn't
+// report.
+function findActiveRunForInit(
+  root: string,
+  refuseUninterpretable = false
+): { runId: string; state: MigrateRunState } | null {
+  refuseNewRunAlongsideLiveRun(root);
+  const { active, uninterpretable } = findActiveRun(root);
+  if (uninterpretable.length > 0) {
+    if (!active || refuseUninterpretable) {
+      const noun = uninterpretable.length === 1 ? 'directory' : 'directories';
+      throw new Error(
+        [
+          `Whether a migrate run is still active could not be determined; running the plan could re-apply migrations an unfinished run already applied.`,
+          ...uninterpretableDetails(uninterpretable),
+          `Fix or remove the listed ${noun}, then re-run the command.`,
+        ].join('\n')
+      );
+    }
+    warnIgnoredRunDirs(uninterpretable);
+  }
+  return active;
+}
+
+// A directory name is whatever is on disk and a reason quotes what it found,
+// so neither can be trusted to stay on the line it is put on. Sanitized here
+// rather than left to the gateway: these lines are also joined into a throw,
+// which leaves through handleErrors.
+function uninterpretableDetails(
+  uninterpretable: UninterpretableRunDir[]
+): string[] {
+  return uninterpretable.map(
+    (u) =>
+      `${MIGRATE_RUNS_RELATIVE_DIR}/${singleLine(u.dirName)}: ${singleLine(
+        u.reason
+      )}`
+  );
+}
+
+function warnIgnoredRunDirs(uninterpretable: UninterpretableRunDir[]): void {
+  const noun = uninterpretable.length === 1 ? 'directory' : 'directories';
+  warnToAgent({
+    title: `Ignoring ${uninterpretable.length} migrate run ${noun} that could not be read.`,
+    bodyLines: uninterpretableDetails(uninterpretable),
+  });
+}
+
+/**
+ * Throws while another process works on a run that init wouldn't report: a
+ * `--run-migration` run, a run being started, or a run nx can't read. A new
+ * run would install and commit over its in-progress edits. An active
+ * `--run-migrations` run is reported instead, except to a `--run-migration`
+ * run, and records no process holds block nothing.
+ */
+export function refuseNewRunAlongsideLiveRun(
+  root: string,
+  singleMigration = false
+): void {
+  const live = findOtherLiveRuns(root).find(
+    (run) => singleMigration || !run.state || runKind(run.state) !== 'active'
+  );
+  if (live) {
+    throw liveRunRefusal(
+      singleMigration
+        ? 'Not running the migration'
+        : 'Not running the migrations',
+      live
     );
+  }
+}
+
+/**
+ * The refusals of prepareSingleMigrationRun alone, for the CLI to make before
+ * its install. Removes and warns about nothing.
+ */
+export function checkRunsForSingleMigration(root: string): void {
+  if (!existsSync(migrateRunsDir(root))) return;
+  withRunCreationLock(root, () => refuseNewRunAlongsideLiveRun(root, true));
+}
+
+/**
+ * The check every `--run-migration` run without a run id makes before it runs
+ * anything. Throws while another nx migrate process works on a run, removes
+ * `--run-migration` records no process holds, and warns about idle active
+ * runs, which do not record this migration.
+ */
+export function prepareSingleMigrationRun(root: string): void {
+  if (!existsSync(migrateRunsDir(root))) return;
+  const idleRunIds: string[] = [];
+  const uninterpretable: UninterpretableRunDir[] = [];
+  withRunCreationLock(root, () => {
+    refuseNewRunAlongsideLiveRun(root, true);
+    // No other process holds what is left.
+    for (const run of listOtherRuns(root)) {
+      if (run.starting) continue;
+      if (run.state?.singleMigration === true) {
+        removeSingleMigrationRun(root, run.dirName);
+      } else if (run.state) {
+        idleRunIds.push(run.dirName);
+      } else if (!(run.readError instanceof NewerRunStateFormatError)) {
+        // A newer nx's run is that nx's to report.
+        uninterpretable.push({
+          dirName: run.dirName,
+          reason: summarizeError(run.readError),
+        });
+      }
+    }
+  });
+  if (uninterpretable.length > 0) {
+    warnIgnoredRunDirs(uninterpretable);
+  }
+  if (idleRunIds.length > 0) {
+    const runs = idleRunIds.map((id) => `'${singleLine(id)}'`).join(', ');
+    warnToAgent({
+      title: `This migration won't be recorded into the active migrate ${
+        idleRunIds.length === 1 ? 'run' : 'runs'
+      } ${runs}.`,
+      bodyLines: [
+        idleRunIds.length === 1
+          ? 'Continuing that run may apply the migration again.'
+          : 'Continuing one of those runs may apply the migration again.',
+      ],
+    });
+  }
+}
+
+/**
+ * Removes a `--run-migration` run's record. Call under the creation lock. Kept
+ * while another process still works on the run, such as a worker the agent
+ * left running: other runs refuse alongside it, and the next
+ * `--run-migration` removes it once none does. Otherwise best effort: what is
+ * left blocks nothing.
+ */
+export function removeSingleMigrationRun(root: string, runId: string): void {
+  const dir = runDir(root, runId);
+  const path = `${MIGRATE_RUNS_RELATIVE_DIR}/${runId}`;
+  try {
+    const deletion = deleteUnheldRunRecord(root, runId);
+    if (typeof deletion === 'object') {
+      releaseRunActivity(dir);
+      warnToAgent({
+        title:
+          deletion.holders === 'unknown'
+            ? `Kept ${path}: nx cannot tell whether another nx migrate process is still working on it. Make sure none is, then remove it.`
+            : `Kept ${path}: ${describeHolders(deletion.holders)}. Other nx migrate runs refuse until it ends, and the next --run-migration removes it.`,
+      });
+      return;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  } catch (e) {
+    warnToAgent({
+      title: `Could not remove ${path}: ${summarizeError(e)}. It blocks nothing; remove it when convenient.`,
+    });
   }
 }
 
@@ -736,7 +923,7 @@ function refuseUndeletableRun(
     );
   }
   const holders = liveRunActivityPids(runDir(root, runId));
-  if (holders === 'unknown' || holders.length > 0) {
+  if (isHeld(holders)) {
     throw heldRunError('deleting', runId, holders);
   }
   const workers = liveWorkers(state);
@@ -762,18 +949,39 @@ function noActiveRunToReplace(runId: string | undefined): string {
   } is active, so there is nothing to replace. To start a run, re-run the command without --start-fresh and --run-id.`;
 }
 
-// Removes run.json under the state lock, so no reconcile or worker can start
-// against a directory about to disappear. The refusals run again on fresh
-// state: the early pass predates the prompt. False when already gone.
+// The refusals run again on fresh state: the early pass predates the prompt.
+// False when already gone.
 function deleteRunRecord(root: string, runId: string): boolean {
+  const deletion = deleteUnheldRunRecord(root, runId, (state) =>
+    refuseUndeletableRun(root, runId, state)
+  );
+  if (deletion === 'deleted') return true;
+  if (deletion === 'gone') return false;
+  throw heldRunError('deleting', runId, deletion.holders);
+}
+
+/**
+ * Removes run.json unless another process holds the run, and returns its
+ * holders instead. Call under the creation lock, which every claim takes, so
+ * no process starts holding the run between the check and the removal. The
+ * state lock keeps a reconcile or worker from starting against a directory
+ * about to disappear. `refuse` sees the state read under it.
+ */
+function deleteUnheldRunRecord(
+  root: string,
+  runId: string,
+  refuse?: (state: MigrateRunState) => void
+): 'deleted' | 'gone' | { holders: number[] | 'unknown' } {
   const dir = runDir(root, runId);
   return withRunStateLock(dir, () => {
-    if (!hasRunState(dir)) return false;
-    refuseUndeletableRun(root, runId, readRunState(dir));
-    // The hold's lock file is inside the directory removeDeletedRunDir removes.
+    if (!hasRunState(dir)) return 'gone';
+    refuse?.(readRunState(dir));
+    const holders = liveRunActivityPids(dir);
+    if (isHeld(holders)) return { holders };
+    // The hold's lock file is inside the directory removed afterwards.
     releaseRunActivity(dir);
     rmSync(join(dir, RUN_STATE_FILE_NAME), { force: true });
-    return true;
+    return 'deleted';
   });
 }
 
@@ -883,7 +1091,7 @@ function ensureCheckpoint(
     // The retried checkpoint captured everything, so clean retries are safe
     // again. Only a verified-clean tree clears the flag: a failed probe proves
     // nothing was captured.
-    const cleared = getWorkingTreeStatus(root) === 'clean';
+    const cleared = migrateTreeStatus(root) === 'clean';
     if (!checkpoint && !cleared) return state;
     return updateRunState(dir, (fresh) => {
       // Re-check both guards on the fresh state: a concurrent reconcile may
@@ -918,7 +1126,7 @@ function checkpointEntry(
 ): MigrateCommitLedgerEntry | null {
   // Skip only on a verified-clean tree; on a failed probe the commit attempt
   // below re-probes and may succeed once the transient failure passes.
-  if (getWorkingTreeStatus(root) === 'clean') {
+  if (migrateTreeStatus(root) === 'clean') {
     return null;
   }
   commitCheckpointBeforeMigrations(root, commitPrefix);
@@ -944,7 +1152,10 @@ function finishInit(
   runbook?: string
 ): OrchestratorInitResult {
   let current = state;
-  if (!current.analytics.startEmitted) {
+  if (
+    reportsOrchestratorAnalytics(current) &&
+    !current.analytics.startEmitted
+  ) {
     // Claim the watermark on the fresh state first: of two concurrent inits
     // exactly one flips it, and only that one reports.
     let claimed = false;
@@ -965,7 +1176,7 @@ function finishInit(
       });
     }
   }
-  if (origin === 'resumed') {
+  if (origin === 'resumed' && reportsOrchestratorAnalytics(current)) {
     reportMigrateOrchestratorResume(runTallies(current));
   }
   const content = runbook ?? ensureRunbook(root, dir, runId, current);
@@ -1098,6 +1309,7 @@ function runbookContext(
     // The pass guidance follows the plan: an opted-out run, or one recorded
     // before the pass existed, has no pass step to dispense.
     finalValidation: state.steps.some((s) => s.kind === 'final-validation'),
+    singleMigration: state.singleMigration === true,
   };
 }
 
@@ -1184,7 +1396,7 @@ export async function runOrchestratorReconcile(
         scope
       );
       if (result.kind === 'error') {
-        emitError(root, runId, result.reason);
+        emitError(root, runId, state, result.reason);
         return; // no transition was written
       }
       const target = result.targetStep;
@@ -1205,10 +1417,10 @@ export async function runOrchestratorReconcile(
           scope
         );
         if (outcome.kind === 'refused') {
-          emitError(root, runId, outcome.reason);
+          emitError(root, runId, state, outcome.reason);
           return;
         }
-        warnAboutGiveUp(target, outcome);
+        warnAboutGiveUp(target, outcome, commitFailureRecovery(state));
         if (target.installFailed === true) warnInstallLeftToUser(root, target);
         // Settled already; the dispense refuses a tree still held.
         scope.lease?.release();
@@ -1243,8 +1455,7 @@ export async function runOrchestratorReconcile(
         // generatorCompletedAtAttempt bound is the correctness gate.
         if (
           stepAction === 'retry-clean' &&
-          result.state.steps.find((s) => s.id === target.id)
-            .generatorCompleted !== true
+          requireStep(result.state, target.id).generatorCompleted !== true
         ) {
           removeAgentWorkPayloads(dir, target.id, target.attempt);
         }
@@ -1305,6 +1516,7 @@ export async function runOrchestratorReconcile(
         emitError(
           root,
           runId,
+          state,
           entry?.kind === 'landed' && entry.sha
             ? `${freshRejection} Note: this action's commit ${entry.sha} had already landed and stays in history; resolve the step against the tree as it stands now.`
             : freshRejection
@@ -1321,7 +1533,6 @@ export async function runOrchestratorReconcile(
       ) {
         warnInstallLeftToUser(root, target);
       }
-      state = written;
     } finally {
       scope.lease?.release();
     }
@@ -1371,7 +1582,7 @@ async function foldHandoffs(
   // snapshot while every status read comes from `current`: each iteration can
   // have advanced the run.
   for (const { id } of state.steps) {
-    const step = current.steps.find((s) => s.id === id);
+    const step = requireStep(current, id);
     if (step.status !== 'awaiting-prompt-outcome') continue;
     const result = readStepHandoff(dir, step.id);
     if (!result.ok) continue; // still awaiting; the dispense asks to settle it
@@ -1400,10 +1611,7 @@ async function foldHandoffs(
       if (applied.kind === 'error') return;
       // A corrupt receipt refuses the fold here, before the commit below
       // could land unrecorded.
-      commitReceipt(
-        fresh,
-        fresh.steps.find((s) => s.id === step.id)
-      );
+      commitReceipt(fresh, requireStep(fresh, step.id));
       const issues = parseHandoffIssues(result.handoff.extras, fresh, step);
       if (issues.ok !== true) return;
       try {
@@ -1475,7 +1683,7 @@ async function foldHandoffs(
         // takes them, stamped at its index.
         const receipt = commitReceipt(
           applied.state,
-          applied.state.steps.find((s) => s.id === step.id)
+          requireStep(applied.state, step.id)
         );
         const carrier = entry && !recorded ? undefined : receipt;
         const application = applyReportedIssues(
@@ -1617,7 +1825,7 @@ async function retainedTreeSideEffects(
     scope
   );
   const entry =
-    state.createCommits && getWorkingTreeStatus(root) !== 'clean'
+    state.createCommits && migrateTreeStatus(root) !== 'clean'
       ? { kind: 'failed' as const, stepIds: [step.id] }
       : null;
   return { entry, installFailed };
@@ -1698,7 +1906,7 @@ function detectDeaths(dir: string, state: MigrateRunState): MigrateRunState {
   // As in foldHandoffs: ids from the caller's snapshot, statuses from
   // `current`, so an earlier iteration's write is visible to the next.
   for (const { id } of state.steps) {
-    const step = current.steps.find((s) => s.id === id);
+    const step = requireStep(current, id);
     if (step.status !== 'running') continue;
     if (step.pid === undefined || isPidAlive(step.pid)) continue;
     // markDied re-validates against fresh disk state, on the attempt and pid
@@ -1811,7 +2019,7 @@ async function applyReconcileStepAction(
     // Only the tree can say whether the reset left it clean. Anything else is
     // refused: accepting would rearm a step whose next attempt reruns the
     // generator over the previous attempt's output.
-    if (getWorkingTreeStatus(root) !== 'clean') {
+    if (migrateTreeStatus(root) !== 'clean') {
       return {
         kind: 'error',
         reason: `Cannot apply action 'retry-clean' to step '${step.id}': the working tree is not verifiably clean after the reset to ${step.gitRefBefore}. Inspect it with \`git status\`, then re-run it. ${fallback}`,
@@ -1851,7 +2059,7 @@ async function applyReconcileStepAction(
         reason: `Cannot apply action 'unresolved' to step '${step.id}': the reset to ${step.gitRefBefore} failed: ${e instanceof Error ? e.message : String(e)}`,
       };
     }
-    if (getWorkingTreeStatus(root) !== 'clean') {
+    if (migrateTreeStatus(root) !== 'clean') {
       return {
         kind: 'error',
         reason: `Cannot apply action 'unresolved' to step '${step.id}': the working tree is not verifiably clean after the reset to ${step.gitRefBefore}. Inspect it with \`git status\`, then re-run it.`,
@@ -2017,6 +2225,7 @@ async function commitForStep(
     (id) => id !== step.id
   );
   const skipInstall = state.skipInstall === true;
+  const recovery = commitFailureRecovery(state);
   let commit: BrokeredCommit;
   try {
     commit = await commitStepTree(
@@ -2037,7 +2246,8 @@ async function commitForStep(
               skipInstall,
               reconcileCommand(root, state.runId)
             ),
-          stepsToPendingMigrations(state, absorbedStepIds)
+          stepsToPendingMigrations(state, absorbedStepIds),
+          recovery
         ),
       scope,
       commitAs
@@ -2056,14 +2266,14 @@ async function commitForStep(
     // reports through result.status. The debt cannot stand in for the install
     // failure, since a later commit absorbing this diff clears the debt while
     // the dependencies are still missing.
-    warnCommitFailed(name, e);
+    warnCommitFailed(name, recovery, e);
     return {
       entry: { kind: 'failed', stepIds: [step.id] },
       installFailed: true,
     };
   }
   if (commit.result.status === 'failed') {
-    warnCommitFailed(name);
+    warnCommitFailed(name, recovery);
   }
   return {
     entry: commitResultToLedgerEntry(
@@ -2108,7 +2318,7 @@ function advanceAndDispense(root: string, dir: string, runId: string): void {
   }
   switch (step.status) {
     case 'pending':
-      dispenseNextStep(root, dir, runId, state, step, noProgress);
+      dispenseNextStep(root, dir, runId, step, noProgress);
       break;
     case 'dispensed':
       // Re-entry before the worker advanced the step; re-emit its command.
@@ -2188,7 +2398,7 @@ function trackNoProgress(
       return null;
     }
   }
-  let streak: MigrateRunNoProgress;
+  let streak: MigrateRunNoProgress | undefined;
   updateRunState(dir, (fresh) => {
     const fingerprint = responseFingerprint(fresh);
     const prev = fresh.noProgress;
@@ -2202,6 +2412,7 @@ function trackNoProgress(
           };
     return { ...fresh, noProgress: streak };
   });
+  if (!streak) throw new Error('The no-progress streak was not recorded.');
   return streak.consecutiveCount >= NO_PROGRESS_THRESHOLD ? streak : null;
 }
 
@@ -2209,18 +2420,13 @@ function dispenseNextStep(
   root: string,
   dir: string,
   runId: string,
-  state: MigrateRunState,
   step: MigrateStep,
   noProgress: MigrateRunNoProgress | null
 ): void {
   // Read the pre-step baselines (git and package.json reads) before the
   // lock; the dispense transition and the baselines then apply to the fresh
   // state in one write.
-  const baselines: DispenseBaselines = {
-    gitRefBefore: getLatestCommitSha(root) ?? undefined,
-    treeCleanAtDispense: getWorkingTreeStatus(root) === 'clean',
-    depsHashAtDispense: depsHash(root),
-  };
+  const baselines = readDispenseBaselines(root);
   let advancedElsewhere = false;
   let held: MigrateTreeOperation | undefined;
   const current = updateRunState(dir, (fresh) => {
@@ -2249,11 +2455,13 @@ function dispenseNextStep(
     emitHeld(root, runId, current, step, held, noProgress);
     return;
   }
-  const dispensed = current.steps.find((s) => s.id === step.id);
-  reportMigrateOrchestratorStepDispensed({
-    attempt: dispensed.attempt,
-    ordinal: runTallies(current).dispenseCount,
-  });
+  const dispensed = requireStep(current, step.id);
+  if (reportsOrchestratorAnalytics(current)) {
+    reportMigrateOrchestratorStepDispensed({
+      attempt: dispensed.attempt,
+      ordinal: runTallies(current).dispenseCount,
+    });
+  }
   switch (dispensed.kind) {
     case 'migration':
       emitNextStep(root, runId, current, dispensed, noProgress);
@@ -2266,6 +2474,31 @@ function dispenseNextStep(
       throw new Error(`Unrecognized step: ${JSON.stringify(exhaustive)}`);
     }
   }
+}
+
+function readDispenseBaselines(root: string): DispenseBaselines {
+  return {
+    gitRefBefore: getLatestCommitSha(root) ?? undefined,
+    treeCleanAtDispense: migrateTreeStatus(root) === 'clean',
+    depsHashAtDispense: depsHash(root),
+  };
+}
+
+/**
+ * Dispenses a `--run-migration` run's step without a response: the parent
+ * runs the step's first attempt itself, and an agent it starts afterwards
+ * gets the step from the "next" command.
+ */
+export function dispenseSingleMigrationStep(root: string, runId: string): void {
+  const baselines = readDispenseBaselines(root);
+  updateRunState(runDir(root, runId), (fresh) => {
+    const [step] = fresh.steps;
+    return setDispenseBaselines(
+      applyEventOrThrow(fresh, dispenseEvent(step)),
+      step.id,
+      baselines
+    );
+  });
 }
 
 function dispenseEvent(step: MigrateStep): StepEvent {
@@ -2382,7 +2615,7 @@ function emitRetryFailed(
     lines.push(
       `  retry-clean: reset the tree to ${
         step.gitRefBefore ?? 'the pre-migration ref'
-      } (discarding its uncommitted tracked changes and the untracked files git does not ignore, ${MIGRATE_RUNS_RELATIVE_DIR} kept) and retry from that clean state by running: ${reconcileCommand(
+      } (discarding its uncommitted tracked changes and the untracked files git does not ignore, keeping ${KEPT_OWNED_PATHS}) and retry from that clean state by running: ${reconcileCommand(
         root,
         runId,
         'retry-clean'
@@ -2595,7 +2828,7 @@ function assessPreMarkerRetry(
       } this migration started from, so the failed attempt's changes may already be committed and rerunning the generator could apply them twice.`,
     };
   }
-  if (getWorkingTreeStatus(root) !== 'clean') {
+  if (migrateTreeStatus(root) !== 'clean') {
     return {
       kind: 'unsafe',
       reason: `the working tree is not verifiably clean, and the failed attempt may have written to it before failing; rerunning the generator over those changes could apply them twice.`,
@@ -2605,7 +2838,7 @@ function assessPreMarkerRetry(
 }
 
 // Whichever attempt landed it, the commit is this migration's result.
-function lastCoveringLandedEntry(
+export function lastCoveringLandedEntry(
   state: MigrateRunState,
   step: MigrateStep
 ): MigrateCommitLedgerEntry | null {
@@ -2623,12 +2856,15 @@ function unresolvedOptionLine(
   resetTree: boolean
 ): string {
   const command = reconcileCommand(root, runId, 'unresolved');
-  const recorded = `The failure is recorded as a run issue and listed in the completion report.`;
+  const recorded =
+    state.singleMigration === true
+      ? `The failure is listed in the completion report.`
+      : `The failure is recorded as a run issue and listed in the completion report.`;
   const noun = stepNoun(step);
   if (resetTree) {
     return `  unresolved: give up on this ${noun}, resetting the tree to ${
       step.gitRefBefore ?? 'the pre-migration ref'
-    } (discarding what the failed attempt left, ${MIGRATE_RUNS_RELATIVE_DIR} kept), then run: ${command}. ${recorded}`;
+    } (discarding what the failed attempt left, keeping ${KEPT_OWNED_PATHS}), then run: ${command}. ${recorded}`;
   }
   if (state.createCommits) {
     return `  unresolved: give up on this ${noun}; its partial changes are committed under its name, marked unresolved, and the run moves on. Then run: ${command}. ${recorded}`;
@@ -2675,7 +2911,7 @@ function emitDied(
     options.push(
       `  retry-clean: reset the tree to ${
         ref ?? 'the pre-migration ref'
-      } (discarding its uncommitted tracked changes and the untracked files git does not ignore, ${MIGRATE_RUNS_RELATIVE_DIR} kept) and retry from that clean state by running: ${reconcileCommand(
+      } (discarding its uncommitted tracked changes and the untracked files git does not ignore, keeping ${KEPT_OWNED_PATHS}) and retry from that clean state by running: ${reconcileCommand(
         root,
         runId,
         'retry-clean'
@@ -2790,7 +3026,7 @@ function emitStillRunning(
     held !== undefined && held.pid !== step.pid
       ? treeOperationLabel(held)
       : undefined;
-  if (parentOperation) {
+  if (parentOperation && held) {
     lines.push(
       `The nx process ${held.pid} is running ${parentOperation} for it; killing the worker does not stop that, and the step can be classified as died only once it finishes.`
     );
@@ -3031,9 +3267,8 @@ function planPromptPath(
   return null;
 }
 
-// Wording mirrors the classic runner's ambiguous-outcome cause lines. A
-// readable handoff whose issue report is invalid is a rejection too: the fold
-// refused to consume it, and only this response can tell the agent why.
+// A readable handoff whose issue report is invalid is a rejection too: the
+// fold refused to consume it, and only this response can tell the agent why.
 function describeRejectedHandoff(
   dir: string,
   state: MigrateRunState,
@@ -3090,7 +3325,12 @@ function describeRejectedHandoff(
 // to the request, and it carries the reconcile command to run next. A non-zero
 // exit would tell the driving agent that reconcile itself crashed, and it
 // would stop reading for the correction it is being handed.
-function emitError(root: string, runId: string, reason: string): void {
+function emitError(
+  root: string,
+  runId: string,
+  state: MigrateRunState,
+  reason: string
+): void {
   // A rejected action is an active response like any dispense, so it carries
   // the runbook footer: the master receiving it may have just lost its
   // context. One sanitized array feeds both outputs, as in emit().
@@ -3103,7 +3343,9 @@ function emitError(root: string, runId: string, reason: string): void {
     next: reconcileCommand(root, runId),
     instructions: lines.join('\n'),
   });
-  reportMigrateOrchestratorDispense({ action: 'error', attempt: 0 });
+  if (reportsOrchestratorAnalytics(state)) {
+    reportMigrateOrchestratorDispense({ action: 'error', attempt: 0 });
+  }
 }
 
 /**
@@ -3122,7 +3364,7 @@ export function completionWarnings(
   // "may remain".
   const debtStepIds = uncoveredFailedStepIds(state);
   const uncommitted =
-    debtStepIds.length > 0 && getWorkingTreeStatus(root) !== 'clean'
+    debtStepIds.length > 0 && migrateTreeStatus(root) !== 'clean'
       ? state.steps.filter((s) => debtStepIds.includes(s.id))
       : [];
   const uninstalled = state.steps.filter((s) => s.installFailed);
@@ -3180,7 +3422,7 @@ function completeRun(
       };
     });
   }
-  if (shouldEmit) {
+  if (shouldEmit && reportsOrchestratorAnalytics(current)) {
     reportMigrateOrchestratorComplete(runTallies(current));
   }
 
@@ -3239,11 +3481,19 @@ function emit(
     ...rest,
     ...(lines ? { instructions: lines.join('\n') } : {}),
   });
-  reportMigrateOrchestratorDispense({
-    action: effectiveAction,
-    attempt: step.attempt,
-    ordinal: runTallies(state).dispenseCount,
-  });
+  if (reportsOrchestratorAnalytics(state)) {
+    reportMigrateOrchestratorDispense({
+      action: effectiveAction,
+      attempt: step.attempt,
+      ordinal: runTallies(state).dispenseCount,
+    });
+  }
+}
+
+// A `--run-migration` run reports its own events, so only `--run-migrations`
+// runs report orchestrator events.
+function reportsOrchestratorAnalytics(state: MigrateRunState): boolean {
+  return state.singleMigration !== true;
 }
 
 function noProgressLines(
@@ -3390,17 +3640,30 @@ function removeHandoff(dir: string, stepId: string): void {
   }
 }
 
+const KEPT_OWNED_PATHS = `${MIGRATE_OWNED_PATHS.slice(0, -1).join(', ')} and ${
+  MIGRATE_OWNED_PATHS[MIGRATE_OWNED_PATHS.length - 1]
+}`;
+
 // null means the probe itself failed; the death dispense renders that as
 // '(unknown)', because '(clean)' would invite a retry-clean reset over
 // evidence that was never gathered (getWorkingTreeStatus's contract).
 function dirtyTreeSummary(root: string): string | null {
   try {
-    return execSync('git status --porcelain', {
-      encoding: 'utf8',
-      cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    }).trim();
+    return execFileSync(
+      'git',
+      [
+        'status',
+        '--porcelain',
+        '--',
+        ...migrateCommitExcludes(root).map((path) => `:(exclude)${path}`),
+      ],
+      {
+        encoding: 'utf8',
+        cwd: root,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      }
+    ).trim();
   } catch {
     return null;
   }

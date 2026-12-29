@@ -6,11 +6,9 @@ import {
   readNxJson,
   type Tree,
 } from '@nx/devkit';
-import {
-  expressVersion,
-  httpProxyMiddlewareVersion,
-  nxVersion,
-} from '../../utils/versions';
+import { expressVersion, nxVersion } from '../../utils/versions';
+
+const httpProxyMiddlewareVersion = '^3.0.5';
 
 const moduleFederationExecutors = new Set([
   '@nx/react:module-federation-dev-server',
@@ -48,7 +46,9 @@ export default async function addOptionalModuleFederationPackages(tree: Tree) {
 
   for (const [, project] of projects) {
     for (const target of Object.values(project.targets ?? {})) {
-      needsModuleFederation ||= moduleFederationExecutors.has(target.executor);
+      needsModuleFederation ||=
+        target.executor !== undefined &&
+        moduleFederationExecutors.has(target.executor);
       needsStaticServer ||= target.executor === staticServerExecutor;
     }
 

@@ -19,7 +19,6 @@ export async function addRsbuild(tree: Tree, options: NormalizedSchema) {
   }: typeof import('@nx/rsbuild/generators') = require('@nx/rsbuild/generators');
   const initTask = await initGenerator(tree, {
     skipPackageJson: options.skipPackageJson,
-    addPlugin: true,
     skipFormat: true,
   });
   tasks.push(initTask);
@@ -39,7 +38,9 @@ export async function addRsbuild(tree: Tree, options: NormalizedSchema) {
     versions,
   }: typeof import('@nx/rsbuild/config-utils') = require('@nx/rsbuild/config-utils');
 
-  const deps = { '@rsbuild/plugin-vue': versions.rsbuildPluginVueVersion };
+  const deps: Record<string, string> = {
+    '@rsbuild/plugin-vue': versions.rsbuildPluginVueVersion,
+  };
 
   const pathToConfigFile = joinPathFragments(
     options.appProjectRoot,

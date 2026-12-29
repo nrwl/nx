@@ -202,6 +202,21 @@ describe('migrate-ui-api git invocations', () => {
       return migrationsJson['nx-console'].completedMigrations[migration.id];
     }
 
+    it('does not reset on undo after a run that left its changes uncommitted', async () => {
+      const record = await run(generatorOnly, {});
+      execFileSyncMock.mockClear();
+      const metadata: MigrationsJsonMetadata = {
+        completedMigrations: { [generatorOnly.id]: record },
+      };
+
+      undoMigration('/workspace', generatorOnly.id)(metadata);
+
+      expect(execFileSyncMock).not.toHaveBeenCalled();
+      expect(metadata.completedMigrations?.[generatorOnly.id]).toEqual({
+        type: 'skipped',
+      });
+    });
+
     it('marks a waived hybrid as acknowledged so the UI does not wait on a prompt nobody owes', async () => {
       const record = await run(hybrid, { skipAgentic: true });
 

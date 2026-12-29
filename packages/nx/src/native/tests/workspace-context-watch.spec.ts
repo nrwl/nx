@@ -58,7 +58,9 @@ describe('WorkspaceContext with its own watcher', () => {
 
   it('keeps its files current from its own watcher', async () => {
     writeFileSync(join(workspace, 'a.ts'), 'a');
-    context = new WorkspaceContext(workspace, cacheDir, { watch: true });
+    context = new WorkspaceContext(workspace, cacheDir, undefined, {
+      watch: true,
+    });
     expect(names()).toEqual(['a.ts']);
     const scanned = context.changeSeq();
 
@@ -78,7 +80,9 @@ describe('WorkspaceContext with its own watcher', () => {
 
   it('reports a write made right after construction, during the scan', async () => {
     writeFileSync(join(workspace, 'seed.ts'), 'x');
-    context = new WorkspaceContext(workspace, cacheDir, { watch: true });
+    context = new WorkspaceContext(workspace, cacheDir, undefined, {
+      watch: true,
+    });
     writeFileSync(join(workspace, 'boot.ts'), 'x');
     await eventually('a write during the boot scan went missing', () =>
       names().includes('boot.ts')
@@ -87,7 +91,9 @@ describe('WorkspaceContext with its own watcher', () => {
 
   it('settles a write made just before the call and hands the batch back once', async () => {
     writeFileSync(join(workspace, 'a.ts'), 'v0');
-    context = new WorkspaceContext(workspace, cacheDir, { watch: true });
+    context = new WorkspaceContext(workspace, cacheDir, undefined, {
+      watch: true,
+    });
     context.allFileData();
 
     const heard: ChangeBatch[] = [];
@@ -120,7 +126,9 @@ describe('WorkspaceContext with its own watcher', () => {
   it('delivers every event to the stream but applies only what a walk would keep', async () => {
     writeFileSync(join(workspace, '.gitignore'), 'dist/\n');
     writeFileSync(join(workspace, 'a.ts'), 'a');
-    context = new WorkspaceContext(workspace, cacheDir, { watch: true });
+    context = new WorkspaceContext(workspace, cacheDir, undefined, {
+      watch: true,
+    });
     expect(names()).toEqual(['.gitignore', 'a.ts']);
     const scanned = context.changeSeq();
 

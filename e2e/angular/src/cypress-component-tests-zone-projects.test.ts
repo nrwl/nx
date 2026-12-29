@@ -1,4 +1,9 @@
-import { runCLI, shouldRunCypressTests } from '@nx/e2e-utils';
+import {
+  configureCypressComponentTesting,
+  runCLI,
+  cypressTaskEnv,
+  shouldRunCypressTests,
+} from '@nx/e2e-utils';
 import {
   setupCypressComponentTests,
   cleanupCypressComponentTests,
@@ -21,9 +26,14 @@ describe('Angular Cypress Component Tests - Zone.js projects', () => {
       `generate @nx/angular:cypress-component-configuration --project=${appName} --generate-tests --no-interactive`
     );
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${appName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `${appName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${appName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   }, 300_000);
 
@@ -34,9 +44,14 @@ describe('Angular Cypress Component Tests - Zone.js projects', () => {
       `generate @nx/angular:cypress-component-configuration --project=${usedInAppLibName} --generate-tests --no-interactive`
     );
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${usedInAppLibName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `${usedInAppLibName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${usedInAppLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   }, 300_000);
 });

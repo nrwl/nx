@@ -24,7 +24,6 @@ function getCiCommands(ci: Schema['ci']): Command[] {
         {
           command: `./nx affected --base=$NX_BASE --head=$NX_HEAD -t build`,
         },
-        getNxCloudFixCiCommand(),
       ];
     }
     default: {
@@ -33,31 +32,19 @@ function getCiCommands(ci: Schema['ci']): Command[] {
           comments: [NX_AFFECTED_COMMENT],
           command: `./nx affected -t build`,
         },
-        getNxCloudFixCiCommand(),
       ];
     }
   }
 }
 
-function getNxCloudFixCiCommand(): Command {
-  return {
-    comments: [
-      `Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci`,
-    ],
-    command: `./nx fix-ci`,
-    alwaysRun: true,
-  };
-}
-
 export type Command = {
   command?: string;
   comments?: string[];
-  alwaysRun?: boolean;
 };
 
 export interface Schema {
   name: string;
-  ci: 'github' | 'circleci';
+  ci: 'github' | 'circleci' | 'nx-cloud';
   /**
    * Custom commands to run in the CI workflow.
    * If not provided, default commands will be generated based on the CI provider.
@@ -87,9 +74,10 @@ function getTemplateData(tree: Tree, options: Schema): Substitutes {
     options.name
   );
 
+  const nxJson = readNxJson(tree) ?? {};
   let nxCloudHost: string = 'nx.app';
   try {
-    const nxCloudUrl = getNxCloudUrl(readNxJson(tree));
+    const nxCloudUrl = getNxCloudUrl(nxJson);
     nxCloudHost = new URL(nxCloudUrl).host;
   } catch {}
 
@@ -97,7 +85,7 @@ function getTemplateData(tree: Tree, options: Schema): Substitutes {
 
   const commands = options.commands ?? getCiCommands(options.ci);
 
-  const connectedToCloud = isNxCloudUsed(readNxJson(tree));
+  const connectedToCloud = isNxCloudUsed(nxJson);
 
   return {
     workflowName,

@@ -221,7 +221,7 @@ describe('Maven Analyzer', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform });
 
       const [binary, , options] = (safeSpawn as Mock).mock.calls[0];
-      expect(binary).toBe('mvnw.cmd');
+      expect(binary).toBe('.\\mvnw.cmd');
       expect(options.shell).toBeFalsy();
     });
 

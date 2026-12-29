@@ -16,7 +16,7 @@ import { FileBuffer } from '@angular-devkit/core/src/virtual-fs/host/interface';
 // Importing @angular-devkit/architect here will cause issues importing this file without @angular-devkit/architect installed
 
 import type { Architect, Target } from '@angular-devkit/architect';
-import type { NodeModulesBuilderInfo } from '@angular-devkit/architect/node/node-modules-architect-host';
+import type { NodeModulesBuilderInfo } from '@angular-devkit/architect/node';
 
 import * as pc from 'picocolors';
 import { Stats } from 'fs';
@@ -94,13 +94,9 @@ function getProjectGraph(): Promise<ProjectGraph> {
 }
 
 function getUndefinedDefaultsTransform(isAngularBuild: boolean) {
-  // `addUndefinedObjectDefaults` was introduced in @angular-devkit/core v20.
-  // `@nx/angular` supports Angular >=19, so fall back to `addUndefinedDefaults`
-  // when the object-specific transform is unavailable.
-  if (isAngularBuild && schema.transforms.addUndefinedObjectDefaults) {
-    return schema.transforms.addUndefinedObjectDefaults;
-  }
-  return schema.transforms.addUndefinedDefaults;
+  return isAngularBuild
+    ? schema.transforms.addUndefinedObjectDefaults
+    : schema.transforms.addUndefinedDefaults;
 }
 
 export async function createBuilderContext(
@@ -161,41 +157,69 @@ export async function createBuilderContext(
       architect['_scheduler'].schedule('..getProjectMetadata', target).output
     );
 
-  const getBuilderNameForTarget = (target: Target | string) => {
-    if (typeof target === 'string') {
-      return Promise.resolve(
-        context.projectGraph.nodes[context.projectName].data.targets[target]
-          .executor
+  const { projectName, targetName } = context;
+  if (projectName === undefined || targetName === undefined) {
+    throw new Error(
+      'Angular Devkit builders can only run as a target of a project'
+    );
+  }
+
+  const getTargetConfiguration = (projectName: string, targetName: string) => {
+    const targetConfiguration =
+      context.projectGraph.nodes[projectName].data.targets?.[targetName];
+    if (!targetConfiguration) {
+      throw new Error(
+        `Cannot find target '${targetName}' for project '${projectName}'`
       );
     }
-    return Promise.resolve(
-      context.projectGraph.nodes[target.project].data.targets[target.target]
-        .executor
-    );
+    return targetConfiguration;
+  };
+
+  const getBuilderNameForTarget = (target: Target | string) => {
+    const { project, target: targetName } =
+      typeof target === 'string' ? { project: projectName, target } : target;
+    const { executor } = getTargetConfiguration(project, targetName);
+    if (!executor) {
+      throw new Error(
+        `Cannot find the builder for the target '${targetName}' of project '${project}'`
+      );
+    }
+    return Promise.resolve(executor);
   };
 
   const getTargetOptions = (target: Target | string) => {
     if (typeof target === 'string') {
       return Promise.resolve({
-        ...context.projectGraph.nodes[context.projectName].data.targets[target]
-          .options,
+        ...getTargetConfiguration(projectName, target).options,
       });
     }
 
+    const targetConfiguration = getTargetConfiguration(
+      target.project,
+      target.target
+    );
+    const { configurations } = targetConfiguration;
+    if (!configurations) {
+      throw new Error(
+        `Cannot find configurations for target '${target.target}' of project '${target.project}'`
+      );
+    }
     return Promise.resolve({
-      ...context.projectGraph.nodes[target.project].data.targets[target.target]
-        .options,
-      ...context.projectGraph.nodes[target.project].data.targets[target.target]
-        .configurations[target.configuration],
+      ...targetConfiguration.options,
+      ...(target.configuration !== undefined
+        ? configurations[target.configuration]
+        : undefined),
     });
   };
 
   const builderContext: import('@angular-devkit/architect').BuilderContext = {
     workspaceRoot: context.root,
     target: {
-      project: context.projectName,
-      target: context.targetName,
-      configuration: context.configurationName,
+      project: projectName,
+      target: targetName,
+      ...(context.configurationName !== undefined && {
+        configuration: context.configurationName,
+      }),
     },
     builder: {
       ...builderInfo,
@@ -204,7 +228,8 @@ export async function createBuilderContext(
     id: 1,
     currentDirectory: process.cwd(),
     scheduleTarget: (...args) => architect.scheduleTarget(...args),
-    scheduleBuilder: (...args) => architect.scheduleBuilder(...args),
+    scheduleBuilder: (builderName, options = {}, scheduleOptions) =>
+      architect.scheduleBuilder(builderName, options, scheduleOptions),
     addTeardown(teardown: () => Promise<void> | void) {
       // No-op as Nx doesn't require an implementation of this function
       return;
@@ -260,12 +285,13 @@ export async function scheduleTarget(
   if (!project) {
     throw new Error(`Cannot find project '${opts.project}' in the workspace`);
   }
-  if (!project.targets?.get(opts.target)) {
+  const target = project.targets?.get(opts.target);
+  if (!target) {
     throw new Error(
       `Cannot find target '${opts.target}' for project '${opts.project}'`
     );
   }
-  const builderName = project.targets.get(opts.target).builder;
+  const builderName = target.builder;
   if (!builderName) {
     throw new Error(
       `Cannot find the builder for the target '${opts.target}' of project '${opts.project}'`
@@ -294,7 +320,7 @@ export async function scheduleTarget(
     { logger }
   );
 
-  let lastOutputError: string;
+  let lastOutputError: string | undefined;
   return run.output.pipe(
     tap(
       (output) =>
@@ -308,7 +334,7 @@ export async function scheduleTarget(
 }
 
 function createNodeModulesEngineHost(
-  resolvePaths: string[],
+  resolvePaths: string[] | undefined,
   projects: Record<string, ProjectConfiguration>
 ): import('@angular-devkit/schematics/tools').NodeModulesEngineHost {
   const NodeModulesEngineHost = require('@angular-devkit/schematics/tools')
@@ -333,14 +359,15 @@ function createNodeModulesEngineHost(
           path: packageJsonPath,
         } = readPluginPackageJson(name, projects, paths);
 
-        if (!schematics && !generators) {
+        const collectionFile = schematics ?? generators;
+        if ((!schematics && !generators) || collectionFile === undefined) {
           throw new Error(
             `The "${name}" package does not support Nx generators or Angular Devkit schematics.`
           );
         }
 
         collectionFilePath = require.resolve(
-          join(dirname(packageJsonPath), schematics ?? generators)
+          join(dirname(packageJsonPath), collectionFile)
         );
       }
 
@@ -396,7 +423,6 @@ function getCollection(workflow: any, name: string) {
 }
 
 async function createRecorder(
-  host: NxScopedHost,
   record: {
     loggingQueue: string[];
     // Optional sink — only the migration path populates it; other callers
@@ -438,8 +464,7 @@ async function createRecorder(
         `${pc.blue('RENAME')} ${eventPath} => ${event.to}`
       );
       // Surface as DELETE source + CREATE destination so downstream consumers
-      // (e.g. the agentic validation prompt's `<files_changed>` block) see
-      // both endpoints.
+      // see both endpoints.
       const toPath = event.to.startsWith('/') ? event.to.slice(1) : event.to;
       record.changes?.push({ type: 'DELETE', path: eventPath, content: null });
       record.changes?.push(emptyFileChange('CREATE', toPath));
@@ -458,7 +483,6 @@ function emptyFileChange(
 }
 
 async function runSchematic(
-  host: NxScopedHost,
   root: string,
   workflow: import('@angular-devkit/schematics/tools').NodeWorkflow,
   logger: logging.Logger,
@@ -475,7 +499,7 @@ async function runSchematic(
     error: false,
   };
   workflow.reporter.subscribe(
-    recorder || (await createRecorder(host, record, logger))
+    recorder || (await createRecorder(record, logger))
   );
 
   try {
@@ -591,7 +615,7 @@ export class NxScopedHost extends virtualFs.ScopedHost<any> {
             ? Object.keys(existingAngularJson.projects)
             : [];
           const projects = configV2.projects;
-          const allObservables = [];
+          const allObservables: Observable<void>[] = [];
           Object.keys(projects).forEach((projectName) => {
             if (!projectsInAngularJson.includes(projectName)) {
               // Restore tokens in options if they were present before
@@ -641,9 +665,13 @@ export class NxScopedHost extends virtualFs.ScopedHost<any> {
                 {
                   root,
                   exists: () => true,
-                  write: (path: string, content) => {
+                  write: (path: string, content: string) => {
                     if (existingConfig.projects[projectName]) {
-                      const updatedContent = this.mergeProjectConfiguration(
+                      const updatedContent:
+                        | (Omit<AngularProjectConfiguration, 'root'> & {
+                            root?: string;
+                          })
+                        | null = this.mergeProjectConfiguration(
                         existingConfig.projects[projectName],
                         projects[projectName],
                         projectName
@@ -769,6 +797,9 @@ export class NxScopedHostForBuilders extends NxScopedHost {
       this.readJson<NxJsonConfiguration>('nx.json')
     ).pipe(
       map(([graph, angularJson, nxJson]) => {
+        if (!graph) {
+          throw new Error('Project graph is not available');
+        }
         const workspaceConfig = (angularJson || { projects: {} }) as any;
         workspaceConfig.cli ??= nxJson.cli;
         workspaceConfig.schematics ??= nxJson.generators;
@@ -796,12 +827,11 @@ export function arrayBufferToString(buffer: any) {
   const chunkSize = 8 * 1024;
   let i = 0;
   for (i = 0; i < array.length / chunkSize; i++) {
-    result += String.fromCharCode.apply(
-      null,
-      array.subarray(i * chunkSize, (i + 1) * chunkSize)
+    result += String.fromCharCode(
+      ...array.subarray(i * chunkSize, (i + 1) * chunkSize)
     );
   }
-  result += String.fromCharCode.apply(null, array.subarray(i * chunkSize));
+  result += String.fromCharCode(...array.subarray(i * chunkSize));
   return result;
 }
 
@@ -869,7 +899,7 @@ export class NxScopeHostUsedForWrappedSchematics extends NxScopedHost {
       );
     } else {
       const match = findMatchingFileChange(this.host, path);
-      if (match) {
+      if (match?.content) {
         return of(bufferToArrayBuffer(Buffer.from(match.content)));
       } else {
         return super.read(path);
@@ -944,7 +974,6 @@ export async function generate(
   const schematic = collection.createSchematic(opts.generatorName, true);
   return (
     await runSchematic(
-      fsHost,
       root,
       workflow,
       logger as any,
@@ -997,16 +1026,18 @@ function createPromptProvider() {
             type: !!definition.multiselect ? 'multiselect' : 'select',
             choices:
               definition.items &&
-              definition.items.map((item) => {
-                if (typeof item == 'string') {
-                  return item;
-                } else {
-                  return {
-                    message: item.label,
-                    name: item.value,
-                  };
+              definition.items.map(
+                (item: string | { label: string; value: string }) => {
+                  if (typeof item == 'string') {
+                    return item;
+                  } else {
+                    return {
+                      message: item.label,
+                      name: item.value,
+                    };
+                  }
                 }
-              }),
+              ),
           };
         default:
           return { ...question, type: definition.type };
@@ -1107,7 +1138,7 @@ export async function runMigration(
     changes: [] as FileChange[],
     error: false,
   };
-  workflow.reporter.subscribe(await createRecorder(fsHost, record, logger));
+  workflow.reporter.subscribe(await createRecorder(record, logger));
 
   await workflow
     .execute({
@@ -1141,13 +1172,17 @@ function resolveMigrationsCollection(name: string): string {
       getNxRequirePaths(process.cwd())
     );
 
-    let pkgJsonSchematics =
+    const migrationsConfig =
       packageJson['nx-migrations'] ?? packageJson['ng-update'];
-    if (!pkgJsonSchematics) {
+    if (!migrationsConfig) {
       throw new Error(`Could not find migrations in package: "${name}"`);
     }
-    if (typeof pkgJsonSchematics != 'string') {
-      pkgJsonSchematics = pkgJsonSchematics.migrations;
+    const pkgJsonSchematics =
+      typeof migrationsConfig == 'string'
+        ? migrationsConfig
+        : migrationsConfig.migrations;
+    if (!pkgJsonSchematics) {
+      throw new Error(`Could not find migrations in package: "${name}"`);
     }
     collectionPath = require.resolve(pkgJsonSchematics, {
       paths: [dirname(packageJsonPath)],
@@ -1165,8 +1200,8 @@ function resolveMigrationsCollection(name: string): string {
   throw new Error(`Collection cannot be resolved: "${name}"`);
 }
 
-let collectionResolutionOverrides = null;
-let mockedSchematics = null;
+let mockedSchematics: Parameters<typeof mockSchematicsForTesting>[0] | null =
+  null;
 
 /**
  * If you have an Nx Devkit generator invoking the wrapped Angular Devkit schematic,
@@ -1219,14 +1254,11 @@ export function wrapAngularDevkitSchematic(
     const graph = await getProjectGraph();
     const { projects } = readProjectsConfigurationFromProjectGraph(graph);
 
-    if (
-      mockedSchematics &&
-      mockedSchematics[`${collectionName}:${generatorName}`]
-    ) {
-      return await mockedSchematics[`${collectionName}:${generatorName}`](
-        host,
-        generatorOptions
-      );
+    const mockedSchematic =
+      mockedSchematics?.[`${collectionName}:${generatorName}`];
+    if (mockedSchematic) {
+      await mockedSchematic(host, generatorOptions);
+      return () => {};
     }
 
     const recorder = (
@@ -1277,22 +1309,9 @@ export function wrapAngularDevkitSchematic(
     };
     const workflow = createWorkflow(fsHost, host.root, options, projects);
 
-    // used for testing
-    if (collectionResolutionOverrides) {
-      const r = (workflow.engineHost as any).resolve;
-      (workflow.engineHost as any).resolve = (collection, b, c) => {
-        if (collectionResolutionOverrides[collection]) {
-          return collectionResolutionOverrides[collection];
-        } else {
-          return r.apply(workflow.engineHost, [collection, b, c]);
-        }
-      };
-    }
-
     const collection = getCollection(workflow, collectionName);
     const schematic = collection.createSchematic(generatorName, true);
     const res = await runSchematic(
-      fsHost,
       host.root,
       workflow,
       logger,
@@ -1396,11 +1415,11 @@ async function getWrappedWorkspaceNodeModulesArchitectHost(
 ) {
   const {
     WorkspaceNodeModulesArchitectHost: AngularWorkspaceNodeModulesArchitectHost,
-  } = await handleImport('@angular-devkit/architect/node/index.js');
+  } = await handleImport('@angular-devkit/architect/node');
 
   class WrappedWorkspaceNodeModulesArchitectHost extends AngularWorkspaceNodeModulesArchitectHost {
     constructor(
-      private workspace,
+      private workspace: workspaces.WorkspaceDefinition,
       private root: string,
       private projects: Record<string, ProjectConfiguration>
     ) {
@@ -1419,7 +1438,7 @@ async function getWrappedWorkspaceNodeModulesArchitectHost(
       return {
         name: builderStr,
         builderName,
-        description: executorConfig.description,
+        description: executorConfig.description ?? '',
         optionSchema: builderInfo.schema,
         import: resolveImplementation(
           executorConfig.implementation,
@@ -1502,16 +1521,16 @@ async function getWrappedWorkspaceNodeModulesArchitectHost(
               executorsDir,
               nodeModule
             )
-          : null;
+          : undefined;
 
-        // TODO(v25): remove custom hasher support.
+        // TODO(v25): remove custom hasher support (NXC-5052).
         const hasherFactory = executorConfig.hasher
           ? this.getImplementationFactory<CustomHasher>(
               executorConfig.hasher,
               executorsDir,
               nodeModule
             )
-          : null;
+          : undefined;
 
         return {
           schema,
@@ -1522,7 +1541,7 @@ async function getWrappedWorkspaceNodeModulesArchitectHost(
         };
       } catch (e) {
         throw new Error(
-          `Unable to resolve ${nodeModule}:${executor}.\n${e.message}`
+          `Unable to resolve ${nodeModule}:${executor}.\n${e instanceof Error ? e.message : String(e)}`
         );
       }
     }
@@ -1563,13 +1582,13 @@ export function restoreNxTokensInOptions<T extends Object | Array<unknown>>(
   previousOptions: T,
   project: ProjectConfiguration
 ): T {
-  if (!newOptions || !previousOptions) {
+  if (!isRecord(newOptions) || !isRecord(previousOptions)) {
     return newOptions;
   }
 
-  const result: T = Array.isArray(newOptions)
-    ? ([...newOptions] as T)
-    : { ...newOptions };
+  const result = (
+    Array.isArray(newOptions) ? [...newOptions] : { ...newOptions }
+  ) as typeof newOptions;
 
   const resolvedPreviousOptions = resolveNxTokensInOptions(
     previousOptions,
@@ -1612,6 +1631,10 @@ export function restoreNxTokensInOptions<T extends Object | Array<unknown>>(
     }
   }
   return result;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }
 
 function toBufferOrString(

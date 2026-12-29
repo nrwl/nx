@@ -38,7 +38,6 @@ describe('lib', () => {
     style: 'css',
     component: true,
     strict: true,
-    addPlugin: true,
   };
 
   beforeEach(() => {
@@ -441,7 +440,7 @@ describe('lib', () => {
     it('should not generate .module styles', async () => {
       await libraryGenerator(tree, { ...defaultSchema, globalCss: true });
 
-      expect(tree.exists('my-lib/src/lib/my-lib.css'));
+      expect(tree.exists('my-lib/src/lib/my-lib.css')).toBeTruthy();
       expect(tree.exists('my-lib/src/lib/my-lib.module.css')).toBeFalsy();
     });
   });
@@ -610,7 +609,7 @@ describe('lib', () => {
 
       const packageJson = readJson(tree, '/my-lib/package.json');
       expect(packageJson.name).toEqual('@proj/my-lib');
-      expect(tree.exists('/my-lib/.babelrc'));
+      expect(tree.exists('/my-lib/.babelrc')).toBeTruthy();
     });
 
     it('should add rollup config file', async () => {
@@ -653,34 +652,28 @@ module.exports = withNx(
 `);
     });
 
-    it('should add build targets (legacy)', async () => {
+    it('should add build targets', async () => {
       await libraryGenerator(tree, {
         ...defaultSchema,
-        addPlugin: false,
         publishable: true,
         importPath: '@proj/my-lib',
       });
 
       const projectsConfigurations = getProjects(tree);
 
-      expect(projectsConfigurations.get('my-lib').targets.build).toMatchObject({
-        executor: '@nx/rollup:rollup',
-        outputs: ['{options.outputPath}'],
-        options: {
-          external: ['react', 'react-dom', 'react/jsx-runtime'],
-          entryFile: 'my-lib/src/index.ts',
-          outputPath: 'dist/my-lib',
-          project: 'my-lib/package.json',
-          tsConfig: 'my-lib/tsconfig.lib.json',
-          rollupConfig: '@nx/react/plugins/bundle-rollup',
-        },
-      });
+      expect(
+        projectsConfigurations.get('my-lib').targets.build
+      ).toBeUndefined();
+      const rollupConfig = tree.read('my-lib/rollup.config.cjs', 'utf-8');
+      expect(rollupConfig).toContain(
+        'external: ["react","react-dom","react/jsx-runtime"]'
+      );
+      expect(rollupConfig).toContain("main: './src/index.ts'");
     });
 
-    it('should support style none (legacy)', async () => {
+    it('should support style none', async () => {
       await libraryGenerator(tree, {
         ...defaultSchema,
-        addPlugin: false,
         publishable: true,
         importPath: '@proj/my-lib',
         style: 'none',
@@ -688,11 +681,10 @@ module.exports = withNx(
 
       const config = readProjectConfiguration(tree, 'my-lib');
 
-      expect(config.targets.build).toMatchObject({
-        options: {
-          external: ['react', 'react-dom', 'react/jsx-runtime'],
-        },
-      });
+      expect(config.targets.build).toBeUndefined();
+      expect(tree.read('my-lib/rollup.config.cjs', 'utf-8')).toContain(
+        'external: ["react","react-dom","react/jsx-runtime"]'
+      );
     });
   });
 
@@ -795,12 +787,12 @@ module.exports = withNx(
     });
   });
 
-  describe('--setParserOptionsProject', () => {
+  describe('--enableTypedLinting', () => {
     it('should set the parserOptions.project in the eslintrc.json file', async () => {
       process.env.ESLINT_USE_FLAT_CONFIG = 'false';
       await libraryGenerator(tree, {
         ...defaultSchema,
-        setParserOptionsProject: true,
+        enableTypedLinting: true,
       });
 
       const eslintConfig = readJson(tree, 'my-lib/.eslintrc.json');

@@ -32,6 +32,7 @@
     "dist",
     "!dist/tsconfig.tsbuildinfo",
     "typings",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -49,6 +50,9 @@
       ],
       "plugins/jest/svg-mock": [
         "dist/plugins/jest/svg-mock.d.ts"
+      ],
+      "ready-check": [
+        "dist/ready-check.d.ts"
       ],
       "typings/*.d.ts": [
         "dist/typings/*.d.ts"
@@ -102,6 +106,7 @@
     "@nx/rollup": "workspace:*"
   },
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "ng-update": {
     "requirements": {},
     "migrations": "./migrations.json",
@@ -125,6 +130,11 @@
       "@nx/nx-source": "./plugin.ts",
       "types": "./dist/plugin.d.ts",
       "default": "./dist/plugin.js"
+    },
+    "./ready-check": {
+      "@nx/nx-source": "./ready-check.ts",
+      "types": "./dist/ready-check.d.ts",
+      "default": "./dist/ready-check.js"
     },
     "./plugins/with-nx-metro": {
       "@nx/nx-source": "./plugins/with-nx-metro.ts",

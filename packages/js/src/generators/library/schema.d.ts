@@ -24,17 +24,12 @@ export interface LibraryGeneratorSchema {
   publishable?: boolean;
   buildable?: boolean;
   enableTypedLinting?: boolean;
-  /**
-   * @deprecated Use `enableTypedLinting` instead. This option will be removed in Nx v24.
-   */
-  setParserOptionsProject?: boolean;
   config?: 'workspace' | 'project' | 'npm-scripts';
   compiler?: Compiler;
   bundler?: Bundler;
   skipTypeCheck?: boolean;
   minimal?: boolean;
   rootProject?: boolean;
-  addPlugin?: boolean;
   useProjectJson?: boolean;
   useTscExecutor?: boolean;
   /** @internal Only honored by the vitest setup. */
@@ -45,11 +40,12 @@ export interface NormalizedLibraryGeneratorOptions extends LibraryGeneratorSchem
   name: string;
   /** `normalizeOptions` always resolves this, so it is no longer optional. */
   linter: LinterType;
+  bundler: Bundler;
   projectNames: ProjectNameAndRootOptions['names'];
   fileName: string;
   projectRoot: string;
   parsedTags: string[];
-  importPath?: string;
+  importPath: string;
   hasPlugin: boolean;
   isUsingTsSolutionConfig: boolean;
   shouldUseSwcJest: boolean;

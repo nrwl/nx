@@ -4,18 +4,27 @@ import {
   ExecutorContext,
   readJsonFile,
 } from '@nx/devkit';
-import { execSync } from 'child_process';
+import { safeExecFileSync } from '@nx/devkit/internal';
 import { statSync } from 'fs';
 import { env as appendLocalEnv } from 'npm-run-path';
 import { join } from 'path';
 import { isLocallyLinkedPackageVersion } from '../../utils/is-locally-linked-package-version';
 import { parseRegistryOptions } from '../../utils/npm-config';
 import { extractNpmPublishJsonData } from './extract-npm-publish-json-data';
-import { logTar } from './log-tar';
+import { logTar, type PublishedTarball } from './log-tar';
 import { PublishExecutorSchema } from './schema';
 import chalk = require('chalk');
 
 const LARGE_BUFFER = 1024 * 1000000;
+
+interface ExecOutputError {
+  stdout?: Buffer | string | null;
+  stderr?: Buffer | string | null;
+}
+
+function isExecOutputError(err: unknown): err is ExecOutputError {
+  return typeof err === 'object' && err !== null;
+}
 
 function processEnv(color: boolean) {
   const env = {
@@ -27,6 +36,15 @@ function processEnv(color: boolean) {
     env.FORCE_COLOR = `${color}`;
   }
   return env;
+}
+
+// npm enforces `devEngines.packageManager` on every command, even a read-only
+// `view`, so a workspace that pins a non-npm manager aborts the registry calls
+// below with EBADDEVENGINES (pnpm's `onFail: "download"` is treated as an error
+// by npm). force downgrades the mismatch to a warning. Scoped to the npm
+// registry spawns; the publish command itself is left untouched.
+function npmRegistryEnv() {
+  return { ...processEnv(true), npm_config_force: 'true' };
 }
 
 function isAlreadyPublishedPublishError(
@@ -83,9 +101,7 @@ export default async function runExecutor(
   let isNpmInstalled = false;
   try {
     isNpmInstalled =
-      execSync('npm --version', {
-        encoding: 'utf-8',
-        windowsHide: true,
+      safeExecFileSync('npm', ['--version'], {
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim() !== '';
   } catch {
@@ -184,7 +200,7 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
    */
   if (options.nxReleaseVersionData) {
     const projectVersionData =
-      options.nxReleaseVersionData[context.projectName];
+      options.nxReleaseVersionData[context.projectName!];
     if (projectVersionData && projectVersionData.newVersion === null) {
       console.warn(
         `Skipped ${packageTxt}, because no new version was resolved for this project`
@@ -211,18 +227,45 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
     warnFn
   );
 
+  const registryArgs = registry ? [`--${registryConfigKey}=${registry}`] : [];
+  const registryLabel = describeRegistry(registry, registryConfigKey);
+
   // Use bun info when bun is the package manager, otherwise use npm view
   // (npm view works across npm/pnpm/yarn environments and is the established default)
   const npmViewDistTagField = `dist-tags[${tag}]`;
-  const npmViewCommandSegments =
+  const npmViewCommand =
     pm === 'bun'
-      ? ['bun info', packageName, `--json --"${registryConfigKey}=${registry}"`]
-      : [
-          `npm view ${packageName}@${packageJson.version} name version "${npmViewDistTagField}" --json --"${registryConfigKey}=${registry}"`,
-        ];
-  const npmDistTagAddCommandSegments = [
-    `npm dist-tag add ${packageName}@${packageJson.version} ${tag} --"${registryConfigKey}=${registry}"`,
-  ];
+      ? {
+          command: 'bun',
+          args: [
+            'info',
+            packageName,
+            '--json',
+            ...(registry ? [`--registry=${registry}`] : []),
+          ],
+        }
+      : {
+          command: 'npm',
+          args: [
+            'view',
+            `${packageName}@${packageJson.version}`,
+            'name',
+            'version',
+            npmViewDistTagField,
+            '--json',
+            ...registryArgs,
+          ],
+        };
+  const npmDistTagAddCommand = {
+    command: 'npm',
+    args: [
+      'dist-tag',
+      'add',
+      `${packageName}@${packageJson.version}`,
+      tag,
+      ...registryArgs,
+    ],
+  };
 
   /**
    * In a dry-run scenario, it is most likely that all commands are being run with dry-run, therefore
@@ -235,17 +278,20 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
   if (!isDryRun && !options.firstRelease) {
     const currentVersion = packageJson.version;
     try {
-      const result = execSync(npmViewCommandSegments.join(' '), {
-        env: processEnv(true),
-        cwd: context.root,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
+      const result = safeExecFileSync(
+        npmViewCommand.command,
+        npmViewCommand.args,
+        {
+          env: pm === 'bun' ? processEnv(true) : npmRegistryEnv(),
+          cwd: context.root,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }
+      );
 
       // `npm view`/`bun info` can exit 0 with empty stdout when the package exists in the registry but has
       // no published versions or dist-tags yet (e.g. GitHub packages). Treat empty output the same as
       // package not existing yet and continue to the publish step.
-      const output = result.toString().trim();
+      const output = result.trim();
       let distTagVersion: string | undefined;
       let versionExists: boolean;
 
@@ -287,7 +333,7 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
 
       if (distTagVersion === currentVersion) {
         console.warn(
-          `Skipped ${packageTxt} because v${currentVersion} already exists in ${registry} with tag "${tag}"`
+          `Skipped ${packageTxt} because v${currentVersion} already exists in ${registryLabel} with tag "${tag}"`
         );
         return {
           success: true,
@@ -298,18 +344,21 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
         if (versionExists) {
           try {
             if (!isDryRun) {
-              execSync(npmDistTagAddCommandSegments.join(' '), {
-                env: processEnv(true),
-                cwd: context.root,
-                stdio: 'ignore',
-                windowsHide: true,
-              });
+              safeExecFileSync(
+                npmDistTagAddCommand.command,
+                npmDistTagAddCommand.args,
+                {
+                  env: npmRegistryEnv(),
+                  cwd: context.root,
+                  stdio: 'ignore',
+                }
+              );
               console.log(
-                `Added the dist-tag ${tag} to v${currentVersion} for registry ${registry}.\n`
+                `Added the dist-tag ${tag} to v${currentVersion} for registry ${registryLabel}.\n`
               );
             } else {
               console.log(
-                `Would add the dist-tag ${tag} to v${currentVersion} for registry ${registry}, but ${chalk.keyword(
+                `Would add the dist-tag ${tag} to v${currentVersion} for registry ${registryLabel}, but ${chalk.keyword(
                   'orange'
                 )('[dry-run]')} was set.\n`
               );
@@ -319,6 +368,9 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
             };
           } catch (err) {
             try {
+              if (!isExecOutputError(err)) {
+                throw err;
+              }
               const stdoutData = JSON.parse(err.stdout?.toString() || '{}');
 
               // If the error is that the package doesn't exist, then we can ignore it because we will be publishing it for the first time in the next step
@@ -371,6 +423,9 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
         }
       }
     } catch (err) {
+      if (!isExecOutputError(err)) {
+        throw err;
+      }
       const isNotFound =
         pm === 'bun'
           ? [err.stderr?.toString(), err.stdout?.toString()].some(
@@ -416,13 +471,20 @@ Please update the local dependency on "${depName}" to be a valid semantic versio
   });
 }
 
+function describeRegistry(
+  registry: string | undefined,
+  registryConfigKey: string
+): string {
+  return registry ?? `the configured ${registryConfigKey}`;
+}
+
 interface RunPublishContext {
   pm: ReturnType<typeof detectPackageManager>;
   options: PublishExecutorSchema;
   context: ExecutorContext;
   packageRoot: string;
   packageJson: any;
-  registry: string;
+  registry: string | undefined;
   registryConfigKey: string;
   tag: string;
   isDryRun: boolean;
@@ -444,43 +506,46 @@ function runPublish(ctx: RunPublishContext): { success: boolean } {
     isNpmInstalled,
     packageTxt,
   } = ctx;
+  const registryLabel = describeRegistry(registry, registryConfigKey);
   const pmCommand = getPackageManagerCommand(pm);
-  const publishCommandSegments = [
-    pmCommand.publish(packageRoot, registry, registryConfigKey, tag),
-  ];
+  const { command: publishCommand, args: publishArgs } = pmCommand.publishArgv(
+    packageRoot,
+    registry,
+    registryConfigKey,
+    tag
+  );
 
   if (options.otp) {
-    publishCommandSegments.push(`--otp=${options.otp}`);
+    publishArgs.push(`--otp=${options.otp}`);
   }
 
   if (options.access) {
-    publishCommandSegments.push(`--access=${options.access}`);
+    publishArgs.push(`--access=${options.access}`);
   }
 
   if (isDryRun) {
-    publishCommandSegments.push(`--dry-run`);
+    publishArgs.push(`--dry-run`);
   }
 
   try {
-    const output = execSync(publishCommandSegments.join(' '), {
+    const output = safeExecFileSync(publishCommand, publishArgs, {
       maxBuffer: LARGE_BUFFER,
       env: processEnv(true),
       cwd: context.root,
       stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
     });
     // If in dry-run mode, the version on disk will not represent the version that would be published, so we scrub it from the output to avoid confusion.
     const dryRunVersionPlaceholder = 'X.X.X-dry-run';
 
     const publishSummaryMessage = isDryRun
-      ? `Would publish to ${registry} with tag "${tag}", but ${chalk.keyword(
+      ? `Would publish to ${registryLabel} with tag "${tag}", but ${chalk.keyword(
           'orange'
         )('[dry-run]')} was set`
-      : `Published to ${registry} with tag "${tag}"`;
+      : `Published to ${registryLabel} with tag "${tag}"`;
 
     // bun publish does not support outputting JSON, so we need to modify and print the output string directly
     if (pm === 'bun') {
-      let outputStr = output.toString();
+      let outputStr = output;
       if (isDryRun) {
         outputStr = outputStr.replace(
           new RegExp(`${packageJson.name}@${packageJson.version}`, 'g'),
@@ -499,7 +564,7 @@ function runPublish(ctx: RunPublishContext): { success: boolean } {
      * Additionally, we want to capture and show the lifecycle script outputs as beforeJsonData and afterJsonData and print them accordingly below.
      */
     const { beforeJsonData, jsonData, afterJsonData } =
-      extractNpmPublishJsonData(output.toString());
+      extractNpmPublishJsonData(output);
     if (!jsonData) {
       console.error(
         `The ${pm} publish output data could not be extracted. Please report this issue on https://github.com/nrwl/nx`
@@ -545,7 +610,7 @@ function runPublish(ctx: RunPublishContext): { success: boolean } {
       console.log(beforeJsonData);
     }
 
-    logTar(jsonData);
+    logTar(jsonData as PublishedTarball);
 
     if (typeof afterJsonData === 'string' && afterJsonData.trim().length > 0) {
       console.log(afterJsonData);
@@ -559,6 +624,9 @@ function runPublish(ctx: RunPublishContext): { success: boolean } {
     };
   } catch (err) {
     try {
+      if (!isExecOutputError(err)) {
+        throw err;
+      }
       // bun publish does not support outputting JSON, so we cannot perform any further processing
       if (pm === 'bun') {
         const bunStderr = err.stderr?.toString() || '';
@@ -595,7 +663,7 @@ function runPublish(ctx: RunPublishContext): { success: boolean } {
         const stdout = err.stdout?.toString() || '';
         if (isAlreadyPublishedPublishError(undefined, stderr, stdout)) {
           console.warn(
-            `Skipped ${packageTxt}, as v${packageJson.version} has already been published to ${registry} with tag "${tag}"`
+            `Skipped ${packageTxt}, as v${packageJson.version} has already been published to ${registryLabel} with tag "${tag}"`
           );
           return {
             success: true,
@@ -616,7 +684,7 @@ function runPublish(ctx: RunPublishContext): { success: boolean } {
         )
       ) {
         console.warn(
-          `Skipped ${packageTxt}, as v${packageJson.version} has already been published to ${registry} with tag "${tag}"`
+          `Skipped ${packageTxt}, as v${packageJson.version} has already been published to ${registryLabel} with tag "${tag}"`
         );
         return {
           success: true,

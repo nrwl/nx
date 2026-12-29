@@ -6,6 +6,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -39,6 +40,15 @@
       "typescript": [
         "dist/typescript.d.ts"
       ],
+      "node": [
+        "dist/node.d.ts"
+      ],
+      "ready-signal": [
+        "dist/ready-signal.d.ts"
+      ],
+      "tsx": [
+        "dist/tsx.d.ts"
+      ],
       "plugins/jest/local-registry": [
         "dist/plugins/jest/local-registry.d.ts"
       ],
@@ -71,6 +81,7 @@
   },
   "generators": "./generators.json",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "exports": {
     ".": {
       "@nx/nx-source": "./src/index.ts",
@@ -95,6 +106,21 @@
       "@nx/nx-source": "./typescript.ts",
       "types": "./dist/typescript.d.ts",
       "default": "./dist/typescript.js"
+    },
+    "./node": {
+      "@nx/nx-source": "./node.ts",
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./ready-signal": {
+      "@nx/nx-source": "./ready-signal.ts",
+      "types": "./dist/ready-signal.d.ts",
+      "default": "./dist/ready-signal.js"
+    },
+    "./tsx": {
+      "@nx/nx-source": "./tsx.ts",
+      "types": "./dist/tsx.d.ts",
+      "default": "./dist/tsx.js"
     },
     "./plugins/jest/local-registry": {
       "@nx/nx-source": "./plugins/jest/local-registry.ts",
@@ -154,7 +180,7 @@
     "picocolors": "catalog:",
     "picomatch": "catalog:",
     "semver": "catalog:",
-    "source-map-support": "0.5.19",
+    "source-map-support": "0.5.21",
     "tinyglobby": "catalog:",
     "tslib": "catalog:typescript"
   },
@@ -170,13 +196,21 @@
   },
   "peerDependencies": {
     "@swc/cli": ">=0.6.0 <0.9.0",
-    "verdaccio": "^6.0.5"
+    "verdaccio": "^6.0.5 || ^7.0.0",
+    "nx": "workspace:*",
+    "typescript": "^5.9.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "@swc/cli": {
       "optional": true
     },
     "verdaccio": {
+      "optional": true
+    },
+    "nx": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },

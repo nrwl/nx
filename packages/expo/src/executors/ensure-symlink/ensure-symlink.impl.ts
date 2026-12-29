@@ -7,15 +7,18 @@ export interface ExpoEnsureSymlinkOutput {
 }
 
 /**
- * TODO (@xiongemi): remove this function in v20.
+ * TODO(v25): decide whether to remove this executor (NXC-5159).
  * @deprecated It is no longer needed for react native 73.
  */
 export default async function* ensureSymlinkExecutor(
-  _,
+  _: unknown,
   context: ExecutorContext
 ): AsyncGenerator<ExpoEnsureSymlinkOutput> {
-  const projectRoot =
-    context.projectsConfigurations.projects[context.projectName].root;
+  const { projectName } = context;
+  if (!projectName) {
+    throw new Error('The ensure-symlink executor requires a project name.');
+  }
+  const projectRoot = context.projectsConfigurations.projects[projectName].root;
 
   ensureNodeModulesSymlink(context.root, projectRoot);
 

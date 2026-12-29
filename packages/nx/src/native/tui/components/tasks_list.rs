@@ -1389,18 +1389,18 @@ impl TasksList {
     /// Updates their status to InProgress and marks for deferred sort.
     pub fn start_tasks(&mut self, tasks: Vec<Task>) {
         let mut has_standalone_change = false;
+        let now = current_timestamp_millis();
 
         for task in &tasks {
             let task_id = &task.id;
+            let start_time = task.start_time.unwrap_or(now);
             let is_in_batch = self.is_task_in_any_batch(task_id);
 
             // Update in task_lookup
             if let Some(task_item) = self.task_lookup.get_mut(task_id) {
                 task_item.update_status(TaskStatus::InProgress);
-                if task_item.start_time.is_none() {
-                    let current_time = current_timestamp_millis();
-                    task_item.start_time = Some(current_time);
-                }
+                task_item.start_time = Some(start_time);
+                task_item.end_time = None;
                 if !task_item.continuous {
                     task_item.duration = DURATION_NOT_YET_KNOWN.to_string();
                 }
@@ -1411,10 +1411,8 @@ impl TasksList {
                 if let DisplayItem::Task(task_item) = display_item {
                     if task_item.name == *task_id {
                         task_item.update_status(TaskStatus::InProgress);
-                        if task_item.start_time.is_none() {
-                            let current_time = current_timestamp_millis();
-                            task_item.start_time = Some(current_time);
-                        }
+                        task_item.start_time = Some(start_time);
+                        task_item.end_time = None;
                         if !task_item.continuous {
                             task_item.duration = DURATION_NOT_YET_KNOWN.to_string();
                         }
@@ -1424,14 +1422,15 @@ impl TasksList {
             }
 
             // Add to in-progress list if standalone task
-            if !is_in_batch
-                && !self
+            if !is_in_batch {
+                if !self
                     .in_progress_entries
                     .iter()
                     .any(|e| matches!(e, SelectionEntry::Task(id) if id == task_id))
-            {
-                self.in_progress_entries
-                    .push(SelectionEntry::Task(task_id.to_string()));
+                {
+                    self.in_progress_entries
+                        .push(SelectionEntry::Task(task_id.to_string()));
+                }
                 has_standalone_change = true;
             }
         }
@@ -2772,7 +2771,7 @@ mod tests {
             TuiConfig::new(None, None, &cli_args),
             String::from("Test Tasks"),
             TaskGraph {
-                tasks: StdHashMap::new(),
+                tasks: indexmap::IndexMap::new(),
                 dependencies: StdHashMap::new(),
                 continuous_dependencies: StdHashMap::new(),
                 roots: vec![],
@@ -3450,12 +3449,11 @@ mod tests {
         // Set max parallel to 3
         tasks_list.update(Action::StartCommand(Some(3))).unwrap();
 
-        // Start all tasks
-        for task in &test_tasks {
-            tasks_list
-                .update(Action::StartTasks(vec![task.clone()]))
-                .ok();
-        }
+        // One action stamps every task with the same start time, so the
+        // name tiebreak orders them.
+        tasks_list
+            .update(Action::StartTasks(test_tasks.clone()))
+            .ok();
 
         render_to_test_backend(&mut terminal, &mut tasks_list);
         insta::assert_snapshot!(terminal.backend());
@@ -6361,9 +6359,10 @@ mod tests {
             StdHashMap::new(),
             None,
         )));
+        let running = ["db:up", "api:serve", "shop:serve", "éééééé:serve"];
         {
             let mut state = state.lock();
-            for id in ["db:up", "api:serve", "shop:serve", "éééééé:serve"] {
+            for id in running {
                 state.update_task_status(id, TaskStatus::InProgress);
             }
             state.update_task_readiness("db:up", TaskReadiness::Ready);
@@ -6387,6 +6386,10 @@ mod tests {
         tasks_list
             .update(Action::StartTasks([&tasks[..3], &tasks[4..]].concat()))
             .unwrap();
+        // Rows sort by start time, so one shared start time orders them by name
+        for id in running {
+            tasks_list.set_task_timing(id.to_string(), Some(1000), None);
+        }
 
         let mut terminal = create_test_terminal(80, 10);
         render_to_test_backend(&mut terminal, &mut tasks_list);

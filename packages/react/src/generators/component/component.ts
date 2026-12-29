@@ -4,8 +4,8 @@ import {
   formatFiles,
   generateFiles,
   GeneratorCallback,
-  getProjects,
   joinPathFragments,
+  readProjectConfiguration,
   runTasksInSerial,
   Tree,
 } from '@nx/devkit';
@@ -19,6 +19,7 @@ import { NormalizedSchema, Schema } from './schema';
 import { normalizeOptions } from './lib/normalize-options';
 import { reactRouterDomVersion } from '../../utils/versions';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
 export async function componentGenerator(host: Tree, schema: Schema) {
   assertSupportedReactVersion(host);
@@ -80,15 +81,15 @@ function createComponentFiles(host: Tree, options: NormalizedSchema) {
   }
 }
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const workspace = getProjects(host);
   const isApp =
-    workspace.get(options.projectName).projectType === 'application';
+    readProjectConfiguration(host, options.projectName).projectType ===
+    'application';
 
   if (options.export && !isApp) {
     const indexFilePath = joinPathFragments(
@@ -98,11 +99,10 @@ function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
       options.fileExtensionType === 'js' ? 'index.js' : 'index.ts'
     );
 
-    if (!host.exists(indexFilePath)) {
+    const indexSource = host.read(indexFilePath, 'utf-8');
+    if (indexSource === null) {
       return;
     }
-
-    const indexSource = host.read(indexFilePath, 'utf-8');
     const indexSourceFile = tsModule.createSourceFile(
       indexFilePath,
       indexSource,

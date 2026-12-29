@@ -6,6 +6,7 @@ import {
   selectPrompt,
   addBuildTargetDefaults,
   logShowProjectCommand,
+  tsEnums,
   type PackageJson,
 } from '@nx/devkit/internal';
 import {
@@ -22,6 +23,7 @@ import {
   names,
   offsetFromRoot,
   ProjectConfiguration,
+  TargetConfiguration,
   readNxJson,
   readProjectConfiguration,
   runTasksInSerial,
@@ -46,7 +48,6 @@ import {
 } from '../../utils/swc/add-swc-dependencies';
 import { getNeededCompilerOptionOverrides } from '../../utils/typescript/configuration';
 import { getTsConfigBaseOptions } from '../../utils/typescript/create-ts-config';
-import { ensureTypescript } from '../../utils/typescript/ensure-typescript';
 import { ensureProjectIsIncludedInPluginRegistrations } from '../../utils/typescript/plugin';
 import {
   addTsConfigPath,
@@ -87,7 +88,6 @@ export async function libraryGenerator(
   schema: LibraryGeneratorSchema
 ) {
   return await libraryGeneratorInternal(tree, {
-    addPlugin: false,
     useProjectJson: true,
     ...schema,
   });
@@ -101,7 +101,7 @@ export async function libraryGeneratorInternal(
 
   const tasks: GeneratorCallback[] = [];
 
-  const addTsPlugin = shouldConfigureTsSolutionSetup(tree, schema.addPlugin);
+  const addTsPlugin = shouldConfigureTsSolutionSetup(tree);
   tasks.push(
     await jsInitGenerator(tree, {
       ...schema,
@@ -148,7 +148,6 @@ export async function libraryGeneratorInternal(
       includeLib: true,
       skipFormat: true,
       testEnvironment: options.testEnvironment,
-      addPlugin: options.addPlugin,
     });
     tasks.push(viteTask);
     createOrEditViteConfig(
@@ -195,7 +194,6 @@ export async function libraryGeneratorInternal(
       compiler: options.compiler === 'swc' ? 'swc' : 'babel',
       passWithNoTests: options.passWithNoTests,
       skipPackageJson: options.skipPackageJson,
-      addPlugin: options.addPlugin,
     });
     tasks.push(vitestTask);
   }
@@ -217,7 +215,13 @@ export async function libraryGeneratorInternal(
       (json) => {
         // add project reference to the runtime tsconfig.lib.json file
         json.references ??= [];
-        json.references.push({ path: './tsconfig.lib.json' });
+        if (
+          !json.references.some(
+            (r: { path: string }) => r.path === './tsconfig.lib.json'
+          )
+        ) {
+          json.references.push({ path: './tsconfig.lib.json' });
+        }
 
         const compilerOptions = getCompilerOptions(options);
         // respect the module and moduleResolution set by the test runner generator
@@ -270,7 +274,7 @@ async function configureProject(
 ) {
   const nxJson = readNxJson(tree);
 
-  if (options.hasPlugin) {
+  if (options.hasPlugin && nxJson) {
     ensureProjectIsIncludedInPluginRegistrations(
       nxJson,
       options.projectRoot,
@@ -279,7 +283,9 @@ async function configureProject(
     updateNxJson(tree, nxJson);
   }
 
-  const projectConfiguration: ProjectConfiguration = {
+  const projectConfiguration: ProjectConfiguration & {
+    targets: Record<string, TargetConfiguration>;
+  } = {
     root: options.projectRoot,
     sourceRoot: joinPathFragments(options.projectRoot, 'src'),
     projectType: 'library',
@@ -393,10 +399,8 @@ export type AddLintOptions = Pick<
   | 'unitTestRunner'
   | 'js'
   | 'enableTypedLinting'
-  | 'setParserOptionsProject'
   | 'rootProject'
   | 'bundler'
-  | 'addPlugin'
   | 'isUsingTsSolutionConfig'
 >;
 
@@ -410,7 +414,6 @@ export async function addLint(
     return addLintingToProject(tree, {
       linter: options.linter,
       project: options.name,
-      addPlugin: options.addPlugin,
       rootProject: options.rootProject,
       unitTestRunner: options.unitTestRunner,
     });
@@ -423,7 +426,6 @@ export async function addLint(
     isEslintConfigSupported,
     updateOverrideInLintConfig,
     addIgnoresToLintConfig,
-    isTypedLintingEnabled,
     // nx-ignore-next-line
   } = require('@nx/eslint/internal');
   const projectConfiguration = readProjectConfiguration(tree, options.name);
@@ -435,9 +437,8 @@ export async function addLint(
       joinPathFragments(options.projectRoot, 'tsconfig.lib.json'),
     ],
     unitTestRunner: options.unitTestRunner,
-    enableTypedLinting: isTypedLintingEnabled(options),
+    enableTypedLinting: options.enableTypedLinting,
     rootProject: options.rootProject,
-    addPlugin: options.addPlugin,
     // Since the build target is inferred now, we need to let the generator know to add @nx/dependency-checks regardless.
     addPackageJsonDependencyChecks: options.bundler !== 'none',
   });
@@ -472,7 +473,7 @@ export async function addLint(
     lintConfigHasOverride(
       tree,
       projectConfiguration.root,
-      (o) =>
+      (o: { files?: string | string[] }) =>
         Array.isArray(o.files)
           ? o.files.some((f) => f.match(/\.json$/))
           : !!o.files?.match(/\.json$/),
@@ -482,10 +483,11 @@ export async function addLint(
     updateOverrideInLintConfig(
       tree,
       projectConfiguration.root,
-      (o) => o.rules?.['@nx/dependency-checks'],
-      (o) => {
+      (o: { rules?: Record<string, unknown> }) =>
+        o.rules?.['@nx/dependency-checks'],
+      (o: { rules: Record<string, unknown> }) => {
         const value = o.rules['@nx/dependency-checks'];
-        let ruleSeverity: string;
+        let ruleSeverity: unknown;
         let ruleOptions: any;
         if (Array.isArray(value)) {
           ruleSeverity = value[0];
@@ -556,10 +558,11 @@ function createFiles(tree: Tree, options: NormalizedLibraryGeneratorOptions) {
       tree,
       join(options.projectRoot, 'tsconfig.lib.json')
     );
-    const ts = ensureTypescript();
     if (
-      tsConfig.options.moduleResolution === ts.ModuleResolutionKind.Node16 ||
-      tsConfig.options.moduleResolution === ts.ModuleResolutionKind.NodeNext
+      tsConfig.options.moduleResolution ===
+        tsEnums.ModuleResolutionKind.Node16 ||
+      tsConfig.options.moduleResolution ===
+        tsEnums.ModuleResolutionKind.NodeNext
     ) {
       // Node16 and NodeNext require explicit file extensions for relative
       // import paths. Since we generate the file with the `.ts` extension,
@@ -797,15 +800,11 @@ async function normalizeOptions(
   options: LibraryGeneratorSchema
 ): Promise<NormalizedLibraryGeneratorOptions> {
   await ensureRootProjectName(options, 'library');
-  const nxJson = readNxJson(tree);
-  options.addPlugin ??=
-    process.env.NX_ADD_PLUGINS !== 'false' &&
-    nxJson.useInferencePlugins !== false;
-
   options.linter = await normalizeLinterOption(tree, options.linter);
 
-  const hasPlugin = isUsingTypeScriptPlugin(tree);
   const isUsingTsSolutionConfig = isUsingTsSolutionSetup(tree);
+  // Outside TS solution setups the plugin may be registered for typecheck only.
+  const hasPlugin = isUsingTsSolutionConfig && isUsingTypeScriptPlugin(tree);
 
   if (isUsingTsSolutionConfig) {
     options.unitTestRunner ??= isInteractive()
@@ -924,6 +923,7 @@ async function normalizeOptions(
     // it to 'none' after `normalizeLinterOption` runs. Naming the key also
     // satisfies the normalized type, since the spread carries `linter?`.
     linter: options.linter,
+    bundler: options.bundler,
     fileName,
     name: isUsingTsSolutionConfig && !options.name ? importPath : projectName,
     projectNames,
@@ -1005,20 +1005,13 @@ function addProjectDependencies(
   return () => {};
 }
 
-function getBuildExecutor(bundler: Bundler) {
+function getBuildExecutor(bundler: 'esbuild' | 'swc' | 'tsc') {
   switch (bundler) {
     case 'esbuild':
       return `@nx/esbuild:esbuild`;
-    case 'rollup':
-      return `@nx/rollup:rollup`;
     case 'swc':
     case 'tsc':
       return `@nx/js:${bundler}`;
-    case 'vite':
-      return `@nx/vite:build`;
-    case 'none':
-    default:
-      return undefined;
   }
 }
 
@@ -1193,7 +1186,7 @@ function determineDependencies(
   }
 }
 
-type EntryField = string | { [key: string]: EntryField };
+type EntryField = string | undefined | { [key: string]: EntryField };
 
 function determineEntryFields(
   options: NormalizedLibraryGeneratorOptions

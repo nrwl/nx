@@ -21,6 +21,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "generators.json"
   ],
@@ -28,6 +29,12 @@
     "*": {
       "plugin": [
         "dist/plugin.d.ts"
+      ],
+      "ready-signal": [
+        "dist/ready-signal.d.ts"
+      ],
+      "ready-check": [
+        "dist/ready-check.d.ts"
       ]
     }
   },
@@ -38,6 +45,7 @@
   },
   "homepage": "https://nx.dev",
   "generators": "./generators.json",
+  "nx-plugins": "./nx-plugin.json",
   "exports": {
     ".": {
       "@nx/nx-source": "./index.ts",
@@ -51,6 +59,16 @@
       "@nx/nx-source": "./plugin.ts",
       "types": "./dist/plugin.d.ts",
       "default": "./dist/plugin.js"
+    },
+    "./ready-signal": {
+      "@nx/nx-source": "./ready-signal.ts",
+      "types": "./dist/ready-signal.d.ts",
+      "default": "./dist/ready-signal.js"
+    },
+    "./ready-check": {
+      "@nx/nx-source": "./ready-check.ts",
+      "types": "./dist/ready-check.d.ts",
+      "default": "./dist/ready-check.js"
     }
   },
   "nx-migrations": {

@@ -13,7 +13,6 @@ import {
   names,
   offsetFromRoot,
   ProjectConfiguration,
-  readJson,
   runTasksInSerial,
   toJS,
   Tree,
@@ -55,7 +54,6 @@ export async function reactNativeLibraryGenerator(
   schema: Schema
 ): Promise<GeneratorCallback> {
   return await reactNativeLibraryGeneratorInternal(host, {
-    addPlugin: false,
     useProjectJson: true,
     ...schema,
   });
@@ -69,7 +67,7 @@ export async function reactNativeLibraryGeneratorInternal(
 
   const tasks: GeneratorCallback[] = [];
 
-  const addTsPlugin = shouldConfigureTsSolutionSetup(host, schema.addPlugin);
+  const addTsPlugin = shouldConfigureTsSolutionSetup(host);
   const jsInitTask = await jsInitGenerator(host, {
     ...schema,
     addTsPlugin,
@@ -118,7 +116,6 @@ export async function reactNativeLibraryGeneratorInternal(
     options.projectRoot,
     options.js,
     options.skipPackageJson,
-    options.addPlugin,
     'tsconfig.lib.json'
   );
   tasks.push(jestTask);
@@ -221,7 +218,6 @@ async function addProject(
     }
   } else {
     if (options.publishable) {
-      const nxJson = readJson(host, 'nx.json');
       await addReleaseConfigForNonTsSolution(host, options.name, project);
     }
     addProjectConfiguration(host, options.name, project);
@@ -257,7 +253,7 @@ async function addProject(
         ...options,
         format: ['cjs', 'esm'],
         style: 'none',
-        js: options.js,
+        js: options.js ?? false,
         skipFormat: true,
       },
       external
@@ -324,7 +320,7 @@ function createFiles(host: Tree, options: NormalizedSchema) {
 
 function determineEntryFields(
   options: NormalizedSchema
-): Pick<PackageJson, 'main' | 'types' | 'exports'> {
+): Pick<PackageJson, 'main' | 'types' | 'exports'> | undefined {
   if (
     options.buildable ||
     options.publishable ||

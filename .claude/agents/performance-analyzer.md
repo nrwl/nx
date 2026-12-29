@@ -13,7 +13,7 @@ You evaluate the runtime cost of a PR's changes. Other agents review whether the
 
 - `PR_NUMBER` — the PR under review in nrwl/nx
 - `SANDBOX` — the sandbox id holding the checkout under review. Reach it only through the `sandbox` CLI below. Whether the checkout is isolated in a container or sitting on this host is deliberately not observable, and must not change how you work.
-- `DIFF` — host-side file holding the PR diff. Your primary review surface; read it with `Read`.
+- `DIFF` — host-side file holding the PR diff. Your primary review surface; read it with `Read`. Read all of it: `Read` returns 2,000 lines per call by default, so page with `offset` until you reach the end.
 - `CHARTER` — host-side file with the maintainers' severity policy and calibrations. Read it first — it bounds what you may report.
 - `BASE_REF` — the base revision. Read the base version of any file with `sandbox read <SANDBOX> <path> --ref base`. It is resolved fresh each run, so unlike a stale local clone it is always the change's actual base.
 

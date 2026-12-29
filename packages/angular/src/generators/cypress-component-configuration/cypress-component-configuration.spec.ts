@@ -1,4 +1,3 @@
-import type { Mock } from 'vitest';
 import { getInstalledCypressMajorVersion } from '@nx/cypress/internal';
 import {
   DependencyType,
@@ -41,35 +40,47 @@ vi.mock('nx/src/project-graph/project-graph', async () => ({
 }));
 // The generator `require`s @nx/cypress/internal, which reaches the graph and
 // @nx/devkit on the CJS channel; register those first so cypress loads them.
-const cjsRequire = createRequire(import.meta.url);
-mockCjsModule(import.meta.url, 'nx/src/project-graph/project-graph', {
+const cjsRequire = createRequire(__filename);
+mockCjsModule(__filename, 'nx/src/project-graph/project-graph', {
   ...cjsRequire('nx/src/project-graph/project-graph'),
   readCachedProjectGraph: mocks.readCachedProjectGraph,
 });
-mockCjsModule(import.meta.url, '@nx/devkit', {
+mockCjsModule(__filename, '@nx/devkit', {
   ...cjsRequire('@nx/devkit'),
   createProjectGraphAsync: mocks.createProjectGraphAsync,
 });
-mockCjsModule(import.meta.url, '@nx/cypress/internal', {
+mockCjsModule(__filename, '@nx/cypress/internal', {
   ...cjsRequire('@nx/cypress/internal'),
   getInstalledCypressMajorVersion: mocks.getInstalledCypressMajorVersion,
 });
+
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
 
 // Cypress below 15.20.1 can't run component tests on Angular 22.1+, so tests
 // exercising older Cypress behavior pin Angular below 22.1.
 // See: https://github.com/cypress-io/cypress/issues/34461
 function useAngularSupportedByCypress(tree: Tree) {
   updateJson(tree, 'package.json', (json) => {
-    json.dependencies = { ...json.dependencies, '@angular/core': '~22.0.0' };
+    json.dependencies = {
+      ...json.dependencies,
+      '@angular/core': '~22.0.0',
+      '@angular-devkit/build-angular': '~22.0.0',
+    };
     return json;
   });
 }
 
 describe('Cypress Component Testing Configuration', () => {
   let tree: Tree;
-  let mockedInstalledCypressVersion: Mock<
-    ReturnType<typeof getInstalledCypressMajorVersion>
-  > = getInstalledCypressMajorVersion as never;
+  const mockedInstalledCypressVersion = vi.mocked(
+    getInstalledCypressMajorVersion
+  );
   // TODO(@leosvelperez): Turn this to adding the plugin
 
   beforeEach(() => {
@@ -87,6 +98,8 @@ describe('Cypress Component Testing Configuration', () => {
   });
 
   describe('updateProjectConfig', () => {
+    // `component-test` is inferred by `@nx/cypress/plugin`; the generator only
+    // writes the cypress config the plugin reads.
     it('should add project config with --target=<project>:<target>', async () => {
       await generateTestApplication(tree, {
         directory: 'fancy-app',
@@ -141,17 +154,7 @@ describe('Cypress Component Testing Configuration', () => {
       expect(
         tree.exists('fancy-lib/src/lib/fancy-cmp/fancy-cmp.component.cy.ts')
       ).toBeFalsy();
-      expect(
-        readProjectConfiguration(tree, 'fancy-lib').targets['component-test']
-      ).toEqual({
-        executor: '@nx/cypress:cypress',
-        options: {
-          cypressConfig: 'fancy-lib/cypress.config.ts',
-          devServerTarget: 'fancy-app:build',
-          skipServe: true,
-          testingType: 'component',
-        },
-      });
+      expect(readTargets(tree, 'fancy-lib')['component-test']).toBeUndefined();
     });
 
     it('should add project config with --target=<project>:<target>:<config>', async () => {
@@ -208,17 +211,7 @@ describe('Cypress Component Testing Configuration', () => {
       expect(
         tree.exists('fancy-lib/src/lib/fancy-cmp/fancy-cmp.component.cy.ts')
       ).toBeFalsy();
-      expect(
-        readProjectConfiguration(tree, 'fancy-lib').targets['component-test']
-      ).toEqual({
-        executor: '@nx/cypress:cypress',
-        options: {
-          cypressConfig: 'fancy-lib/cypress.config.ts',
-          devServerTarget: 'fancy-app:build:development',
-          skipServe: true,
-          testingType: 'component',
-        },
-      });
+      expect(readTargets(tree, 'fancy-lib')['component-test']).toBeUndefined();
     });
 
     it('should not throw with invalid --build-target', async () => {
@@ -242,7 +235,11 @@ describe('Cypress Component Testing Configuration', () => {
       vi.clearAllMocks();
 
       const appConfig = readProjectConfiguration(tree, 'fancy-app');
-      appConfig.targets['build'].executor = 'something/else';
+      const buildTarget = appConfig.targets?.['build'];
+      if (!buildTarget) {
+        throw new Error('fancy-app has no build target');
+      }
+      buildTarget.executor = 'something/else';
       updateProjectConfiguration(tree, 'fancy-app', appConfig);
       projectGraph = {
         nodes: {
@@ -350,17 +347,7 @@ describe('Cypress Component Testing Configuration', () => {
         skipFormat: true,
       });
 
-      expect(
-        readProjectConfiguration(tree, 'fancy-app').targets['component-test']
-      ).toEqual({
-        executor: '@nx/cypress:cypress',
-        options: {
-          cypressConfig: 'fancy-app/cypress.config.ts',
-          devServerTarget: 'fancy-app:build',
-          skipServe: true,
-          testingType: 'component',
-        },
-      });
+      expect(readTargets(tree, 'fancy-app')['component-test']).toBeUndefined();
     });
 
     it('should use the project graph to find the correct project config', async () => {
@@ -418,17 +405,7 @@ describe('Cypress Component Testing Configuration', () => {
         skipFormat: true,
       });
 
-      expect(
-        readProjectConfiguration(tree, 'fancy-lib').targets['component-test']
-      ).toEqual({
-        executor: '@nx/cypress:cypress',
-        options: {
-          cypressConfig: 'fancy-lib/cypress.config.ts',
-          devServerTarget: 'fancy-app:build',
-          skipServe: true,
-          testingType: 'component',
-        },
-      });
+      expect(readTargets(tree, 'fancy-lib')['component-test']).toBeUndefined();
     });
   });
 
@@ -486,12 +463,14 @@ describe('Cypress Component Testing Configuration', () => {
 
     expect(tree.read('my-lib/cypress.config.ts', 'utf-8'))
       .toMatchInlineSnapshot(`
-      "const { nxComponentTestingPreset } = require('@nx/angular/plugins/component-testing');
-      const { defineConfig } = require('cypress');
-      module.exports = defineConfig({
-          component: nxComponentTestingPreset(__filename)
-      });"
-    `);
+        "const { nxComponentTestingPreset } = require('@nx/angular/plugins/component-testing');
+        const { defineConfig } = require('cypress');
+
+        module.exports = defineConfig({
+          component: nxComponentTestingPreset(__filename, { "buildTarget": "something:build" })
+        });
+        "
+      `);
     expect(
       tree.read('my-lib/cypress/support/component.ts', 'utf-8')
     ).toMatchSnapshot('component.ts');
@@ -537,7 +516,11 @@ describe('Cypress Component Testing Configuration', () => {
     });
 
     const config = tree.read('my-lib/cypress.config.ts', 'utf-8');
-    expect(config).toContain('...nxComponentTestingPreset(__filename)');
+    // No explicit target carries `devServerTarget` any more, so the preset
+    // call receives the build target directly.
+    expect(config).toContain(
+      '...nxComponentTestingPreset(__filename, { "buildTarget": "something:build" })'
+    );
     expect(config).toContain('justInTimeCompile: false');
   });
 
@@ -928,7 +911,7 @@ describe('Cypress Component Testing Configuration', () => {
       bundler: 'webpack',
       skipFormat: true,
     });
-    // Apps are zoneless by default in v21+, no need to modify
+    // Apps are zoneless by default, no need to modify
 
     projectGraph = {
       nodes: {
@@ -949,35 +932,38 @@ describe('Cypress Component Testing Configuration', () => {
 
     expect(tree.read('zoneless-app/cypress/support/component.ts', 'utf-8'))
       .toMatchInlineSnapshot(`
-      "import { mount } from 'cypress/angular-zoneless';
-      // ***********************************************************
-      // This example support/component.ts is processed and
-      // loaded automatically before your test files.
-      //
-      // This is a great place to put global configuration and
-      // behavior that modifies Cypress.
-      //
-      // You can change the location of this file or turn off
-      // automatically serving support files with the
-      // 'supportFile' configuration option.
-      //
-      // You can read more here:
-      // https://on.cypress.io/configuration
-      // ***********************************************************
-      // Import commands.ts using ES2015 syntax:
-      import './commands';
-      // add component testing only related command here, such as mount
-      declare global {
+        "import { mount } from 'cypress/angular-zoneless';
+        // ***********************************************************
+        // This example support/component.ts is processed and
+        // loaded automatically before your test files.
+        //
+        // This is a great place to put global configuration and
+        // behavior that modifies Cypress.
+        //
+        // You can change the location of this file or turn off
+        // automatically serving support files with the
+        // 'supportFile' configuration option.
+        //
+        // You can read more here:
+        // https://on.cypress.io/configuration
+        // ***********************************************************
+
+        // Import commands.ts using ES2015 syntax:
+        import './commands';
+
+        // add component testing only related command here, such as mount
+        declare global {
           // eslint-disable-next-line @typescript-eslint/no-namespace
           namespace Cypress {
-              // eslint-disable-next-line @typescript-eslint/no-unused-vars
-              interface Chainable<Subject> {
-                  mount: typeof mount;
-              }
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            interface Chainable<Subject> {
+              mount: typeof mount;
+            }
           }
-      }
-      Cypress.Commands.add('mount', mount);"
-    `);
+        }
+
+        Cypress.Commands.add('mount', mount);"
+      `);
   });
 
   it('should generate a zoneless support file for zoneless libraries with cypress 15.8.0+', async () => {
@@ -1014,35 +1000,38 @@ describe('Cypress Component Testing Configuration', () => {
 
     expect(tree.read('zoneless-lib/cypress/support/component.ts', 'utf-8'))
       .toMatchInlineSnapshot(`
-      "import { mount } from 'cypress/angular-zoneless';
-      // ***********************************************************
-      // This example support/component.ts is processed and
-      // loaded automatically before your test files.
-      //
-      // This is a great place to put global configuration and
-      // behavior that modifies Cypress.
-      //
-      // You can change the location of this file or turn off
-      // automatically serving support files with the
-      // 'supportFile' configuration option.
-      //
-      // You can read more here:
-      // https://on.cypress.io/configuration
-      // ***********************************************************
-      // Import commands.ts using ES2015 syntax:
-      import './commands';
-      // add component testing only related command here, such as mount
-      declare global {
+        "import { mount } from 'cypress/angular-zoneless';
+        // ***********************************************************
+        // This example support/component.ts is processed and
+        // loaded automatically before your test files.
+        //
+        // This is a great place to put global configuration and
+        // behavior that modifies Cypress.
+        //
+        // You can change the location of this file or turn off
+        // automatically serving support files with the
+        // 'supportFile' configuration option.
+        //
+        // You can read more here:
+        // https://on.cypress.io/configuration
+        // ***********************************************************
+
+        // Import commands.ts using ES2015 syntax:
+        import './commands';
+
+        // add component testing only related command here, such as mount
+        declare global {
           // eslint-disable-next-line @typescript-eslint/no-namespace
           namespace Cypress {
-              // eslint-disable-next-line @typescript-eslint/no-unused-vars
-              interface Chainable<Subject> {
-                  mount: typeof mount;
-              }
+            // eslint-disable-next-line @typescript-eslint/no-unused-vars
+            interface Chainable<Subject> {
+              mount: typeof mount;
+            }
           }
-      }
-      Cypress.Commands.add('mount', mount);"
-    `);
+        }
+
+        Cypress.Commands.add('mount', mount);"
+      `);
   });
 
   it('should import mount from cypress/angular for zoneless applications with cypress 16+', async () => {
@@ -1058,7 +1047,7 @@ describe('Cypress Component Testing Configuration', () => {
       bundler: 'webpack',
       skipFormat: true,
     });
-    // Apps are zoneless by default in v21+, no need to modify
+    // Apps are zoneless by default, no need to modify
 
     projectGraph = {
       nodes: {
@@ -1386,7 +1375,7 @@ describe('Cypress Component Testing Configuration', () => {
       bundler: 'webpack',
       skipFormat: true,
     });
-    // Apps are zoneless by default in v21+, no need to modify
+    // Apps are zoneless by default, no need to modify
 
     projectGraph = {
       nodes: {
@@ -1445,7 +1434,7 @@ describe('Cypress Component Testing Configuration', () => {
     // this cypress version also fails the zoneless check, which the angular
     // version check must take precedence over
     updateJson(tree, 'package.json', (json) => {
-      json.dependencies = { ...json.dependencies, cypress: '15.20.0' };
+      json.dependencies = { ...json.dependencies, cypress: '15.7.0' };
       return json;
     });
     await generateTestApplication(tree, {
@@ -1470,7 +1459,7 @@ describe('Cypress Component Testing Configuration', () => {
         generateTests: false,
         skipFormat: true,
       })
-    ).rejects.toThrow(/requires Cypress 15\.20\.1 or higher/);
+    ).rejects.toThrow(/requires Cypress 16\.4\.0 or higher/);
   });
 });
 
@@ -1501,8 +1490,11 @@ async function setup(
     });
 
     if (options.withInputs) {
+      if (!options.basePath) {
+        throw new Error('basePath is required when withInputs is set');
+      }
       const cmpPath = joinPathFragments(options.basePath, name, `${name}.ts`);
-      const oldContent = tree.read(cmpPath, 'utf-8');
+      const oldContent = readFile(tree, cmpPath);
 
       const newContent = oldContent.replace(
         'constructor()',
@@ -1549,4 +1541,10 @@ function getCmpsFromTree(
       ),
     };
   });
+}
+
+function readFile(tree: Tree, path: string): string {
+  const content = tree.read(path, 'utf-8');
+  if (content === null) throw new Error(`${path} not found`);
+  return content;
 }

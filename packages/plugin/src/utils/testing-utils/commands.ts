@@ -3,6 +3,12 @@ import { tmpProjPath } from './paths';
 import { detectPackageManager, getPackageManagerCommand } from '@nx/devkit';
 import { fileExists } from './utils';
 
+function isExecSyncError(
+  e: unknown
+): e is Error & { stdout: Buffer | string; stderr: Buffer | string } {
+  return typeof e === 'object' && e !== null && 'stdout' in e && 'stderr' in e;
+}
+
 /**
  * Run a nx command inside the e2e directory
  * @param command
@@ -16,7 +22,7 @@ export function runNxCommand(
     silenceError: false,
   }
 ): string {
-  function _runNxCommand(c) {
+  function _runNxCommand() {
     const cwd = opts.cwd ?? tmpProjPath();
     const execSyncOptions: ExecSyncOptions = {
       cwd,
@@ -34,13 +40,16 @@ export function runNxCommand(
   }
 
   try {
-    return _runNxCommand(command)
+    return _runNxCommand()
       .toString()
       .replace(
         /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g,
         ''
       );
   } catch (e) {
+    if (!isExecSyncError(e)) {
+      throw e;
+    }
     if (opts.silenceError) {
       return e.stdout.toString();
     } else {
@@ -62,6 +71,9 @@ export function runCommand(
       windowsHide: true,
     }).toString();
   } catch (e) {
+    if (!isExecSyncError(e)) {
+      throw e;
+    }
     return e.stdout.toString() + e.stderr.toString();
   }
 }

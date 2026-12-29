@@ -1,5 +1,6 @@
 const mockCommit = vi.fn();
-vi.mock('../migrate-commits', () => ({
+vi.mock('../migrate-commits', async () => ({
+  ...(await vi.importActual('../migrate-commits')),
   commitMigrationIfRequested: (...args: unknown[]) => mockCommit(...args),
 }));
 
@@ -21,10 +22,17 @@ vi.mock('../../../utils/package-manager', () => ({
 
 const mockGetLatestCommitSha = vi.fn();
 const mockResetWorkingTree = vi.fn();
+// Reached only by tests that run the real commitMigrationIfRequested.
+const mockHasUncommittedChanges = vi.fn();
+const mockTryCommitChangesAsync = vi.fn();
 vi.mock('../../../utils/git-utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../utils/git-utils')>()),
   getLatestCommitSha: (...args: unknown[]) => mockGetLatestCommitSha(...args),
   resetWorkingTree: (...args: unknown[]) => mockResetWorkingTree(...args),
+  hasUncommittedChanges: (...args: unknown[]) =>
+    mockHasUncommittedChanges(...args),
+  tryCommitChangesAsync: (...args: unknown[]) =>
+    mockTryCommitChangesAsync(...args),
 }));
 
 const mockLockCtor = vi.fn();
@@ -152,6 +160,8 @@ describe('migrate commit broker', () => {
     vi.spyOn(output, 'error').mockImplementation(() => {});
     mockLockCtor.mockReset();
     mockCommit.mockReset().mockResolvedValue(committed);
+    mockHasUncommittedChanges.mockReset();
+    mockTryCommitChangesAsync.mockReset();
     mockReadPackageJsonDeps.mockReset().mockReturnValue('{"deps":2}');
     mockRunInstall.mockReset().mockResolvedValue(undefined);
     mockLogSkippedInstall.mockReset();
@@ -289,7 +299,7 @@ describe('migrate commit broker', () => {
         'chore: [nx migration] ',
         expect.any(Function),
         [{ package: '@nx/js', name: 'old' }],
-        undefined,
+        'later-step',
         expect.anything()
       );
       expect(mockRunInstall).not.toHaveBeenCalled();
@@ -418,9 +428,11 @@ describe('migrate commit broker', () => {
             : installStepTree(dir, step(), 'install', vi.fn(), {});
         await sleep(20);
         await broker.service();
-        await (typeof expected === 'string'
-          ? expect(pending).rejects.toThrow(expected)
-          : expect(pending).rejects.toBeInstanceOf(expected));
+        if (typeof expected === 'string') {
+          await expect(pending).rejects.toThrow(expected);
+        } else {
+          await expect(pending).rejects.toBeInstanceOf(expected);
+        }
         broker.close();
 
         expect(stdout).toBe(raw);
@@ -777,7 +789,7 @@ describe('migrate commit broker', () => {
       expect(inProcess).not.toHaveBeenCalled();
       expect(mockResetWorkingTree).toHaveBeenCalledWith(
         ref,
-        ['.nx/migrate-runs'],
+        ['.nx/migrate-runs', 'migrations.json', 'tools/ai-migrations'],
         root
       );
       const state = readRunState(dir);
@@ -996,6 +1008,41 @@ describe('migrate commit broker', () => {
       broker.close();
 
       expect(mockCommit).not.toHaveBeenCalled();
+    });
+
+    it('tells the agent of a --run-migration run that a failed commit is left to the user', async () => {
+      writeRunState(dir, runState({ singleMigration: true }));
+      const { commitMigrationIfRequested } =
+        await vi.importActual<typeof import('../migrate-commits')>(
+          '../migrate-commits'
+        );
+      mockCommit.mockImplementation(commitMigrationIfRequested);
+      mockHasUncommittedChanges.mockReturnValue(true);
+      mockTryCommitChangesAsync.mockRejectedValue(
+        new Error('error: gpg failed to sign the data')
+      );
+      const broker = new MigrateCommitBroker(
+        root,
+        dir,
+        'npx nx migrate',
+        POLICY
+      );
+      const resultPath = writeRequest(broker.nonce);
+
+      await broker.service();
+      const answer = JSON.parse(readFileSync(resultPath, 'utf8'));
+      broker.close();
+
+      expect(answer.output).toContainEqual({
+        kind: 'line',
+        color: 'red',
+        text: expect.stringContaining(
+          "Commit or revert any remaining uncommitted changes manually. Commits in this session cannot ask for input, such as a signing passphrase or a hook's prompt. Tell the user what failed."
+        ),
+      });
+      expect(JSON.stringify(answer.output)).not.toMatch(
+        /later commit|next successful commit|next step/
+      );
     });
 
     it('answers a request once, whatever else rewrites it', async () => {

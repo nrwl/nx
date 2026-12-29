@@ -7,7 +7,7 @@ weight: .1
 filter: 'type:References'
 ---
 
-Nx is moving toward a more transparent and predictable way of determining where code will be generated when you run a generator. The new behavior is to take generator options _as provided_ and place the generated code in the exact folder that you specify. Nx will only use the new behavior in Nx version 20. The directory can be specified with a `--directory` flag or use a fully specified path (i.e. `libs/shared/my-lib/src/my-component`). The `--directory` flag will be calculated relative to where you run the command.
+Nx is moving toward a more transparent and predictable way of determining where code will be generated when you run a generator. The new behavior is to take generator options _as provided_ and place the generated code in the exact folder that you specify. Since Nx 20, Nx only uses the new behavior. The directory can be specified with a `--directory` flag or use a fully specified path (i.e. `libs/shared/my-lib/src/my-component`). The `--directory` flag will be calculated relative to where you run the command.
 
 In the past, Nx had lots of logic to try and _derive_ the best place to put code for you. This approach worked for some people, but there were always people that wanted to generate their code in a slightly different location. Accounting for these variations lead to either (1) people in repos with a different structure not being able to use these generators or (2) Nx introducing lots of flags to allow people to tweak where code was generated (flags like `--project`, `--flat`, `--pascalCaseFiles`, `--pascalCaseDirectory`, `--fileName`). It also caused some confusion when code was not generated in the expected location or frustration when the user did not know how to get Nx to derive the right thing.
 
@@ -26,7 +26,7 @@ You can use [Nx Console](/docs/getting-started/editor-setup) for an intuitive ex
 
 ## Prompting
 
-To mitigate the impact of this change of direction, Nx will prompt you when running most generators until Nx 20. We know changing these habits may take time so this prompt allows you to choose the previous behavior.
+To mitigate the impact of this change of direction, Nx prompted you when running most generators until Nx 20. We know changing these habits may take time so this prompt allows you to choose the previous behavior.
 
 ```text {% title="nx g lib my-lib --directory=shared/my-lib" frame="none" %}
 ✔ Which generator would you like to use? · @nx/node:library
@@ -51,7 +51,7 @@ Your intent is your intent. However, the commands you write and run are based on
 
 ## Project generators
 
-As of Nx 16.8.0, generating a project will prompt you to choose how Nx will calculate where the project should be located. For now, you can choose between `as-provided` and `derived` but `as-provided` will be the only option in Nx 20. The CLI flag to choose between the two algorithms for project generators is `--projectNameAndRootFormat`.
+From Nx 16.8.0 until Nx 20, generating a project prompted you to choose how Nx calculates where the project should be located, either `as-provided` or `derived`. Since Nx 20, `as-provided` is the only option. The CLI flag to choose between the two algorithms for project generators was `--projectNameAndRootFormat`.
 
 ### Generate paths and names `as-provided`
 

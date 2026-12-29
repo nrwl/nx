@@ -4,6 +4,7 @@ import {
   type Tree,
   updateJson,
 } from '@nx/devkit';
+import { tsEnums, type TypescriptAst } from '@nx/devkit/internal';
 import { ensureTypescript } from '@nx/js/internal';
 import { readCompilerOptionsFromTsConfig } from '../../generators/utils/tsconfig-utils';
 import { FileChangeRecorder } from '../../utils/file-change-recorder';
@@ -22,7 +23,7 @@ const serverExecutors = new Set([
   '@nx/angular:webpack-server',
 ]);
 
-let ts: typeof import('typescript') | undefined;
+let ts: TypescriptAst;
 
 export default async function (tree: Tree) {
   const projects = await getProjectsFilteredByDependencies([
@@ -42,7 +43,7 @@ export default async function (tree: Tree) {
     }
 
     for (const target of Object.values(project.targets ?? {})) {
-      if (!serverExecutors.has(target.executor)) {
+      if (!serverExecutors.has(target.executor ?? '')) {
         continue;
       }
 
@@ -98,8 +99,8 @@ function updateTsConfigServer(tree: Tree, tsConfigPath: string): boolean {
   const compilerOptions = readCompilerOptionsFromTsConfig(tree, tsConfigPath);
 
   if (
-    compilerOptions.module === ts.ModuleKind.Preserve &&
-    compilerOptions.moduleResolution === ts.ModuleResolutionKind.Bundler
+    compilerOptions.module === tsEnums.ModuleKind.Preserve &&
+    compilerOptions.moduleResolution === tsEnums.ModuleResolutionKind.Bundler
   ) {
     // Already configured correctly, skip
     return false;
@@ -117,6 +118,9 @@ function updateTsConfigServer(tree: Tree, tsConfigPath: string): boolean {
 
 function updateServerImports(tree: Tree, serverFilePath: string): void {
   const content = tree.read(serverFilePath, 'utf-8');
+  if (content === null) {
+    return;
+  }
   const sourceFile = ts.createSourceFile(
     serverFilePath,
     content,

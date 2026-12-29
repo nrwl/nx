@@ -32,8 +32,12 @@ export interface CypressBaseSetupSchema {
    * which merges in its own `component` block afterwards).
    */
   e2ePreset?: {
-    /** Pre-formatted (indented) JSON of NxCypressE2EPresetOptions. */
+    /**
+     * NxCypressE2EPresetOptions rendered by `renderE2EPresetOptions`: indented
+     * JSON, except for values the config picks at runtime from `CI`.
+     */
     presetOptions: string;
+    /** A JS expression rendered by `renderE2EPresetOptions`, not a bare URL. */
     baseUrl?: string;
   };
 }
@@ -64,7 +68,7 @@ export function addBaseCypressSetup(
         ? getRelativePathToRootTsConfig(
             tree,
             opts.hasTsConfig
-              ? joinPathFragments(projectConfig.root, options.directory)
+              ? joinPathFragments(projectConfig.root, opts.directory)
               : // If an existing tsconfig.json file does not exist, then cypress tsconfig will be moved to the project root.
                 projectConfig.root
           )
@@ -126,9 +130,13 @@ export function addBaseCypressSetup(
           return json;
         }
 
-        const tsconfigPath = `./${options.directory}/tsconfig.json`;
+        const tsconfigPath = `./${opts.directory}/tsconfig.json`;
 
-        if (!json.references.some((ref) => ref.path === tsconfigPath)) {
+        if (
+          !json.references.some(
+            (ref: { path: string }) => ref.path === tsconfigPath
+          )
+        ) {
           json.references.push({
             path: tsconfigPath,
           });
@@ -138,7 +146,7 @@ export function addBaseCypressSetup(
     );
   } else {
     tree.rename(
-      joinPathFragments(projectConfig.root, options.directory, 'tsconfig.json'),
+      joinPathFragments(projectConfig.root, opts.directory, 'tsconfig.json'),
       joinPathFragments(projectConfig.root, 'tsconfig.json')
     );
   }
@@ -162,6 +170,7 @@ function normalizeOptions(
 
   return {
     ...options,
+    directory: options.directory,
     projectConfig,
     offsetFromProjectRoot: `${offsetFromProjectRoot}/`,
     hasTsConfig,

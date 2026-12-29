@@ -1,10 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TempFs } from '../../internal-testing-utils/temp-fs';
@@ -41,12 +35,14 @@ vi.mock('../../utils/perf-logging', () => ({}));
 
 describe('invalidateGraphCache', () => {
   let fs: TempFs;
+  let cleanupPlugins: (() => void) | undefined;
 
   beforeEach(() => {
     fs = new TempFs('pgir-invalidate');
   });
 
   afterEach(() => {
+    cleanupPlugins?.();
     fs.cleanup();
   });
 
@@ -111,6 +107,296 @@ describe('invalidateGraphCache', () => {
     // The successor's retrieval, proving the parked compute discarded its
     // own result and chained instead of committing.
     expect(retrieveCallCount).toBeGreaterThanOrEqual(2);
+  });
+
+  it('settles a request when the cache is cleared while a stale plugin set loads', async (ctx) => {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify({}),
+      'package.json': JSON.stringify({ name: 'root' }),
+      'libs/foo/project.json': JSON.stringify({
+        name: 'foo',
+        root: 'libs/foo',
+      }),
+      'noop-plugin.cjs': `
+        exports.name = 'noop';
+        exports.createNodes = ['**/never.json', () => []];
+      `,
+    });
+
+    vi.resetModules();
+    vi.doUnmock('../../project-graph/utils/retrieve-workspace-files');
+    const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+
+    let releasePlugins: () => void;
+    const pluginsGate = new Promise<void>((resolve) => {
+      releasePlugins = resolve;
+    });
+    let pluginsCallCount = 0;
+    vi.doMock('../../project-graph/plugins/get-plugins', async () => {
+      const actual = (await vi.importActual(
+        '../../project-graph/plugins/get-plugins'
+      )) as any;
+      return {
+        ...actual,
+        getPluginsSeparated: async (...args: unknown[]) => {
+          if (++pluginsCallCount === 1) {
+            await pluginsGate;
+          }
+          return actual.getPluginsSeparated(...args);
+        },
+      };
+    });
+
+    ({ cleanupPlugins } =
+      await import('../../project-graph/plugins/get-plugins'));
+    const { getCachedSerializedProjectGraphPromise, invalidateGraphCache } =
+      await import('./project-graph-incremental-recomputation');
+
+    const waitFor = waitForIn(ctx);
+
+    const request = getCachedSerializedProjectGraphPromise();
+    await waitFor(() => pluginsCallCount === 1, 'the plugin load');
+
+    // The parked computation's plugin set is stale once it resumes, and no
+    // newer computation holds the cache.
+    writeFileSync(
+      join(fs.tempDir, 'nx.json'),
+      JSON.stringify({ plugins: [join(fs.tempDir, 'noop-plugin.cjs')] })
+    );
+    invalidateGraphCache();
+    releasePlugins!();
+
+    const result = await request;
+    expect(result.error).toBeNull();
+    expect(result.projectGraph.nodes.foo).toBeDefined();
+  });
+});
+
+describe('dependencies after configuration errors', () => {
+  let fs: TempFs;
+  let cleanupPlugins: (() => void) | undefined;
+
+  beforeEach(() => {
+    fs = new TempFs('pgir-external-node-recovery');
+  });
+
+  afterEach(() => {
+    cleanupPlugins?.();
+    fs.cleanup();
+  });
+
+  it('recovers external dependencies after repairing a plugin configuration', async () => {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify({
+        plugins: [join(fs.tempDir, 'external-dependencies.cjs')],
+      }),
+      'package.json': JSON.stringify({ name: 'root' }),
+      'libs/foo/project.json': JSON.stringify({
+        name: 'foo',
+        root: 'libs/foo',
+      }),
+      'external-dependencies.json': JSON.stringify({ ready: false }),
+      'external-dependencies.cjs': `
+        const { readFileSync } = require('node:fs');
+        const { join } = require('node:path');
+
+        const readConfig = (root) =>
+          JSON.parse(readFileSync(join(root, 'external-dependencies.json'), 'utf8'));
+
+        exports.name = 'external-dependencies';
+        exports.createNodes = [
+          'external-dependencies.json',
+          async (files, options, context) => {
+            if (!readConfig(context.workspaceRoot).ready) {
+              throw new Error('Invalid external dependency configuration');
+            }
+            return files.map((file) => [file, {
+              externalNodes: {
+                'npm:first': {
+                  name: 'npm:first',
+                  type: 'npm',
+                  data: { packageName: 'first', version: '1.0.0' },
+                },
+                'npm:second': {
+                  name: 'npm:second',
+                  type: 'npm',
+                  data: { packageName: 'second', version: '2.0.0' },
+                },
+              },
+            }]);
+          },
+        ];
+        exports.createDependencies = (options, context) =>
+          readConfig(context.workspaceRoot).ready
+            ? [{ source: 'npm:first', target: 'npm:second', type: 'static' }]
+            : [];
+      `,
+    });
+
+    vi.resetModules();
+    vi.doUnmock('../../project-graph/plugins/get-plugins');
+    vi.doUnmock('../../project-graph/utils/retrieve-workspace-files');
+    const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+    ({ cleanupPlugins } =
+      await import('../../project-graph/plugins/get-plugins'));
+    const { getCachedSerializedProjectGraphPromise } =
+      await import('./project-graph-incremental-recomputation');
+
+    const failed = await getCachedSerializedProjectGraphPromise();
+    expect(failed.error).toMatchObject({
+      name: 'DaemonProjectGraphError',
+      errors: expect.arrayContaining([
+        expect.objectContaining({
+          errors: [
+            [
+              null,
+              expect.objectContaining({
+                message: 'Invalid external dependency configuration',
+              }),
+            ],
+          ],
+        }),
+      ]),
+    });
+
+    fs.writeFile('external-dependencies.json', JSON.stringify({ ready: true }));
+
+    const recovered = await getCachedSerializedProjectGraphPromise();
+    expect(recovered.error).toBeNull();
+    expect(recovered.projectGraph.externalNodes).toEqual({
+      'npm:first': {
+        name: 'npm:first',
+        type: 'npm',
+        data: { packageName: 'first', version: '1.0.0' },
+      },
+      'npm:second': {
+        name: 'npm:second',
+        type: 'npm',
+        data: { packageName: 'second', version: '2.0.0' },
+      },
+    });
+    expect(recovered.projectGraph.dependencies['npm:first']).toEqual([
+      { source: 'npm:first', target: 'npm:second', type: 'static' },
+    ]);
+  });
+
+  it('recovers project dependencies after repairing a partial configuration', async () => {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify({ cli: { packageManager: 'npm' } }),
+      'package.json': JSON.stringify({
+        name: 'root',
+        workspaces: ['packages/*'],
+      }),
+      'packages/a/project.json': JSON.stringify({ name: 'a' }),
+      'packages/a/package.json': JSON.stringify({
+        name: '@proj/a',
+        version: '0.0.0',
+        dependencies: { '@proj/b': 'workspace:*' },
+      }),
+      'packages/b/project.json': JSON.stringify({ name: 'b' }),
+      'packages/b/package.json': JSON.stringify({
+        name: '@proj/b',
+        version: '0.0.0',
+      }),
+    });
+
+    vi.resetModules();
+    vi.doUnmock('../../project-graph/plugins/get-plugins');
+    vi.doUnmock('../../project-graph/utils/retrieve-workspace-files');
+    const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+    cleanupPlugins = undefined;
+    const { LoadedNxPlugin } =
+      await import('../../project-graph/plugins/loaded-nx-plugin');
+    const packageJsonPlugin = new LoadedNxPlugin(
+      await import('../../plugins/package-json'),
+      'nx/core/package-json'
+    );
+    const createPackageNodes = packageJsonPlugin.createNodes![1];
+    let configurationFails = false;
+    packageJsonPlugin.createNodes![1] = async (...args) => {
+      if (configurationFails) {
+        throw new Error('Invalid package metadata configuration');
+      }
+      return createPackageNodes(...args);
+    };
+    const defaultPlugins = [
+      new LoadedNxPlugin(
+        await import('../../plugins/js'),
+        'nx/js/dependencies-and-lockfile'
+      ),
+      packageJsonPlugin,
+      new LoadedNxPlugin(
+        (await import('../../plugins/project-json/build-nodes/project-json'))
+          .ProjectJsonProjectsPlugin,
+        'nx/core/project-json'
+      ),
+    ];
+    vi.doMock('../../project-graph/plugins/get-plugins', () => ({
+      getPlugins: async () => defaultPlugins,
+      getPluginsSeparated: async () => ({
+        specifiedPlugins: [],
+        defaultPlugins,
+      }),
+    }));
+
+    try {
+      const { getCachedSerializedProjectGraphPromise, invalidateGraphCache } =
+        await import('./project-graph-incremental-recomputation');
+      const { updateFilesInContext } =
+        await import('../../utils/workspace-context');
+      const healthy = await getCachedSerializedProjectGraphPromise();
+      expect(healthy.error).toBeNull();
+      expect(healthy.projectGraph.dependencies.a).toContainEqual({
+        source: 'a',
+        target: 'b',
+        type: 'static',
+      });
+
+      fs.writeFile(
+        'packages/a/package.json',
+        JSON.stringify({
+          name: '@proj/a',
+          version: '0.0.1',
+          dependencies: { '@proj/b': 'workspace:*' },
+        })
+      );
+      updateFilesInContext(fs.tempDir, ['packages/a/package.json'], []);
+      configurationFails = true;
+      invalidateGraphCache();
+      const failed = await getCachedSerializedProjectGraphPromise();
+      expect(failed.error).toMatchObject({
+        name: 'DaemonProjectGraphError',
+        errors: [
+          expect.objectContaining({
+            errors: [
+              [
+                null,
+                expect.objectContaining({
+                  message: 'Invalid package metadata configuration',
+                }),
+              ],
+            ],
+          }),
+        ],
+      });
+
+      configurationFails = false;
+      const recovered = await getCachedSerializedProjectGraphPromise();
+      expect(recovered.error).toBeNull();
+      expect(recovered.projectGraph.nodes.b.data.metadata.js.packageName).toBe(
+        '@proj/b'
+      );
+      expect(recovered.projectGraph.dependencies.a).toContainEqual({
+        source: 'a',
+        target: 'b',
+        type: 'static',
+      });
+    } finally {
+      vi.doUnmock('../../project-graph/plugins/get-plugins');
+    }
   });
 });
 
@@ -1600,9 +1886,13 @@ describe('pending dotenv replay before serving a graph', () => {
     // A plain factory: the module sits in a require cycle, so resolving
     // the actual inside the factory recurses. getPluginsSeparated resolves
     // it lazily at call time instead (project discovery needs the real
-    // default plugins); the faked getPlugins only skips dependency hooks
-    // these assertions never read.
+    // default plugins), once, so overlapping computations finish loading
+    // plugins in kickoff order. The faked getPlugins only skips dependency
+    // hooks these assertions never read.
     let pluginsCallCount = 0;
+    let actualGetPlugins:
+      | Promise<typeof import('../../project-graph/plugins/get-plugins')>
+      | undefined;
     vi.doMock('../../project-graph/plugins/get-plugins', async () => ({
       __esModule: true,
       getPlugins: async () => {
@@ -1615,9 +1905,9 @@ describe('pending dotenv replay before serving a graph', () => {
       },
       getPluginsSeparated: async (...args: unknown[]) =>
         (
-          await vi.importActual<
+          await (actualGetPlugins ??= vi.importActual<
             typeof import('../../project-graph/plugins/get-plugins')
-          >('../../project-graph/plugins/get-plugins')
+          >('../../project-graph/plugins/get-plugins'))
         ).getPluginsSeparated(...args),
     }));
 
@@ -1698,10 +1988,8 @@ describe('pending dotenv replay before serving a graph', () => {
       });
       return { promise, release: () => release(), reached: false };
     };
-    // Park the workspace-scheduled compute B at its getPlugins await, past
-    // its file read and its collected-file cleanup, so a request races an
-    // in-flight computation deterministically.
-    const bPark = makeGate();
+    // Keep the edit queued even if a reader starts another rebuild.
+    const rebuildGate = makeGate();
     let retrieveCallCount = 0;
     vi.doMock(
       '../../project-graph/utils/retrieve-workspace-files',
@@ -1712,46 +2000,28 @@ describe('pending dotenv replay before serving a graph', () => {
         return {
           ...actual,
           retrieveProjectConfigurations: async (...args: unknown[]) => {
-            ++retrieveCallCount;
+            const call = ++retrieveCallCount;
             const result = await actual.retrieveProjectConfigurations(...args);
             const env = readFileSync(
               join(fs.tempDir, 'libs/foo/.env.e2e'),
               'utf-8'
             ).trim();
             result.projects['libs/foo'].tags = [`env:${env}`];
+            if (call > 1) {
+              rebuildGate.reached = true;
+              await rebuildGate.promise;
+            }
             return result;
           },
         };
       }
     );
-    // A plain factory: the module sits in a require cycle, so resolving
-    // the actual inside the factory recurses. getPluginsSeparated resolves
-    // it lazily at call time instead (project discovery needs the real
-    // default plugins); the faked getPlugins only skips dependency hooks
-    // these assertions never read.
-    let pluginsCallCount = 0;
-    vi.doMock('../../project-graph/plugins/get-plugins', async () => ({
-      __esModule: true,
-      getPlugins: async () => {
-        const call = ++pluginsCallCount;
-        if (call === 2) {
-          bPark.reached = true;
-          await bPark.promise;
-        }
-        return [];
-      },
-      getPluginsSeparated: async (...args: unknown[]) =>
-        (
-          await vi.importActual<
-            typeof import('../../project-graph/plugins/get-plugins')
-          >('../../project-graph/plugins/get-plugins')
-        ).getPluginsSeparated(...args),
-    }));
 
     const {
       getCachedSerializedProjectGraphPromise,
       scheduleProjectGraphRecomputation,
     } = await import('./project-graph-incremental-recomputation');
+    const { serverLogger } = await import('../logger');
     const { handleWatchEvents } = await import('./handle-watch-events');
     const { EventType } = await import('../../native');
 
@@ -1769,25 +2039,47 @@ describe('pending dotenv replay before serving a graph', () => {
       { path: 'libs/foo/.env.e2e', type: EventType.update },
     ]);
     scheduleProjectGraphRecomputation([], ['libs/foo/.env.e2e'], []);
-    await waitFor(() => bPark.reached, 'compute B to park');
-
-    // A request while B is parked mid-build must chain onto B, not start
-    // a competitor from the queued twin event. The yields let it run its
-    // reuse decision before B is released.
-    const second = getCachedSerializedProjectGraphPromise();
-    for (let i = 0; i < 5; i++) {
-      await new Promise((r) => setImmediate(r));
+    const decisions = vi.spyOn(serverLogger, 'log');
+    const decisionPrefixes = [
+      'Waiting for the in-progress project graph recomputation.',
+      'Reusing in-memory cached project graph',
+      'Recomputing project graph because of ',
+      'No in-memory cached project graph found.',
+    ];
+    let requests: ReturnType<typeof getCachedSerializedProjectGraphPromise>[];
+    try {
+      await waitFor(
+        () => rebuildGate.reached,
+        'watcher rebuild to read the edit'
+      );
+      requests = [
+        getCachedSerializedProjectGraphPromise(),
+        getCachedSerializedProjectGraphPromise(),
+      ];
+      await waitFor(
+        () =>
+          decisions.mock.calls.filter(
+            ([message]) =>
+              typeof message === 'string' &&
+              decisionPrefixes.some((prefix) => message.startsWith(prefix))
+          ).length >= requests.length,
+        'both graph requests to decide whether to rebuild'
+      );
+    } finally {
+      rebuildGate.release();
+      decisions.mockRestore();
     }
-    bPark.release();
 
-    const result = await second;
-    expect(result.error).toBeNull();
-    expect(result.projectGraph.nodes.foo.data.tags).toEqual(['env:PORT=4201']);
+    for (const result of await Promise.all(requests)) {
+      expect(result.error).toBeNull();
+      expect(result.projectGraph.nodes.foo.data.tags).toEqual([
+        'env:PORT=4201',
+      ]);
+    }
     expect(retrieveCallCount).toBe(2);
 
-    // After B settles, the drained queue holds no evidence against it.
-    const third = await getCachedSerializedProjectGraphPromise();
-    expect(third.projectGraph.nodes.foo.data.tags).toEqual(['env:PORT=4201']);
+    const later = await getCachedSerializedProjectGraphPromise();
+    expect(later.projectGraph.nodes.foo.data.tags).toEqual(['env:PORT=4201']);
     expect(retrieveCallCount).toBe(2);
   });
 
@@ -1894,5 +2186,121 @@ describe('pending dotenv replay before serving a graph', () => {
     const fourth = await getCachedSerializedProjectGraphPromise();
     expect(fourth.projectGraph.nodes.bar.data.tags).toEqual(['env:PORT=7777']);
     expect(retrieveCallCount).toBe(2);
+  });
+});
+
+describe('computations claiming out of kickoff order', () => {
+  let fs: TempFs;
+
+  beforeEach(() => {
+    fs = new TempFs('pgir-claim-order');
+  });
+
+  afterEach(() => {
+    fs.cleanup();
+  });
+
+  // The cached promise belongs to the last kickoff, which can claim its
+  // generation before an earlier one. Once stale, it must not chain to itself.
+  it('settles a request whose computation was kicked last but claimed its generation first', async (ctx) => {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify({}),
+      'package.json': JSON.stringify({ name: 'root' }),
+      'libs/foo/project.json': JSON.stringify({
+        name: 'foo',
+        root: 'libs/foo',
+      }),
+    });
+
+    vi.resetModules();
+    const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+
+    const makeGate = () => {
+      let release: () => void;
+      const promise = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { promise, release: () => release(), reached: false };
+    };
+    // Hold B during plugin loading and C during its file read so B claims
+    // its generation after C.
+    const bPlugins = makeGate();
+    const cRead = makeGate();
+    let pluginsCallCount = 0;
+    vi.doMock('../../project-graph/plugins/get-plugins', async () => {
+      const actual = (await vi.importActual(
+        '../../project-graph/plugins/get-plugins'
+      )) as any;
+      return {
+        ...actual,
+        getPluginsSeparated: async (...args: unknown[]) => {
+          if (++pluginsCallCount === 2) {
+            bPlugins.reached = true;
+            await bPlugins.promise;
+          }
+          return actual.getPluginsSeparated(...args);
+        },
+      };
+    });
+    let retrieveCallCount = 0;
+    vi.doMock(
+      '../../project-graph/utils/retrieve-workspace-files',
+      async () => {
+        const actual = (await vi.importActual(
+          '../../project-graph/utils/retrieve-workspace-files'
+        )) as any;
+        return {
+          ...actual,
+          retrieveProjectConfigurations: async (...args: unknown[]) => {
+            if (++retrieveCallCount === 2) {
+              cRead.reached = true;
+              await cRead.promise;
+            }
+            return actual.retrieveProjectConfigurations(...args);
+          },
+        };
+      }
+    );
+
+    const {
+      getCachedSerializedProjectGraphPromise,
+      scheduleProjectGraphRecomputation,
+    } = await import('./project-graph-incremental-recomputation');
+
+    const waitFor = waitForIn(ctx);
+
+    await getCachedSerializedProjectGraphPromise();
+
+    mkdirSync(join(fs.tempDir, 'libs/bar'), { recursive: true });
+    writeFileSync(
+      join(fs.tempDir, 'libs/bar/project.json'),
+      JSON.stringify({ name: 'bar', root: 'libs/bar' })
+    );
+    scheduleProjectGraphRecomputation(['libs/bar/project.json'], [], []);
+    await waitFor(() => bPlugins.reached, 'compute B to load plugins');
+
+    writeFileSync(
+      join(fs.tempDir, 'libs/bar/project.json'),
+      JSON.stringify({ name: 'baz', root: 'libs/bar' })
+    );
+    scheduleProjectGraphRecomputation([], ['libs/bar/project.json'], []);
+    const second = getCachedSerializedProjectGraphPromise();
+    let settled = false;
+    void second.then(() => {
+      settled = true;
+    });
+    await waitFor(() => cRead.reached, 'compute C to read');
+
+    // B claims a newer generation, so C is stale once its read returns.
+    bPlugins.release();
+    await waitFor(() => retrieveCallCount === 3, 'compute B to read');
+    cRead.release();
+
+    await waitFor(() => settled, 'the request to settle');
+    const result = await second;
+    expect(result.error).toBeNull();
+    expect(result.projectGraph.nodes.baz).toBeDefined();
+    expect(result.projectGraph.nodes.bar).toBeUndefined();
   });
 });

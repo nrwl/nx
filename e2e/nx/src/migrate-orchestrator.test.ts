@@ -1,5 +1,6 @@
 import {
   cleanupProject,
+  ensureDefined,
   getPackageManagerCommand,
   getSelectedPackageManager,
   getStrippedEnvironmentVariables,
@@ -36,12 +37,13 @@ const PM_EXEC_PREFIX: Record<string, string> = {
 // CLAUDECODE is the seam nx's agent detection reads.
 const AGENT_ENV = { CLAUDECODE: '1' };
 
-// Only init is gated on NX_MIGRATE_ORCHESTRATOR, so dispensed commands re-run
-// with AGENT_ENV alone. NX_MIGRATE_USE_LOCAL keeps init off the temp nx
-// install and NX_MIGRATE_SKIP_INSTALL skips its pre-migration install.
+// runCLI sets CI, which keeps an agent's init on the classic loop; dispensed
+// commands take no such gate and re-run with AGENT_ENV alone.
+// NX_MIGRATE_USE_LOCAL keeps init off the temp nx install and
+// NX_MIGRATE_SKIP_INSTALL skips its pre-migration install.
 const INIT_ENV = {
   ...AGENT_ENV,
-  NX_MIGRATE_ORCHESTRATOR: 'true',
+  CI: 'false',
   NX_MIGRATE_USE_LOCAL: 'true',
   NX_MIGRATE_SKIP_INSTALL: 'true',
 };
@@ -68,6 +70,7 @@ interface RunStateFile {
     gitRefBefore?: string;
     adopted?: boolean;
     unresolvedIssueId?: string;
+    validationOwed?: boolean;
   }[];
   commits: {
     kind: string;
@@ -150,7 +153,10 @@ function parseLastPromptBlock(output: string): PromptBlock {
 
 // The shape check is the assertion: a dispensed command carrying anything
 // ahead of `<pm exec>` would not be executable as-is on Windows.
-function dispensedArgs(command: string): string {
+function dispensedArgs(command: string | undefined): string {
+  if (command === undefined) {
+    throw new Error('Dispense block has no command to run');
+  }
   const tokens = command.split(' ');
   const execTokens = PM_EXEC_PREFIX[getSelectedPackageManager()].split(' ');
   const prefixMatches = execTokens.every((t, i) => tokens[i] === t);
@@ -160,7 +166,7 @@ function dispensedArgs(command: string): string {
   return tokens.slice(execTokens.length + 1).join(' ');
 }
 
-function runDispensed(command: string): string {
+function runDispensed(command: string | undefined): string {
   return runCLI(dispensedArgs(command), { env: AGENT_ENV });
 }
 
@@ -172,7 +178,7 @@ function stepActionCommand(runId: string, action: string): string {
 }
 
 function handoffPathFrom(block: DispenseBlock): string {
-  const match = block.payload.instructions.match(/^Handoff file: (.+)$/m);
+  const match = block.payload.instructions?.match(/^Handoff file: (.+)$/m);
   if (!match) {
     throw new Error(
       `No handoff path in await-prompt instructions:\n${block.payload.instructions}`
@@ -230,6 +236,14 @@ function readRunStateFile(runId: string): RunStateFile | null {
   }
 }
 
+function readRunState(runId: string): RunStateFile {
+  const state = readRunStateFile(runId);
+  if (!state) {
+    throw new Error(`No readable run state for run ${runId}`);
+  }
+  return state;
+}
+
 function setupMigrationPackage(): void {
   updateFile(
     `./node_modules/${PKG}/package.json`,
@@ -244,6 +258,8 @@ function setupMigrationPackage(): void {
     JSON.stringify({
       generators: {
         'gen-mig': { version: '1.0.0', implementation: './gen-mig' },
+        // Not shell-safe, so no orchestrated run can dispense it.
+        'rename files': { version: '1.0.0', implementation: './gen-mig' },
         'gen-two': { version: '1.1.0', implementation: './gen-two' },
         'hybrid-mig': { version: '1.3.0', implementation: './hybrid-mig' },
         'waiver-mig': { version: '1.1.5', implementation: './waiver-mig' },
@@ -332,6 +348,7 @@ function writePlan(migrations: Record<string, unknown>[]): void {
 
 const genMig = { package: PKG, name: 'gen-mig', version: '1.0.0' };
 const genTwoMig = { package: PKG, name: 'gen-two', version: '1.1.0' };
+const unsafeIdMig = { package: PKG, name: 'rename files', version: '1.0.0' };
 const promptMig = {
   package: PKG,
   name: 'prompt-mig',
@@ -413,14 +430,12 @@ function commitCountFor(migrationName: string): number {
     .filter((l) => l.includes(`[nx migration] ${migrationName}`)).length;
 }
 
-async function killWorkerAndReconcile(initOutput: string): Promise<{
-  runId: string;
-  diedBlock: DispenseBlock;
-  gitRefBefore: string;
-}> {
-  const dispense = reconcileAfterInit(initOutput);
-  expect(dispense.action).toBe('next-step');
-
+// Runs `whileRunning` once the slow-mig worker `dispense` names is busy in its
+// generator, with the worker's pid, then kills the worker's process group.
+async function withSlowWorkerRunning(
+  dispense: DispenseBlock,
+  whileRunning: (pid: number) => void
+): Promise<void> {
   const pmc = getPackageManagerCommand();
   // A handle for `finally`: the worker busy-loops for ten minutes. Env
   // mirrors runCommandAsync.
@@ -445,7 +460,7 @@ async function killWorkerAndReconcile(initOutput: string): Promise<{
     worker.on('exit', () => resolve())
   );
 
-  let pid: number;
+  let pid: number | undefined;
   try {
     await waitUntil(
       () => {
@@ -466,6 +481,30 @@ async function killWorkerAndReconcile(initOutput: string): Promise<{
       },
       { timeout: 120000, ms: 250 }
     );
+    whileRunning(ensureDefined(pid, 'slow-mig worker pid'));
+  } finally {
+    try {
+      if (process.platform === 'win32') {
+        worker.kill('SIGKILL');
+      } else {
+        process.kill(-ensureDefined(worker.pid, 'worker pid'), 'SIGKILL');
+      }
+    } catch {
+      // Cleanup is best effort; the worker may already have exited.
+    }
+    await workerExited;
+  }
+}
+
+async function killWorkerAndReconcile(initOutput: string): Promise<{
+  runId: string;
+  diedBlock: DispenseBlock;
+  gitRefBefore: string | undefined;
+}> {
+  const dispense = reconcileAfterInit(initOutput);
+  expect(dispense.action).toBe('next-step');
+
+  await withSlowWorkerRunning(dispense, (pid) => {
     // Inside the hang threshold, still-running never counts toward
     // no-progress: a third identical response would otherwise escalate.
     for (let i = 0; i < 3; i++) {
@@ -474,27 +513,19 @@ async function killWorkerAndReconcile(initOutput: string): Promise<{
       expect(running.payload.instructions).toContain('is still running');
     }
     process.kill(pid, 'SIGKILL');
-  } finally {
-    try {
-      if (process.platform === 'win32') {
-        worker.kill('SIGKILL');
-      } else {
-        process.kill(-worker.pid, 'SIGKILL');
-      }
-    } catch {
-      // Cleanup is best effort; the worker may already have exited.
-    }
-    await workerExited;
-  }
+  });
 
-  const state = readRunStateFile(dispense.runId);
-  const step = state.steps.find((s) => s.migrationId === `${PKG}:slow-mig`);
+  const state = readRunState(dispense.runId);
+  const step = ensureDefined(
+    state.steps.find((s) => s.migrationId === `${PKG}:slow-mig`),
+    'step'
+  );
 
   const diedBlock = parseLastDispense(runDispensed(dispense.payload.next));
   return { runId: dispense.runId, diedBlock, gitRefBefore: step.gitRefBefore };
 }
 
-describe('migrate orchestrator (dark launch)', () => {
+describe('migrate orchestrator', () => {
   // create-nx-workspace names the branch after git's init.defaultBranch, so
   // it is not always `main`.
   let defaultBranch: string;
@@ -539,7 +570,7 @@ describe('migrate orchestrator (dark launch)', () => {
     );
     expect(existsSync(join(tmpProjPath(), 'gen-file'))).toBe(false);
     expect(
-      readRunStateFile(init.runId).steps.every((s) => s.status === 'pending')
+      readRunState(init.runId).steps.every((s) => s.status === 'pending')
     ).toBe(true);
     expect(runbook.content).toContain(`# Nx migrate run ${init.runId}`);
     expect(runbook.content).toContain(reconcile);
@@ -564,13 +595,15 @@ describe('migrate orchestrator (dark launch)', () => {
     const genPrompt = parseLastPromptBlock(genWorkerOutput);
     expect(genPrompt.migration).toBe(`${PKG}:gen-mig`);
     expect(genPrompt.payload.kind).toBe('generator-validation');
-    expect(genPrompt.payload.impl.changes).toEqual([
+    const genPromptImpl = ensureDefined(
+      genPrompt.payload.impl,
+      'genPrompt impl'
+    );
+    expect(genPromptImpl.changes).toEqual([
       { type: 'CREATE', path: 'gen-file' },
     ]);
-    expect(genPrompt.payload.impl.logs).toContain('gen-mig log line');
-    expect(genPrompt.payload.impl.agentContext).toEqual([
-      'gen-mig context note',
-    ]);
+    expect(genPromptImpl.logs).toContain('gen-mig log line');
+    expect(genPromptImpl.agentContext).toEqual(['gen-mig context note']);
     const validationOutput = runDispensed(reconcile);
     const validation = parseLastDispense(validationOutput);
     expect(validation.action).toBe('await-prompt');
@@ -580,13 +613,15 @@ describe('migrate orchestrator (dark launch)', () => {
     // Reconcile re-emits the persisted payload for a restarted session.
     const reemitted = parseLastPromptBlock(validationOutput);
     expect(reemitted.payload.kind).toBe('generator-validation');
-    expect(reemitted.payload.impl.changes).toEqual([
+    const reemittedImpl = ensureDefined(
+      reemitted.payload.impl,
+      'reemitted impl'
+    );
+    expect(reemittedImpl.changes).toEqual([
       { type: 'CREATE', path: 'gen-file' },
     ]);
-    expect(reemitted.payload.impl.logs).toContain('gen-mig log line');
-    expect(reemitted.payload.impl.agentContext).toEqual([
-      'gen-mig context note',
-    ]);
+    expect(reemittedImpl.logs).toContain('gen-mig log line');
+    expect(reemittedImpl.agentContext).toEqual(['gen-mig context note']);
     expect(commitCountFor('gen-mig')).toBe(0);
     writeHandoff(validation, {
       status: 'success',
@@ -660,11 +695,15 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(hybrid.action).toBe('await-prompt');
     const hybridReemitted = parseLastPromptBlock(hybridOutput);
     expect(hybridReemitted.payload.prompt).toBe('prompts/hybrid-mig.md');
-    expect(hybridReemitted.payload.impl.logs).toContain('hybrid-mig log line');
-    expect(hybridReemitted.payload.impl.changes).toEqual([
+    const hybridReemittedImpl = ensureDefined(
+      hybridReemitted.payload.impl,
+      'hybridReemitted impl'
+    );
+    expect(hybridReemittedImpl.logs).toContain('hybrid-mig log line');
+    expect(hybridReemittedImpl.changes).toEqual([
       { type: 'CREATE', path: 'hybrid-file' },
     ]);
-    expect(hybridReemitted.payload.impl.agentContext).toEqual([
+    expect(hybridReemittedImpl.agentContext).toEqual([
       'hybrid-mig context note',
     ]);
     expect(hybrid.payload.instructions).toContain(
@@ -682,7 +721,7 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(complete.action).toBe('complete');
     expect(complete.payload.instructions).toContain('applied: 3');
 
-    const state = readRunStateFile(init.runId);
+    const state = readRunState(init.runId);
     expect(state.status).toBe('completed');
     expect(state.steps.map((s) => [s.migrationId, s.status])).toEqual([
       [`${PKG}:gen-mig`, 'succeeded'],
@@ -703,6 +742,7 @@ describe('migrate orchestrator (dark launch)', () => {
 
   it('should hand the final validation pass to the agent after the last migration and commit its result', () => {
     writePlan([genMig]);
+    updateFile('pre-run-change.txt', 'uncommitted before the run');
 
     // `--no-validate` turns off the per-migration validation only; the pass
     // is its own policy and stays on.
@@ -720,10 +760,10 @@ describe('migrate orchestrator (dark launch)', () => {
       'final validation pass over the workspace is awaiting your outcome'
     );
     expect(passOutput).toContain('<nx_migrate_prompt step="step-2">');
-    // The plan file written before init dirtied the tree, so a checkpoint
-    // commit landed; the pass diffs against its parent so the checkpoint's
-    // own content is in the diff.
-    const parked = readRunStateFile(init.runId);
+    // The change written before init dirtied the tree, so a checkpoint commit
+    // landed; the pass diffs against its parent so the checkpoint's own
+    // content is in the diff.
+    const parked = readRunState(init.runId);
     expect(parked.commits[0].kind).toBe('checkpoint');
     expect(parked.gitRefAtInit).toBe(
       runCommand(`git rev-parse ${parked.commits[0].sha}~1`).trim()
@@ -755,7 +795,7 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(complete.action).toBe('complete');
     expect(complete.payload.instructions).toContain('applied: 2');
 
-    const done = readRunStateFile(init.runId);
+    const done = readRunState(init.runId);
     expect(done.status).toBe('completed');
     expect(done.steps.map((s) => [s.kind, s.status])).toEqual([
       ['migration', 'succeeded'],
@@ -785,9 +825,10 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(second.payload.command).toContain(
       `--run-migration=${PKG}:prompt-mig`
     );
-    const midState = readRunStateFile(first.runId);
-    const waiverStep = midState.steps.find(
-      (s) => s.migrationId === `${PKG}:waiver-mig`
+    const midState = readRunState(first.runId);
+    const waiverStep = ensureDefined(
+      midState.steps.find((s) => s.migrationId === `${PKG}:waiver-mig`),
+      'waiverStep'
     );
     expect(waiverStep.status).toBe('succeeded');
     expect(commitCountFor('waiver-mig')).toBe(1);
@@ -807,10 +848,11 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(complete.payload.instructions).toContain('skipped: 1');
     expect(runCommand('git rev-list --count HEAD').trim()).toBe(revsBeforeFold);
 
-    const state = readRunStateFile(first.runId);
+    const state = readRunState(first.runId);
     expect(state.status).toBe('completed');
-    const promptStep = state.steps.find(
-      (s) => s.migrationId === `${PKG}:prompt-mig`
+    const promptStep = ensureDefined(
+      state.steps.find((s) => s.migrationId === `${PKG}:prompt-mig`),
+      'promptStep'
     );
     expect(promptStep.status).toBe('skipped');
     expect(state.commits.every((c) => !c.stepIds.includes(promptStep.id))).toBe(
@@ -831,7 +873,7 @@ describe('migrate orchestrator (dark launch)', () => {
     // wrongly fold or commit.
     updateFile('applied-prompt.txt', 'applied by fake agent');
     const revsBeforeRejection = runCommand('git rev-list --count HEAD').trim();
-    const commitsBeforeRejection = readRunStateFile(first.runId).commits.length;
+    const commitsBeforeRejection = readRunState(first.runId).commits.length;
     writeHandoff(prompt, 'not json {');
     const rejected = parseLastDispense(runDispensed(prompt.payload.next));
     expect(rejected.action).toBe('await-prompt');
@@ -844,10 +886,11 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(runCommand('git rev-list --count HEAD').trim()).toBe(
       revsBeforeRejection
     );
-    const rejectedState = readRunStateFile(first.runId);
+    const rejectedState = readRunState(first.runId);
     expect(rejectedState.commits.length).toBe(commitsBeforeRejection);
-    const rejectedStep = rejectedState.steps.find(
-      (s) => s.migrationId === `${PKG}:prompt-mig`
+    const rejectedStep = ensureDefined(
+      rejectedState.steps.find((s) => s.migrationId === `${PKG}:prompt-mig`),
+      'rejectedStep'
     );
     expect(rejectedStep.status).toBe('awaiting-prompt-outcome');
     expect(rejectedStep.attempt).toBe(1);
@@ -871,8 +914,11 @@ describe('migrate orchestrator (dark launch)', () => {
     );
     // No generator half to re-run, so retry is the preselected `next`.
     expect(retryBlock.payload.next).toBe(retryCommand);
-    const failedStep = readRunStateFile(first.runId).steps.find(
-      (s) => s.migrationId === `${PKG}:prompt-mig`
+    const failedStep = ensureDefined(
+      readRunState(first.runId).steps.find(
+        (s) => s.migrationId === `${PKG}:prompt-mig`
+      ),
+      'failedStep'
     );
     expect(failedStep.status).toBe('failed');
 
@@ -892,10 +938,11 @@ describe('migrate orchestrator (dark launch)', () => {
       runDispensed(secondAttempt.payload.next)
     );
     expect(complete.action).toBe('complete');
-    const completedState = readRunStateFile(first.runId);
+    const completedState = readRunState(first.runId);
     expect(completedState.status).toBe('completed');
-    const completedStep = completedState.steps.find(
-      (s) => s.migrationId === `${PKG}:prompt-mig`
+    const completedStep = ensureDefined(
+      completedState.steps.find((s) => s.migrationId === `${PKG}:prompt-mig`),
+      'completedStep'
     );
     expect(completedStep.status).toBe('succeeded');
     expect(completedStep.attempt).toBe(2);
@@ -1010,18 +1057,29 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(promptThree.payload.instructions).toContain(
       `...and 1 more not listed; see .nx/migrate-runs/${first.runId}/issues/.`
     );
-    const claimedState = readRunStateFile(first.runId);
-    const stepId = claimedState.steps.find(
-      (s) => s.migrationId === `${PKG}:prompt-three`
+    const claimedState = readRunState(first.runId);
+    const stepId = ensureDefined(
+      claimedState.steps.find((s) => s.migrationId === `${PKG}:prompt-three`),
+      'prompt-three step'
     ).id;
+    const claimedIssues = ensureDefined(claimedState.issues, 'issues');
     expect(
-      claimedState.issues.find((i) => i.id === 'issue-1').claimedByStepId
+      ensureDefined(
+        claimedIssues.find((i) => i.id === 'issue-1'),
+        'issue-1'
+      ).claimedByStepId
     ).toBe(stepId);
     expect(
-      claimedState.issues.find((i) => i.id === 'issue-20').claimedByStepId
+      ensureDefined(
+        claimedIssues.find((i) => i.id === 'issue-20'),
+        'issue-20'
+      ).claimedByStepId
     ).toBe(stepId);
     expect(
-      claimedState.issues.find((i) => i.id === 'issue-21').claimedByStepId
+      ensureDefined(
+        claimedIssues.find((i) => i.id === 'issue-21'),
+        'issue-21'
+      ).claimedByStepId
     ).toBeUndefined();
 
     // Resolving while changing the tree: the landed commit carries the id.
@@ -1038,17 +1096,27 @@ describe('migrate orchestrator (dark launch)', () => {
     );
     expect(complete.payload.instructions).not.toContain('issue-1 (');
 
-    const state = readRunStateFile(first.runId);
-    expect(state.issues.find((i) => i.id === 'issue-1').disposition).toBe(
-      'resolved'
-    );
+    const state = readRunState(first.runId);
+    const issues = ensureDefined(state.issues, 'issues');
+    expect(
+      ensureDefined(
+        issues.find((i) => i.id === 'issue-1'),
+        'issue-1'
+      ).disposition
+    ).toBe('resolved');
     // Every applicable step terminal: the never-assigned issue is demoted.
-    expect(state.issues.find((i) => i.id === 'issue-21').disposition).toBe(
-      'deferred-final'
-    );
+    expect(
+      ensureDefined(
+        issues.find((i) => i.id === 'issue-21'),
+        'issue-21'
+      ).disposition
+    ).toBe('deferred-final');
     expect(commitCountFor('prompt-three')).toBe(1);
-    const promptThreeCommit = state.commits.find(
-      (c) => c.kind === 'landed' && c.stepIds.includes(stepId)
+    const promptThreeCommit = ensureDefined(
+      state.commits.find(
+        (c) => c.kind === 'landed' && c.stepIds.includes(stepId)
+      ),
+      'promptThreeCommit'
     );
     expect(promptThreeCommit.issueIds).toEqual(['issue-1']);
   }, 600000);
@@ -1123,16 +1191,18 @@ describe('migrate orchestrator (dark launch)', () => {
     const promptTwo = parseLastDispense(runDispensed(second.payload.next));
     expect(promptTwo.action).toBe('await-prompt');
 
-    const state = readRunStateFile(first.runId);
-    const stepId = state.steps.find(
-      (s) => s.migrationId === `${PKG}:prompt-two`
+    const state = readRunState(first.runId);
+    const stepId = ensureDefined(
+      state.steps.find((s) => s.migrationId === `${PKG}:prompt-two`),
+      'prompt-two step'
     ).id;
-    const claimed = state.issues.filter((i) => i.claimedByStepId === stepId);
+    const issues = ensureDefined(state.issues, 'issues');
+    const claimed = issues.filter((i) => i.claimedByStepId === stepId);
     expect(claimed.length).toBe(14);
     expect(claimed.map((i) => i.id)).toEqual(
-      state.issues.slice(0, claimed.length).map((i) => i.id)
+      issues.slice(0, claimed.length).map((i) => i.id)
     );
-    for (const issue of state.issues) {
+    for (const issue of issues) {
       if (issue.claimedByStepId === stepId) {
         expect(promptTwo.payload.instructions).toContain(
           `${issue.id} (assigned to this step)`
@@ -1152,15 +1222,19 @@ describe('migrate orchestrator (dark launch)', () => {
       listedBytes += Buffer.byteLength(entryFor(issue), 'utf8');
     }
     expect(listedBytes).toBe(entryBudget);
-    const firstUnclaimed = state.issues.find(
-      (i) => i.claimedByStepId !== stepId
+    const firstUnclaimed = ensureDefined(
+      issues.find((i) => i.claimedByStepId !== stepId),
+      'firstUnclaimed'
     );
     expect(
       listedBytes + Buffer.byteLength(entryFor(firstUnclaimed), 'utf8')
     ).toBeGreaterThan(entryBudget);
 
     // The complete serialized digest, fixed lines included, honors the bound.
-    const instrLines: string[] = promptTwo.payload.instructions.split('\n');
+    const instrLines: string[] = ensureDefined(
+      promptTwo.payload.instructions,
+      'promptTwo instructions'
+    ).split('\n');
     const headingIdx = instrLines.findIndex((l) =>
       l.startsWith('Known issues reported')
     );
@@ -1212,16 +1286,23 @@ describe('migrate orchestrator (dark launch)', () => {
     const complete = driveToComplete(runDispensed(retryClean));
     expect(complete.action).toBe('complete');
 
-    const state = readRunStateFile(runId);
+    const state = readRunState(runId);
     expect(state.status).toBe('completed');
-    const step = state.steps.find((s) => s.migrationId === `${PKG}:slow-mig`);
+    const step = ensureDefined(
+      state.steps.find((s) => s.migrationId === `${PKG}:slow-mig`),
+      'step'
+    );
     expect(step.status).toEqual('succeeded');
     expect(step.attempt).toEqual(2);
     expect(readFile('slow-file')).toEqual('slow-content');
-    // slow-mig writes via fs, not the tree: a no-op step gets no commit or
-    // ledger entry.
-    expect(commitCountFor('slow-mig')).toBe(0);
-    expect(state.commits.some((c) => c.stepIds.includes(step.id))).toBe(false);
+    // The retry writes slow-file again through fs after the clean, and Nx
+    // commits it with the step.
+    expect(commitCountFor('slow-mig')).toBe(1);
+    expect(
+      state.commits.some(
+        (c) => c.kind === 'landed' && c.stepIds.includes(step.id)
+      )
+    ).toBe(true);
   }, 600000);
 
   it('should give up on a killed worker by reset, minting the issue that carries its failure', async () => {
@@ -1244,9 +1325,12 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(complete.payload.instructions).toContain('unresolved: 1');
     expect(complete.payload.instructions).toContain('remains unresolved');
 
-    const state = readRunStateFile(runId);
+    const state = readRunState(runId);
     expect(state.status).toBe('completed');
-    const step = state.steps.find((s) => s.migrationId === `${PKG}:slow-mig`);
+    const step = ensureDefined(
+      state.steps.find((s) => s.migrationId === `${PKG}:slow-mig`),
+      'step'
+    );
     expect(step.status).toBe('unresolved');
     expect(step.attempt).toBe(1);
     expect(step.unresolvedIssueId).toBe('issue-1');
@@ -1293,10 +1377,16 @@ describe('migrate orchestrator (dark launch)', () => {
     );
 
     expect(commitCountFor('prompt-mig (unresolved)')).toBe(1);
-    expect(runCommand('git status --porcelain').trim()).toBe('');
-    const state = readRunStateFile(failed.runId);
+    // The untracked plan stays out of every commit.
+    expect(runCommand('git status --porcelain').trim()).toBe(
+      '?? migrations.json'
+    );
+    const state = readRunState(failed.runId);
     expect(state.status).toBe('completed');
-    const step = state.steps.find((s) => s.migrationId === `${PKG}:prompt-mig`);
+    const step = ensureDefined(
+      state.steps.find((s) => s.migrationId === `${PKG}:prompt-mig`),
+      'step'
+    );
     expect(step.status).toBe('unresolved');
     expect(step.unresolvedIssueId).toBe('issue-1');
     expect(
@@ -1304,7 +1394,9 @@ describe('migrate orchestrator (dark launch)', () => {
         (c) => c.kind === 'landed' && c.stepIds.includes(step.id)
       )
     ).toBe(true);
-    expect(state.issues[0].summary).toContain('blocked by fake agent');
+    expect(ensureDefined(state.issues, 'issues')[0].summary).toContain(
+      'blocked by fake agent'
+    );
   }, 600000);
 
   it('should adopt a failed prompt step applied by hand', () => {
@@ -1326,9 +1418,12 @@ describe('migrate orchestrator (dark launch)', () => {
 
     expect(commitCountFor('prompt-mig')).toBe(1);
     expect(commitCountFor('prompt-mig (unresolved)')).toBe(0);
-    const state = readRunStateFile(failed.runId);
+    const state = readRunState(failed.runId);
     expect(state.status).toBe('completed');
-    const step = state.steps.find((s) => s.migrationId === `${PKG}:prompt-mig`);
+    const step = ensureDefined(
+      state.steps.find((s) => s.migrationId === `${PKG}:prompt-mig`),
+      'step'
+    );
     expect(step.status).toBe('succeeded');
     expect(step.adopted).toBe(true);
     expect(state.issues ?? []).toEqual([]);
@@ -1368,8 +1463,11 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(refused.payload.instructions).toContain(
       'already been retried 2 times'
     );
-    const step = readRunStateFile(failed.runId).steps.find(
-      (s) => s.migrationId === `${PKG}:prompt-mig`
+    const step = ensureDefined(
+      readRunState(failed.runId).steps.find(
+        (s) => s.migrationId === `${PKG}:prompt-mig`
+      ),
+      'step'
     );
     expect(step.status).toBe('failed');
     expect(step.attempt).toBe(3);
@@ -1381,8 +1479,8 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(complete.payload.instructions).toContain(
       `- ${PKG}:prompt-mig: third failure`
     );
-    const state = readRunStateFile(failed.runId);
-    expect(state.issues[0].summary).toContain(
+    const state = readRunState(failed.runId);
+    expect(ensureDefined(state.issues, 'issues')[0].summary).toContain(
       'left unresolved after 3 attempts: third failure'
     );
   }, 600000);
@@ -1406,13 +1504,15 @@ describe('migrate orchestrator (dark launch)', () => {
     // Validation off: the capture is owed to the hybrid half alone.
     const hybridWorkerOutput = runDispensed(afterAdopt.payload.command);
     const hybridBlock = parseLastPromptBlock(hybridWorkerOutput);
-    expect(hybridBlock.payload.impl.logs).toContain('hybrid-mig log line');
-    expect(hybridBlock.payload.impl.changes).toEqual([
+    const hybridBlockImpl = ensureDefined(
+      hybridBlock.payload.impl,
+      'hybridBlock impl'
+    );
+    expect(hybridBlockImpl.logs).toContain('hybrid-mig log line');
+    expect(hybridBlockImpl.changes).toEqual([
       { type: 'CREATE', path: 'hybrid-file' },
     ]);
-    expect(hybridBlock.payload.impl.agentContext).toEqual([
-      'hybrid-mig context note',
-    ]);
+    expect(hybridBlockImpl.agentContext).toEqual(['hybrid-mig context note']);
     const hybridAwait = parseLastDispense(
       runDispensed(afterAdopt.payload.next)
     );
@@ -1424,9 +1524,12 @@ describe('migrate orchestrator (dark launch)', () => {
     const complete = driveToComplete(runDispensed(hybridAwait.payload.next));
     expect(complete.action).toBe('complete');
 
-    const state = readRunStateFile(runId);
+    const state = readRunState(runId);
     expect(state.status).toBe('completed');
-    const step = state.steps.find((s) => s.migrationId === `${PKG}:slow-mig`);
+    const step = ensureDefined(
+      state.steps.find((s) => s.migrationId === `${PKG}:slow-mig`),
+      'step'
+    );
     expect(step.status).toEqual('succeeded');
     expect(step.attempt).toEqual(1);
     // The adopted working tree was committed at reconcile.
@@ -1478,18 +1581,17 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(readFile('.gitignore')).toContain('.nx/migrate-runs');
     const first = reconcileAfterInit(initOutput);
     expect(first.action).toBe('next-step');
-    // The gitignore migration is hoisted first despite its highest version.
-    expect(first.payload.command).toContain(
-      '--run-migration=nx:23-0-0-add-migrate-runs-to-git-ignore'
-    );
+    expect(first.payload.command).toContain(`--run-migration=${PKG}:gen-mig`);
     runDispensed(first.payload.command);
     const second = parseLastDispense(runDispensed(first.payload.next));
     expect(second.action).toBe('next-step');
-    expect(second.payload.command).toContain(`--run-migration=${PKG}:gen-mig`);
+    expect(second.payload.command).toContain(`--run-migration=${PKG}:gen-two`);
     runDispensed(second.payload.command);
     const third = parseLastDispense(runDispensed(second.payload.next));
     expect(third.action).toBe('next-step');
-    expect(third.payload.command).toContain(`--run-migration=${PKG}:gen-two`);
+    expect(third.payload.command).toContain(
+      '--run-migration=nx:23-0-0-add-migrate-runs-to-git-ignore'
+    );
 
     // A different plan must not fork, and the report precedes any git or
     // state side effect: the entry is stripped and the mismatched plan carries
@@ -1564,14 +1666,17 @@ describe('migrate orchestrator (dark launch)', () => {
 
     const complete = driveToComplete(runDispensed(resumed.payload.next));
     expect(complete.runId).toBe(first.runId);
-    const state = readRunStateFile(first.runId);
+    const state = readRunState(first.runId);
     expect(state.status).toBe('completed');
     expect(readFile('gen-file')).toEqual('gen-content');
     expect(readFile('gen-two-file')).toEqual('gen-two-content');
-    // The fallback already added the entry, so the hoisted migration is a
+    // The fallback already added the entry, so the planned migration is a
     // no-op.
-    const gitignoreStep = state.steps.find(
-      (s) => s.migrationId === 'nx:23-0-0-add-migrate-runs-to-git-ignore'
+    const gitignoreStep = ensureDefined(
+      state.steps.find(
+        (s) => s.migrationId === 'nx:23-0-0-add-migrate-runs-to-git-ignore'
+      ),
+      'gitignoreStep'
     );
     expect(gitignoreStep.status).toBe('succeeded');
     expect(
@@ -1587,7 +1692,9 @@ describe('migrate orchestrator (dark launch)', () => {
         ).length
       ).toBe(1);
     }
-    expect(runCommand('git status --porcelain').trim()).toBe('');
+    expect(runCommand('git status --porcelain').trim()).toBe(
+      '?? migrations.json'
+    );
   }, 600000);
 
   it('should warn and continue when a reconcile finds the newest recorded commit gone from HEAD', () => {
@@ -1633,6 +1740,86 @@ describe('migrate orchestrator (dark launch)', () => {
     expect(redo.payload.command).toContain(`--run-migration=${PKG}:gen-mig`);
   }, 600000);
 
+  it('should stop the classic loop over an active run and replace the run on --start-fresh', () => {
+    writePlan([genMig, genTwoMig]);
+    const first = reconcileAfterInit(runInit());
+    runDispensed(first.payload.command);
+    const runStateBefore = readFile(`.nx/migrate-runs/${first.runId}/run.json`);
+
+    // --agentic=false keeps the agent's invocation on the classic loop, which
+    // records no run of its own.
+    const stopped = runCLI(
+      'migrate --run-migrations=migrations.json --agentic=false',
+      { env: INIT_ENV, silenceError: true }
+    );
+    expect(runCLI.lastExitCode).toBe(1);
+    expect(stopped).toContain(
+      `A migrate run is already active: ${first.runId}`
+    );
+    expect(stopped).toContain(
+      `To start fresh (deletes the run record, then runs the whole plan again): ${PM_EXEC_PREFIX[getSelectedPackageManager()]} nx migrate --run-migrations --agentic=false --start-fresh --run-id=${first.runId}`
+    );
+    expect(stopped).not.toContain('Running migrations from');
+    expect(readFile(`.nx/migrate-runs/${first.runId}/run.json`)).toBe(
+      runStateBefore
+    );
+    expect(existsSync(join(tmpProjPath(), 'gen-two-file'))).toBe(false);
+
+    const fresh = runCLI(
+      `migrate --run-migrations=migrations.json --agentic=false --start-fresh --run-id=${first.runId}`,
+      { env: INIT_ENV }
+    );
+    expect(fresh).toContain(
+      `Deleted the record of migrate run ${first.runId}.`
+    );
+    expect(fresh).toContain("Running migrations from 'migrations.json'");
+    expect(
+      listFiles('.nx/migrate-runs').filter((f) => f !== 'init.lock')
+    ).toEqual([]);
+    expect(readFile('gen-two-file')).toEqual('gen-two-content');
+  }, 600000);
+
+  it('should run a migration whose id orchestration cannot dispense on the classic loop, and orchestrate a safe plan after it', () => {
+    writePlan([unsafeIdMig]);
+
+    // The fallback warning goes to stderr.
+    const output = runCLI(
+      'migrate --run-migrations=migrations.json --no-final-validation',
+      { env: INIT_ENV, redirectStderr: true }
+    );
+    expect(output).toContain(
+      'Running the migrations without an orchestrated run'
+    );
+    expect(output).toContain(`- ${PKG}:rename files`);
+    expect(output).not.toContain('<nx_migrate_runbook');
+    expect(readFile('gen-file')).toEqual('gen-content');
+    expect(existsSync(join(tmpProjPath(), '.nx', 'migrate-runs'))).toBe(false);
+
+    writePlan([genTwoMig]);
+    expect(parseLastDispense(runInit()).action).toBe('initialized');
+  }, 600000);
+
+  it('should refuse a single migration while another process works on a run', async () => {
+    writePlan([slowMig, genMig]);
+    const dispense = reconcileAfterInit(runInit());
+    expect(dispense.action).toBe('next-step');
+
+    await withSlowWorkerRunning(dispense, () => {
+      const refused = runCLI(`migrate --run-migration=${PKG}:gen-mig`, {
+        env: {
+          NX_MIGRATE_SKIP_INSTALL: 'true',
+          NX_MIGRATE_USE_LOCAL: 'true',
+        },
+        silenceError: true,
+      });
+      expect(runCLI.lastExitCode).toBe(1);
+      expect(refused).toContain(
+        `Not running the migration while migrate run '${dispense.runId}' is in use`
+      );
+    });
+    expect(existsSync(join(tmpProjPath(), 'gen-file'))).toBe(false);
+  }, 600000);
+
   // A `claude` on PATH: as the master it drives the run through its bootstrap
   // reconcile command; per step it writes the handoff. FAKE_AGENT_KILL_PARENT
   // kills the parent once the first step's request reaches it.
@@ -1643,27 +1830,19 @@ const path = require('path');
 const record = (entry) =>
   fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify(entry) + '\\n');
 const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  process.stdout.write('2.0.0 (Claude Code)\\n');
+  process.exit(0);
+}
 record({
   args,
   cwd: process.cwd(),
   env: {
-    NX_MIGRATE_ORCHESTRATOR: process.env.NX_MIGRATE_ORCHESTRATOR ?? null,
     NX_MIGRATE_USE_LOCAL: process.env.NX_MIGRATE_USE_LOCAL ?? null,
     NX_MIGRATE_SKIP_INSTALL: process.env.NX_MIGRATE_SKIP_INSTALL ?? null,
   },
 });
 const master = args.indexOf('--append-system-prompt');
-if (master === -1) {
-  const instructionsPath = args[args.length - 1].match(/in the file (\\S+) \\(/)[1];
-  const handoffPath = fs
-    .readFileSync(instructionsPath, 'utf8')
-    .match(/<handoff_path>\\n?([\\s\\S]*?)\\n?<\\/handoff_path>/)[1];
-  fs.writeFileSync(
-    handoffPath.trim(),
-    JSON.stringify({ status: 'success', summary: 'applied by fake agent' })
-  );
-  process.exit(0);
-}
 if (process.env.FAKE_AGENT_EXIT_EARLY) {
   process.exit(3);
 }
@@ -1672,7 +1851,7 @@ const reconcile = bootstrap.match(/run \\x60([^\\x60]+)\\x60/)[1];
 const runbookPath = bootstrap.match(/runbook at (\\S+) in full/)[1];
 const sentinelPath = args[master + 1].match(/create the file (\\S+) as your last action/)[1];
 record({ runbook: fs.readFileSync(runbookPath, 'utf8').split('\\n')[0] });
-const env = { ...process.env, CLAUDECODE: '1' };
+const env = { ...process.env, CLAUDECODE: '1', FAKE_AGENT_CHILD: '1' };
 function run(command) {
   try {
     return execSync(command, { env, encoding: 'utf8', stdio: 'pipe' });
@@ -1694,21 +1873,27 @@ function lastBlock(output) {
 }
 let block = lastBlock(run(reconcile));
 if (process.env.FAKE_AGENT_KILL_PARENT) {
-  const out = fs.openSync(path.join(process.cwd(), 'killed-step-output'), 'w');
-  const worker = spawn(block.payload.command, {
-    env, shell: true, detached: true, stdio: ['ignore', out, out],
-  });
-  worker.unref();
-  const brokerDir = path.join(process.cwd(), '.nx', 'migrate-runs', block.runId, 'broker');
-  const deadline = Date.now() + 60000;
-  while (!(fs.existsSync(brokerDir) && fs.readdirSync(brokerDir).some((f) => f.endsWith('.request.json')))) {
-    if (Date.now() > deadline) {
-      throw new Error('No request from the step:\\n' + fs.readFileSync(path.join(process.cwd(), 'killed-step-output'), 'utf8'));
+  const parentPid = process.ppid;
+  // The step must publish an unanswered request before the parent dies.
+  process.kill(parentPid, 'SIGSTOP');
+  try {
+    const out = fs.openSync(path.join(process.cwd(), 'killed-step-output'), 'w');
+    const worker = spawn(block.payload.command, {
+      env, shell: true, detached: true, stdio: ['ignore', out, out],
+    });
+    worker.unref();
+    const brokerDir = path.join(process.cwd(), '.nx', 'migrate-runs', block.runId, 'broker');
+    const deadline = Date.now() + 60000;
+    while (!(fs.existsSync(brokerDir) && fs.readdirSync(brokerDir).some((f) => f.endsWith('.request.json')))) {
+      if (Date.now() > deadline) {
+        throw new Error('No request from the step:\\n' + fs.readFileSync(path.join(process.cwd(), 'killed-step-output'), 'utf8'));
+      }
+      execSync('sleep 0.2');
     }
-    execSync('sleep 0.2');
+    record({ killedParent: parentPid, workerPid: worker.pid });
+  } finally {
+    process.kill(parentPid, 'SIGKILL');
   }
-  record({ killedParent: process.ppid, workerPid: worker.pid });
-  process.kill(process.ppid, 'SIGKILL');
   process.exit(0);
 }
 let dispenses = 0;
@@ -1729,11 +1914,14 @@ while (block.action !== 'complete') {
     }
     // \`next\` is the retry: the step's generator already ran.
   } else if (block.action === 'await-prompt') {
-    fs.writeFileSync(path.join(process.cwd(), 'applied-' + block.step + '.txt'), 'applied by fake agent');
+    // Holds the run id, so a later run's step with the same id still changes the file.
+    fs.writeFileSync(path.join(process.cwd(), 'applied-' + block.step + '.txt'), 'applied by fake agent in ' + block.runId);
     const handoffPath = block.payload.instructions.match(/^Handoff file: (.+)$/m)[1];
     // Generator validation goes through the same action; only a prompt the
     // agent has to apply itself can fail here.
-    const failing = process.env.FAKE_AGENT_FAIL_PROMPTS && block.payload.instructions.includes('is a prompt-based migration');
+    const isPrompt = block.payload.instructions.includes('is a prompt-based migration');
+    record({ awaited: block.step, prompt: isPrompt });
+    const failing = process.env.FAKE_AGENT_FAIL_PROMPTS && isPrompt;
     const handoff = failing
       ? { status: 'failed', summary: 'fake agent could not finish' }
       : { status: 'success', summary: 'applied by fake agent' };
@@ -1756,9 +1944,9 @@ setTimeout(() => {}, 120000);
     return { binDir, logFile: join(tmpProjPath(), 'fake-agent.log') };
   }
 
-  // The selected package manager on PATH, logging each call and whether the
-  // gate env var reached it. PATH stays intact for the child so an install a
-  // dispensed command ran still shows up.
+  // The selected package manager on PATH, logging each call and whether it
+  // runs under a command the fake agent ran. PATH stays intact for the child
+  // so an install a dispensed command ran still shows up.
   const FAKE_PM_SCRIPT = `#!/usr/bin/env node
 const { spawnSync } = require('child_process');
 const fs = require('fs');
@@ -1766,7 +1954,7 @@ const path = require('path');
 const args = process.argv.slice(2);
 fs.appendFileSync(
   process.env.FAKE_PM_LOG,
-  JSON.stringify({ args, orchestrator: process.env.NX_MIGRATE_ORCHESTRATOR ?? null }) + '\\n'
+  JSON.stringify({ args, fromAgent: process.env.FAKE_AGENT_CHILD ?? null }) + '\\n'
 );
 const real = process.env.PATH.split(path.delimiter)
   .filter((dir) => dir !== process.env.FAKE_PM_DIR)
@@ -1794,8 +1982,9 @@ process.exit(status ?? 1);
     return { pmDir, pmLog: join(tmpProjPath(), 'fake-pm.log') };
   }
 
-  // `git` on PATH, logging each commit message and whether the gate env var
-  // reached it; a message containing FAKE_GIT_REFUSE fails instead.
+  // `git` on PATH, logging each commit message and whether it runs under a
+  // command the fake agent ran; a message containing FAKE_GIT_REFUSE fails
+  // instead.
   const FAKE_GIT_SCRIPT = `#!/usr/bin/env node
 const { spawnSync } = require('child_process');
 const fs = require('fs');
@@ -1810,7 +1999,7 @@ const message = args[0] === 'commit' ? fs.readFileSync(0, 'utf8') : null;
 if (message !== null) {
   fs.appendFileSync(
     process.env.FAKE_GIT_LOG,
-    JSON.stringify({ message, orchestrator: process.env.NX_MIGRATE_ORCHESTRATOR ?? null }) + '\\n'
+    JSON.stringify({ message, fromAgent: process.env.FAKE_AGENT_CHILD ?? null }) + '\\n'
   );
   if (process.env.FAKE_GIT_REFUSE && message.includes(process.env.FAKE_GIT_REFUSE)) {
     process.stderr.write('fake git: refused the commit\\n');
@@ -1845,14 +2034,15 @@ process.exit(status ?? 1);
     env: Record<string, string>,
     commitsFlag = '--no-create-commits',
     // Opted out by default, as runInit does; the first scenario keeps it.
-    passFlag = '--no-final-validation'
+    passFlag = '--no-final-validation',
+    runFlag = '--run-migrations=migrations.json'
   ): Promise<{ exitCode: number; output: string }> {
     const { RustPseudoTerminal } = require('nx/src/native');
     const exitFile = join(tmpProjPath(), 'migrate-exit-code');
     const nxBin = join(tmpProjPath(), 'node_modules', '.bin', 'nx');
     let output = '';
     const child = new RustPseudoTerminal().runCommand(
-      `${nxBin} migrate --run-migrations=migrations.json --agentic=claude-code ${commitsFlag} ${passFlag}; echo $? > ${exitFile}`,
+      `${nxBin} migrate ${runFlag} --agentic=claude-code ${commitsFlag} ${passFlag}; echo $? > ${exitFile}`,
       tmpProjPath(),
       {
         ...getStrippedEnvironmentVariables(),
@@ -1909,7 +2099,7 @@ process.exit(status ?? 1);
   const describeMaster =
     process.platform === 'win32' ? describe.skip : describe;
 
-  describeMaster('master session (dark)', () => {
+  describeMaster('master session', () => {
     it('should hand a user-initiated run to one agent session that drives it to completion', async () => {
       writePlan([genMig, promptMig]);
       const { binDir, logFile } = installFakeAgent();
@@ -1918,7 +2108,6 @@ process.exit(status ?? 1);
         {
           PATH: `${binDir}:${process.env.PATH}`,
           FAKE_AGENT_LOG: logFile,
-          NX_MIGRATE_ORCHESTRATOR: 'true',
         },
         undefined,
         // The fake agent takes the pass like any handed-back work.
@@ -1942,12 +2131,14 @@ process.exit(status ?? 1);
       expect(starts[0].args).toHaveLength(5);
       expect(realpathSync(starts[0].cwd)).toBe(realpathSync(tmpProjPath()));
       expect(starts[0].env).toEqual({
-        NX_MIGRATE_ORCHESTRATOR: null,
         NX_MIGRATE_USE_LOCAL: null,
         NX_MIGRATE_SKIP_INSTALL: null,
       });
       expect(log.find((entry) => entry.runbook)).toBeDefined();
-      const done = log.find((entry) => entry.complete);
+      const done = ensureDefined(
+        log.find((entry) => entry.complete),
+        'done'
+      );
       expect(done).toBeDefined();
       expect(runDirs()).toEqual([done.complete]);
       expect(done.sentinelPath).toMatch(
@@ -1956,13 +2147,34 @@ process.exit(status ?? 1);
         )
       );
       expect(existsSync(join(tmpProjPath(), done.sentinelPath))).toBe(false);
-      const state = readRunStateFile(done.complete);
+      const state = readRunState(done.complete);
       expect(state.status).toBe('completed');
       expect(state.steps.map((s) => [s.kind, s.status])).toEqual([
         ['migration', 'succeeded'],
         ['migration', 'succeeded'],
         ['final-validation', 'succeeded'],
       ]);
+    }, 600000);
+
+    it('should run a migration whose id orchestration cannot dispense without starting the agent', async () => {
+      writePlan([unsafeIdMig]);
+      const { binDir, logFile } = installFakeAgent();
+
+      const { exitCode, output } = await runMigrateInTerminal({
+        PATH: `${binDir}:${process.env.PATH}`,
+        FAKE_AGENT_LOG: logFile,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(output).toContain(
+        'Skipping the agentic flow: it needs each migration id to be shell-safe'
+      );
+      expect(output).toContain(`- ${PKG}:rename files`);
+      expect(readFile('gen-file')).toEqual('gen-content');
+      expect(readFakeAgentLog(logFile).filter((entry) => entry.args)).toEqual(
+        []
+      );
+      expect(runDirs()).toEqual([]);
     }, 600000);
 
     it('should exit 1 with the given-up migration in the report when the agent gives a step up', async () => {
@@ -1972,7 +2184,6 @@ process.exit(status ?? 1);
       const { exitCode, output } = await runMigrateInTerminal({
         PATH: `${binDir}:${process.env.PATH}`,
         FAKE_AGENT_LOG: logFile,
-        NX_MIGRATE_ORCHESTRATOR: 'true',
         FAKE_AGENT_FAIL_PROMPTS: '1',
       });
 
@@ -1987,9 +2198,12 @@ process.exit(status ?? 1);
       expect(output).not.toContain('is still active');
       const log = readFakeAgentLog(logFile);
       expect(log.find((entry) => entry.gaveUp)).toBeDefined();
-      const done = log.find((entry) => entry.complete);
+      const done = ensureDefined(
+        log.find((entry) => entry.complete),
+        'done'
+      );
       expect(done).toBeDefined();
-      const state = readRunStateFile(done.complete);
+      const state = readRunState(done.complete);
       expect(state.status).toBe('completed');
       expect(state.steps.map((s) => s.status)).toEqual([
         'succeeded',
@@ -2005,7 +2219,6 @@ process.exit(status ?? 1);
       const { exitCode, output } = await runMigrateInTerminal({
         PATH: `${binDir}:${process.env.PATH}`,
         FAKE_AGENT_LOG: logFile,
-        NX_MIGRATE_ORCHESTRATOR: 'true',
         FAKE_AGENT_EXIT_EARLY: '1',
       });
 
@@ -2013,14 +2226,13 @@ process.exit(status ?? 1);
       expect(runDirs()).toHaveLength(1);
       const runId = runDirs()[0];
       expect(output).toContain('is still active');
-      expect(readRunStateFile(runId).status).toBe('active');
+      expect(readRunState(runId).status).toBe('active');
 
       // A plain re-run reports the active run; with no terminal to ask on
       // (CI is set), it exits 1 with both ways forward and starts nothing.
       const report = await runMigrateInTerminal({
         PATH: `${binDir}:${process.env.PATH}`,
         FAKE_AGENT_LOG: logFile,
-        NX_MIGRATE_ORCHESTRATOR: 'true',
         FAKE_AGENT_EXIT_EARLY: '1',
       });
       expect(report.exitCode).toBe(1);
@@ -2028,21 +2240,100 @@ process.exit(status ?? 1);
         `A migrate run is already active: ${runId}`
       );
       expect(runDirs()).toEqual([runId]);
-      expect(readRunStateFile(runId).status).toBe('active');
+      expect(readRunState(runId).status).toBe('active');
 
       // --run-id hands the same run to a new session, which completes it.
       const resumed = await runMigrateInTerminal(
         {
           PATH: `${binDir}:${process.env.PATH}`,
           FAKE_AGENT_LOG: logFile,
-          NX_MIGRATE_ORCHESTRATOR: 'true',
         },
         `--no-create-commits --run-id=${runId}`
       );
       expect(resumed.exitCode).toBe(0);
       expect(resumed.output).toContain(`Migrate run ${runId} is complete.`);
       expect(runDirs()).toEqual([runId]);
-      expect(readRunStateFile(runId).status).toBe('completed');
+      expect(readRunState(runId).status).toBe('completed');
+    }, 600000);
+
+    it('should run one migration per command, each through its own agent session', async () => {
+      writePlan([genMig, promptMig]);
+      const { binDir, logFile } = installFakeAgent();
+      const env = {
+        PATH: `${binDir}:${process.env.PATH}`,
+        FAKE_AGENT_LOG: logFile,
+      };
+
+      const generator = await runMigrateInTerminal(
+        env,
+        '',
+        '',
+        `--run-migration=${PKG}:gen-mig`
+      );
+
+      expect(generator.exitCode).toBe(0);
+      expect(generator.output).toContain(
+        `Starting Claude Code for migration ${PKG}:gen-mig.`
+      );
+      expect(generator.output).toContain(
+        `Migration ${PKG}:gen-mig is complete.`
+      );
+      expect(readFile('gen-file')).toEqual('gen-content');
+      expect(commitCountFor('gen-mig')).toBe(1);
+      expect(runDirs()).toEqual([]);
+
+      const prompt = await runMigrateInTerminal(
+        env,
+        '',
+        '',
+        `--run-migration=${PKG}:prompt-mig`
+      );
+
+      expect(prompt.exitCode).toBe(0);
+      expect(prompt.output).toContain(
+        `Migration ${PKG}:prompt-mig is complete.`
+      );
+      // The run's record is gone, so the closing output carries the handoff.
+      expect(prompt.output).toContain('applied by fake agent');
+      expect(prompt.output).toMatch(/Commit: [0-9a-f]{40}/);
+      expect(commitCountFor('prompt-mig')).toBe(1);
+      expect(runDirs()).toEqual([]);
+      const log = readFakeAgentLog(logFile);
+      expect(log.filter((entry) => entry.args)).toHaveLength(2);
+      // The generator's changes went to the agent for review, the prompt to
+      // be applied.
+      expect(
+        log.filter((entry) => entry.awaited).map((entry) => entry.prompt)
+      ).toEqual([false, true]);
+    }, 600000);
+
+    it('should run a single migration again when its agent session ended before it finished', async () => {
+      writePlan([genMig]);
+      const { binDir, logFile } = installFakeAgent();
+      const env = {
+        PATH: `${binDir}:${process.env.PATH}`,
+        FAKE_AGENT_LOG: logFile,
+      };
+      const runFlag = `--run-migration=${PKG}:gen-mig`;
+
+      const ended = await runMigrateInTerminal(
+        { ...env, FAKE_AGENT_EXIT_EARLY: '1' },
+        undefined,
+        '',
+        runFlag
+      );
+
+      expect(ended.exitCode).toBe(1);
+      expect(ended.output).toContain(
+        `Migration ${PKG}:gen-mig did not finish. Re-run the same command to run it again.`
+      );
+      expect(runDirs()).toEqual([]);
+
+      const rerun = await runMigrateInTerminal(env, undefined, '', runFlag);
+
+      expect(rerun.exitCode).toBe(0);
+      expect(rerun.output).toContain(`Migration ${PKG}:gen-mig is complete.`);
+      expect(runDirs()).toEqual([]);
     }, 600000);
 
     const SKIPPED_INSTALL_WARNING =
@@ -2059,7 +2350,6 @@ process.exit(status ?? 1);
           PATH: `${gitDir}:${binDir}:${process.env.PATH}`,
           FAKE_AGENT_LOG: logFile,
           FAKE_GIT_LOG: gitLog,
-          NX_MIGRATE_ORCHESTRATOR: 'true',
         },
         '--create-commits --skip-install --validate=false'
       );
@@ -2070,43 +2360,49 @@ process.exit(status ?? 1);
       // the step, not printed over the agent.
       expect(output).not.toContain(SKIPPED_INSTALL_WARNING);
       const log = readFakeAgentLog(logFile);
-      const runId = log.find((entry) => entry.complete).complete;
-      const state = readRunStateFile(runId);
+      const runId = ensureDefined(
+        log.find((entry) => entry.complete),
+        'complete entry'
+      ).complete;
+      const state = readRunState(runId);
       expect(state.status).toBe('completed');
-      const depsStep = state.steps.find(
-        (s) => s.migrationId === `${PKG}:deps-mig`
+      const depsStep = ensureDefined(
+        state.steps.find((s) => s.migrationId === `${PKG}:deps-mig`),
+        'depsStep'
       );
       const stepOutputs = log.filter((entry) => entry.stdout);
       expect(stepOutputs).toHaveLength(2);
       expect(
-        stepOutputs.find((entry) => entry.step === depsStep.id).stdout
+        ensureDefined(
+          stepOutputs.find((entry) => entry.step === depsStep.id),
+          'deps-mig output'
+        ).stdout
       ).toContain(SKIPPED_INSTALL_WARNING);
       expect(
-        stepOutputs.find((entry) => entry.step !== depsStep.id).stdout
+        ensureDefined(
+          stepOutputs.find((entry) => entry.step !== depsStep.id),
+          'other step output'
+        ).stdout
       ).not.toContain(SKIPPED_INSTALL_WARNING);
       expect(state.commits.filter((c) => c.kind === 'landed')).toHaveLength(2);
       expect(commitCountFor('deps-mig')).toBe(1);
       expect(commitCountFor('prompt-mig')).toBe(1);
-      // The checkpoint and both step commits, all from the parent's env and
-      // none from the agent's.
+      // The checkpoint and both step commits, all from the parent and none
+      // from a command the agent ran.
       const commits = readFakeAgentLog(gitLog);
-      expect(commits.map((c) => c.orchestrator)).toEqual([
-        'true',
-        'true',
-        'true',
-      ]);
+      expect(commits.map((c) => c.fromAgent)).toEqual([null, null, null]);
       expect(commits.map((c) => c.message.split('\n')[0])).toEqual([
         expect.stringContaining('checkpoint before running migrations'),
         expect.stringContaining('deps-mig'),
         expect.stringContaining('prompt-mig'),
       ]);
-      // Only harness files: the agent and git logs keep growing after a commit
-      // took them, and the exit code lands last.
+      // Besides the untracked plan, only harness files: the agent and git logs
+      // keep growing after a commit took them, and the exit code lands last.
       expect(
         runCommand(
           'git status --porcelain -- . :!fake-agent.log :!fake-git.log :!migrate-exit-code'
         ).trim()
-      ).toBe('');
+      ).toBe('?? migrations.json');
       expect(listFiles(`.nx/migrate-runs/${runId}/broker`).sort()).toEqual([
         expect.stringMatching(/^[0-9a-f]{8}-step-1-1-commit\.result\.json$/),
         expect.stringMatching(/^[0-9a-f]{8}-step-2-1-commit\.result\.json$/),
@@ -2124,7 +2420,6 @@ process.exit(status ?? 1);
           FAKE_AGENT_LOG: logFile,
           FAKE_GIT_LOG: gitLog,
           FAKE_GIT_REFUSE: 'deps-mig',
-          NX_MIGRATE_ORCHESTRATOR: 'true',
         },
         '--create-commits --skip-install --validate=false'
       );
@@ -2137,15 +2432,21 @@ process.exit(status ?? 1);
       const failure = 'The commit for deps-mig failed';
       expect(output).not.toContain(failure);
       const log = readFakeAgentLog(logFile);
-      const runId = log.find((entry) => entry.complete).complete;
-      const state = readRunStateFile(runId);
+      const runId = ensureDefined(
+        log.find((entry) => entry.complete),
+        'complete entry'
+      ).complete;
+      const state = readRunState(runId);
       expect(state.status).toBe('completed');
       expect(state.steps.map((s) => s.status)).toEqual(['succeeded']);
       expect(state.commits).toEqual([
         { kind: 'checkpoint', sha: expect.any(String), stepIds: [] },
         { kind: 'failed', stepIds: [state.steps[0].id] },
       ]);
-      const stepOutput = log.find((entry) => entry.stdout).stdout;
+      const stepOutput = ensureDefined(
+        log.find((entry) => entry.stdout),
+        'step output entry'
+      ).stdout;
       expect(stepOutput).toContain(failure);
       expect(stepOutput).toContain('fake git: refused the commit');
       expect(stepOutput).toContain('included in the next successful commit');
@@ -2184,7 +2485,6 @@ process.exit(status ?? 1);
           FAKE_AGENT_LOG: logFile,
           FAKE_PM_DIR: pmDir,
           FAKE_PM_LOG: pmLog,
-          NX_MIGRATE_ORCHESTRATOR: 'true',
           NX_MIGRATE_SKIP_INSTALL: '',
           // Both installs change the lockfile; CI=true would make yarn berry
           // refuse that.
@@ -2196,21 +2496,27 @@ process.exit(status ?? 1);
       expect(exitCode).toBe(0);
       expect(output).toContain('is complete');
       // The pre-migration install, then the step's post-migration one, both
-      // from the parent and none from the agent's env.
+      // from the parent and none from a command the agent ran.
       expect(
         readFakeAgentLog(pmLog)
           .filter((entry) => isInstallInvocation(entry.args))
-          .map((entry) => entry.orchestrator)
-      ).toEqual(['true', 'true']);
+          .map((entry) => entry.fromAgent)
+      ).toEqual([null, null]);
       const log = readFakeAgentLog(logFile);
-      const runId = log.find((entry) => entry.complete).complete;
-      expect(readRunStateFile(runId).status).toBe('completed');
+      const runId = ensureDefined(
+        log.find((entry) => entry.complete),
+        'complete entry'
+      ).complete;
+      expect(readRunState(runId).status).toBe('completed');
       // The terminal saw the pre-migration install only; the step's was
       // collected for the step command.
       expect(output.split(INSTALL_NOTICE)).toHaveLength(2);
-      expect(log.find((entry) => entry.stdout).stdout).toContain(
-        INSTALL_NOTICE
-      );
+      expect(
+        ensureDefined(
+          log.find((entry) => entry.stdout),
+          'step output entry'
+        ).stdout
+      ).toContain(INSTALL_NOTICE);
       expect(commitCountFor('deps-mig')).toBe(1);
       expect(
         existsSync(join(tmpProjPath(), 'node_modules', 'migrate-orch-dep'))
@@ -2225,7 +2531,6 @@ process.exit(status ?? 1);
         {
           PATH: `${binDir}:${process.env.PATH}`,
           FAKE_AGENT_LOG: logFile,
-          NX_MIGRATE_ORCHESTRATOR: 'true',
         },
         '--create-commits --skip-install'
       );
@@ -2234,11 +2539,15 @@ process.exit(status ?? 1);
       expect(output).toContain('is complete');
       expect(output).not.toContain(SKIPPED_INSTALL_WARNING);
       const log = readFakeAgentLog(logFile);
-      const runId = log.find((entry) => entry.complete).complete;
-      const state = readRunStateFile(runId);
+      const runId = ensureDefined(
+        log.find((entry) => entry.complete),
+        'complete entry'
+      ).complete;
+      const state = readRunState(runId);
       expect(state.status).toBe('completed');
-      const depsStep = state.steps.find(
-        (s) => s.migrationId === `${PKG}:deps-mig`
+      const depsStep = ensureDefined(
+        state.steps.find((s) => s.migrationId === `${PKG}:deps-mig`),
+        'depsStep'
       );
       // The step parked for validation after its install, so the warning is
       // the step command's, and the fold's commit landed after the handoff.
@@ -2247,9 +2556,12 @@ process.exit(status ?? 1);
       expect(
         existsSync(join(tmpProjPath(), `applied-${depsStep.id}.txt`))
       ).toBe(true);
-      expect(log.find((entry) => entry.step === depsStep.id).stdout).toContain(
-        SKIPPED_INSTALL_WARNING
-      );
+      expect(
+        ensureDefined(
+          log.find((entry) => entry.step === depsStep.id),
+          'deps-mig output'
+        ).stdout
+      ).toContain(SKIPPED_INSTALL_WARNING);
       expect(state.commits.filter((c) => c.kind === 'landed')).toHaveLength(2);
       expect(commitCountFor('deps-mig')).toBe(1);
       expect(commitCountFor('prompt-mig')).toBe(1);
@@ -2257,7 +2569,7 @@ process.exit(status ?? 1);
         runCommand(
           'git status --porcelain -- . :!fake-agent.log :!migrate-exit-code'
         ).trim()
-      ).toBe('');
+      ).toBe('?? migrations.json');
       expect(listFiles(`.nx/migrate-runs/${runId}/broker`).sort()).toEqual([
         expect.stringMatching(/^[0-9a-f]{8}-step-1-1-commit\.result\.json$/),
         expect.stringMatching(/^[0-9a-f]{8}-step-1-1-install\.result\.json$/),
@@ -2273,15 +2585,15 @@ process.exit(status ?? 1);
         {
           PATH: `${binDir}:${process.env.PATH}`,
           FAKE_AGENT_LOG: logFile,
-          NX_MIGRATE_ORCHESTRATOR: 'true',
           FAKE_AGENT_KILL_PARENT: '1',
         },
         '--create-commits --skip-install --validate=false'
       );
 
       expect(killed.exitCode).not.toBe(0);
-      const kill = readFakeAgentLog(logFile).find(
-        (entry) => entry.killedParent
+      const kill = ensureDefined(
+        readFakeAgentLog(logFile).find((entry) => entry.killedParent),
+        'kill'
       );
       expect(kill).toBeDefined();
       // The lock died with the parent; the step must notice on its own.
@@ -2292,10 +2604,11 @@ process.exit(status ?? 1);
       const workerOutput = readFile('killed-step-output');
       expect(workerOutput).toContain('ended before its request was answered');
       const runId = runDirs()[0];
-      const failed = readRunStateFile(runId);
+      const failed = readRunState(runId);
       expect(failed.status).toBe('active');
-      const step = failed.steps.find(
-        (s) => s.migrationId === `${PKG}:deps-mig`
+      const step = ensureDefined(
+        failed.steps.find((s) => s.migrationId === `${PKG}:deps-mig`),
+        'step'
       );
       expect(step.status).toBe('failed');
       expect(failed.commits).toContainEqual({
@@ -2307,50 +2620,28 @@ process.exit(status ?? 1);
         {
           PATH: `${binDir}:${process.env.PATH}`,
           FAKE_AGENT_LOG: logFile,
-          NX_MIGRATE_ORCHESTRATOR: 'true',
         },
         `--create-commits --skip-install --validate=false --run-id=${runId}`
       );
 
       expect(resumed.exitCode).toBe(0);
-      const state = readRunStateFile(runId);
+      const state = readRunState(runId);
       expect(state.status).toBe('completed');
-      const retried = state.steps.find((s) => s.id === step.id);
+      const retried = ensureDefined(
+        state.steps.find((s) => s.id === step.id),
+        'retried'
+      );
       expect(retried.status).toBe('succeeded');
       expect(retried.attempt).toBe(2);
       expect(commitCountFor('deps-mig')).toBe(1);
       expect(commitCountFor('prompt-mig')).toBe(1);
       // The retry only had the install and the commit left, both answered
       // by the new session.
-      const retryOutput = readFakeAgentLog(logFile).find(
-        (entry) => entry.step === step.id
+      const retryOutput = ensureDefined(
+        readFakeAgentLog(logFile).find((entry) => entry.step === step.id),
+        'retryOutput'
       );
       expect(retryOutput.stdout).toContain(SKIPPED_INSTALL_WARNING);
-    }, 600000);
-
-    it('should keep spawning the agent per step without the gate env var', async () => {
-      writePlan([promptMig, promptTwoMig]);
-      const { binDir, logFile } = installFakeAgent();
-
-      const { exitCode } = await runMigrateInTerminal({
-        PATH: `${binDir}:${process.env.PATH}`,
-        FAKE_AGENT_LOG: logFile,
-      });
-
-      expect(exitCode).toBe(0);
-      const starts = readFakeAgentLog(logFile).filter((entry) => entry.args);
-      expect(starts).toHaveLength(2);
-      for (const start of starts) {
-        expect(start.args).toContain('--system-prompt-file');
-        expect(start.args).not.toContain('--append-system-prompt');
-      }
-      for (const dir of runDirs()) {
-        expect(
-          existsSync(
-            join(tmpProjPath(), '.nx', 'migrate-runs', dir, 'run.json')
-          )
-        ).toBe(false);
-      }
     }, 600000);
   });
 });

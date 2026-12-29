@@ -1,10 +1,12 @@
 import {
   calculateHashesForCreateNodes,
   getNamedInputs,
+  getReadyCheckReadyWhen,
   PluginCache,
   hashObject,
   workspaceDataDirectory,
   retryOnRequireEsmRace,
+  emitPluginWorkerLog,
 } from '@nx/devkit/internal';
 import {
   CreateNodesContext,
@@ -22,10 +24,12 @@ import {
   walkTsconfigExtendsChain,
   type RawTsconfigJsonCache,
   addBuildAndWatchDepsTargets,
+  createTypecheckTarget,
   isUsingTsSolutionSetup as _isUsingTsSolutionSetup,
+  selectTypecheckTsConfig,
 } from '@nx/js/internal';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { loadViteDynamicImport } from '../utils/executor-utils';
 import picomatch = require('picomatch');
 import type { ResolvedConfig } from 'vite';
@@ -39,17 +43,31 @@ export interface VitePluginOptions {
   devTargetName?: string;
   previewTargetName?: string;
   serveStaticTargetName?: string;
-  typecheckTargetName?: string;
   /**
-   * The compiler to use for type-checking. When unset, defaults to `vue-tsc`
-   * for Vue projects (detected via the `vite:vue` plugin) and `tsc` otherwise.
-   * Set to `tsgo` to use the TypeScript Go compiler (`@typescript/native-preview`),
-   * or `vue-tsc` to force Vue-aware type-checking when auto-detection misses your setup.
+   * Name of the `vue-tsc` typecheck target inferred for Vue projects. Other
+   * projects get their typecheck target from `@nx/js/typescript`.
    */
-  compiler?: 'tsc' | 'tsgo' | 'vue-tsc';
+  typecheckTargetName?: string | false;
+  /**
+   * The compiler used to typecheck Vue projects. Defaults to `vue-tsc` when the
+   * `vite:vue` plugin is detected. Set `vue-tsc` to force the target when
+   * detection misses your setup, or `tsc` or `tsrs` to skip it and rely on
+   * `@nx/js/typescript`. `tsgo` does the same and will be removed in Nx 25.
+   */
+  // TODO(v25): remove the deprecated `tsgo` compiler.
+  compiler?: 'tsc' | 'tsgo' | 'tsrs' | 'vue-tsc';
   watchDepsTargetName?: string;
   buildDepsTargetName?: string;
 }
+
+type NormalizedVitePluginOptions = VitePluginOptions & {
+  buildTargetName: string;
+  serveTargetName: string;
+  devTargetName: string;
+  previewTargetName: string;
+  serveStaticTargetName: string;
+  typecheckTargetName: string | false;
+};
 
 type ViteTargets = Pick<
   ProjectConfiguration,
@@ -127,23 +145,21 @@ export const createNodes: CreateNodes<VitePluginOptions> = [
           });
 
           const hash = hashes[idx] + configFile;
-          if (!targetsCache.has(hash)) {
-            targetsCache.set(
-              hash,
-              await buildViteTargets(
-                configFile,
-                projectRoot,
-                normalizedOptions,
-                tsConfigFiles,
-                hasReactRouterConfig,
-                isUsingTsSolutionSetup,
-                context,
-                pmc,
-                tsconfigChainsByProjectRoot.get(projectRoot) ?? []
-              )
+          let viteTargets = targetsCache.get(hash);
+          if (!viteTargets) {
+            viteTargets = await buildViteTargets(
+              configFile,
+              projectRoot,
+              normalizedOptions,
+              tsConfigFiles,
+              hasReactRouterConfig,
+              isUsingTsSolutionSetup,
+              context,
+              pmc
             );
+            targetsCache.set(hash, viteTargets);
           }
-          const { projectType, metadata, targets } = targetsCache.get(hash);
+          const { projectType, metadata, targets } = viteTargets;
 
           const project: ProjectConfiguration = {
             root: projectRoot,
@@ -153,7 +169,7 @@ export const createNodes: CreateNodes<VitePluginOptions> = [
 
           // If project is buildable, then the project type.
           // If it is not buildable, then leave it to other plugins/project.json to set the project type.
-          if (project.targets[normalizedOptions.buildTargetName]) {
+          if (targets?.[normalizedOptions.buildTargetName]) {
             project.projectType = projectType;
           }
 
@@ -178,13 +194,12 @@ export const createNodesV2 = createNodes;
 async function buildViteTargets(
   configFilePath: string,
   projectRoot: string,
-  options: VitePluginOptions,
+  options: NormalizedVitePluginOptions,
   tsConfigFiles: string[],
   hasReactRouterConfig: boolean,
   isUsingTsSolutionSetup: boolean,
   context: CreateNodesContext,
-  pmc: ReturnType<typeof getPackageManagerCommand>,
-  tsconfigInputs: string[]
+  pmc: ReturnType<typeof getPackageManagerCommand>
 ): Promise<ViteTargets> {
   const absoluteConfigFilePath = joinPathFragments(
     context.workspaceRoot,
@@ -199,20 +214,42 @@ async function buildViteTargets(
     // do nothing
   }
   const { resolveConfig } = await loadViteDynamicImport();
-  const viteBuildConfig = await retryOnRequireEsmRace(() =>
-    resolveConfig(
-      {
-        configFile: absoluteConfigFilePath,
-        mode: 'development',
-        root: projectRoot,
-      },
-      'build'
-    )
-  );
+  const resolveConfigForInference = async (command: 'build' | 'serve') => {
+    // Vite always resolves default server settings, so capture whether the
+    // config or one of its plugins set them before that happens.
+    let hasExplicitServer = false;
+    const config = await retryOnRequireEsmRace(() =>
+      resolveConfig(
+        {
+          configFile: absoluteConfigFilePath,
+          mode: 'development',
+          root: projectRoot,
+          // The serve resolution is optional and allowed to fail.
+          logLevel: command === 'serve' ? 'silent' : undefined,
+          plugins: [
+            {
+              name: 'nx-capture-explicit-vite-server',
+              enforce: 'post' as const,
+              config: {
+                order: 'post' as const,
+                handler(userConfig: { server?: unknown }) {
+                  hasExplicitServer = Boolean(userConfig.server);
+                },
+              },
+            },
+          ],
+        },
+        command
+      )
+    );
+    return { config, hasExplicitServer };
+  };
+  const { config: viteBuildConfig, hasExplicitServer: hasBuildServerConfig } =
+    await resolveConfigForInference('build');
 
   const metadata: ProjectConfiguration['metadata'] = {};
 
-  const { buildOutputs, isBuildable, hasServeConfig } = getOutputs(
+  const { buildOutputs, isBuildable } = getOutputs(
     viteBuildConfig,
     projectRoot,
     context.workspaceRoot
@@ -239,10 +276,26 @@ async function buildViteTargets(
       pmc
     );
 
+    let hasServeConfig = hasBuildServerConfig;
+
+    if (viteBuildConfig.build?.lib && !hasServeConfig) {
+      try {
+        hasServeConfig = (await resolveConfigForInference('serve'))
+          .hasExplicitServer;
+      } catch {
+        // Build-only configs may reject serve mode.
+      }
+    }
+
     // If running in library mode, then there is nothing to serve.
     if (!viteBuildConfig.build?.lib || hasServeConfig) {
+      const signals = !!viteBuildConfig.plugins?.some(
+        (p) => p.name === 'nx-ready-signal'
+      );
       const devTarget = serveTarget(
         projectRoot,
+        configFilePath,
+        signals,
         isUsingTsSolutionSetup,
         pmc,
         namedInputs
@@ -259,6 +312,8 @@ async function buildViteTargets(
       targets[options.devTargetName] = devTarget;
       targets[options.previewTargetName] = previewTarget(
         projectRoot,
+        configFilePath,
+        signals,
         options.buildTargetName,
         pmc,
         namedInputs
@@ -271,61 +326,45 @@ async function buildViteTargets(
     }
   }
 
-  if (tsConfigFiles.length) {
-    const tsConfigToUse =
-      ['tsconfig.app.json', 'tsconfig.lib.json', 'tsconfig.json'].find((t) =>
-        tsConfigFiles.includes(t)
-      ) ?? tsConfigFiles[0];
+  const hasVuePlugin = viteBuildConfig.plugins?.some(
+    (p) => p.name === 'vite:vue' || p.name === 'vite:vue2'
+  );
+  // @nx/js/typescript provides tsc typecheck targets but can't run vue-tsc.
+  const usesVueTsc =
+    (options.compiler ?? (hasVuePlugin ? 'vue-tsc' : 'tsc')) === 'vue-tsc';
+  if (
+    usesVueTsc &&
+    options.typecheckTargetName !== false &&
+    tsConfigFiles.length
+  ) {
+    const technologies = hasVuePlugin ? ['typescript', 'vue'] : ['typescript'];
 
-    // Check if the project uses Vue plugin
-    const hasVuePlugin = viteBuildConfig.plugins?.some(
-      (p) => p.name === 'vite:vue' || p.name === 'vite:vue2'
-    );
-    // Explicit `compiler` option wins over inference so users can override
-    // when their setup isn't detected (e.g. custom/non-standard Vue plugin).
-    const resolvedCompiler =
-      options.compiler ?? (hasVuePlugin ? 'vue-tsc' : 'tsc');
-    const typeCheckCommand = resolvedCompiler;
-    const typeCheckExternalDeps =
-      resolvedCompiler === 'tsgo'
-        ? ['@typescript/native-preview']
-        : resolvedCompiler === 'vue-tsc'
-          ? ['vue-tsc', 'typescript']
-          : ['typescript'];
-
-    targets[options.typecheckTargetName] = {
-      cache: true,
-      inputs: [
-        ...('production' in namedInputs
-          ? ['production', '^production']
-          : ['default', '^default']),
-        { externalDependencies: typeCheckExternalDeps },
-      ],
-      command: isUsingTsSolutionSetup
-        ? `${typeCheckCommand} --build --emitDeclarationOnly`
-        : `${typeCheckCommand} --noEmit -p ${tsConfigToUse}`,
-      options: { cwd: joinPathFragments(projectRoot) },
-      metadata: {
-        description: `Runs type-checking for the project.`,
-        technologies: hasVuePlugin ? ['typescript', 'vue'] : ['typescript'],
-        help: {
-          command: isUsingTsSolutionSetup
-            ? `${pmc.exec} ${typeCheckCommand} --build --help`
-            : `${pmc.exec} ${typeCheckCommand} -p ${tsConfigToUse} --help`,
-          example: isUsingTsSolutionSetup
-            ? { args: ['--force'] }
-            : { options: { noEmit: true } },
-        },
-      },
-    };
-
-    if (isUsingTsSolutionSetup) {
-      targets[options.typecheckTargetName].dependsOn = [
-        `^${options.typecheckTargetName}`,
-      ];
-      targets[options.typecheckTargetName].syncGenerators = [
-        '@nx/js:typescript-sync',
-      ];
+    const tsConfig = selectTypecheckTsConfig(tsConfigFiles);
+    if (!isUsingTsSolutionSetup) {
+      if (tsConfig) {
+        targets[options.typecheckTargetName] = createTypecheckTarget({
+          mode: 'noEmit',
+          projectRoot: joinPathFragments(projectRoot),
+          pmc,
+          tsConfig,
+          compiler: 'vue-tsc',
+          namedInputs,
+          technologies,
+        });
+      }
+    } else if (tsConfigFiles.includes('tsconfig.json')) {
+      targets[options.typecheckTargetName] = createTypecheckTarget({
+        mode: 'build',
+        projectRoot: joinPathFragments(projectRoot),
+        pmc,
+        compiler: 'vue-tsc',
+        targetName: options.typecheckTargetName,
+        buildTargetName: targets[options.buildTargetName]
+          ? options.buildTargetName
+          : undefined,
+        namedInputs,
+        technologies,
+      });
     }
   }
 
@@ -359,7 +398,11 @@ async function buildTarget(
     options: { cwd: joinPathFragments(projectRoot) },
     cache: true,
     dependsOn: [`^${buildTargetName}`],
-    inputs: buildInputs(namedInputs),
+    inputs: [
+      ...buildInputs(namedInputs),
+      // A dependency consumed as built is read from its build's outputs.
+      { dependentTasksOutputFiles: '**/*', transitive: true },
+    ],
     outputs,
     metadata: {
       technologies: ['vite'],
@@ -385,7 +428,7 @@ async function buildTarget(
 
 function buildInputs(namedInputs: {
   [inputName: string]: any[];
-}): TargetConfiguration['inputs'] {
+}): NonNullable<TargetConfiguration['inputs']> {
   return [
     ...('production' in namedInputs
       ? ['production', '^production']
@@ -398,6 +441,8 @@ function buildInputs(namedInputs: {
 
 function serveTarget(
   projectRoot: string,
+  configFilePath: string,
+  signals: boolean,
   isUsingTsSolutionSetup: boolean,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   namedInputs: { [inputName: string]: any[] }
@@ -409,6 +454,7 @@ function serveTarget(
     options: {
       cwd: joinPathFragments(projectRoot),
     },
+    readyWhen: getServerReadyWhen(configFilePath, 'serve', signals),
     metadata: {
       technologies: ['vite'],
       description: `Starts Vite dev server`,
@@ -432,6 +478,8 @@ function serveTarget(
 
 function previewTarget(
   projectRoot: string,
+  configFilePath: string,
+  signals: boolean,
   buildTargetName: string,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   namedInputs: { [inputName: string]: any[] }
@@ -444,6 +492,7 @@ function previewTarget(
     options: {
       cwd: joinPathFragments(projectRoot),
     },
+    readyWhen: getServerReadyWhen(configFilePath, 'preview', signals),
     metadata: {
       technologies: ['vite'],
       description: `Locally preview Vite production build`,
@@ -462,18 +511,20 @@ function previewTarget(
 }
 
 function serveStaticTarget(
-  options: VitePluginOptions,
+  options: NormalizedVitePluginOptions,
   isUsingTsSolutionSetup: boolean,
   namedInputs: { [inputName: string]: any[] }
 ) {
   const targetConfig: TargetConfiguration = {
     continuous: true,
+    dependsOn: [options.buildTargetName],
     inputs: buildInputs(namedInputs),
     executor: '@nx/web:file-server',
     options: {
       buildTarget: `${options.buildTargetName}`,
       spa: true,
     },
+    readyWhen: { signal: true },
   };
 
   if (isUsingTsSolutionSetup) {
@@ -483,6 +534,23 @@ function serveStaticTarget(
   return targetConfig;
 }
 
+// A config that loads nxReadySignal() reports when the server listens.
+// Otherwise the check resolves the config when the task runs, with the task's
+// env and options, and waits for the server's port.
+function getServerReadyWhen(
+  configFilePath: string,
+  command: 'serve' | 'preview',
+  signals: boolean
+): TargetConfiguration['readyWhen'] {
+  return signals
+    ? { signal: true }
+    : getReadyCheckReadyWhen(
+        '@nx/vite/ready-check',
+        basename(configFilePath),
+        command
+      );
+}
+
 function getOutputs(
   viteBuildConfig: ResolvedConfig | undefined,
   projectRoot: string,
@@ -490,13 +558,12 @@ function getOutputs(
 ): {
   buildOutputs: string[];
   isBuildable: boolean;
-  hasServeConfig: boolean;
 } {
   // TODO(jack): Remove this cast when @nx/vite switches to moduleResolution:
   // "nodenext". Vite 8's rolldown types are ESM-only (.d.mts) and not
   // resolvable under moduleResolution: "node", which breaks rolldownOptions
   // on ResolvedConfig.
-  const { build, server } = viteBuildConfig as any;
+  const { build } = viteBuildConfig as any;
 
   const buildOutputPath = normalizeOutputPath(
     build?.outDir,
@@ -513,12 +580,9 @@ function getOutputs(
     existsSync(join(workspaceRoot, projectRoot, 'index.html'))
   );
 
-  const hasServeConfig = Boolean(server?.host || server?.port);
-
   return {
     buildOutputs: [buildOutputPath],
     isBuildable,
-    hasServeConfig,
   };
 }
 
@@ -527,7 +591,7 @@ function normalizeOutputPath(
   projectRoot: string,
   workspaceRoot: string,
   path: 'dist'
-): string | undefined {
+): string {
   if (!outputPath) {
     if (projectRoot === '.') {
       return `{projectRoot}/${path}`;
@@ -547,15 +611,25 @@ function normalizeOutputPath(
   }
 }
 
-function normalizeOptions(options: VitePluginOptions): VitePluginOptions {
-  options ??= {};
-  options.buildTargetName ??= 'build';
-  options.serveTargetName ??= 'serve';
-  options.devTargetName ??= 'dev';
-  options.previewTargetName ??= 'preview';
-  options.serveStaticTargetName ??= 'serve-static';
-  options.typecheckTargetName ??= 'typecheck';
-  return options;
+function normalizeOptions(
+  options: VitePluginOptions | undefined
+): NormalizedVitePluginOptions {
+  // TODO(v25): remove with the deprecated `tsgo` compiler.
+  // `logger.warn` would only reach the daemon log when the daemon runs.
+  if (options?.compiler === 'tsgo') {
+    emitPluginWorkerLog(
+      'warn',
+      'The "tsgo" compiler of @nx/vite/plugin is deprecated and will be removed in Nx 25. Set "compiler" to "tsc" instead, which infers the same targets.'
+    );
+  }
+  return Object.assign(options ?? {}, {
+    buildTargetName: options?.buildTargetName ?? 'build',
+    serveTargetName: options?.serveTargetName ?? 'serve',
+    devTargetName: options?.devTargetName ?? 'dev',
+    previewTargetName: options?.previewTargetName ?? 'preview',
+    serveStaticTargetName: options?.serveStaticTargetName ?? 'serve-static',
+    typecheckTargetName: options?.typecheckTargetName ?? 'typecheck',
+  });
 }
 
 /**

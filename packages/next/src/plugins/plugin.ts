@@ -5,6 +5,7 @@ import {
   PluginCache,
   hashObject,
   workspaceDataDirectory,
+  getReadyCheckReadyWhen,
 } from '@nx/devkit/internal';
 import {
   AggregateCreateNodesError,
@@ -23,6 +24,7 @@ import {
   isUsingTsSolutionSetup,
 } from '@nx/js/internal';
 import type { NextConfig } from 'next';
+import type { NextConfigFn } from '../utils/config';
 import { readdirSync } from 'fs';
 import { dirname, join } from 'path';
 
@@ -40,6 +42,21 @@ export interface NextPluginOptions {
 
 const nextConfigBlob = '**/next.config.{ts,js,cjs,mjs}';
 
+// Next.js takes its port and hostname from the CLI and env, not from its
+// config, so the check gets no config file
+const readyWhen = getReadyCheckReadyWhen('@nx/next/ready-check');
+
+type NormalizedNextPluginOptions = NextPluginOptions &
+  Required<
+    Pick<
+      NextPluginOptions,
+      | 'buildTargetName'
+      | 'devTargetName'
+      | 'startTargetName'
+      | 'serveStaticTargetName'
+    >
+  >;
+
 type NextTargets = Record<string, TargetConfiguration<NextPluginOptions>>;
 
 export const createNodes: CreateNodes<NextPluginOptions> = [
@@ -53,6 +70,9 @@ export const createNodes: CreateNodes<NextPluginOptions> = [
     const pmc = getPackageManagerCommand(packageManager);
     const lockFileName = getLockFileName(packageManager);
     const normalizedOptions = normalizeOptions(options);
+    const typecheckTargetName = isTsSolutionSetup
+      ? getTypecheckTargetName(context.nxJsonConfiguration)
+      : false;
 
     try {
       const { entries, preErrors } = await filterNextConfigs(
@@ -62,7 +82,7 @@ export const createNodes: CreateNodes<NextPluginOptions> = [
 
       const projectHashes = await calculateHashesForCreateNodes(
         entries.map((e) => e.projectRoot),
-        normalizedOptions,
+        { ...normalizedOptions, typecheckTargetName },
         context,
         entries.map(() => [lockFileName])
       );
@@ -78,6 +98,7 @@ export const createNodes: CreateNodes<NextPluginOptions> = [
               ctx,
               targetsCache,
               isTsSolutionSetup,
+              typecheckTargetName,
               pmc,
               projectHashes[idx]
             ),
@@ -109,10 +130,11 @@ export const createNodesV2 = createNodes;
 
 async function createNodesInternal(
   configFilePath: string,
-  options: NextPluginOptions,
+  options: NormalizedNextPluginOptions,
   context: CreateNodesContext,
   targetsCache: PluginCache<NextTargets>,
   isTsSolutionSetup: boolean,
+  typecheckTargetName: string | false,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   hash: string
 ) {
@@ -127,6 +149,7 @@ async function createNodesInternal(
         options,
         context,
         isTsSolutionSetup,
+        typecheckTargetName,
         pmc
       )
     );
@@ -145,9 +168,10 @@ async function createNodesInternal(
 async function buildNextTargets(
   nextConfigPath: string,
   projectRoot: string,
-  options: NextPluginOptions,
+  options: NormalizedNextPluginOptions,
   context: CreateNodesContext,
   isTsSolutionSetup: boolean,
+  typecheckTargetName: string | false,
   pmc: ReturnType<typeof getPackageManagerCommand>
 ) {
   const nextConfig = await getNextConfig(nextConfigPath, context);
@@ -159,7 +183,8 @@ async function buildNextTargets(
     namedInputs,
     projectRoot,
     nextConfig,
-    isTsSolutionSetup
+    isTsSolutionSetup,
+    typecheckTargetName
   );
 
   targets[options.devTargetName] = getDevTargetConfig(
@@ -189,16 +214,18 @@ async function getBuildTargetConfig(
   namedInputs: { [inputName: string]: any[] },
   projectRoot: string,
   nextConfig: any,
-  isTsSolutionSetup: boolean
+  isTsSolutionSetup: boolean,
+  typecheckTargetName: string | false
 ) {
   const nextOutputPath = await getOutputs(projectRoot, nextConfig);
   // Set output path here so that `withNx` can pick it up.
+  const dependsOn = ['^build'];
   const targetConfig: TargetConfiguration = {
     command: `next build`,
     options: {
       cwd: projectRoot,
     },
-    dependsOn: ['^build'],
+    dependsOn,
     cache: true,
     inputs: getInputs(namedInputs),
     outputs: [`${nextOutputPath}/!(cache)/**/*`, `${nextOutputPath}/!(cache)`],
@@ -211,10 +238,35 @@ async function getBuildTargetConfig(
   targetConfig.options.tty = false;
 
   if (isTsSolutionSetup) {
+    // `next build` type-checks against dependency declarations, which the
+    // dependencies' typecheck targets emit in TS solution setups.
+    if (typecheckTargetName) {
+      dependsOn.push(`^${typecheckTargetName}`);
+    }
     targetConfig.syncGenerators = ['@nx/js:typescript-sync'];
   }
 
   return targetConfig;
+}
+
+function getTypecheckTargetName(
+  nxJson: NxJsonConfiguration | undefined
+): string | false {
+  const registration = nxJson?.plugins?.find(
+    (p) => (typeof p === 'string' ? p : p.plugin) === '@nx/js/typescript'
+  );
+  const typecheck =
+    typeof registration === 'object'
+      ? (
+          registration.options as {
+            typecheck?: boolean | { targetName?: string };
+          }
+        )?.typecheck
+      : undefined;
+  if (typecheck === false) {
+    return false;
+  }
+  return (typeof typecheck === 'object' && typecheck.targetName) || 'typecheck';
 }
 
 function getDevTargetConfig(
@@ -229,6 +281,7 @@ function getDevTargetConfig(
       cwd: projectRoot,
     },
     inputs: getInputs(namedInputs),
+    readyWhen,
   };
 
   if (isTsSolutionSetup) {
@@ -240,7 +293,7 @@ function getDevTargetConfig(
 
 function getStartTargetConfig(
   namedInputs: { [inputName: string]: any[] },
-  options: NextPluginOptions,
+  options: NormalizedNextPluginOptions,
   projectRoot: string
 ) {
   const targetConfig: TargetConfiguration = {
@@ -251,12 +304,16 @@ function getStartTargetConfig(
     },
     dependsOn: [options.buildTargetName],
     inputs: getInputs(namedInputs),
+    readyWhen,
   };
 
   return targetConfig;
 }
 
-async function getOutputs(projectRoot, nextConfig) {
+async function getOutputs(
+  projectRoot: string,
+  nextConfig: NextConfig | NextConfigFn
+) {
   const { PHASE_PRODUCTION_BUILD } = require('next/constants');
   let resolvedConfig: Pick<NextConfig, 'distDir' | 'output'> | undefined;
 
@@ -337,17 +394,20 @@ async function filterNextConfigs(
   };
 }
 
-function normalizeOptions(options: NextPluginOptions): NextPluginOptions {
+function normalizeOptions(
+  options: NextPluginOptions | undefined
+): NormalizedNextPluginOptions {
   options ??= {};
-  options.buildTargetName ??= 'build';
-  options.devTargetName ??= 'dev';
-  options.startTargetName ??= 'start';
-  options.serveStaticTargetName ??= 'serve-static';
-  return options;
+  return Object.assign(options, {
+    buildTargetName: options.buildTargetName ?? 'build',
+    devTargetName: options.devTargetName ?? 'dev',
+    startTargetName: options.startTargetName ?? 'start',
+    serveStaticTargetName: options.serveStaticTargetName ?? 'serve-static',
+  });
 }
 
 function getInputs(
-  namedInputs: NxJsonConfiguration['namedInputs']
+  namedInputs: NonNullable<NxJsonConfiguration['namedInputs']>
 ): TargetConfiguration['inputs'] {
   return [
     ...('production' in namedInputs

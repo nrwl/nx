@@ -1,5 +1,6 @@
 import type { NxJsonConfiguration } from '@nx/devkit';
 import {
+  ensureDefined,
   isNotWindows,
   newProject,
   readFile,
@@ -118,7 +119,7 @@ describe('Nx Affected and Graph Tests', () => {
       expect(implicitlyAffectedLibs).toContain(mylib2);
 
       const noAffectedLibsNonExistentFile = runCLI(
-        'show projects --affected --files="tsconfig.json"'
+        'show projects --affected --files="does-not-exist.txt"'
       );
       expect(noAffectedLibsNonExistentFile).not.toContain(mypublishablelib);
       expect(noAffectedLibsNonExistentFile).not.toContain(mylib);
@@ -185,9 +186,9 @@ describe('Nx Affected and Graph Tests', () => {
   });
 
   describe('affected (with git)', () => {
-    let myapp;
-    let myapp2;
-    let mylib;
+    let myapp: string;
+    let myapp2: string;
+    let mylib: string;
 
     beforeEach(() => {
       myapp = uniq('myapp');
@@ -197,7 +198,7 @@ describe('Nx Affected and Graph Tests', () => {
 
       updateFile('nx.json', JSON.stringify(nxJson));
       runCommand(`git init`);
-      runCommand(`git config user.email "test@test.com"`);
+      runCommand(`git config user.email "test@users.noreply.github.com"`);
       runCommand(`git config user.name "Test"`);
       runCommand(`git config commit.gpgsign false`);
       try {
@@ -357,7 +358,7 @@ describe('Nx Affected and Graph Tests', () => {
       runCLI(`generate @nx/js:lib ${mylib2} --directory=libs/${mylib2}`);
 
       runCommand(`git init`);
-      runCommand(`git config user.email "test@test.com"`);
+      runCommand(`git config user.email "test@users.noreply.github.com"`);
       runCommand(`git config user.name "Test"`);
       runCommand(`git config commit.gpgsign false`);
       runCommand(
@@ -546,9 +547,10 @@ describe('Nx Affected and Graph Tests', () => {
       runCLI(`graph --affected --file=project-graph.html`);
 
       const environmentJs = readFile('static/environment.js');
-      const affectedProjects = environmentJs
-        .match(/"affected":\[(.*?)\]/)[1]
-        ?.split(',');
+      const affectedProjects = ensureDefined(
+        environmentJs.match(/"affected":\[(.*?)\]/),
+        'affected projects in environment.js'
+      )[1]?.split(',');
 
       expect(affectedProjects).toContain(`"${myapp}"`);
       expect(affectedProjects).toContain(`"${myappE2e}"`);

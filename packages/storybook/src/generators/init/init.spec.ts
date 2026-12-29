@@ -1,12 +1,4 @@
-import {
-  readJson,
-  type NxJsonConfiguration,
-  type Tree,
-  ProjectGraph,
-  updateNxJson,
-  readNxJson,
-} from '@nx/devkit';
-import { findTargetDefault } from '@nx/devkit/internal';
+import { type Tree, ProjectGraph, updateNxJson, readNxJson } from '@nx/devkit';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { initGenerator } from './init';
@@ -30,48 +22,26 @@ describe('@nx/storybook:init', () => {
   });
 
   it('should deny the esbuild build script pulled in by storybook', async () => {
-    await withPnpm(tree, '11.2.2', () =>
-      initGenerator(tree, { addPlugin: false })
-    );
+    await withPnpm(tree, '11.2.2', () => initGenerator(tree, {}));
 
     expect(tree.read('pnpm-workspace.yaml', 'utf-8')).toMatch(
       /['"]?esbuild['"]?: false/
     );
   });
 
-  it('should add build-storybook to cacheable operations if NX_ADD_PLUGINS=false', async () => {
-    await initGenerator(tree, {
-      addPlugin: false,
-    });
-    const nxJson = readJson<NxJsonConfiguration>(tree, 'nx.json');
-    const buildStorybookDefault = findTargetDefault(nxJson.targetDefaults, {
-      target: 'build-storybook',
-    });
-    expect(buildStorybookDefault?.cache).toEqual(true);
-    delete process.env.NX_ADD_PLUGINS;
-  });
-
-  it('should add storybook-static to .gitignore', async () => {
+  it('should add storybook-static and *storybook.log to .gitignore', async () => {
     tree.write('.gitignore', '');
-    await initGenerator(tree, {
-      addPlugin: true,
-    });
-    expect(tree.read('.gitignore', 'utf-8')).toContain('storybook-static');
+    await initGenerator(tree, {});
+    expect(tree.read('.gitignore', 'utf-8')).toBe(
+      '\n\nstorybook-static\n*storybook.log'
+    );
   });
 
-  it('should not add storybook-static to .gitignore if it already exists', async () => {
-    tree.write(
-      '.gitignore',
-      `
-    storybook-static
-    dist
-    node_modules
-  `
-    );
-    await initGenerator(tree, {
-      addPlugin: true,
-    });
-    expect(tree.read('.gitignore', 'utf-8')).toMatchSnapshot();
+  it('should not add storybook-static or *storybook.log to .gitignore if they already exist', async () => {
+    const gitignore = 'storybook-static\n*storybook.log\ndist\nnode_modules\n';
+    tree.write('.gitignore', gitignore);
+    await initGenerator(tree, {});
+    expect(tree.read('.gitignore', 'utf-8')).toBe(gitignore);
   });
 
   it('should not duplicate cacheable operations in nx.json', async () => {
@@ -86,9 +56,7 @@ describe('@nx/storybook:init', () => {
     updateNxJson(tree, nxJson);
 
     // ACT
-    await initGenerator(tree, {
-      addPlugin: false,
-    });
+    await initGenerator(tree, {});
 
     // ASSERT
     const updatedNxJson = readNxJson(tree);

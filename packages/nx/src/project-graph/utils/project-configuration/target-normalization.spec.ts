@@ -16,6 +16,17 @@ import {
 } from './target-normalization';
 
 describe('normalizeTarget', () => {
+  it('keeps targets with removed executors loadable for migrations', () => {
+    const project = { name: 'app', root: 'apps/app' };
+    const target = {
+      executor: '@nx/next:build',
+      options: { outputPath: 'dist/apps/app' },
+    };
+    expect(
+      normalizeTarget(target, project, workspaceRoot, { app: project }, '')
+    ).toMatchObject(target);
+  });
+
   it('should support {projectRoot}, {workspaceRoot}, and {projectName} tokens', () => {
     const config = {
       name: 'project',
@@ -171,7 +182,7 @@ describe('validateAndNormalizeProjectRootMap', () => {
 
       expect(() =>
         mergeCreateNodesResults(
-          resultsFor({ mode: 'off', ignoredReads: ['tmp/**'] }) as any,
+          resultsFor({ mode: 'off', ignoreReads: ['tmp/**'] }) as any,
           [],
           {} as any,
           tempFs.tempDir,
@@ -220,17 +231,17 @@ describe('validateAndNormalizeProjectRootMap', () => {
     });
 
     it('should reject a string where a glob array is required', () => {
-      expect(ultracacheErrors({ ignoredReads: 'tmp/**' })).toEqual([
+      expect(ultracacheErrors({ ignoreReads: 'tmp/**' })).toEqual([
         expect.stringMatching(
-          /"ultracache.ignoredReads" for target "build" in project "a-ui" must be an array of glob patterns, but it is a string/
+          /"ultracache.ignoreReads" for target "build" in project "a-ui" must be an array of glob patterns, but it is a string/
         ),
       ]);
     });
 
     it('should reject a non-string element inside a glob array', () => {
-      expect(ultracacheErrors({ ignoredWrites: ['ok/**', 7] })).toEqual([
+      expect(ultracacheErrors({ ignoreWrites: ['ok/**', 7] })).toEqual([
         expect.stringMatching(
-          /"ultracache.ignoredWrites\[1\]".*must be a glob pattern string/
+          /"ultracache.ignoreWrites\[1\]".*must be a glob pattern string/
         ),
       ]);
     });
@@ -253,10 +264,61 @@ describe('validateAndNormalizeProjectRootMap', () => {
       expect(ultracacheErrors({ mode })).toEqual([]);
     });
 
-    it('should reject a key that is not an ultracache option', () => {
-      expect(ultracacheErrors({ ignoreReads: ['tmp/**'] })).toEqual([
+    it.each([true, false, undefined])(
+      'should accept collectStats %s',
+      (collectStats) => {
+        expect(ultracacheErrors({ collectStats })).toEqual([]);
+      }
+    );
+
+    it.each(['true', 'false', 0, 1, null, [], {}])(
+      'should reject collectStats %j',
+      (collectStats) => {
+        expect(ultracacheErrors({ collectStats })).toEqual([
+          expect.stringMatching(
+            /"ultracache.collectStats" for target "build" in project "a-ui" must be a boolean/
+          ),
+        ]);
+      }
+    );
+
+    it.each([true, false, undefined])(
+      'should accept includeUnstableFiles %s',
+      (includeUnstableFiles) => {
+        expect(ultracacheErrors({ includeUnstableFiles })).toEqual([]);
+      }
+    );
+
+    it.each(['true', 0, null, []])(
+      'should reject includeUnstableFiles %j',
+      (includeUnstableFiles) => {
+        expect(ultracacheErrors({ includeUnstableFiles })).toEqual([
+          expect.stringMatching(
+            /"ultracache.includeUnstableFiles" for target "build" in project "a-ui" must be a boolean/
+          ),
+        ]);
+      }
+    );
+
+    it.each([true, false, undefined])(
+      'should accept excludeFolderStateHash %s',
+      (excludeFolderStateHash) => {
+        expect(ultracacheErrors({ excludeFolderStateHash })).toEqual([]);
+      }
+    );
+
+    it('should reject a non-boolean excludeFolderStateHash', () => {
+      expect(ultracacheErrors({ excludeFolderStateHash: 'true' })).toEqual([
         expect.stringMatching(
-          /"ultracache.ignoreReads" for target "build" in project "a-ui" is not an ultracache option/
+          /"ultracache.excludeFolderStateHash" for target "build" in project "a-ui" must be a boolean/
+        ),
+      ]);
+    });
+
+    it('should reject a key that is not an ultracache option', () => {
+      expect(ultracacheErrors({ ignoredReads: ['tmp/**'] })).toEqual([
+        expect.stringMatching(
+          /"ultracache.ignoredReads" for target "build" in project "a-ui" is not an ultracache option/
         ),
       ]);
     });
@@ -270,31 +332,279 @@ describe('validateAndNormalizeProjectRootMap', () => {
     it('should report every malformed key in one error', () => {
       const [message] = ultracacheErrors({
         mode: 'enabled',
-        ignoreReads: ['tmp/**'],
-        ignoredReads: 'tmp/**',
-        ignoredWrites: ['ok/**', 7],
+        ignoredReads: ['tmp/**'],
+        ignoreReads: 'tmp/**',
+        ignoreWrites: ['ok/**', 7],
       });
 
       expect(message).toMatch(
-        /"ultracache.ignoreReads" .* is not an ultracache option/
+        /"ultracache.ignoredReads" .* is not an ultracache option/
       );
       expect(message).toMatch(/"ultracache.mode"/);
-      expect(message).toMatch(/"ultracache.ignoredReads"/);
-      expect(message).toMatch(/"ultracache.ignoredWrites\[1\]"/);
+      expect(message).toMatch(/"ultracache.ignoreReads"/);
+      expect(message).toMatch(/"ultracache.ignoreWrites\[1\]"/);
     });
 
     it('should accept a well-formed ultracache', () => {
       expect(
         ultracacheErrors({
           mode: 'warn',
-          ignoredReads: ['tmp/**'],
-          ignoredWrites: ['scratch/**'],
+          ignoreReads: ['tmp/**'],
+          ignoreWrites: ['scratch/**'],
         })
       ).toEqual([]);
     });
 
     it('should accept a target with no ultracache', () => {
       expect(ultracacheErrors(undefined)).toEqual([]);
+    });
+  });
+
+  describe('readyWhen validation', () => {
+    const readyWhenErrors = (
+      readyWhen: unknown,
+      sourceMaps: Record<string, Record<string, [string, string]>> = {}
+    ): string[] => {
+      try {
+        validateAndNormalizeProjectRootMap(
+          tempFs.tempDir,
+          {
+            'libs/a/ui': {
+              root: 'libs/a/ui',
+              name: 'a-ui',
+              targets: {
+                serve: {
+                  executor: 'nx:run-commands',
+                  continuous: true,
+                  readyWhen,
+                },
+              },
+            },
+          } as any,
+          {},
+          sourceMaps
+        );
+      } catch (e) {
+        expect(e).toBeInstanceOf(AggregateError);
+        const [inner] = (e as AggregateError).errors;
+        expect(inner.name).toEqual('WorkspaceValidityError');
+        expect(inner.message).toMatch(
+          /\nErrors detected in targets of project "a-ui":\n/
+        );
+        return inner.message.split('\n').slice(2);
+      }
+      return [];
+    };
+
+    it.each([
+      { url: 'http://localhost:4200' },
+      { port: 4200 },
+      { port: 0 },
+      { port: '4200' },
+      { port: 'auto', host: 'localhost' },
+      { command: 'curl -f http://localhost:4200' },
+      { logMatches: 'Listening' },
+      { logMatches: ['Listening', 'Compiled'] },
+      { signal: true },
+      { signal: true, timeout: 5000 },
+      { port: 4200, timeout: 5000, interval: 100 },
+      { port: 4200, timeout: null, interval: null, url: null },
+    ])('should accept %j', (readyWhen) => {
+      expect(readyWhenErrors(readyWhen)).toEqual([]);
+    });
+
+    it.each([undefined, null])('should accept readyWhen %j', (readyWhen) => {
+      expect(readyWhenErrors(readyWhen)).toEqual([]);
+    });
+
+    // Resolved values are checked when the task runs
+    it.each([
+      { url: '{env.SERVER_URL}' },
+      { url: 'http://localhost:{options.port ?? 4200}/health' },
+      { port: '{options.port ?? env.PORT ?? 4200}', host: '{options.host}' },
+      { command: 'curl -f {options.url}' },
+      { logMatches: ['{projectName} ready'] },
+    ])('should accept placeholders in %j', (readyWhen) => {
+      expect(readyWhenErrors(readyWhen)).toEqual([]);
+    });
+
+    // A spread with no base to resolve against survives merging
+    it('should accept the spread token as a key', () => {
+      expect(readyWhenErrors({ '...': true, port: 4200 })).toEqual([]);
+    });
+
+    it('should reject two probes', () => {
+      expect(
+        readyWhenErrors({ url: 'http://localhost:4200', port: 4200 })
+      ).toEqual([
+        '- Target "serve" in project "a-ui" has an invalid "readyWhen": expected exactly one of "url", "port", "command", "logMatches", "signal".',
+      ]);
+    });
+
+    // A task that waits for it still fails on it
+    it.each([{}, { timeout: 5000 }, { '...': true, timeout: 5000 }])(
+      'should leave no probe in %j to the task',
+      (readyWhen) => {
+        expect(readyWhenErrors(readyWhen)).toEqual([]);
+      }
+    );
+
+    it.each([
+      [true, 'expected an object'],
+      ['http://localhost:4200', 'expected an object'],
+      [{ url: 4200 }, '"url" must be an http or https URL'],
+      [{ url: '' }, '"url" must be an http or https URL'],
+      [{ port: true }, '"port" must be an integer from 0 to 65535, or "auto"'],
+      [{ port: 70000 }, '"port" must be an integer from 0 to 65535, or "auto"'],
+      [
+        { port: 4200.5 },
+        '"port" must be an integer from 0 to 65535, or "auto"',
+      ],
+      [{ port: 4200, host: 127 }, '"host" must be a non-empty string'],
+      [{ port: 4200, host: '' }, '"host" must be a non-empty string'],
+      [{ command: ['curl'] }, '"command" must be a non-empty string'],
+      [{ command: '' }, '"command" must be a non-empty string'],
+      [
+        { logMatches: [] },
+        '"logMatches" must be a non-empty string or an array of them',
+      ],
+      [
+        { logMatches: ['ready', 1] },
+        '"logMatches" must be a non-empty string or an array of them',
+      ],
+      [{ signal: false }, '"signal" must be true'],
+      [{ signal: 'yes' }, '"signal" must be true'],
+      [{ signal: true, interval: 100 }, '"interval" is not used by "signal"'],
+      [{ port: 4200, timeout: '5s' }, '"timeout" must be an integer from 1'],
+      [{ port: 4200, timeout: 0 }, '"timeout" must be an integer from 1'],
+      [
+        { port: 4200, timeout: 2_147_483_648 },
+        '"timeout" must be an integer from 1',
+      ],
+      [{ port: 4200, interval: -1 }, '"interval" must be an integer from 1'],
+    ])('should reject %j', (readyWhen, reason) => {
+      expect(readyWhenErrors(readyWhen)).toEqual([
+        expect.stringContaining(
+          `Target "serve" in project "a-ui" has an invalid "readyWhen": ${reason}`
+        ),
+      ]);
+    });
+
+    it('should report every reason', () => {
+      expect(
+        readyWhenErrors({ url: 7, timeout: 'never', interval: 0 })
+      ).toEqual([
+        expect.stringContaining('"timeout" must be an integer'),
+        expect.stringContaining('"interval" must be an integer'),
+        expect.stringContaining('"url" must be an http or https URL'),
+      ]);
+    });
+
+    it.each([
+      [
+        { 'targets.serve.readyWhen': ['libs/a/ui/project.json', 'nx/core'] },
+        '(defined in libs/a/ui/project.json)',
+      ],
+      [
+        { 'targets.serve': [undefined, '@nx/vite/plugin'] },
+        '(defined by @nx/vite/plugin)',
+      ],
+    ])('should name where it came from', (projectSourceMaps, origin) => {
+      expect(
+        readyWhenErrors({ signal: false }, {
+          'libs/a/ui': projectSourceMaps,
+        } as any)
+      ).toEqual([
+        `- Target "serve" in project "a-ui" ${origin} has an invalid "readyWhen": "signal" must be true.`,
+      ]);
+    });
+
+    describe('through the real merge pipeline', () => {
+      const merge = async (
+        readyWhen: unknown,
+        targetDefaults: NxJsonConfiguration['targetDefaults'],
+        continuous = true
+      ) => {
+        const { mergeCreateNodesResults } =
+          await import('../project-configuration-utils');
+        const errors: Error[] = [];
+        const serve: Record<string, unknown> = {
+          executor: 'nx:run-commands',
+          continuous,
+        };
+        if (readyWhen !== undefined) {
+          serve.readyWhen = readyWhen;
+        }
+        // project.json is a default plugin, so target defaults sit under it
+        const { projectRootMap } = mergeCreateNodesResults(
+          [],
+          [
+            [
+              [
+                'nx/core/project-json',
+                'libs/a/ui/project.json',
+                {
+                  projects: {
+                    'libs/a/ui': {
+                      name: 'a-ui',
+                      root: 'libs/a/ui',
+                      targets: { serve },
+                    },
+                  },
+                },
+              ],
+            ],
+          ] as any,
+          { targetDefaults },
+          tempFs.tempDir,
+          errors
+        );
+        return {
+          readyWhen: projectRootMap['libs/a/ui']?.targets?.serve?.readyWhen,
+          errors: errors.map((e) => e.message),
+        };
+      };
+
+      it('should report a readyWhen from targetDefaults against nx.json', async () => {
+        const { errors } = await merge(undefined, {
+          serve: { readyWhen: { url: 'http://localhost:4200', port: 4200 } },
+        });
+        expect(errors).toEqual([
+          expect.stringContaining(
+            'Target "serve" in project "a-ui" (defined in nx.json#targetDefaults.serve) has an invalid "readyWhen": expected exactly one of'
+          ),
+        ]);
+      });
+
+      it('should not validate the readyWhen of a target that is not continuous', async () => {
+        const { errors } = await merge(
+          undefined,
+          { serve: { readyWhen: { '...': true, timeout: 5000 } } },
+          false
+        );
+        expect(errors).toEqual([]);
+      });
+
+      it('should accept a targetDefaults spread on a target with no check', async () => {
+        const result = await merge(undefined, {
+          serve: { readyWhen: { '...': true, timeout: 1200000 } },
+        });
+        expect(result).toEqual({
+          readyWhen: { timeout: 1200000 },
+          errors: [],
+        });
+      });
+
+      it('should validate the merged readyWhen', async () => {
+        const result = await merge(
+          { '...': true, timeout: 5000 },
+          { serve: { readyWhen: { port: 4200 } } }
+        );
+        expect(result).toEqual({
+          readyWhen: { port: 4200, timeout: 5000 },
+          errors: [],
+        });
+      });
     });
   });
 
@@ -397,7 +707,7 @@ describe('validateAndNormalizeProjectRootMap', () => {
   });
 });
 
-describe('target-name cache fallback', () => {
+describe('normalization against target defaults', () => {
   let warn: MockInstance;
 
   beforeEach(() => {
@@ -426,299 +736,81 @@ describe('target-name cache fallback', () => {
     return rootMap['libs/project'].targets[targetName];
   }
 
-  it('should apply the target-name default when an executor default shadowed it', () => {
-    const target = normalize(
-      // The executor key won outright, so the merged target carries its
-      // `inputs` but never saw the `build` key's `cache`.
-      { executor: '@nx/angular:webpack-browser', inputs: ['production'] },
-      {
-        build: { cache: true, inputs: ['production', '^production'] },
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-      }
-    );
-
-    expect(target.cache).toBe(true);
-  });
-
-  it('should not override cache already resolved on the target', () => {
-    const target = normalize(
-      { executor: '@nx/angular:webpack-browser', cache: false },
-      {
-        build: { cache: true },
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-      }
-    );
-
-    expect(target.cache).toBe(false);
-  });
-
-  it('should not apply to continuous targets', () => {
-    // `api` is deliberately outside the long-running name list, so only the
-    // `continuous` clause can reject this.
-    const target = normalize(
-      { executor: 'nx:run-commands', continuous: true },
-      { api: { cache: true }, 'nx:run-commands': { inputs: ['default'] } },
-      'api'
-    );
-
-    expect(target.cache).toBeUndefined();
-  });
-
-  it.each(['serve', 'dev', 'start', 'build-watch', 'test:watch'])(
-    'should not apply to %s, which the pre-23 guard excluded by name',
-    (targetName) => {
+  describe('cache', () => {
+    it('should not read cache from a target-name key an executor key shadowed', () => {
       const target = normalize(
-        { executor: 'nx:run-commands' },
+        // The executor key won outright, so the merged target carries its
+        // `inputs` and never saw the `build` key's `cache`.
+        { executor: '@nx/angular:webpack-browser', inputs: ['production'] },
         {
-          [targetName]: { cache: true },
-          'nx:run-commands': { inputs: ['default'] },
-        },
-        targetName
+          build: { cache: true, inputs: ['production', '^production'] },
+          '@nx/angular:webpack-browser': { inputs: ['production'] },
+        }
       );
 
       expect(target.cache).toBeUndefined();
-    }
-  );
-
-  it('should read the last unfiltered entry of an array-shaped default', () => {
-    const target = normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      {
-        build: [
-          { cache: false },
-          // Later unfiltered entry wins, matching the in-key merge order.
-          { cache: true },
-        ],
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-      }
-    );
-
-    expect(target.cache).toBe(true);
-  });
-
-  it('should restore nothing when a filtered entry decides cache', () => {
-    // The filtered entry carries `cache: true` and the unfiltered one `false`,
-    // so ignoring filters would restore caching. Whether the filter applies
-    // can't be evaluated here, so the value is unknowable and nothing is done.
-    const target = normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      {
-        build: [
-          { cache: false },
-          { filter: { projects: ['project'] }, cache: true },
-        ],
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-      }
-    );
-
-    expect(target.cache).toBeUndefined();
-  });
-
-  it('should not materialize cache when the target-name default opts out', () => {
-    const target = normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      {
-        build: { cache: false },
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-      }
-    );
-
-    expect(target.cache).toBeUndefined();
-  });
-
-  it('should apply to a target that explicitly opts out of continuity', () => {
-    // The schema is stubbed continuous so the opt-out is the only thing that
-    // can decide this: `normalizeTarget` skips the lookup when `continuous` is
-    // present on the target at all. Without the stub the executor simply fails
-    // to resolve here, and the test would pass without exercising the opt-out.
-    const getExecutorInformation = vi
-      .spyOn(executorUtils, 'getExecutorInformation')
-      .mockReturnValue({ schema: { continuous: true } } as any);
-
-    const target = normalize(
-      { executor: '@nx/js:verdaccio', continuous: false },
-      {
-        'local-registry': { cache: true },
-        '@nx/js:verdaccio': { inputs: ['default'] },
-      },
-      'local-registry'
-    );
-
-    expect(target.continuous).toBe(false);
-    expect(target.cache).toBe(true);
-
-    getExecutorInformation.mockRestore();
-  });
-
-  it('should not apply when the executor schema makes the target continuous', () => {
-    // The paired case: no explicit opt-out, so the schema decides and the
-    // target is continuous. Caching it would be invalid.
-    const getExecutorInformation = vi
-      .spyOn(executorUtils, 'getExecutorInformation')
-      .mockReturnValue({ schema: { continuous: true } } as any);
-
-    const target = normalize(
-      { executor: '@nx/js:verdaccio' },
-      {
-        'local-registry': { cache: true },
-        '@nx/js:verdaccio': { inputs: ['default'] },
-      },
-      'local-registry'
-    );
-
-    expect(target.continuous).toBe(true);
-    expect(target.cache).toBeUndefined();
-
-    getExecutorInformation.mockRestore();
-  });
-
-  it('should not apply when no executor key shadowed the target name key', () => {
-    // The name key's entry declares a foreign executor, so it was dropped as
-    // incompatible rather than shadowed. Pre-23 this target WAS cacheable —
-    // that derivation matched on target name alone and never read the entry's
-    // `executor` — so this is a deliberate narrowing, not parity. Restoring it
-    // would set `cache` with no key to name in the warning and no migration
-    // able to retire it.
-    const target = normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      { build: { cache: true, executor: '@nx/js:tsc' } }
-    );
-
-    expect(target.cache).toBeUndefined();
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('should warn naming the shadowing key and the key it was read from', () => {
-    normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      {
-        build: { cache: true },
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-      }
-    );
-
-    expect(warn).toHaveBeenCalledTimes(1);
-    const bodyLines = warn.mock.calls[0][0].bodyLines.join('\n');
-    expect(bodyLines).toContain(
-      '"@nx/angular:webpack-browser" does not set "cache", so it was read from "build"'
-    );
-    // The deadline is load-bearing: the TODO(v24) markers on both halves assume
-    // it, so the user-facing text has to name the same release.
-    expect(bodyLines).toContain('will be removed in Nx 24');
-  });
-
-  it('should group the warning across projects and targets', () => {
-    const rootMap = {
-      'libs/a': {
-        name: 'a',
-        root: 'libs/a',
-        targets: { build: { executor: '@nx/angular:webpack-browser' } },
-      },
-      'libs/b': {
-        name: 'b',
-        root: 'libs/b',
-        targets: {
-          build: { executor: '@nx/angular:webpack-browser' },
-          test: { executor: '@nx/jest:jest' },
-        },
-      },
-    };
-    validateAndNormalizeProjectRootMap(workspaceRoot, rootMap, {
-      targetDefaults: {
-        build: { cache: true },
-        test: { cache: true },
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-        '@nx/jest:jest': { inputs: ['default'] },
-      },
+      expect(warn).not.toHaveBeenCalled();
     });
 
-    // Three shadowed targets across two projects, but only two distinct
-    // (executor key, target key) pairs — and one warning.
-    expect(warn).toHaveBeenCalledTimes(1);
-    const bodyLines: string[] = warn.mock.calls[0][0].bodyLines;
-    expect(
-      bodyLines.filter((line) => line.includes('does not set "cache"'))
-    ).toHaveLength(2);
+    it('should not read cache from a target-name key that lost for another reason', () => {
+      // The name key's entry declares a foreign executor, so resolution
+      // discarded it as incompatible rather than shadowing it.
+      const target = normalize(
+        { executor: '@nx/angular:webpack-browser' },
+        { build: { cache: true, executor: '@nx/js:tsc' } }
+      );
+
+      expect(target.cache).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('should keep the cache that resolution decided', () => {
+      const target = normalize(
+        { executor: '@nx/angular:webpack-browser', cache: true },
+        {
+          build: { cache: false },
+          '@nx/angular:webpack-browser': { cache: true },
+        }
+      );
+
+      expect(target.cache).toBe(true);
+    });
   });
 
-  it('should not warn when nothing was shadowed', () => {
-    normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      {
-        build: { cache: true },
-      }
-    );
+  describe('continuity', () => {
+    it('should take continuous from the executor schema', () => {
+      const getExecutorInformation = vi
+        .spyOn(executorUtils, 'getExecutorInformation')
+        .mockReturnValue({ schema: { continuous: true } } as any);
 
-    expect(warn).not.toHaveBeenCalled();
-  });
+      const target = normalize(
+        { executor: '@nx/js:verdaccio' },
+        { '@nx/js:verdaccio': { inputs: ['default'] } },
+        'local-registry'
+      );
 
-  it('should leave cache unset when no target-name default exists', () => {
-    const target = normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      { '@nx/angular:webpack-browser': { inputs: ['production'] } }
-    );
+      expect(target.continuous).toBe(true);
 
-    expect(target.cache).toBeUndefined();
-  });
+      getExecutorInformation.mockRestore();
+    });
 
-  it.each([
-    ['an array entry that is null', JSON.parse('[null,{"cache":true}]')],
-    ['a string', JSON.parse('"nonsense"')],
-    ['a number', JSON.parse('7')],
-  ])('should not throw when the target-name default is %s', (_label, build) => {
-    // nx.json is hand-edited, and this runs inside graph construction — a
-    // throw here fails every nx command, not just the fallback.
-    expect(() =>
-      normalize({ executor: '@nx/js:tsc' }, {
-        build,
-        '@nx/js:tsc': { inputs: ['default'] },
-      } as any)
-    ).not.toThrow();
-  });
+    it('should let a target opt out of the schema flag', () => {
+      // `normalizeTarget` skips the schema lookup when `continuous` is present
+      // on the target at all, and this executor does not resolve here without
+      // the stub, so the stub is what makes the opt-out observable.
+      const getExecutorInformation = vi
+        .spyOn(executorUtils, 'getExecutorInformation')
+        .mockReturnValue({ schema: { continuous: true } } as any);
 
-  it('should not treat an inherited key as a shadowing executor key', () => {
-    // `targetDefaults["__proto__"]` resolves through the prototype chain to a
-    // truthy object, so an unguarded lookup reports a shadowing key that the
-    // user never wrote — restoring cache and naming it in the warning.
-    const target = normalize(
-      { executor: '__proto__' },
-      { build: { cache: true } }
-    );
+      const target = normalize(
+        { executor: '@nx/js:verdaccio', continuous: false },
+        { '@nx/js:verdaccio': { inputs: ['default'] } },
+        'local-registry'
+      );
 
-    expect(target.cache).toBeUndefined();
-    expect(warn).not.toHaveBeenCalled();
-  });
+      expect(target.continuous).toBe(false);
 
-  it('should not restore cache when the target-name key declares none', () => {
-    // The most common nx.json shape there is: a name key carrying only
-    // dependsOn/inputs alongside an executor key. Nothing opted in, so nothing
-    // is restored.
-    const target = normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      {
-        build: { dependsOn: ['^build'] },
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-      }
-    );
-
-    expect(target.cache).toBeUndefined();
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('should stop at a filtered entry rather than read past it to a later one', () => {
-    // Reading past the filter would find the unfiltered `cache: true` and
-    // restore caching for a project the filter may never have covered.
-    const target = normalize(
-      { executor: '@nx/angular:webpack-browser' },
-      {
-        build: [
-          { filter: { projects: ['legacy-app'] }, cache: false },
-          { cache: true },
-        ],
-        '@nx/angular:webpack-browser': { inputs: ['production'] },
-      }
-    );
-
-    expect(target.cache).toBeUndefined();
+      getExecutorInformation.mockRestore();
+    });
   });
 });

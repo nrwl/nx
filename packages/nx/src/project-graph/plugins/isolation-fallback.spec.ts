@@ -36,10 +36,10 @@ const startupFailure = () => {
   return e;
 };
 
-/** What the host builds when the worker exits with the socket-refused code. */
-const socketRefusal = () => {
+/** What the host builds when the operating system refuses the worker's socket. */
+const socketRefusal = (operation: 'bind' | 'connect' = 'bind') => {
   const e = startupFailure();
-  e[Symbol.for('nx.pluginWorkerSocketRefused')] = true;
+  e[Symbol.for('nx.pluginWorkerSocketRefused')] = operation;
   return e;
 };
 
@@ -73,6 +73,19 @@ describe('plugin isolation fallback', () => {
 
     expect(await plugin).toBe('in-process');
     expect(mockInProcess).toHaveBeenCalled();
+  });
+
+  it('falls back when the worker is refused after the plugin was set up', async () => {
+    mockIsSandbox.mockReturnValue(true);
+    mockIsolated.mockReturnValue(isolatedResolving('isolated'));
+    await loadingMethod('p', '/root');
+    const fallBack = mockIsolated.mock.lastCall[3];
+
+    expect(await fallBack(startupFailure())).toBe('in-process');
+    expect(warn).toHaveBeenCalledTimes(1);
+    await expect(fallBack(new Error('plugin blew up'))).rejects.toThrow(
+      'plugin blew up'
+    );
   });
 
   it('says so rather than degrading silently, and names the remedy', async () => {
@@ -214,7 +227,20 @@ describe('falling back on the worker errno rather than the environment', () => {
 
     await loadingMethod({ plugin: 'p' } as any, '/root', 0);
 
-    expect(mockHint).toHaveBeenCalledWith({ certain: true });
+    expect(mockHint).toHaveBeenCalledWith({ certain: true, operation: 'bind' });
+  });
+
+  it('should tell the hint a connect was refused, which it advises on differently', async () => {
+    mockIsSandbox.mockReturnValue(false);
+    mockIsAiAgent.mockReturnValue(true);
+    mockIsolated.mockReturnValue(isolatedRejecting(socketRefusal('connect')));
+
+    await loadingMethod({ plugin: 'p' } as any, '/root', 0);
+
+    expect(mockHint).toHaveBeenCalledWith({
+      certain: true,
+      operation: 'connect',
+    });
   });
 
   it('should hedge when only the environment, not an errno, put us here', async () => {

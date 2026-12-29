@@ -1,7 +1,9 @@
 import {
+  ensureDefined,
   checkFilesExist,
   cleanupProject,
   fileExists,
+  getE2ERecorder,
   getStrippedEnvironmentVariables,
   isWindows,
   killProcessAndPorts,
@@ -44,7 +46,7 @@ describe('Nx Running Tests', () => {
   afterAll(() => cleanupProject());
 
   // Ensures that nx.json is restored to its original state after each test
-  let existingNxJson;
+  let existingNxJson: unknown;
   beforeEach(() => {
     existingNxJson = readJson('nx.json');
   });
@@ -228,6 +230,44 @@ describe('Nx Running Tests', () => {
 
       updateJson(`libs/${mylib}/project.json`, (c) => original);
     }, 1000000);
+
+    it('should forward JSON, glob, quote and backslash args to npm scripts', () => {
+      // runCLI goes through a shell, and cmd.exe has no single quotes
+      if (isWindows()) {
+        return;
+      }
+      const mylib = uniq('mylib');
+      runCLI(`generate @nx/node:lib libs/${mylib}`);
+      updateFile(
+        `libs/${mylib}/print-args.js`,
+        `console.log('ARGS:' + JSON.stringify(process.argv.slice(2)));`
+      );
+      updateFile(
+        `libs/${mylib}/package.json`,
+        JSON.stringify(<PackageJson>{
+          name: mylib,
+          version: '1.0.0',
+          scripts: { 'print-args': 'node print-args.js' },
+        })
+      );
+
+      // verbose: false stops runCLI appending --verbose, which the script would receive
+      const output = runCLI(
+        `print-args ${mylib} -- --data '{"slug":"test","displayName":"Test"}' '--glob=*' "it's" 'dir\\' '{"a":"b=c"}'`,
+        { verbose: false }
+      );
+
+      expect(output).toContain(
+        `ARGS:${JSON.stringify([
+          '--data',
+          '{"slug":"test","displayName":"Test"}',
+          '--glob=*',
+          "it's",
+          'dir\\',
+          '{"a":"b=c"}',
+        ])}`
+      );
+    });
 
     describe('tokens support', () => {
       let app: string;
@@ -500,15 +540,18 @@ describe('Nx Running Tests', () => {
       expect(output).toContain(`nx run ${myapp}:run`);
     });
 
-    it('should still require target when project does not have a run target', () => {
+    it('should treat the argument as a target of the default project when the project does not have a run target', () => {
       const myapp = uniq('app');
       runCLI(`generate @nx/web:app apps/${myapp}`);
+      const rootProject = readJson('package.json').name;
 
-      // Project has no "run" target, so it should fail
+      // The Playwright plugin's install task makes the workspace root a project, so from the workspace root it is the default project
       const result = runCLI(`run ${myapp}`, {
         silenceError: true,
       });
-      expect(result).toContain('Both project and target have to be specified');
+      expect(result).toContain(
+        `Cannot find target "${myapp}" for project "${rootProject}"`
+      );
     });
 
     describe('target defaults + executor specifications', () => {
@@ -779,9 +822,9 @@ describe('Nx Running Tests', () => {
     });
 
     describe('target dependencies', () => {
-      let myapp;
-      let mylib1;
-      let mylib2;
+      let myapp: string;
+      let mylib1: string;
+      let mylib2: string;
       beforeAll(() => {
         myapp = uniq('myapp');
         mylib1 = uniq('mylib1');
@@ -995,7 +1038,10 @@ describe('Nx Running Tests', () => {
           expect(fileExists(`libs/${mylib1}/ready.txt`)).toBe(false);
           const done = new Promise<string>((resolve) => {
             let output = '';
-            check.stdout.on('data', (chunk) => (output += chunk));
+            ensureDefined(check.stdout, 'check stdout').on(
+              'data',
+              (chunk) => (output += chunk)
+            );
             check.on('close', () => resolve(stripVTControlCharacters(output)));
           });
           updateFile(`libs/${mylib1}/go.txt`, '');
@@ -1089,14 +1135,104 @@ describe('Nx Running Tests', () => {
             silenceError: true,
           });
           expect(output).toContain(
-            `Task "${mylib1}:serve" did not become ready within 2000ms (readyWhen: url http://localhost:${port}).`
+            `Task "${mylib1}:serve" did not become ready within 2.0s (readyWhen: url http://localhost:${port}).`
           );
           expect(output).toMatch(
             new RegExp(`Failed tasks:\\s+- ${mylib1}:serve`)
           );
           expect(output).toMatch(
             new RegExp(
-              `Tasks not run because their dependencies failed or --nx-bail=true:\\s+- ${mylib1}:check`
+              `Tasks not run because their dependencies failed, --nx-bail=true, or their batch ended before reaching them:\\s+- ${mylib1}:check`
+            )
+          );
+        }, 60000);
+
+        it('should run a command check with the env and options of its task', () => {
+          updateJson(`libs/${mylib1}/project.json`, (config) => {
+            // idle.js never listens: only the env the check runs with can pass it
+            config.targets.serve = continuousServe(
+              'idle.js',
+              {
+                command: `node -e "const o = JSON.parse(process.env.NX_TASK_OPTIONS); process.exit(o.port === ${port} && process.env.FROM_TASK_ENV === 'yes' ? 0 : 1)"`,
+                timeout: 10000,
+              },
+              { port, env: { FROM_TASK_ENV: 'yes' } }
+            );
+            config.targets.check = {
+              command: 'echo COMMAND_CHECK_PASSED',
+              dependsOn: [{ target: 'serve', waitFor: 'ready' }],
+            };
+            return config;
+          });
+
+          const output = runCLI(`check ${mylib1} --skip-nx-cache`);
+          expect(output).toContain('COMMAND_CHECK_PASSED');
+          expect(output).toContain(
+            `Successfully ran target check for project ${mylib1}`
+          );
+        }, 60000);
+
+        it('should release the waiting task on the signal and pass on its url', () => {
+          updateFile(
+            `libs/${mylib1}/signal.js`,
+            `
+            // The workspace itself does not depend on @nx/devkit: pnpm exposes it only
+            // next to the packages that do
+            const { createRequire } = require('module');
+            const { emitReadySignal } = createRequire(require.resolve('@nx/js'))('@nx/devkit');
+            setTimeout(() => {
+              console.log('SIGNALLED=' + emitReadySignal('http://localhost:${port}/'));
+            }, 1500);
+            setInterval(() => {}, 1000);
+          `
+          );
+          updateJson(`libs/${mylib1}/project.json`, (config) => {
+            config.targets.serve = continuousServe('signal.js', {
+              signal: true,
+              timeout: 15000,
+            });
+            config.targets.check = {
+              command:
+                'node -e "console.log(\'READY_URL=\' + process.env.NX_READY_URL)"',
+              dependsOn: [{ target: 'serve', waitFor: 'ready' }],
+            };
+            return config;
+          });
+
+          const output = runCLI(`check ${mylib1} --skip-nx-cache`);
+          expect(output).toContain('SIGNALLED=true');
+          expect(output).toContain(`READY_URL=http://localhost:${port}/`);
+          expect(output).toContain(
+            `Successfully ran target check for project ${mylib1}`
+          );
+        }, 60000);
+
+        it('should fail the continuous task when no signal arrives within the timeout', () => {
+          updateJson(`libs/${mylib1}/project.json`, (config) => {
+            // idle.js never signals, and there is no fallback
+            config.targets.serve = continuousServe('idle.js', {
+              signal: true,
+              timeout: 2000,
+            });
+            config.targets.check = {
+              command: 'echo checked',
+              dependsOn: [{ target: 'serve', waitFor: 'ready' }],
+            };
+            return config;
+          });
+
+          const output = runCLI(`check ${mylib1} --skip-nx-cache`, {
+            silenceError: true,
+          });
+          expect(output).toContain(
+            `Task "${mylib1}:serve" did not become ready within 2.0s (readyWhen: signal).`
+          );
+          expect(output).toMatch(
+            new RegExp(`Failed tasks:\\s+- ${mylib1}:serve`)
+          );
+          expect(output).toMatch(
+            new RegExp(
+              `Tasks not run because their dependencies failed, --nx-bail=true, or their batch ended before reaching them:\\s+- ${mylib1}:check`
             )
           );
         }, 60000);
@@ -1488,6 +1624,12 @@ describe('Nx Running Tests', () => {
         ...(useTui ? { NX_TUI_SKIP_CAPABILITY_CHECK: 'true' } : {}),
       });
 
+      const recorder = getE2ERecorder();
+      const recorded = recorder?.startCommand(`nx ${args.join(' ')}`);
+      if (recorder) {
+        childProcess.onOutput((chunk: string) => recorder.output(chunk));
+      }
+
       const nxPid = childProcess.getPid();
       console.log(`[sigint-test] started PID=${nxPid}, useTui=${!!useTui}`);
 
@@ -1495,8 +1637,13 @@ describe('Nx Running Tests', () => {
       let exited = false;
       let exitResolve: (clean: boolean) => void;
       const exitPromise = new Promise<boolean>((r) => (exitResolve = r));
-      childProcess.onExit((msg) => {
+      childProcess.onExit((msg: string) => {
         console.log(`[sigint-test] onExit: ${msg}`);
+        if (recorder && recorded) {
+          recorder.endCommand(recorded, msg);
+          // Releases the onOutput thread, which otherwise keeps jest from exiting.
+          childProcess.cleanup();
+        }
         exited = true;
         exitResolve(true);
       });
@@ -1532,10 +1679,11 @@ describe('Nx Running Tests', () => {
 
       // Send SIGINT — identical to Ctrl+C in a real terminal
       console.log(`[sigint-test] sending SIGINT`);
+      recorder?.marker('SIGINT');
       childProcess.kill('SIGINT');
 
-      // Nx should exit promptly. Without the fix, cleanup hangs
-      // waiting for unkilled discrete tasks.
+      // Nx should exit promptly. Cleanup hangs if discrete tasks are
+      // not killed.
       const exitTimeout = setTimeout(() => {
         console.log(`[sigint-test] TIMEOUT — sending SIGKILL`);
         childProcess.kill('SIGKILL');

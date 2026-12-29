@@ -5,7 +5,6 @@ import type {
   ExportAssignment,
   Expression,
   ExpressionStatement,
-  InterfaceDeclaration,
   MethodSignature,
   ObjectLiteralExpression,
   PropertyAssignment,
@@ -31,15 +30,109 @@ export const JIT_COMPILE_DISABLE_COMMENT = [
   '// intermittently run 0 tests in CI. Remove this line to opt back in.',
 ];
 
+function toJsStringLiteral(value: string): string {
+  return `'${JSON.stringify(value).slice(1, -1).replace(/'/g, "\\'")}'`;
+}
+
+function ciSwitch(ciValue: string, value: string): string {
+  return `process.env['CI'] ? ${toJsStringLiteral(ciValue)} : ${toJsStringLiteral(value)}`;
+}
+
+function stringifyAt(value: unknown, indent: string): string | undefined {
+  return JSON.stringify(value, null, 2)?.split('\n').join(`\n${indent}`);
+}
+
+type RenderedMember = [key: string, rendered: string | undefined];
+
+function renderObject(members: RenderedMember[], indent: string): string {
+  const lines = members
+    .filter(([, rendered]) => rendered !== undefined)
+    .map(([key, rendered]) => `${indent}  ${JSON.stringify(key)}: ${rendered}`);
+  return `{\n${lines.join(',\n')}\n${indent}}`;
+}
+
+export function renderE2EPresetOptions(
+  options: NxCypressE2EPresetOptions,
+  baseUrl: string | undefined
+): { presetOptions: string; baseUrl: string | undefined } {
+  const { webServerCommands, ciWebServerCommand } = options;
+  const webServerCommand = webServerCommands?.default;
+  const switchesCommand =
+    !!webServerCommands &&
+    !!webServerCommand &&
+    !!ciWebServerCommand &&
+    ciWebServerCommand !== webServerCommand;
+
+  return {
+    presetOptions: switchesCommand
+      ? renderObject(
+          Object.entries(options).map(([key, value]): RenderedMember => [
+            key,
+            key === 'webServerCommands'
+              ? renderObject(
+                  Object.entries(webServerCommands).map(
+                    ([name, command]): RenderedMember => [
+                      name,
+                      name === 'default'
+                        ? ciSwitch(ciWebServerCommand, webServerCommand)
+                        : stringifyAt(command, '    '),
+                    ]
+                  ),
+                  '  '
+                )
+              : stringifyAt(value, '  '),
+          ]),
+          ''
+        )
+      : JSON.stringify(options, null, 2),
+    baseUrl: !baseUrl
+      ? undefined
+      : options.ciBaseUrl && options.ciBaseUrl !== baseUrl
+        ? ciSwitch(options.ciBaseUrl, baseUrl)
+        : toJsStringLiteral(baseUrl),
+  };
+}
+
+function addConfigProperty(
+  config: ObjectLiteralExpression,
+  name: string,
+  value: string
+): string {
+  if (/^\{\s*\}$/.test(config.getText())) {
+    return `{\n  ${name}: ${value}\n}`;
+  }
+  const { printNodeUpdate } = <typeof import('@nx/devkit/internal')>(
+    require('@nx/devkit/internal')
+  );
+  const { factory } = ensureTypescript();
+  // The printer takes nodes, and the value is text.
+  let placeholder = '__nxConfigValue__';
+  while (config.getText().includes(placeholder)) {
+    placeholder += '_';
+  }
+  return printNodeUpdate(
+    config,
+    factory.updateObjectLiteralExpression(config, [
+      ...config.properties,
+      factory.createPropertyAssignment(
+        name,
+        factory.createIdentifier(placeholder)
+      ),
+    ]),
+    'the Cypress config'
+  ).replace(placeholder, () => value);
+}
+
 export async function addDefaultE2EConfig(
   cyConfigContents: string,
   options: NxCypressE2EPresetOptions,
-  baseUrl: string
+  baseUrl: string | undefined
 ) {
   if (!cyConfigContents) {
     throw new Error('The passed in cypress config file is empty!');
   }
-  const { tsquery } = await import('@phenomnomnominal/tsquery');
+  const { tsquery } = await import('@nx/devkit/internal');
+  const ts = ensureTypescript();
 
   const isCommonJS =
     tsquery.query(cyConfigContents, TS_QUERY_COMMON_JS_EXPORT_SELECTOR).length >
@@ -62,33 +155,28 @@ export async function addDefaultE2EConfig(
     // shape detected here is consistent with how the file will actually be
     // evaluated at runtime. `nxBaseCypressPreset` normalizes either form.
     const pathToConfig = isCommonJS ? '__filename' : 'import.meta.url';
-    const configValue = `nxE2EPreset(${pathToConfig}, ${JSON.stringify(
-      options,
-      null,
-      2
-    )
+    const rendered = renderE2EPresetOptions(options, baseUrl);
+    const configValue = `nxE2EPreset(${pathToConfig}, ${rendered.presetOptions
       .split('\n')
       .join('\n    ')})`;
+
+    const baseUrlContents = rendered.baseUrl
+      ? `,\n    baseUrl: ${rendered.baseUrl}`
+      : '';
 
     updatedConfigContents = tsquery.replace(
       cyConfigContents,
       `${TS_QUERY_EXPORT_CONFIG_PREFIX} ObjectLiteralExpression:first-child`,
-      (node: ObjectLiteralExpression) => {
-        let baseUrlContents = baseUrl ? `,\n    baseUrl: '${baseUrl}'` : '';
-        if (node.properties.length > 0) {
-          return `{
-  ${node.properties.map((p) => p.getText()).join(',\n')},
-  e2e: {
+      (node) =>
+        ts.isObjectLiteralExpression(node)
+          ? addConfigProperty(
+              node,
+              'e2e',
+              `{
     ...${configValue}${baseUrlContents}
-  }
-}`;
-        }
-        return `{
-  e2e: {
-    ...${configValue}${baseUrlContents}
-  }
-}`;
-      }
+  }`
+            )
+          : null
     );
 
     // @nx/cypress's package exports cover both bare and `.js`-suffixed
@@ -128,7 +216,8 @@ export async function addDefaultCTConfig(
   if (!cyConfigContents) {
     throw new Error('The passed in cypress config file is empty!');
   }
-  const { tsquery } = await import('@phenomnomnominal/tsquery');
+  const { tsquery } = await import('@nx/devkit/internal');
+  const ts = ensureTypescript();
 
   const isCommonJS =
     tsquery.query(cyConfigContents, TS_QUERY_COMMON_JS_EXPORT_SELECTOR).length >
@@ -158,9 +247,12 @@ export async function addDefaultCTConfig(
       }
 
       if (Object.keys(options).length) {
-        configValue = `nxComponentTestingPreset(${pathToConfig}, ${JSON.stringify(
-          options
-        )})`;
+        // Strings escape their newlines, so this only joins JSON.stringify's own lines.
+        const inlineOptions = JSON.stringify(options, null, 1).replace(
+          /\n */g,
+          ' '
+        );
+        configValue = `nxComponentTestingPreset(${pathToConfig}, ${inlineOptions})`;
       }
     }
 
@@ -178,17 +270,10 @@ ${jitComment}
     updatedConfigContents = tsquery.replace(
       cyConfigContents,
       `${TS_QUERY_EXPORT_CONFIG_PREFIX} ObjectLiteralExpression:first-child`,
-      (node: ObjectLiteralExpression) => {
-        if (node.properties.length > 0) {
-          return `{
-  ${node.properties.map((p) => p.getText()).join(',\n')},
-  component: ${componentValue}
-}`;
-        }
-        return `{
-  component: ${componentValue}
-}`;
-      }
+      (node) =>
+        ts.isObjectLiteralExpression(node)
+          ? addConfigProperty(node, 'component', componentValue)
+          : null
     );
   }
 
@@ -226,7 +311,8 @@ export async function addMountDefinition(cmpCommandFileContents: string) {
   if (!cmpCommandFileContents) {
     throw new Error('The passed in cypress component file is empty!');
   }
-  const { tsquery } = await import('@phenomnomnominal/tsquery');
+  const { tsquery } = await import('@nx/devkit/internal');
+  const ts = ensureTypescript();
   const hasMountCommand =
     tsquery.query<MethodSignature | PropertySignature>(
       cmpCommandFileContents,
@@ -242,14 +328,20 @@ export async function addMountDefinition(cmpCommandFileContents: string) {
   const updatedInterface = tsquery.replace(
     cmpCommandFileContents,
     'InterfaceDeclaration',
-    (node: InterfaceDeclaration) => {
+    (node) => {
+      if (!ts.isInterfaceDeclaration(node)) {
+        return null;
+      }
+      const members = [
+        ...node.members.map((m) => m.getText()),
+        'mount: typeof mount;',
+      ];
       return `interface ${node.name.getText()}${
         node.typeParameters
           ? `<${node.typeParameters.map((p) => p.getText()).join(', ')}>`
           : ''
       } {
-      ${node.members.map((m) => m.getText()).join('\n      ')}
-      mount: typeof mount;
+      ${members.join('\n      ')}
     }`;
     }
   );
@@ -275,8 +367,8 @@ export function resolveCypressConfigObject(
 ): ObjectLiteralExpression | null {
   const ts = ensureTypescript();
 
-  const { tsquery } = <typeof import('@phenomnomnominal/tsquery')>(
-    require('@phenomnomnominal/tsquery')
+  const { tsquery } = <typeof import('@nx/devkit/internal')>(
+    require('@nx/devkit/internal')
   );
   const sourceFile = tsquery.ast(cypressConfigContents);
 

@@ -1,6 +1,8 @@
 import {
   AggregateCreateNodesError,
   formatAggregateCreateNodesError,
+  formatProjectGraphError,
+  ProjectGraphError,
 } from './error-types';
 
 describe('formatAggregateCreateNodesError', () => {
@@ -189,5 +191,23 @@ describe('formatAggregateCreateNodesError', () => {
       " - libs/mylib/project.json:
            worker failure"
     `);
+  });
+});
+
+describe('formatProjectGraphError', () => {
+  it('should name an error that has neither a message nor a stack', () => {
+    const error = new ProjectGraphError(
+      [{ name: 'MergeNodesError' } as unknown as AggregateCreateNodesError],
+      null,
+      null
+    );
+
+    for (const isVerbose of [true, false]) {
+      const output = formatProjectGraphError(error, isVerbose).bodyLines.join(
+        '\n'
+      );
+      expect(output).toContain('MergeNodesError (no message available)');
+      expect(output).not.toContain('undefined');
+    }
   });
 });

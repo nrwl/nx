@@ -21,7 +21,8 @@ const NOOP = () => {};
 
 /**
  * Register swc-node or ts-node if they are not currently registered
- * with some default settings which work well for Nx plugins.
+ * with some default settings which work well for Nx plugins. With
+ * TypeScript >= 7.1 it skips swc-node and ts-node.
  *
  * When the runtime supports native TypeScript stripping and the user hasn't
  * opted out, this is a noop - Node loads plugin `.ts` files directly. The
@@ -63,11 +64,11 @@ export function registerPluginTSTranspiler() {
  * Always register swc-node or ts-node + tsconfig-paths, ignoring the native
  * strip preference. Called from the fallback path in `handleImport` when a
  * plugin `.ts` file throws `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` under native
- * stripping.
+ * stripping. With TypeScript >= 7.1 it skips swc-node and ts-node.
  */
 export function forceRegisterPluginTSTranspiler() {
   // If the previous registration was the native-strip sentinel, throw it
-  // out so we actually wire up swc/ts-node.
+  // out so the registration below runs.
   if (unregisterPluginTSTranspiler === NOOP) {
     unregisterPluginTSTranspiler = null;
   }

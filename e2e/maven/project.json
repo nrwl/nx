@@ -10,16 +10,24 @@
       "dependsOn": [
         "@nx/nx-source:populate-local-registry-storage",
         "@nx/nx-source:populate-e2e-base-workspace",
-        "@nx/nx-source:local-registry-e2e",
-        "dev.nx.maven:nx-maven-plugin:mvn:install"
+        {
+          "projects": ["@nx/nx-source"],
+          "target": "local-registry-e2e",
+          "waitFor": "ready"
+        },
+        "dev.nx.maven:nx-maven-plugin:mvn:install-ci"
       ]
     },
     "e2e-ci--**/**": {
       "dependsOn": [
         "@nx/nx-source:populate-local-registry-storage",
         "@nx/nx-source:populate-e2e-base-workspace",
-        "@nx/nx-source:local-registry-e2e",
-        "dev.nx.maven:nx-maven-plugin:mvn:install"
+        {
+          "projects": ["@nx/nx-source"],
+          "target": "local-registry-e2e",
+          "waitFor": "ready"
+        },
+        "dev.nx.maven:nx-maven-plugin:mvn:install-ci"
       ]
     }
   }

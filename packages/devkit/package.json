@@ -60,13 +60,13 @@
   "homepage": "https://nx.dev",
   "dependencies": {
     "ejs": "5.0.1",
+    "esquery": "catalog:",
     "tslib": "catalog:typescript",
     "semver": "catalog:",
     "yargs-parser": "catalog:",
     "minimatch": "catalog:"
   },
   "devDependencies": {
-    "jest": "catalog:jest",
     "nx": "workspace:*"
   },
   "peerDependencies": {

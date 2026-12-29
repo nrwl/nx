@@ -20,14 +20,15 @@ import { join, relative } from 'path';
 import {
   dedupe,
   findStorybookAndBuildTargetsAndCompiler,
+  storybookFilePatterns,
   storybookMajorVersion as getStorybookMajorVersion,
   TsConfig,
 } from '../../../utils/utilities';
 import { StorybookConfigureSchema } from '../schema';
+import { getStartStorybookReadyWhen } from '../../../utils/dev-server-ready-check';
 import { UiFramework } from '../../../utils/models';
 import { nxVersion } from '../../../utils/versions';
 import { findEslintFile, useFlatConfig } from '@nx/eslint/internal';
-import { findTargetDefault, upsertTargetDefault } from '@nx/devkit/internal';
 import {
   findRuntimeTsConfigName,
   getProjectType,
@@ -36,63 +37,20 @@ import {
 
 const DEFAULT_PORT = 4400;
 
-export function addStorybookTarget(
-  tree: Tree,
-  projectName: string,
-  uiFramework: UiFramework,
-  interactionTests: boolean
-) {
-  const projectConfig = readProjectConfiguration(tree, projectName);
-  projectConfig.targets['storybook'] = {
-    executor: '@nx/storybook:storybook',
-    options: {
-      port: DEFAULT_PORT,
-      configDir: `${projectConfig.root}/.storybook`,
-    },
-    configurations: {
-      ci: {
-        quiet: true,
-      },
-    },
-  };
-
-  projectConfig.targets['build-storybook'] = {
-    executor: '@nx/storybook:build',
-    outputs: ['{options.outputDir}'],
-    options: {
-      outputDir: joinPathFragments('dist/storybook', projectName),
-      configDir: `${projectConfig.root}/.storybook`,
-    },
-    configurations: {
-      ci: {
-        quiet: true,
-      },
-    },
-  };
-
-  if (interactionTests === true) {
-    projectConfig.targets['test-storybook'] = {
-      executor: 'nx:run-commands',
-      options: {
-        command: `test-storybook -c ${projectConfig.root}/.storybook --url=http://localhost:${DEFAULT_PORT}`,
-      },
-    };
-  }
-
-  updateProjectConfiguration(tree, projectName, projectConfig);
-}
-
 export function addAngularStorybookTarget(
   tree: Tree,
   projectName: string,
-  interactionTests: boolean
+  interactionTests?: boolean
 ) {
   const projectConfig = readProjectConfiguration(tree, projectName);
   const { ngBuildTarget } = findStorybookAndBuildTargetsAndCompiler(
     projectConfig.targets
   );
+  projectConfig.targets ??= {};
   projectConfig.targets['storybook'] = {
     executor: '@storybook/angular:start-storybook',
+    continuous: true,
+    readyWhen: getStartStorybookReadyWhen(),
     options: {
       port: 4400,
       configDir: `${projectConfig.root}/.storybook`,
@@ -149,8 +107,14 @@ export async function addStaticTarget(
   });
 
   const projectConfig = readProjectConfiguration(tree, opts.project);
+  const staticStorybookTarget = projectConfig.targets?.['static-storybook'];
+  if (!staticStorybookTarget) {
+    throw new Error(
+      `Could not find the static-storybook target for ${opts.project}.`
+    );
+  }
 
-  projectConfig.targets['static-storybook'].configurations = {
+  staticStorybookTarget.configurations = {
     ci: {
       buildTarget: `${opts.project}:build-storybook:ci`,
     },
@@ -162,11 +126,12 @@ export async function addStaticTarget(
 export function createStorybookTsconfigFile(
   tree: Tree,
   projectRoot: string,
-  uiFramework: UiFramework,
+  uiFramework: UiFramework | undefined,
   isRootProject: boolean,
   mainDir: 'components' | 'src'
 ) {
-  const storybookMajorVersion = getStorybookMajorVersion(tree);
+  // Storybook 10 made main configs ESM-only.
+  const usesEsmConfig = (getStorybookMajorVersion(tree) ?? 0) >= 10;
   const offset = offsetFromRoot(projectRoot);
   const useTsSolution = isUsingTsSolutionSetup(tree);
 
@@ -212,10 +177,8 @@ export function createStorybookTsconfigFile(
             uiFramework === '@storybook/react-vite'
           ? ''
           : undefined,
-      module:
-        storybookMajorVersion === 10 || useTsSolution ? 'esnext' : undefined,
-      moduleResolution:
-        storybookMajorVersion === 10 || useTsSolution ? 'bundler' : undefined,
+      module: usesEsmConfig || useTsSolution ? 'esnext' : undefined,
+      moduleResolution: usesEsmConfig || useTsSolution ? 'bundler' : undefined,
       jsx:
         useTsSolution && uiFramework !== '@storybook/angular'
           ? 'preserve'
@@ -408,7 +371,11 @@ export function updateLintConfig(tree: Tree, schema: StorybookConfigureSchema) {
   );
 
   if (useFlatConfig(tree)) {
-    let config = tree.read(eslintFile, 'utf-8');
+    const eslintFilePath = join(root, eslintFile);
+    let config = tree.read(eslintFilePath, 'utf-8');
+    if (config === null) {
+      throw new Error(`Could not read ${eslintFilePath}.`);
+    }
     const projectRegex = RegExp(/project:\s?\[?['"](.*)['"]\]?/g);
     let match;
     while ((match = projectRegex.exec(config)) !== null) {
@@ -424,7 +391,7 @@ export function updateLintConfig(tree: Tree, schema: StorybookConfigureSchema) {
         insert +
         config.slice(match.index + match[0].length);
     }
-    tree.write(eslintFile, config);
+    tree.write(eslintFilePath, config);
   } else {
     updateJson(tree, join(root, eslintFile), (json) => {
       if (typeof json.parserOptions?.project === 'string') {
@@ -480,35 +447,24 @@ export function addStorybookToNamedInputs(
 ) {
   const nxJson = readNxJson(tree);
 
-  if (nxJson.namedInputs) {
-    const hasProductionFileset = !!nxJson.namedInputs?.production;
-    if (hasProductionFileset) {
-      if (
-        !nxJson.namedInputs.production.includes(
-          '!{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)'
-        )
-      ) {
-        nxJson.namedInputs.production.push(
-          '!{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)'
-        );
+  if (nxJson?.namedInputs) {
+    const production = nxJson.namedInputs.production;
+    if (production) {
+      const storiesExclusion = `!{projectRoot}/${storybookFilePatterns.stories}`;
+      if (!production.includes(storiesExclusion)) {
+        production.push(storiesExclusion);
       }
-      if (
-        !nxJson.namedInputs.production.includes(
-          '!{projectRoot}/.storybook/**/*'
-        )
-      ) {
-        nxJson.namedInputs.production.push('!{projectRoot}/.storybook/**/*');
+      const configExclusion = `!{projectRoot}/${storybookFilePatterns.config}`;
+      if (!production.includes(configExclusion)) {
+        production.push(configExclusion);
       }
 
+      const tsconfigExclusion = `!{projectRoot}/${storybookFilePatterns.tsconfig}`;
       if (
         schema.uiFramework !== '@storybook/angular' &&
-        !nxJson.namedInputs.production.includes(
-          '!{projectRoot}/tsconfig.storybook.json'
-        )
+        !production.includes(tsconfigExclusion)
       ) {
-        nxJson.namedInputs.production.push(
-          '!{projectRoot}/tsconfig.storybook.json'
-        );
+        production.push(tsconfigExclusion);
       }
     }
 
@@ -516,67 +472,24 @@ export function addStorybookToNamedInputs(
   }
 }
 
-export function addStorybookToTargetDefaults(
-  tree: Tree,
-  schema: StorybookConfigureSchema,
-  setCache = true
-) {
-  const nxJson = readNxJson(tree) ?? {};
-
-  const existing = findTargetDefault(nxJson.targetDefaults, {
-    target: 'build-storybook',
-  });
-
-  const inputs = existing?.inputs
-    ? [...existing.inputs]
-    : [
-        'default',
-        nxJson.namedInputs && 'production' in nxJson.namedInputs
-          ? '^production'
-          : '^default',
-      ];
-
-  if (!inputs.includes('{projectRoot}/.storybook/**/*')) {
-    inputs.push('{projectRoot}/.storybook/**/*');
-  }
-
-  // Drop the negation glob so Storybook rebuilds when .storybook changes.
-  const negatedIndex = inputs.indexOf('!{projectRoot}/.storybook/**/*');
-  if (negatedIndex !== -1) inputs.splice(negatedIndex, 1);
-
-  if (
-    schema.uiFramework !== '@storybook/angular' &&
-    !inputs.includes('{projectRoot}/tsconfig.storybook.json')
-  ) {
-    inputs.push('{projectRoot}/tsconfig.storybook.json');
-  }
-
-  upsertTargetDefault(tree, nxJson, {
-    target: 'build-storybook',
-    ...(setCache && existing?.cache === undefined ? { cache: true } : {}),
-    inputs,
-  });
-  updateNxJson(tree, nxJson);
-}
-
 export function createProjectStorybookDir(
   tree: Tree,
   projectName: string,
-  uiFramework: UiFramework,
-  js: boolean,
-  tsConfiguration: boolean,
+  uiFramework: UiFramework | undefined,
+  js: boolean | undefined,
+  tsConfiguration: boolean | undefined,
   root: string,
-  projectType: string,
+  projectType: string | undefined,
   projectIsRootProjectInStandaloneWorkspace: boolean,
-  interactionTests: boolean,
+  interactionTests: boolean | undefined,
   mainDir?: string,
   isNextJs?: boolean,
   usesSwc?: boolean,
   usesVite?: boolean,
   viteConfigFilePath?: string,
-  hasPlugin?: boolean,
   viteConfigFileName?: string,
-  usesReactNative?: boolean
+  usesReactNative?: boolean,
+  useNativeTsconfigPaths = true
 ) {
   let projectDirectory =
     getProjectType(tree, root, projectType as 'application' | 'library') ===
@@ -625,9 +538,9 @@ export function createProjectStorybookDir(
     usesVite,
     isRootProject: projectIsRootProjectInStandaloneWorkspace,
     viteConfigFilePath,
-    hasPlugin,
     viteConfigFileName,
     usesReactNative,
+    useNativeTsconfigPaths,
   });
 
   if (js) {
@@ -653,7 +566,7 @@ export function getTsConfigPath(
   const { root, projectType } = readProjectConfiguration(tree, projectName);
   return join(
     root,
-    path?.length > 0
+    path && path.length > 0
       ? path
       : getProjectType(tree, root, projectType) === 'application'
         ? 'tsconfig.app.json'
@@ -663,16 +576,15 @@ export function getTsConfigPath(
 
 export function addBuildStorybookToCacheableOperations(tree: Tree) {
   const nxJson = readNxJson(tree);
+  const cacheableOperations =
+    nxJson?.tasksRunnerOptions?.default?.options?.cacheableOperations;
 
   if (
-    nxJson.tasksRunnerOptions?.default?.options?.cacheableOperations &&
-    !nxJson.tasksRunnerOptions.default.options.cacheableOperations.includes(
-      'build-storybook'
-    )
+    nxJson &&
+    cacheableOperations &&
+    !cacheableOperations.includes('build-storybook')
   ) {
-    nxJson.tasksRunnerOptions.default.options.cacheableOperations.push(
-      'build-storybook'
-    );
+    cacheableOperations.push('build-storybook');
 
     updateNxJson(tree, nxJson);
   }
@@ -713,10 +625,12 @@ export function rootFileIsTs(
 export function findViteConfig(
   tree: Tree,
   projectRoot: string
-): {
-  fullConfigPath: string | undefined;
-  viteConfigFileName: string | undefined;
-} {
+):
+  | {
+      fullConfigPath: string | undefined;
+      viteConfigFileName: string | undefined;
+    }
+  | undefined {
   const allowsExt = ['js', 'mjs', 'ts', 'cjs', 'mts', 'cts'];
 
   for (const ext of allowsExt) {
@@ -748,7 +662,10 @@ export function isUsingReactNative(projectName: string): boolean {
   try {
     const projectGraph = readCachedProjectGraph();
     return projectGraph?.dependencies?.[projectName]?.some(
-      (dep) => dep.target === 'npm:react-native'
+      (dep) =>
+        dep.target === 'npm:react-native' ||
+        projectGraph.externalNodes?.[dep.target]?.data.packageName ===
+          'react-native'
     );
   } catch {
     return false;
@@ -819,7 +736,7 @@ export function renameAndMoveOldTsConfig(
   const eslintFile = findEslintFile(tree, projectRoot);
   if (eslintFile) {
     const fileName = joinPathFragments(projectRoot, eslintFile);
-    const config = tree.read(fileName, 'utf-8');
+    const config = tree.read(fileName, 'utf-8') ?? '';
     tree.write(
       fileName,
       config.replace(/\.storybook\/tsconfig\.json/g, 'tsconfig.storybook.json')

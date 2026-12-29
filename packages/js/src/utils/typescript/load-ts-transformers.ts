@@ -37,10 +37,7 @@ function detectTransformerFormat(plugin: any): TransformerFormat {
   return TransformerFormat.UNKNOWN;
 }
 
-function adaptFunctionBasedTransformer(
-  plugin: any,
-  pluginOptions: Record<string, unknown>
-) {
+function adaptFunctionBasedTransformer(plugin: any) {
   // Handle direct function export
   if (typeof plugin === 'function') {
     return {
@@ -148,7 +145,7 @@ export function loadTsTransformers(
     // Adapt function-based transformers to standard format
     if (format === TransformerFormat.FUNCTION_EXPORT) {
       logger.debug(`Adapting function-based transformer: ${pluginName}`);
-      plugin = adaptFunctionBasedTransformer(plugin, pluginOptions);
+      plugin = adaptFunctionBasedTransformer(plugin);
     } else if (format === TransformerFormat.UNKNOWN) {
       logger.warn(
         `${pluginName} is not a recognized Transformer Plugin format. It should export ` +
@@ -173,7 +170,7 @@ export function loadTsTransformers(
         beforeHooks.push((program) => before(pluginOptions, program));
       } catch (error) {
         logger.error(
-          `Failed to register 'before' transformer for ${pluginName}: ${error.message}`
+          `Failed to register 'before' transformer for ${pluginName}: ${error instanceof Error ? error.message : error}`
         );
       }
     }
@@ -183,7 +180,7 @@ export function loadTsTransformers(
         afterHooks.push((program) => after(pluginOptions, program));
       } catch (error) {
         logger.error(
-          `Failed to register 'after' transformer for ${pluginName}: ${error.message}`
+          `Failed to register 'after' transformer for ${pluginName}: ${error instanceof Error ? error.message : error}`
         );
       }
     }
@@ -195,7 +192,7 @@ export function loadTsTransformers(
         );
       } catch (error) {
         logger.error(
-          `Failed to register 'afterDeclarations' transformer for ${pluginName}: ${error.message}`
+          `Failed to register 'afterDeclarations' transformer for ${pluginName}: ${error instanceof Error ? error.message : error}`
         );
       }
     }

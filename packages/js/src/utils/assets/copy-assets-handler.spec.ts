@@ -11,16 +11,16 @@ import { type ChangedFile } from '@nx/devkit/internal';
 const mockWatcher = new Subject<ChangedFile>();
 
 vi.mock(
-  'nx/src/daemon/client/client',
-  async (): Promise<Partial<typeof import('nx/src/daemon/client/client')>> => {
-    const original = await vi.importActual<any>('nx/src/daemon/client/client');
+  'nx/src/daemon/client',
+  async (): Promise<Partial<typeof import('nx/src/daemon/client')>> => {
+    const original = await vi.importActual<any>('nx/src/daemon/client');
     return {
       ...original,
       daemonClient: {
         registerFileWatcher: async (
           config: unknown,
           callback: (
-            err,
+            err: Error | null,
             data: {
               changedProjects: string[];
               changedFiles: ChangedFile[];
@@ -625,10 +625,6 @@ build/
     });
   });
 });
-
-function wait(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 describe('CopyAssetsHandler - node_modules support', () => {
   let rootDir: string;

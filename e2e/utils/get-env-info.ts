@@ -50,8 +50,10 @@ export function isAndroid() {
   );
 }
 
+// One per test file, so newProject() never restores another file's backup. It sits
+// in the run directory from global-setup.ts, which teardown removes.
 export const e2eRoot = isCI
-  ? dirSync({ prefix: 'nx-e2e-' }).name
+  ? dirSync({ prefix: 'nx-e2e-', tmpdir: process.env.NX_E2E_RUN_DIR }).name
   : '/tmp/nx-e2e';
 
 export function isVerbose() {
@@ -123,12 +125,6 @@ export const packageManagerLockFile = {
   })(),
 };
 
-// Re-export browser installation utilities from ensure-browser-installation.ts
-export {
-  ensureCypressInstallation,
-  ensurePlaywrightBrowsersInstallation,
-} from './ensure-browser-installation';
-
 // webpack-dev-server's `port: 'auto'` probes from a fixed base (8080), so
 // concurrent e2e-ci tasks on one agent race to bind it (EADDRINUSE in Cypress
 // CT). Give each jest process its own base so probes start in disjoint ranges.
@@ -144,12 +140,12 @@ export function getStrippedEnvironmentVariables(cwd: string = tmpProjPath()) {
       }
 
       const allowedKeys = [
-        'NX_ADD_PLUGINS',
         'NX_ISOLATE_PLUGINS',
         'NX_VERBOSE_LOGGING',
         'NX_SKIP_LOG_GROUPING',
         'NX_NATIVE_LOGGING',
         'NX_USE_LOCAL',
+        'NX_NATIVE_EXPERIMENT',
       ];
 
       if (key.startsWith('NX_') && !allowedKeys.includes(key)) {

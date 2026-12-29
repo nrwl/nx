@@ -12,8 +12,8 @@ import { versions } from '../../generators/utils/version-utils';
 import { FileChangeRecorder } from '../../utils/file-change-recorder';
 import { getProjectsFilteredByDependencies } from '../utils/projects';
 
-let tsqueryAst: typeof import('@phenomnomnominal/tsquery').ast;
-let tsqueryQuery: typeof import('@phenomnomnominal/tsquery').query;
+let tsqueryAst: typeof import('@nx/devkit/internal').tsquery.ast;
+let tsqueryQuery: typeof import('@nx/devkit/internal').tsquery.query;
 
 const angularPluginTargetNames = ['npm:@nx/angular', 'npm:@nrwl/angular'];
 const dataPersistenceOperators = [
@@ -34,10 +34,14 @@ export default async function (tree: Tree): Promise<void> {
   }
 
   ensureTypescript();
-  const tsqueryModule = require('@phenomnomnominal/tsquery');
-  tsqueryAst = tsqueryModule.ast;
-  tsqueryQuery = tsqueryModule.query;
-  const cachedFileMap = readFileMapCache().fileMap.projectFileMap;
+  const tsqueryModule = require('@nx/devkit/internal');
+  tsqueryAst = tsqueryModule.tsquery.ast;
+  tsqueryQuery = tsqueryModule.tsquery.query;
+  const fileMapCache = readFileMapCache();
+  if (!fileMapCache) {
+    throw new Error('Cannot read the cached project file map.');
+  }
+  const cachedFileMap = fileMapCache.fileMap.projectFileMap;
 
   const filesWithNxAngularImports: FileData[] = [];
   for (const graphNode of projects) {
@@ -62,6 +66,9 @@ export default async function (tree: Tree): Promise<void> {
 
 function replaceDataPersistenceInFile(tree: Tree, file: string): boolean {
   const fileContents = tree.read(file, 'utf-8');
+  if (fileContents === null) {
+    throw new Error(`Cannot find the file "${file}".`);
+  }
   const fileAst = tsqueryAst(fileContents);
 
   // "\\u002F" is the unicode code for "/", there's an issue with the query parser

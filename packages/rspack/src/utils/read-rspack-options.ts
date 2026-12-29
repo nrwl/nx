@@ -1,6 +1,9 @@
 import { workspaceRoot } from '@nx/devkit';
 import type { Configuration } from '@rspack/core';
-import { isNxRspackComposablePlugin } from './config';
+import {
+  isNxRspackComposablePlugin,
+  type NxRspackExecutionContext,
+} from './config';
 import { readNxJsonFromDisk } from '@nx/devkit/internal';
 
 /**
@@ -13,7 +16,10 @@ import { readNxJsonFromDisk } from '@nx/devkit/internal';
  * @param rspackConfig
  */
 export async function readRspackOptions(
-  rspackConfig: unknown
+  rspackConfig: unknown,
+  // A function config gets the production build's env unless told otherwise
+  env: Record<string, unknown> = { production: true },
+  argv: Record<string, unknown> = {}
 ): Promise<Configuration[]> {
   const configs: Configuration[] = [];
 
@@ -21,40 +27,32 @@ export async function readRspackOptions(
     config: unknown
   ): Promise<Configuration | Configuration[]> => {
     if (isNxRspackComposablePlugin(config)) {
-      return await config(
-        {},
-        {
-          // These values are only used during build-time, so passing stubs here just to read out
-          // the returned config object.
-          options: {
-            root: workspaceRoot,
-            projectRoot: '',
-            sourceRoot: '',
-            outputFileName: '',
-            assets: [],
-            main: '',
-            tsConfig: '',
-            outputPath: '',
-            rspackConfig: '',
-            useTsconfigPaths: undefined,
-          },
-          context: {
-            root: workspaceRoot,
-            cwd: undefined,
-            isVerbose: false,
-            nxJsonConfiguration: readNxJsonFromDisk(workspaceRoot),
-            projectGraph: null,
-            projectsConfigurations: null,
-          },
-        }
-      );
-    } else if (typeof config === 'function') {
-      const resolved = await config(
-        {
-          production: true, // we want the production build options
+      return await config({}, {
+        // These values are only used during build-time, so passing stubs here just to read out
+        // the returned config object.
+        options: {
+          root: workspaceRoot,
+          projectRoot: '',
+          sourceRoot: '',
+          outputFileName: '',
+          assets: [],
+          main: '',
+          tsConfig: '',
+          outputPath: '',
+          rspackConfig: '',
+          useTsconfigPaths: undefined,
         },
-        {}
-      );
+        context: {
+          root: workspaceRoot,
+          cwd: undefined,
+          isVerbose: false,
+          nxJsonConfiguration: readNxJsonFromDisk(workspaceRoot),
+          projectGraph: null,
+          projectsConfigurations: null,
+        },
+      } as unknown as NxRspackExecutionContext);
+    } else if (typeof config === 'function') {
+      const resolved = await config(env, argv);
       // If the resolved configuration is an array, resolve each configuration
       return Array.isArray(resolved)
         ? (await Promise.all(resolved.map(resolveConfig))).flat()

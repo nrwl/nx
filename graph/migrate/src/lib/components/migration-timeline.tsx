@@ -133,6 +133,11 @@ export function MigrationTimeline({
     isHybridShape(currentMigration) &&
     currentEntry?.type === 'successful' &&
     !currentEntry.acknowledgedPrompt;
+  // Undo resets the migration commit, so a run that left its changes
+  // uncommitted has nothing to undo.
+  const currentMigrationCanUndo =
+    currentMigrationHasChanges &&
+    !(currentEntry?.type === 'successful' && currentEntry.committed === false);
   useEffect(() => {
     if (
       currentMigrationFailed ||
@@ -397,7 +402,7 @@ export function MigrationTimeline({
                         </button>
                       )}
 
-                      {currentMigrationHasChanges && (
+                      {currentMigrationCanUndo && (
                         <button
                           onClick={() => {
                             toggleMigrationExpanded(currentMigration.id);

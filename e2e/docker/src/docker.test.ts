@@ -1,3 +1,4 @@
+import type { ExpandedPluginConfiguration } from '@nx/devkit';
 import {
   checkFilesDoNotExist,
   checkFilesExist,
@@ -24,7 +25,9 @@ describe('Docker E2Es', () => {
       newProject({ keepBackup: true, packages: ['@nx/docker'] });
       addDockerPluginIfNotExists();
       // Normalize git committer information so it is deterministic in snapshots
-      await runCommandAsync(`git config user.email "test@test.com"`);
+      await runCommandAsync(
+        `git config user.email "test@users.noreply.github.com"`
+      );
       await runCommandAsync(`git config user.name "Test"`);
       // Create a baseline version tag
       await runCommandAsync(`git tag v0.0.0`);
@@ -101,7 +104,7 @@ describe('Docker E2Es', () => {
         updateJson('nx.json', (nxJson) => {
           nxJson.plugins = nxJson.plugins || [];
           const dockerPlugin = nxJson.plugins.find(
-            (p) => p.plugin === '@nx/docker'
+            (p: ExpandedPluginConfiguration) => p.plugin === '@nx/docker'
           );
           if (dockerPlugin) {
             dockerPlugin.options = {
@@ -164,7 +167,7 @@ function addDockerPluginIfNotExists() {
   updateJson('nx.json', (nxJson) => {
     nxJson.plugins ??= [];
     if (
-      !nxJson.plugins.some((p) =>
+      !nxJson.plugins.some((p: string | ExpandedPluginConfiguration) =>
         typeof p === 'string' ? p === '@nx/docker' : p.plugin === '@nx/docker'
       )
     ) {

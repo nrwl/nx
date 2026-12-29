@@ -23,13 +23,19 @@ import {
   markRootPackageJsonAsNxProjectLegacy,
   runInstall,
   updateGitIgnore,
+  writePackageJson,
 } from './utils';
+import { sortObjectByKeys } from '../../../utils/object-sort';
 import { nxVersion } from '../../../utils/versions';
 import { connectExistingRepoToNxCloudPrompt } from '../../nx-cloud/connect/connect-to-nx-cloud';
 import { MessageOptionKey } from '../../../utils/ab-testing';
 
 type Options = Pick<InitArgs, 'nxCloud' | 'interactive' | 'cacheable'>;
 type NestCLIConfiguration = any;
+type NestPackageJson = PackageJson &
+  Required<Pick<PackageJson, 'scripts' | 'devDependencies'>>;
+type NestProjectJson = ProjectConfiguration &
+  Required<Pick<ProjectConfiguration, 'targets'>> & { $schema?: string };
 
 export async function addNxToNest(options: Options, packageJson: PackageJson) {
   const repoRoot = process.cwd();
@@ -70,7 +76,7 @@ export async function addNxToNest(options: Options, packageJson: PackageJson) {
   });
 
   let cacheableOperations: string[];
-  let scriptOutputs = {};
+  let scriptOutputs: Record<string, string> = {};
   let nxCloudChoice: MessageOptionKey;
 
   if (options.interactive && scripts.length > 0) {
@@ -143,11 +149,11 @@ export async function addNxToNest(options: Options, packageJson: PackageJson) {
 
 function addNestPluginToPackageJson(repoRoot: string) {
   const path = join(repoRoot, `package.json`);
-  const json: PackageJson = readJsonFile(path);
+  const json: NestPackageJson = readJsonFile(path);
   json.devDependencies['@nx/nest'] = nxVersion;
   json.devDependencies['@nx/jest'] = nxVersion;
-  writeJsonFile(path, json);
-  recordInitWrite(path);
+  json.devDependencies = sortObjectByKeys(json.devDependencies);
+  writePackageJson(path, json);
 }
 
 function createProjectJson(
@@ -157,7 +163,7 @@ function createProjectJson(
 ) {
   const packageName = packageJson.name;
   const path = join(repoRoot, 'project.json');
-  const json: ProjectConfiguration = {
+  const json: NestProjectJson = {
     name: packageName,
     root: '.',
     sourceRoot: nestCLIOptions.sourceRoot,
@@ -175,62 +181,30 @@ function createProjectJson(
       },
     };
 
-    if (nestCLIOptions.webpackOptions) {
-      json.targets['build'] = {
-        executor: '@nx/webpack:webpack',
-        outputs: ['{options.outputPath}'],
-        options: {
-          target: 'node',
-          compiler: 'tsc',
-          outputPath: `dist/${packageName}`,
-          main: join(nestCLIOptions.sourceRoot, nestCLIOptions.entryFile),
-          tsConfig: 'tsconfig.build.json',
+    json.targets['build'] = {
+      executor: '@nx/js:tsc',
+      outputs: ['{options.outputPath}'],
+      options: {
+        outputPath: `dist/${packageName}`,
+        main: join(nestCLIOptions.sourceRoot, nestCLIOptions.entryFile),
+        tsConfig: 'tsconfig.build.json',
+      },
+    };
+    json.targets['serve'] = {
+      ...json.targets['serve'],
+      configurations: {
+        debug: {
+          inspect: 'inspect',
         },
-        configurations: {
-          production: {
-            optimization: true,
-            extractLicenses: true,
-            inspect: false,
-          },
-        },
-      };
-      json.targets['serve'] = {
-        ...json.targets['serve'],
-        configurations: {
-          production: {
-            buildTarget: `${packageName}:build:production`,
-          },
-        },
-      };
-    } else {
-      json.targets['build'] = {
-        executor: '@nx/js:tsc',
-        outputs: ['{options.outputPath}'],
-        options: {
-          outputPath: `dist/${packageName}`,
-          main: join(nestCLIOptions.sourceRoot, nestCLIOptions.entryFile),
-          tsConfig: 'tsconfig.build.json',
-        },
-      };
-      json.targets['serve'] = {
-        ...json.targets['serve'],
-        configurations: {
-          debug: {
-            inspect: 'inspect',
-          },
-        },
-      };
+      },
+    };
 
-      // if we're using nrwl/js, then we add nrwl/js analyzeSourceFiles to nx.json
-      addNrwlJsPluginsConfig(repoRoot);
-    }
+    // if we're using nrwl/js, then we add nrwl/js analyzeSourceFiles to nx.json
+    addNrwlJsPluginsConfig(repoRoot);
 
     // lint
     json.targets['lint'] = {
-      executor: '@nx/eslint:lint',
-      options: {
-        lintFilePatterns: ['./src', './test'],
-      },
+      command: 'eslint ./src ./test',
     };
 
     // test and e2e
@@ -300,8 +274,8 @@ module.exports = {...nxPreset};
 function addJestTargets(
   repoRoot: string,
   packageName: string,
-  projectJson: ProjectConfiguration,
-  packageJson: PackageJson
+  projectJson: NestProjectJson,
+  packageJson: PackageJson & { jest?: Record<string, unknown> }
 ) {
   const unitTestOptions = getJestOptions(
     false,
@@ -334,20 +308,12 @@ function addJestTargets(
   recordInitWrite(e2eTestConfigPath);
 
   projectJson.targets['test'] = {
-    executor: '@nx/jest:jest',
+    command: `jest --config ${unitTestConfigPath} --passWithNoTests`,
     outputs: [`{workspaceRoot}/coverage/${packageName}`],
-    options: {
-      passWithNoTests: true,
-      jestConfig: unitTestConfigPath,
-    },
   };
 
   projectJson.targets['e2e'] = {
-    executor: '@nx/jest:jest',
-    options: {
-      passWithNoTests: true,
-      jestConfig: e2eTestConfigPath,
-    },
+    command: `jest --config ${e2eTestConfigPath} --passWithNoTests`,
   };
 
   // remove jest options from package.json
@@ -372,7 +338,7 @@ function addNrwlJsPluginsConfig(repoRoot: string) {
 
 function updatePackageJsonScripts(repoRoot: string, isJS: boolean) {
   const path = join(repoRoot, `package.json`);
-  const json: PackageJson = readJsonFile(path);
+  const json: NestPackageJson = readJsonFile(path);
 
   if (json.scripts['build']) {
     json.scripts['build'] = 'nx build';
@@ -414,8 +380,7 @@ function updatePackageJsonScripts(repoRoot: string, isJS: boolean) {
     }
   }
 
-  writeJsonFile(path, json);
-  recordInitWrite(path);
+  writePackageJson(path, json);
 }
 
 function updateTsConfig(repoRoot: string, sourceRoot: string) {

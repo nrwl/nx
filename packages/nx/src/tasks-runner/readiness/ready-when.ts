@@ -1,4 +1,5 @@
 import { relative } from 'path';
+import type { ExecutorContext } from '../../config/misc-interfaces';
 import type { ProjectGraph } from '../../config/project-graph';
 import type { Task, TaskGraph } from '../../config/task-graph';
 import type {
@@ -6,117 +7,228 @@ import type {
   ReadyWhen,
 } from '../../config/workspace-json-project-json';
 import { combineOptionsForExecutor, type Options } from '../../utils/params';
+import {
+  parseTokens,
+  readPath,
+  renderTokens,
+  type TokenNode,
+  type TokenScope,
+} from '../tokens';
 import { getExecutorForTask } from '../utils';
+import { formatDuration } from '../../native';
+import {
+  getReadyWhenShapeErrors,
+  isPositiveInteger,
+  MAX_DURATION,
+  PROBE_KEYS,
+} from './ready-when-shape';
 
-const DEFAULT_READY_TIMEOUT = 60_000;
-// Node timers take at most a signed 32-bit count of milliseconds
-const MAX_DURATION = 2_147_483_647;
+export const DEFAULT_READY_TIMEOUT = 600_000;
 
-// No interval means the probe backs off on its own
-export type NormalizedReadyWhen = { timeout: number; interval?: number } & (
-  | { kind: 'url'; url: string }
-  | { kind: 'port'; port: number; host?: string }
-  | { kind: 'command'; command: string }
-  | { kind: 'logMatches'; logMatches: string[] }
+// No interval means the probe's own default applies. A command's env is set
+// only by getReadyWhen, which knows the env the producer runs with.
+type ReadyWhenProbe<Deferred> = { timeout: number; interval?: number } & (
+  | { kind: 'url'; url: string | Deferred }
+  | { kind: 'port'; port: number | Deferred; host?: string | Deferred }
+  | {
+      kind: 'command';
+      command: string | Deferred;
+      env?: Record<string, string>;
+    }
+  | { kind: 'logMatches'; logMatches: (string | Deferred)[] }
+  | { kind: 'signal' }
 );
 
-const PROBE_KEYS = ['url', 'port', 'command', 'logMatches'] as const;
+// With 0 or `auto` the server picks its port at startup, so there is nothing
+// to probe and waiters wait for the producer to start
+type ServerPicksPort = {
+  kind: 'serverPicksPort';
+  port: 0 | 'auto';
+  host?: string | EnvDeferred;
+  timeout: number;
+};
 
-// The placeholders `outputs` resolve, matched by name so that braces a shell
-// command needs (`{{.State.Health.Status}}`, `${VAR}`, `{a,b}`) stay literal
-const PLACEHOLDER = /{(workspaceRoot|projectRoot|projectName|options\.[^}]+)}/g;
+export type NormalizedReadyWhen = ReadyWhenProbe<never>;
 
-export interface ReadyWhenData {
+// A process that doesn't run the producer only waits on its readiness row
+export interface ReadyWhenWait {
+  timeout: number;
+  description: string;
+}
+
+class EnvUnknownHere extends Error {}
+
+// A value that reads the producer's env. It keeps its written form, and
+// getReadyWhen checks it in the process that runs the producer
+class EnvDeferred {
+  constructor(private readonly written: string) {}
+
+  toString() {
+    return this.written;
+  }
+}
+
+// `options` and `env` are tokens only with a path, so shell text such as
+// `${options}` stays as written
+const PATHLESS_TOKENS = new Set([
+  'workspaceRoot',
+  'projectRoot',
+  'projectName',
+]);
+
+export type ReadyWhenData = {
   workspaceRoot: string;
   projectRoot: string;
   projectName: string;
   options: Record<string, unknown>;
-}
+  env: () => NodeJS.ProcessEnv;
+};
 
 export function normalizeReadyWhen(
   readyWhen: ReadyWhen,
   taskId: string,
   data: ReadyWhenData
-): NormalizedReadyWhen {
-  const invalid = (reason: string) =>
-    new Error(`Task "${taskId}" has an invalid "readyWhen": ${reason}.`);
+): NormalizedReadyWhen | null {
+  const probe = resolveReadyWhen(readyWhen, taskId, data);
+  // Only checkReadyWhen's env throws EnvUnknownHere, so nothing is deferred
+  return probe.kind === 'serverPicksPort'
+    ? null
+    : (probe as NormalizedReadyWhen);
+}
 
-  if (typeof readyWhen !== 'object' || readyWhen === null) {
-    throw invalid('expected an object');
+function resolveReadyWhen(
+  readyWhen: ReadyWhen,
+  taskId: string,
+  data: ReadyWhenData
+): ReadyWhenProbe<EnvDeferred> | ServerPicksPort {
+  const invalid = (reason: string) =>
+    new InvalidReadyWhenError(
+      `Task "${taskId}" has an invalid "readyWhen": ${reason}.`
+    );
+
+  const [shapeError] = getReadyWhenShapeErrors(readyWhen);
+  if (shapeError) {
+    throw invalid(shapeError);
   }
 
   const config = readyWhen as unknown as Record<string, unknown>;
-  const resolve = (value: unknown): unknown =>
-    typeof value === 'string'
-      ? value.replace(PLACEHOLDER, (match, name: string) => {
-          let resolved: unknown = data;
-          for (const key of name.split('.')) {
-            resolved = resolved?.[key];
-          }
-          if (resolved == null) {
-            throw invalid(`"${match}" has no value`);
-          }
-          if (!['string', 'number', 'boolean'].includes(typeof resolved)) {
-            throw invalid(`"${match}" is not a string or a number`);
-          }
-          return String(resolved);
-        })
-      : value;
+  const dataByName: Record<string, unknown> = data;
+  const scope: TokenScope = {
+    isToken: (name, path) =>
+      path === undefined
+        ? PATHLESS_TOKENS.has(name)
+        : name === 'options' || name === 'env',
+    read: (name, path) => readPath(dataByName[name], path),
+    env: { read: data.env },
+    noValue: (token) => {
+      throw invalid(`"${token}" has no value`);
+    },
+    toText: (value, token) => {
+      if (!['string', 'number', 'boolean'].includes(typeof value)) {
+        throw invalid(`"${token}" is not a string or a number`);
+      }
+      return String(value);
+    },
+  };
+  // A flag passed without a value parses as `true`, and no host or port is a
+  // boolean
+  const hostScope: TokenScope = {
+    ...scope,
+    isUnset: (value) => typeof value === 'boolean',
+  };
+  // The Rspack dev server reads an empty port option as 0. An empty env var
+  // stays unset.
+  const portScope: TokenScope = {
+    ...hostScope,
+    read: (name, path) => {
+      const value = scope.read(name, path);
+      return value === '' ? 0 : value;
+    },
+  };
+  const resolve = (value: unknown, tokenScope = scope): unknown => {
+    if (typeof value !== 'string') {
+      return value;
+    }
+    let nodes: TokenNode[];
+    try {
+      nodes = parseTokens(value, tokenScope);
+    } catch (e) {
+      throw invalid(e instanceof Error ? e.message : String(e));
+    }
+    try {
+      return renderTokens(nodes, tokenScope);
+    } catch (e) {
+      if (e instanceof EnvUnknownHere) {
+        return new EnvDeferred(value);
+      }
+      throw e;
+    }
+  };
   // Braces are never valid in a host or port once resolved, so a leftover is
   // a typo. A url keeps them: they are legal in its path and query.
-  const resolveWithoutBraces = (key: string): unknown => {
-    const value = resolve(config[key]);
+  const resolveWithoutBraces = (
+    key: string,
+    tokenScope?: TokenScope
+  ): unknown => {
+    const value = resolve(config[key], tokenScope);
     if (typeof value === 'string' && /[{}]/.test(value)) {
       throw invalid(`"${key}" contains an unknown placeholder`);
     }
     return value;
   };
   const present = PROBE_KEYS.filter((key) => config[key] != null);
-  if (present.length !== 1) {
-    throw invalid(
-      `expected exactly one of ${PROBE_KEYS.map((k) => `"${k}"`).join(', ')}`
-    );
-  }
-  const timeout = config.timeout ?? DEFAULT_READY_TIMEOUT;
-  if (!isDuration(timeout)) {
-    throw invalid(`"timeout" must be an integer from 1 to ${MAX_DURATION}`);
-  }
+  const timeout = (config.timeout ?? DEFAULT_READY_TIMEOUT) as number;
   const shared: { timeout: number; interval?: number } = { timeout };
   if (config.interval != null) {
-    if (!isDuration(config.interval)) {
-      throw invalid(`"interval" must be an integer from 1 to ${MAX_DURATION}`);
-    }
-    shared.interval = config.interval;
+    shared.interval = config.interval as number;
   }
 
   switch (present[0]) {
     case 'url': {
       const url = resolve(config.url);
-      if (typeof url !== 'string' || !isHttpUrl(url)) {
+      if (
+        !(url instanceof EnvDeferred) &&
+        (typeof url !== 'string' || !isHttpUrl(url))
+      ) {
         throw invalid('"url" must be an http or https URL');
       }
       return { kind: 'url', url, ...shared };
     }
     case 'port': {
-      let port = resolveWithoutBraces('port');
+      let port = resolveWithoutBraces('port', portScope);
       if (typeof port === 'string' && /^\d+$/.test(port)) {
         port = Number(port);
       }
-      if (!isPositiveInteger(port) || port > 65535) {
-        throw invalid('"port" must be an integer from 1 to 65535');
+      if (
+        port !== 0 &&
+        port !== 'auto' &&
+        !(port instanceof EnvDeferred) &&
+        (!isPositiveInteger(port) || port > 65535)
+      ) {
+        throw invalid('"port" must be an integer from 0 to 65535, or "auto"');
       }
-      const host = resolveWithoutBraces('host');
+      const host = resolveWithoutBraces('host', hostScope);
       if (host == null) {
-        return { kind: 'port', port, ...shared };
+        return port === 0 || port === 'auto'
+          ? { kind: 'serverPicksPort', port, ...shared }
+          : { kind: 'port', port, ...shared };
       }
-      if (typeof host !== 'string' || !host) {
+      if (
+        !(host instanceof EnvDeferred) &&
+        (typeof host !== 'string' || !host)
+      ) {
         throw invalid('"host" must be a non-empty string');
       }
-      return { kind: 'port', port, host, ...shared };
+      return port === 0 || port === 'auto'
+        ? { kind: 'serverPicksPort', port, host, ...shared }
+        : { kind: 'port', port, host, ...shared };
     }
     case 'command': {
       const command = resolve(config.command);
-      if (typeof command !== 'string' || !command) {
+      if (
+        !(command instanceof EnvDeferred) &&
+        (typeof command !== 'string' || !command)
+      ) {
         throw invalid('"command" must be a non-empty string');
       }
       return { kind: 'command', command, ...shared };
@@ -126,10 +238,13 @@ export function normalizeReadyWhen(
         Array.isArray(config.logMatches)
           ? config.logMatches
           : [config.logMatches]
-      ).map(resolve);
+      ).map((match) => resolve(match));
       if (
         logMatches.length === 0 ||
-        !logMatches.every((m): m is string => typeof m === 'string' && !!m)
+        !logMatches.every(
+          (m): m is string | EnvDeferred =>
+            m instanceof EnvDeferred || (typeof m === 'string' && !!m)
+        )
       ) {
         throw invalid(
           '"logMatches" must be a non-empty string or an array of them'
@@ -137,17 +252,44 @@ export function normalizeReadyWhen(
       }
       return { kind: 'logMatches', logMatches, ...shared };
     }
+    case 'signal':
+      return { kind: 'signal', timeout };
   }
+}
+
+/**
+ * Checks a producer's probe without the env the producer runs with. A value
+ * that reads that env is left to getReadyWhen in the process that runs the
+ * producer, and every other value is checked the way getReadyWhen checks it.
+ */
+export function checkReadyWhen(
+  readyWhen: ReadyWhen,
+  taskId: string,
+  data: Omit<ReadyWhenData, 'env'>
+): ReadyWhenWait {
+  const probe = resolveReadyWhen(readyWhen, taskId, {
+    ...data,
+    env: () => {
+      throw new EnvUnknownHere();
+    },
+  });
+  return {
+    timeout: probe.timeout,
+    description: describeReadyWhen(probe),
+  };
 }
 
 export function readinessTimeoutError(
   taskId: string,
-  readyWhen: NormalizedReadyWhen
+  readyWhen: NormalizedReadyWhen | ReadyWhenWait
 ): Error {
+  const description =
+    'kind' in readyWhen ? describeReadyWhen(readyWhen) : readyWhen.description;
+  const longer = Math.min(readyWhen.timeout * 2, MAX_DURATION);
   return new Error(
-    `Task "${taskId}" did not become ready within ${
-      readyWhen.timeout
-    }ms (readyWhen: ${describeReadyWhen(readyWhen)}).`
+    `Task "${taskId}" did not become ready within ${formatDuration(readyWhen.timeout)} (readyWhen: ${description}). ` +
+      `If it needs longer, set "timeout": ${longer} in the target's "readyWhen", as { "...": true, "timeout": ${longer} } to keep an inferred check. ` +
+      'To change the check, set "readyWhen" on the target or in "targetDefaults" in nx.json, or set it to null to turn it off.'
   );
 }
 
@@ -163,6 +305,8 @@ export class ProducerFailedError extends Error {
 // An exit or a stop is completed by its own handler, not as a verdict
 export class NotReadyError extends Error {}
 
+export class InvalidReadyWhenError extends Error {}
+
 export function notReadyError(
   taskId: string,
   reason: 'exited' | 'was stopped' | 'failed'
@@ -172,11 +316,14 @@ export function notReadyError(
   );
 }
 
-function describeReadyWhen(readyWhen: NormalizedReadyWhen): string {
+function describeReadyWhen(
+  readyWhen: ReadyWhenProbe<EnvDeferred> | ServerPicksPort
+): string {
   switch (readyWhen.kind) {
     case 'url':
       return `url ${readyWhen.url}`;
     case 'port':
+    case 'serverPicksPort':
       return readyWhen.host
         ? `port ${readyWhen.host}:${readyWhen.port}`
         : `port ${readyWhen.port}`;
@@ -184,6 +331,8 @@ function describeReadyWhen(readyWhen: NormalizedReadyWhen): string {
       return `command "${readyWhen.command}"`;
     case 'logMatches':
       return `logMatches ${readyWhen.logMatches.map((m) => `"${m}"`).join(', ')}`;
+    case 'signal':
+      return 'signal';
   }
 }
 
@@ -192,7 +341,7 @@ function describeReadyWhen(readyWhen: NormalizedReadyWhen): string {
 export function getReadyWhenConfig(
   task: Task,
   projectGraph: ProjectGraph
-): ReadyWhen | undefined {
+): ReadyWhen | null | undefined {
   if (!task.continuous) {
     return undefined;
   }
@@ -201,35 +350,146 @@ export function getReadyWhenConfig(
   ]?.readyWhen;
 }
 
-// Placeholders resolve against the options the executor receives: aliases,
-// schema defaults and the spelling of command-line overrides applied
+/**
+ * The probe of a producer this process starts with `taskEnv`. Env tokens read
+ * `taskEnv`, or for run-commands the env its command runs with
+ */
 export function getReadyWhen(
   task: Task,
   projectGraph: ProjectGraph,
   projects: Record<string, ProjectConfiguration>,
-  workspaceRoot: string
+  workspaceRoot: string,
+  taskEnv: NodeJS.ProcessEnv,
+  inputs = getReadyWhenInputs(task, projectGraph, projects, workspaceRoot)
 ): NormalizedReadyWhen | null {
+  if (!inputs) {
+    return null;
+  }
+  const { readyWhen, executor, data } = inputs;
+  const { options } = data;
+  let commandEnv: NodeJS.ProcessEnv | undefined;
+  const env = () => {
+    if (executor !== 'nx:run-commands') {
+      return taskEnv;
+    }
+    if (commandEnv) {
+      return commandEnv;
+    }
+    // Required lazily, so loading run-command.ts doesn't also load the
+    // run-commands executor
+    const { calculateCwd, processEnv } =
+      require('../../executors/run-commands/running-tasks') as typeof import('../../executors/run-commands/running-tasks');
+    commandEnv = processEnv(
+      options.color as boolean,
+      calculateCwd(
+        options.cwd as string,
+        {
+          root: workspaceRoot,
+        } as ExecutorContext
+      ),
+      (options.env ?? {}) as Record<string, string>,
+      options.envFile as string,
+      taskEnv
+    );
+    return commandEnv;
+  };
+  const probe = normalizeReadyWhen(readyWhen, task.id, { ...data, env });
+  if (probe?.kind === 'command') {
+    probe.env = {
+      ...Object.fromEntries(
+        Object.entries(env()).filter(([, value]) => value !== undefined)
+      ),
+      [TASK_OPTIONS_ENV]: JSON.stringify(options),
+    };
+  }
+  return probe;
+}
+
+// A command check reads the options its producer runs with from this variable
+export const TASK_OPTIONS_ENV = 'NX_TASK_OPTIONS';
+
+// The probe of a producer another process may run
+export function getReadyWhenWait(
+  task: Task,
+  projectGraph: ProjectGraph,
+  projects: Record<string, ProjectConfiguration>,
+  workspaceRoot: string
+): ReadyWhenWait | null {
+  const inputs = getReadyWhenInputs(
+    task,
+    projectGraph,
+    projects,
+    workspaceRoot
+  );
+  return inputs && checkReadyWhen(inputs.readyWhen, task.id, inputs.data);
+}
+
+export type ReadyWhenInputs = ReturnType<typeof getReadyWhenInputs>;
+
+// Placeholders resolve against the options the executor receives: aliases,
+// schema defaults and the spelling of command-line overrides applied
+export function getReadyWhenInputs(
+  task: Task,
+  projectGraph: ProjectGraph,
+  projects: Record<string, ProjectConfiguration>,
+  workspaceRoot: string
+) {
   const readyWhen = getReadyWhenConfig(task, projectGraph);
   if (readyWhen == null) {
     return null;
   }
   const node = projectGraph.nodes[task.target.project];
-  const target = node.data.targets[task.target.target];
+  const target = node.data.targets?.[task.target.target];
+  if (!target) {
+    return null;
+  }
   const { schema } = getExecutorForTask(task, projects);
-  return normalizeReadyWhen(readyWhen, task.id, {
-    workspaceRoot,
-    projectRoot: node.data.root,
-    projectName: node.name,
-    options: combineOptionsForExecutor(
-      task.overrides as Options,
-      task.target.configuration ?? target.defaultConfiguration,
-      target,
-      schema,
-      task.target.project,
-      relative(task.projectRoot ?? workspaceRoot, process.cwd()),
-      process.env.NX_VERBOSE_LOGGING === 'true'
-    ),
-  });
+  const options = combineOptionsForExecutor(
+    task.overrides as Options,
+    task.target.configuration ?? target.defaultConfiguration ?? '',
+    target,
+    schema,
+    task.target.project,
+    relative(task.projectRoot ?? workspaceRoot, process.cwd()),
+    process.env.NX_VERBOSE_LOGGING === 'true'
+  );
+  return {
+    readyWhen,
+    executor: target.executor,
+    data: {
+      workspaceRoot,
+      projectRoot: node.data.root,
+      projectName: node.name,
+      options,
+    },
+  };
+}
+
+// Only a signal check reports a URL, which its waiters get as NX_READY_URL
+export function mayReportReadyUrl(
+  task: Task,
+  projectGraph: ProjectGraph
+): boolean {
+  const readyWhen = getReadyWhenConfig(task, projectGraph);
+  if (typeof readyWhen !== 'object' || readyWhen === null) {
+    return false;
+  }
+  const config = new Map<string, unknown>(Object.entries(readyWhen));
+  const kind = PROBE_KEYS.find((key) => config.get(key) != null);
+  switch (kind) {
+    case 'signal':
+      return true;
+    case 'url':
+    case 'port':
+    case 'command':
+    case 'logMatches':
+    case undefined:
+      return false;
+    default: {
+      const unhandled: never = kind;
+      throw new Error(`Unhandled readyWhen check: ${unhandled}`);
+    }
+  }
 }
 
 export function getReadyProducerIds(
@@ -256,14 +516,6 @@ export function getReadyDependencies(
     }
   }
   return readyDependencies;
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) > 0;
-}
-
-function isDuration(value: unknown): value is number {
-  return isPositiveInteger(value) && value <= MAX_DURATION;
 }
 
 function isHttpUrl(value: string): boolean {

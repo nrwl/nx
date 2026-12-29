@@ -1,0 +1,15 @@
+{
+  "cli": "nx",
+  "title": "Migrate Storybook to version 11.",
+  "description": "Migrate Storybook to version 11.",
+  "$id": "migrate-11",
+  "type": "object",
+  "properties": {
+    "autoAcceptAllPrompts": {
+      "type": "boolean",
+      "description": "Say yes to all the prompts from the Storybook CLI migration scripts.",
+      "default": false
+    }
+  },
+  "examplesFile": "../../../docs/migrate-11-generator-examples.md"
+}

@@ -185,7 +185,11 @@ describe('@nx/storybook/plugin', () => {
                     "command": "storybook build",
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -197,9 +201,9 @@ describe('@nx/storybook/plugin', () => {
                     },
                     "outputs": [
                       "{projectRoot}/storybook-static",
-                      "{options.output-dir}",
-                      "{options.outputDir}",
-                      "{options.o}",
+                      "{projectRoot}/{options.output-dir}",
+                      "{projectRoot}/{options.outputDir}",
+                      "{projectRoot}/{options.o}",
                     ],
                   },
                   "serve-storybook": {
@@ -207,7 +211,11 @@ describe('@nx/storybook/plugin', () => {
                     "continuous": true,
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -216,6 +224,10 @@ describe('@nx/storybook/plugin', () => {
                     ],
                     "options": {
                       "cwd": "my-app",
+                    },
+                    "readyWhen": {
+                      "command": "node -e "require('@nx/storybook/ready-check').waitForDevServer()"",
+                      "interval": 1000,
                     },
                   },
                   "static-storybook": {
@@ -226,7 +238,11 @@ describe('@nx/storybook/plugin', () => {
                     "executor": "@nx/web:file-server",
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -236,6 +252,9 @@ describe('@nx/storybook/plugin', () => {
                     "options": {
                       "buildTarget": "build-storybook",
                       "staticFilePath": "my-app/storybook-static",
+                    },
+                    "readyWhen": {
+                      "signal": true,
                     },
                   },
                   "watch-deps": {
@@ -300,7 +319,11 @@ export default config;
                     "executor": "@storybook/angular:build-storybook",
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -326,7 +349,11 @@ export default config;
                     "executor": "@storybook/angular:start-storybook",
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -340,6 +367,10 @@ export default config;
                       "configDir": "my-ng-app/.storybook",
                       "port": 6006,
                     },
+                    "readyWhen": {
+                      "host": "{env.SBCONFIG_HOSTNAME ?? options.host ?? localhost}",
+                      "port": "{env.SBCONFIG_PORT ?? options.port ?? 9009}",
+                    },
                   },
                   "static-storybook": {
                     "continuous": true,
@@ -349,7 +380,11 @@ export default config;
                     "executor": "@nx/web:file-server",
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -360,6 +395,9 @@ export default config;
                     "options": {
                       "buildTarget": "build-storybook",
                       "staticFilePath": "my-ng-app/storybook-static",
+                    },
+                    "readyWhen": {
+                      "signal": true,
                     },
                   },
                   "watch-deps": {
@@ -573,7 +611,11 @@ export default config;
                     "command": "storybook build",
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -585,9 +627,9 @@ export default config;
                     },
                     "outputs": [
                       "{projectRoot}/storybook-static",
-                      "{options.output-dir}",
-                      "{options.outputDir}",
-                      "{options.o}",
+                      "{projectRoot}/{options.output-dir}",
+                      "{projectRoot}/{options.outputDir}",
+                      "{projectRoot}/{options.o}",
                     ],
                   },
                   "serve-storybook": {
@@ -595,7 +637,11 @@ export default config;
                     "continuous": true,
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -604,6 +650,10 @@ export default config;
                     ],
                     "options": {
                       "cwd": "my-react-lib",
+                    },
+                    "readyWhen": {
+                      "command": "node -e "require('@nx/storybook/ready-check').waitForDevServer()"",
+                      "interval": 1000,
                     },
                   },
                   "static-storybook": {
@@ -614,7 +664,11 @@ export default config;
                     "executor": "@nx/web:file-server",
                     "inputs": [
                       "production",
+                      "{workspaceRoot}/{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
+                      "{workspaceRoot}/{projectRoot}/.storybook/**/*",
+                      "{workspaceRoot}/{projectRoot}/tsconfig.storybook.json",
                       "^production",
+                      "^{projectRoot}/**/*.stories.@(js|jsx|ts|tsx|mdx)",
                       {
                         "externalDependencies": [
                           "storybook",
@@ -624,6 +678,9 @@ export default config;
                     "options": {
                       "buildTarget": "build-storybook",
                       "staticFilePath": "my-react-lib/storybook-static",
+                    },
+                    "readyWhen": {
+                      "signal": true,
                     },
                   },
                   "watch-deps": {
@@ -640,6 +697,34 @@ export default config;
         ],
       ]
     `);
+  });
+
+  it('should stop using production once nx.json removes it', async () => {
+    tempFs.createFileSync('my-app/.storybook/main.ts', '');
+    mockStorybookMainConfig('my-app/.storybook/main.ts', {
+      stories: ['../src/**/*.stories.tsx'],
+      framework: { name: '@storybook/react-vite', options: {} },
+    });
+    await createNodesFunction(
+      ['my-app/.storybook/main.ts'],
+      targetNames,
+      context
+    );
+
+    const nodes = await createNodesFunction(
+      ['my-app/.storybook/main.ts'],
+      targetNames,
+      {
+        ...context,
+        nxJsonConfiguration: {
+          namedInputs: { default: ['{projectRoot}/**/*'] },
+        },
+      }
+    );
+
+    expect(
+      nodes[0][1].projects['my-app'].targets['build-storybook'].inputs
+    ).toEqual(['default', '^default', { externalDependencies: ['storybook'] }]);
   });
 
   it('should infer test-storybook from a generated Vite config with addon-vitest', async () => {
@@ -760,6 +845,29 @@ export default config;
     expect(
       nodes[0][1].projects['my-object-app'].targets['test-storybook'].command
     ).toBe('vitest run --project=storybook --passWithNoTests');
+  });
+
+  it("should run the project's own Vitest config for the addon when it has one", async () => {
+    installPackage('.', '@storybook/addon-vitest');
+    tempFs.createFileSync(
+      'my-object-app/.storybook/main.ts',
+      `export default {
+  framework: '@storybook/react-vite',
+  addons: ['@storybook/addon-vitest'],
+};
+`
+    );
+    tempFs.createFileSync('my-object-app/vitest.storybook.config.mts', '');
+
+    const nodes = await createNodesFunction(
+      ['my-object-app/.storybook/main.ts'],
+      targetNames,
+      context
+    );
+
+    expect(
+      nodes[0][1].projects['my-object-app'].targets['test-storybook'].command
+    ).toBe('vitest run --config vitest.storybook.config.mts --passWithNoTests');
   });
 
   it('should infer test-storybook from an inherited addon entry', async () => {

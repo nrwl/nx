@@ -1,4 +1,5 @@
 import { Tree } from '@nx/devkit';
+import Module from 'node:module';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import {
   findStorybookAndBuildTargetsAndCompiler,
@@ -207,6 +208,10 @@ describe('testing utilities', () => {
 
   describe('Test pure utility functions', () => {
     describe('getStorybookVersionToInstall', () => {
+      afterEach(() => {
+        vi.restoreAllMocks();
+      });
+
       it('should return the v10 install constant when v10 is installed', () => {
         const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
         tree.write(
@@ -218,22 +223,38 @@ describe('testing utilities', () => {
           })
         );
         const version = getStorybookVersionToInstall(tree);
-        expect(version).toBe('^10.5.0');
+        expect(version).toBe('^10.6.2');
       });
 
-      it('should return the v8 install constant when v8 is installed', () => {
-        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-        tree.write(
-          'package.json',
-          JSON.stringify({
-            devDependencies: {
-              storybook: '~8.5.3',
-            },
-          })
-        );
-        const version = getStorybookVersionToInstall(tree);
-        expect(version).toBe('^8.6.11');
-      });
+      it.each([
+        ['@angular/core', '~20.3.0', '^10.6.2'],
+        ['next', '^14.2.0', '^10.6.2'],
+        ['vite', '^6.2.0', '^10.6.2'],
+        ['typescript', '~5.8.0', '^10.6.2'],
+        ['vite', '^6.3.0', '^11.0.2'],
+      ])(
+        'should pick the install constant from what Storybook 11 supports when Storybook is not installed and %s is %s',
+        (packageName, version, expected) => {
+          // Without a declaration, Nx reads the storybook package on disk,
+          // which here is the repo's own.
+          const load = (Module as any)._load;
+          vi.spyOn(Module as any, '_load').mockImplementation(function (
+            this: unknown,
+            ...args: unknown[]
+          ) {
+            if (args[0] === 'storybook/package.json') {
+              throw new Error(`Cannot find module '${args[0]}'`);
+            }
+            return load.apply(this, args);
+          });
+          const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
+          tree.write(
+            'package.json',
+            JSON.stringify({ devDependencies: { [packageName]: version } })
+          );
+          expect(getStorybookVersionToInstall(tree)).toBe(expected);
+        }
+      );
 
       it('should fall through to the latest install constant when an unsupported version is installed', () => {
         const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
@@ -247,7 +268,7 @@ describe('testing utilities', () => {
         );
         const version = getStorybookVersionToInstall(tree);
         // v7 is below the floor; no version map entry — fall through to latest.
-        expect(version).toBe('^10.5.0');
+        expect(version).toBe('^11.0.2');
       });
 
       it('should return the v9 install constant when v9 is installed via dependencies', () => {
@@ -261,25 +282,11 @@ describe('testing utilities', () => {
           })
         );
         const version = getStorybookVersionToInstall(tree);
-        expect(version).toBe('^9.0.5');
+        expect(version).toBe('^9.1.21');
       });
     });
 
     describe('findStorybookAndBuildTargetsAndCompiler', () => {
-      it('should find correct targets and compiler for the provided next app config', () => {
-        const result = findStorybookAndBuildTargetsAndCompiler(
-          targetVariations.nextapp
-        );
-        expect(result).toEqual({
-          storybookBuildTarget: undefined,
-          storybookTarget: undefined,
-          ngBuildTarget: undefined,
-          nextBuildTarget: 'build',
-          otherBuildTarget: undefined,
-          compiler: undefined,
-        });
-      });
-
       it('should treat the modern angular application builder as the ng build target', () => {
         const result = findStorybookAndBuildTargetsAndCompiler({
           build: { executor: '@angular/build:application' },
@@ -287,29 +294,14 @@ describe('testing utilities', () => {
         expect(result.ngBuildTarget).toEqual('build');
       });
 
-      it('should find correct targets and compiler for the provided web app config', () => {
-        const result = findStorybookAndBuildTargetsAndCompiler(
-          targetVariations.web
-        );
-        expect(result).toEqual({
-          storybookBuildTarget: 'build-storybook',
-          storybookTarget: 'storybook',
-          ngBuildTarget: undefined,
-          nextBuildTarget: 'build',
-          otherBuildTarget: undefined,
-          compiler: undefined,
-        });
-      });
-
       it('should find correct targets and compiler for the provided react app config', () => {
         const result = findStorybookAndBuildTargetsAndCompiler(
           targetVariations.react
         );
         expect(result).toEqual({
-          storybookBuildTarget: 'build-storybook',
-          storybookTarget: 'storybook',
+          storybookBuildTarget: undefined,
+          storybookTarget: undefined,
           ngBuildTarget: undefined,
-          nextBuildTarget: undefined,
           otherBuildTarget: 'build',
           compiler: 'babel',
         });
@@ -323,7 +315,6 @@ describe('testing utilities', () => {
           storybookBuildTarget: 'build-storybook',
           storybookTarget: 'storybook',
           ngBuildTarget: 'build',
-          nextBuildTarget: undefined,
           otherBuildTarget: undefined,
           compiler: undefined,
         });
@@ -337,7 +328,6 @@ describe('testing utilities', () => {
           storybookBuildTarget: undefined,
           storybookTarget: undefined,
           ngBuildTarget: undefined,
-          nextBuildTarget: undefined,
           otherBuildTarget: 'build',
           compiler: undefined,
         });
@@ -351,7 +341,6 @@ describe('testing utilities', () => {
           storybookBuildTarget: undefined,
           storybookTarget: undefined,
           ngBuildTarget: undefined,
-          nextBuildTarget: undefined,
           otherBuildTarget: 'build',
           compiler: 'babel',
         });
@@ -362,25 +351,10 @@ describe('testing utilities', () => {
           targetVariations['react-swc']
         );
         expect(result).toEqual({
-          storybookBuildTarget: 'build-storybook',
-          storybookTarget: 'storybook',
-          ngBuildTarget: undefined,
-          nextBuildTarget: undefined,
-          otherBuildTarget: 'build',
-          compiler: 'swc',
-        });
-      });
-
-      it('should find correct targets and compiler for the provided Next.js app config with swc', () => {
-        const result = findStorybookAndBuildTargetsAndCompiler(
-          targetVariations['nextapp-swc']
-        );
-        expect(result).toEqual({
           storybookBuildTarget: undefined,
           storybookTarget: undefined,
           ngBuildTarget: undefined,
-          nextBuildTarget: 'build',
-          otherBuildTarget: undefined,
+          otherBuildTarget: 'build',
           compiler: 'swc',
         });
       });
@@ -393,7 +367,6 @@ describe('testing utilities', () => {
           storybookBuildTarget: undefined,
           storybookTarget: undefined,
           ngBuildTarget: undefined,
-          nextBuildTarget: undefined,
           otherBuildTarget: 'build',
           compiler: 'swc',
         });

@@ -1,9 +1,10 @@
 {
   "executors": {
-    "cypress": {
-      "implementation": "./dist/src/executors/cypress/cypress.impl",
-      "schema": "./dist/src/executors/cypress/schema.json",
-      "description": "Run Cypress E2E tests."
+    "install-binary": {
+      "implementation": "./dist/src/executors/install-binary/install-binary.impl",
+      "schema": "./dist/src/executors/install-binary/schema.json",
+      "description": "Install the Cypress binary.",
+      "hidden": true
     }
   }
 }

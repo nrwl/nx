@@ -2,8 +2,13 @@ import type { Tree } from '@nx/devkit';
 import { logger, readProjectConfiguration, stripIndents } from '@nx/devkit';
 import { ensureTypescript } from '@nx/js/internal';
 import type { StringLiteral } from 'typescript';
-import { locateLibraryEntryPointFromDirectory } from '../../utils/entry-point';
+import {
+  locateLibraryBuilderEntryPoint,
+  locateLibraryEntryPointFromDirectory,
+  locateSecondaryNgPackageEntryPoint,
+} from '../../utils/entry-point';
 import { getRelativeImportToFile } from '../../utils/path';
+import { usesLibraryBuilder } from '../../utils/project';
 import type { NormalizedSchema } from '../schema';
 import { findModuleFromOptions } from './module';
 
@@ -24,12 +29,17 @@ export function exportComponentInEntryPoint(
     return;
   }
 
-  const entryPointPath = locateLibraryEntryPointFromDirectory(
-    tree,
-    schema.directory,
-    root,
-    schema.projectSourceRoot
-  );
+  // A library using the library builder can still have ng-packagr secondary
+  // entry points, which another target builds.
+  const entryPointPath = usesLibraryBuilder(tree, schema.projectName)
+    ? (locateSecondaryNgPackageEntryPoint(tree, schema.directory, root) ??
+      locateLibraryBuilderEntryPoint(tree, schema.directory, root))
+    : locateLibraryEntryPointFromDirectory(
+        tree,
+        schema.directory,
+        root,
+        schema.projectSourceRoot as string
+      );
   if (!entryPointPath) {
     logger.warn(
       `Unable to determine whether the component should be exported in the library entry point file. ` +
@@ -82,11 +92,11 @@ function shouldExportInEntryPoint(
   }
 
   ensureTypescript();
-  const { ast, query } = require('@phenomnomnominal/tsquery');
+  const { tsquery } = require('@nx/devkit/internal');
   const moduleImportPath = getRelativeImportToFile(entryPoint, modulePath);
   const entryPointContent = tree.read(entryPoint, 'utf-8');
-  const entryPointAst = ast(entryPointContent);
-  const moduleExport = query(
+  const entryPointAst = tsquery.ast(entryPointContent);
+  const moduleExport = tsquery.query(
     entryPointAst,
     `ExportDeclaration StringLiteral[value='${moduleImportPath}']`
   )[0] as StringLiteral;

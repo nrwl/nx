@@ -20,17 +20,20 @@ use crate::native::workspace::ignored_index::{
 };
 
 #[napi(object)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TaskOutputs {
     pub outputs: Vec<String>,
     pub hash: String,
     /// Every output file the cache just wrote or restored, which it passes
     /// only when that is all of them. Recorded as given, without reading the
     /// disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<OutputFile>>,
 }
 
 /// A workspace-relative file with the stamp it was left with.
 #[napi(object)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OutputFile {
     pub path: String,
     /// `<mtime nanos>:<size>`, a string because the nanoseconds do not fit a
@@ -101,7 +104,7 @@ fn tracked_dir(root: &Path, output: &str) -> String {
 /// index's listing.
 fn files_from_index(root: &Path, index: &IgnoredIndex, outputs: &[String]) -> Option<Vec<String>> {
     output_files_via(root, outputs.to_vec(), &|dir| {
-        index.files_under(root, dir, true, &|_| true)
+        index.files_under(root, dir, true, &|_| true, &[])
     })
     .ok()
 }

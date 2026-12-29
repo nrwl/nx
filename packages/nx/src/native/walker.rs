@@ -8,7 +8,9 @@ use parking_lot::Mutex;
 
 use crate::native::glob::{NxGlobSet, build_glob_set};
 
-use crate::native::utils::{Normalize, get_mod_time, git::parent_gitignore_files};
+use crate::native::utils::{
+    Normalize, get_metadata_key, get_mod_time, git::parent_gitignore_files,
+};
 use walkdir::WalkDir;
 
 #[derive(PartialEq, Debug, Ord, PartialOrd, Eq, Clone)]
@@ -16,6 +18,7 @@ pub struct NxFile {
     pub full_path: String,
     pub normalized_path: String,
     pub mod_time: i64,
+    pub metadata_key: u64,
 }
 
 /// Walks the directory in a single thread and does not ignore any files
@@ -173,6 +176,7 @@ where
             full_path: String::from(dir_entry.path().to_string_lossy()),
             normalized_path: file_path.to_normalized_string(),
             mod_time: get_mod_time(&metadata),
+            metadata_key: get_metadata_key(&metadata),
         })
     })
 }
@@ -232,7 +236,7 @@ fn walk_and_find_ignore_files(
 
             if dir_entry.file_type().is_some_and(|d| d.is_dir()) {
                 if collect_ignore_files && let Ok(dir) = dir_entry.path().strip_prefix(directory) {
-                    for name in [".gitignore", ".nxignore"] {
+                    for name in IGNORE_FILE_NAMES {
                         if dir_entry.path().join(name).is_file() {
                             ignore_files.lock().push(dir.join(name));
                         }
@@ -258,6 +262,7 @@ fn walk_and_find_ignore_files(
                 full_path: String::from(dir_entry.path().to_string_lossy()),
                 normalized_path: file_path.to_normalized_string(),
                 mod_time: get_mod_time(&metadata),
+                metadata_key: get_metadata_key(&metadata),
             })
             .ok();
 
@@ -278,13 +283,16 @@ fn is_hashable_file(file_type: &std::fs::FileType) -> bool {
     file_type.is_file() || file_type.is_symlink()
 }
 
-/// Files vite and vitest write and remove while they load a config. The
-/// watch never reports them, so a walk that feeds a hash skips them too.
+/// Files tools write and remove moments later. Vite and vitest write them
+/// while loading a config, and pnpm 12 writes `_tmp_<pid>_<hex>` on every
+/// command while it probes where to put its store. The watch never reports
+/// them, so a walk that feeds a hash skips them too.
 pub(crate) const TRANSIENT_FILE_GLOBS: &[&str] = &[
     "vitest.config.ts.timestamp*.mjs",
     "vite.config.ts.timestamp*.mjs",
     "vitest.config.mts.timestamp*.mjs",
     "vite.config.mts.timestamp*.mjs",
+    "_tmp_*_*",
 ];
 
 /// Directories the walker and the watcher never enter.
@@ -310,20 +318,25 @@ pub fn get_hardcoded_ignore_patterns() -> Vec<String> {
         .collect()
 }
 
+/// The per-directory files a walk reads ignore rules from.
+pub(crate) const IGNORE_FILE_NAMES: [&str; 2] = [".gitignore", ".nxignore"];
+
 pub(crate) fn create_walker<P>(directory: P, use_ignores: bool) -> WalkBuilder
 where
     P: AsRef<Path>,
 {
-    create_walker_vetoing(directory, use_ignores, None)
+    create_walker_vetoing(directory, use_ignores, None, Vec::new())
 }
 
-/// `create_walker` with `extra` vetoed on top of the hardcoded ignores. The
-/// ignore crate keeps one filter predicate, so a caller that needs more has
-/// to have them composed here rather than add its own.
+/// `create_walker` with `extra` and the `skip` directories (absolute) vetoed
+/// on top of the hardcoded ignores. The ignore crate keeps one filter
+/// predicate, so a caller that needs more has to have them composed here
+/// rather than add its own.
 pub(crate) fn create_walker_vetoing<P>(
     directory: P,
     use_ignores: bool,
     extra: Option<Arc<NxGlobSet>>,
+    skip: Vec<PathBuf>,
 ) -> WalkBuilder
 where
     P: AsRef<Path>,
@@ -368,6 +381,7 @@ where
             && extra
                 .as_ref()
                 .is_none_or(|set| !set.is_match(path.as_ref()))
+            && !skip.iter().any(|dir| entry.path() == dir)
     });
     walker
 }
@@ -376,6 +390,16 @@ where
 // Reading a directory's files, for the hashers and for the ignored index.
 // Both want the same thing: every file under a directory, workspace-relative.
 // ---------------------------------------------------------------------------
+
+/// The absolute `dirs` inside the workspace, named as a walk lists them, for
+/// a walk to skip. One outside it, or the root itself, is dropped.
+pub(crate) fn skippable_dirs(workspace_root: &Path, dirs: &[String]) -> Vec<String> {
+    dirs.iter()
+        .filter_map(|dir| disk_relative_path(workspace_root, Path::new(dir)))
+        .map(|(dir, _)| dir.trim_end_matches('/').to_string())
+        .filter(|dir| !dir.is_empty() && is_normalized_disk_root(dir))
+        .collect()
+}
 
 /// The transient files the watch never reports. The hardcoded directories
 /// come from `create_walker`, which vetoes them for every walk.
@@ -393,50 +417,89 @@ fn transient_skips() -> Result<Arc<NxGlobSet>> {
         .context("the transient-file globs always build")
 }
 
-/// Files under `start`, workspace-relative, with the stamp read on the way
-/// for anything the context does not vouch for. The walker skips what it
-/// skips for every walk, but never the root it is given, so a glob rooted at
-/// `node_modules` reads it. A linked file is read where it points; a linked
-/// directory is not entered.
-pub(crate) fn walk_files(
-    start: &Path,
-    workspace_root: &Path,
-    accept: PathPredicate,
-) -> Result<Vec<String>> {
-    let relative_of = |path: &Path| -> Option<String> {
-        Some(
-            path.strip_prefix(workspace_root)
-                .ok()?
-                .to_string_lossy()
-                .replace('\\', "/"),
-        )
-    };
-    let visit = |path: &Path, file_type: std::fs::FileType| -> Option<String> {
-        let relative = relative_of(path)?;
-        if file_type.is_symlink() {
-            // Read where a linked file points, but never enter a linked
-            // directory.
-            let target = std::fs::metadata(path).ok()?;
-            if target.is_dir() || !accept(&relative) {
-                return None;
-            }
-            return Some(relative);
-        }
-        if !file_type.is_file() || !accept(&relative) {
-            return None;
-        }
-        Some(relative)
-    };
+pub(crate) struct DiskWalkIgnores {
+    hardcoded: Arc<NxGlobSet>,
+    transient: Arc<NxGlobSet>,
+}
 
+impl DiskWalkIgnores {
+    pub(crate) fn new() -> Result<Self> {
+        Ok(Self {
+            hardcoded: build_glob_set(HARDCODED_IGNORE_PATTERNS)?,
+            transient: transient_skips()?,
+        })
+    }
+
+    pub(crate) fn skips(&self, path: &Path) -> bool {
+        self.hardcoded.is_match(path) || self.transient.is_match(path)
+    }
+}
+
+/// Whether a walk root can be used as a slash-separated index prefix.
+/// Other spellings, such as a dot segment, can change the paths a walk emits.
+pub(crate) fn is_normalized_disk_root(root: &str) -> bool {
+    root.is_empty()
+        || (!root.contains('\\')
+            && !(cfg!(windows) && root.contains(':'))
+            && root.split('/').all(|part| !matches!(part, "" | "." | "..")))
+}
+
+/// The name a disk walk lists `path` under: workspace-relative, lossy UTF-8,
+/// with `\` read as `/`. The flag says whether the name rejoins to this
+/// entry, which a non-UTF-8 byte or, on Unix, a raw `\` prevents.
+pub(crate) fn disk_relative_path<'a>(
+    workspace_root: &Path,
+    path: &'a Path,
+) -> Option<(std::borrow::Cow<'a, str>, bool)> {
+    let relative = path.strip_prefix(workspace_root).ok()?.to_string_lossy();
+    let exact = matches!(relative, std::borrow::Cow::Borrowed(_))
+        && (cfg!(windows) || !relative.contains('\\'));
+    if relative.contains('\\') {
+        Some((relative.replace('\\', "/").into(), exact))
+    } else {
+        Some((relative, exact))
+    }
+}
+
+/// A file or directory a disk walk reached, and how far below its start.
+pub(crate) struct DiskEntry<'a> {
+    pub(crate) path: std::borrow::Cow<'a, str>,
+    /// Whether `path` rejoins to `full`, see `disk_relative_path`.
+    pub(crate) exact: bool,
+    pub(crate) full: &'a Path,
+    pub(crate) depth: usize,
+    pub(crate) is_dir: bool,
+}
+
+/// What `visit` makes of each file and directory at or under `starts`, walked
+/// together. The walker skips what it skips for every walk, but never a
+/// start, so a glob rooted at `node_modules` reads it. A linked file is read
+/// where it points; a linked directory is not entered unless it is a start.
+/// Directories in `skip` are not entered.
+pub(crate) fn walk_disk<T: Send>(
+    starts: &[PathBuf],
+    workspace_root: &Path,
+    skip: &[String],
+    threads: usize,
+    visit: impl Fn(DiskEntry<'_>) -> Option<T> + Sync,
+) -> Result<Vec<T>> {
+    let Some((first, rest)) = starts.split_first() else {
+        return Ok(Vec::new());
+    };
     let found = Mutex::new(Vec::new());
-    create_walker_vetoing(start, false, Some(transient_skips()?))
+    let skip = skip.iter().map(|dir| workspace_root.join(dir)).collect();
+    let mut walker = create_walker_vetoing(first, false, Some(transient_skips()?), skip);
+    for start in rest {
+        walker.add(start);
+    }
+    walker
         .follow_links(false)
+        .threads(threads)
         .build_parallel()
         .run(|| {
             Box::new(|entry| {
                 if let Ok(entry) = entry
-                    && let Some(file_type) = entry.file_type()
-                    && let Some(one) = visit(entry.path(), file_type)
+                    && let Some(one) = disk_entry(&entry, workspace_root).and_then(&visit)
                 {
                     found.lock().push(one);
                 }
@@ -446,37 +509,55 @@ pub(crate) fn walk_files(
     Ok(found.into_inner())
 }
 
+fn disk_entry<'a>(entry: &'a ignore::DirEntry, workspace_root: &Path) -> Option<DiskEntry<'a>> {
+    let file_type = entry.file_type()?;
+    let (path, exact) = disk_relative_path(workspace_root, entry.path())?;
+    let is_dir = file_type.is_dir();
+    let is_file = file_type.is_file()
+        || (file_type.is_symlink()
+            && std::fs::metadata(entry.path()).is_ok_and(|target| !target.is_dir()));
+    (is_dir || is_file).then_some(DiskEntry {
+        path,
+        exact,
+        full: entry.path(),
+        depth: entry.depth(),
+        is_dir,
+    })
+}
+
+/// The files under `start` that `accept` admits, as `walk_disk` finds them.
+pub(crate) fn walk_files(
+    start: &Path,
+    workspace_root: &Path,
+    accept: PathPredicate,
+    skip: &[String],
+) -> Result<Vec<String>> {
+    walk_disk(&[start.to_path_buf()], workspace_root, skip, 0, |entry| {
+        (!entry.is_dir && accept(&entry.path)).then(|| entry.path.into_owned())
+    })
+}
+
 /// A question asked about one path: does this glob admit it, does the
 /// workspace context already track it. Borrowed and shared across the walk's
 /// threads, so it is always behind a reference and `Sync`.
 pub(crate) type PathPredicate<'a> = &'a (dyn Fn(&str) -> bool + Sync);
 
 /// The files under `dir` that `accept` admits, workspace-relative, read from
-/// disk. The one implementation of "what does this directory hold"; the
-/// ignored index caches on top of it, and everything else calls it directly.
+/// disk by `walk_disk`'s rules. The ignored index caches on top of it.
 /// A path is read wherever it points, so an entry or a linked file may lead
 /// out of the workspace. `None` when `dir` cannot be read at all. The order
-/// is the walk's, not sorted.
+/// is the walk's, not sorted. Directories in `skip` are not entered.
 pub(crate) fn read_directory(
     workspace_root: &Path,
     dir: &str,
     accept: PathPredicate,
+    skip: &[String],
 ) -> Option<Vec<String>> {
     let start = workspace_root.join(dir);
     if !dunce::canonicalize(&start).ok()?.is_dir() {
         return Some(Vec::new());
     }
-    walk_files(&start, workspace_root, accept).ok()
-}
-
-/// Every file under `dir`, for the index adopting it as a listing. A
-/// directory that does not exist yet is empty rather than missing, so
-/// tracking one before its task writes it is not an error.
-pub(crate) fn seed_walk(workspace_root: &Path, dir: &str) -> Option<Vec<String>> {
-    if std::fs::symlink_metadata(workspace_root.join(dir)).is_err() {
-        return Some(Vec::new());
-    }
-    read_directory(workspace_root, dir, &|_| true)
+    walk_files(&start, workspace_root, accept, skip).ok()
 }
 
 #[cfg(test)]
@@ -487,6 +568,24 @@ mod test {
     use assert_fs::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn only_directories_inside_the_workspace_are_skippable() {
+        let root = std::env::temp_dir().join("w");
+        let inside = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+        let dirs = vec![
+            inside("tmp/nx-cache"),
+            root.to_string_lossy().into_owned(),
+            inside("../x"),
+            inside("a/../b"),
+            std::env::temp_dir()
+                .join("x")
+                .to_string_lossy()
+                .into_owned(),
+            "tmp/relative".into(),
+        ];
+        assert_eq!(skippable_dirs(&root, &dirs), vec!["tmp/nx-cache"]);
+    }
 
     ///
     /// Setup a temporary directory to do testing in
@@ -779,6 +878,19 @@ nested/child-two/
         );
     }
 
+    #[test]
+    fn read_directory_does_not_enter_a_skipped_directory() {
+        let temp = TempDir::new().unwrap();
+        for path in ["pkg/src/a.ts", "pkg/nested/src/b.ts", "pkg/nested-two/c.ts"] {
+            temp.child(path).write_str("x").unwrap();
+        }
+        let mut files =
+            read_directory(temp.path(), "pkg", &|_| true, &["pkg/nested".to_string()]).unwrap();
+        files.sort();
+        // Whole segments only: `nested-two` is not under `nested`.
+        assert_eq!(files, vec!["pkg/nested-two/c.ts", "pkg/src/a.ts"]);
+    }
+
     // The reference semantics the watch filterer's rank-before-depth sort
     // mirrors: the ignore crate keeps the deepest match per class and then
     // prefers the higher class, so a .nxignore wins over a .gitignore that
@@ -808,6 +920,25 @@ nested/child-two/
             "the shallower .nxignore should outrank the deeper .gitignore negation, got: {:?}",
             files
         );
+    }
+
+    #[test]
+    fn skips_transient_tool_files() {
+        let temp = TempDir::new().unwrap();
+        for file in [
+            "keep.ts",
+            "_tmp_notes.txt",
+            "apps/web/vite.config.ts.timestamp-1700000000000-abc.mjs",
+            "_tmp_216074_1a910ab3",
+            "apps/web/_tmp_38717_33967778",
+            "_tmp_38717_3397f260/_tmp_38717_3397f261",
+        ] {
+            temp.child(file).write_str("").unwrap();
+        }
+
+        let mut files = read_directory(temp.path(), "", &|_| true, &[]).unwrap();
+        files.sort();
+        assert_eq!(files, vec!["_tmp_notes.txt", "keep.ts"]);
     }
 
     fn walk_fixture() -> TempDir {

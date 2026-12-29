@@ -2,10 +2,6 @@ use color_eyre::eyre::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::scroll_momentum::ScrollDirection;
-#[cfg(not(test))]
-use napi::threadsafe_function::ThreadsafeFunction;
-#[cfg(not(test))]
-use napi::{Status, bindgen_prelude::Unknown};
 use parking_lot::Mutex;
 use ratatui::layout::{Alignment, Position, Rect, Size};
 use ratatui::style::Modifier;
@@ -379,7 +375,6 @@ impl App {
             tasks,
             initiating_tasks,
             run_mode,
-            _,
             task_count,
             task_status_map,
             task_start_times,
@@ -401,7 +396,6 @@ impl App {
                 state_lock.tasks().to_vec(),
                 state_lock.initiating_tasks().clone(),
                 state_lock.run_mode(),
-                state_lock.pinned_tasks().to_vec(),
                 get_task_count(state_lock.task_graph()),
                 state_lock.get_task_status_map().clone(),
                 state_lock.get_task_start_times().clone(),
@@ -643,10 +637,8 @@ impl App {
         self.dispatch_action(Action::StartCommand(thread_count));
     }
 
-    pub fn start_tasks(&mut self, tasks: Vec<Task>) {
-        // Use TuiCore to record timing and update status
-        // This ensures task_start_times are recorded properly
-        self.core.start_tasks(&tasks);
+    pub fn start_tasks(&mut self, mut tasks: Vec<Task>) {
+        self.core.start_tasks(&mut tasks);
         self.dispatch_action(Action::StartTasks(tasks));
     }
 
@@ -721,13 +713,11 @@ impl App {
         let _ = self.throttle_pty_resize();
     }
 
-    pub fn end_tasks(&mut self, task_results: Vec<TaskResult>) {
+    pub fn end_tasks(&mut self, mut task_results: Vec<TaskResult>) {
         // When tasks finish ensure that pty instances are resized appropriately as they may be actively displaying output when they finish
         let _ = self.throttle_pty_resize();
 
-        // Use TuiCore to record end timing and update status
-        // This ensures task_end_times are recorded properly
-        self.core.end_tasks(&task_results);
+        self.core.end_tasks(&mut task_results);
 
         self.dispatch_action(Action::EndTasks(task_results));
     }
@@ -1341,12 +1331,6 @@ impl App {
                                             // commands mid-typing, matching the pane
                                             // search host.
                                             KeyCode::Char(c) if !is_filter_mode => match c {
-                                                'j' => {
-                                                    self.dispatch_action(Action::NextTask);
-                                                }
-                                                'k' => {
-                                                    self.dispatch_action(Action::PreviousTask);
-                                                }
                                                 '1' => {
                                                     self.toggle_current_task_in_pane(0);
                                                     let _ = self.handle_pty_resize();
@@ -1531,6 +1515,8 @@ impl App {
                 if let Focus::MultipleOutput(pane_idx) = self.focus() {
                     self.terminal_pane_data[pane_idx].refresh_search_if_grown();
                 }
+
+                self.sync_spacebar_pane_arrangement();
 
                 // Derive the status bar's props from canonical state up front,
                 // before entering the draw closure (it takes the state lock).
@@ -1844,17 +1830,14 @@ impl App {
     }
 
     #[cfg(not(test))]
-    pub fn set_done_callback(
-        &mut self,
-        done_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
-    ) {
+    pub fn set_done_callback(&mut self, done_callback: super::tui_state::DoneCallback) {
         self.core.state().lock().set_done_callback(done_callback);
     }
 
     #[cfg(not(test))]
     pub fn set_forced_shutdown_callback(
         &mut self,
-        forced_shutdown_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
+        forced_shutdown_callback: super::tui_state::ForcedShutdownCallback,
     ) {
         self.core
             .state()
@@ -2086,6 +2069,29 @@ impl App {
         let _ = self.throttle_pty_resize();
 
         self.dispatch_action(Action::SetSpacebarMode(spacebar_mode));
+    }
+
+    /// The spacebar pane follows the selection, so a filter that matches no
+    /// tasks leaves nothing to draw. Drop the pane while that filter is active.
+    /// A run waiting for its next task also has no selection, but keeps the pane.
+    fn sync_spacebar_pane_arrangement(&mut self) {
+        if !self.spacebar_mode {
+            return;
+        }
+
+        let filtering = !self.core.state().lock().get_filter_text().is_empty();
+        let filtered_to_nothing =
+            filtering && self.selection_manager.lock().get_total_task_count() == 0;
+        let arrangement = if filtered_to_nothing {
+            PaneArrangement::None
+        } else {
+            PaneArrangement::Single
+        };
+        if self.layout_manager.get_pane_arrangement() != arrangement {
+            self.layout_manager.set_pane_arrangement(arrangement);
+            self.recalculate_layout_areas();
+            let _ = self.throttle_pty_resize();
+        }
     }
 
     fn focus_next(&mut self) {
@@ -2420,9 +2426,18 @@ impl App {
                         .unwrap_or(TaskStatus::NotStarted);
                     if matches!(task_status, TaskStatus::NotStarted | TaskStatus::Skipped) {
                         // Task is pending - handle keys in dependency view
-                        if let Some(dep_state) = &mut self.dependency_view_states[pane_idx]
-                            && let Some(action) = dep_state.handle_key_event(key)
-                        {
+                        let Some(dep_state) = &mut self.dependency_view_states[pane_idx] else {
+                            return Ok(());
+                        };
+                        if key.code == KeyCode::Char('c') {
+                            let message = if copy_to_clipboard(&dep_state.body_text) {
+                                "Output copied"
+                            } else {
+                                "Copy failed"
+                            };
+                            self.terminal_pane_data[pane_idx].status_message =
+                                Some((message.to_string(), std::time::Instant::now()));
+                        } else if let Some(action) = dep_state.handle_key_event(key) {
                             self.dispatch_action(action);
                         }
                         return Ok(());
@@ -3955,10 +3970,6 @@ impl TuiApp for App {
         self.dispatch_action(Action::StartTasks(tasks.to_vec()));
     }
 
-    fn set_task_timing(&mut self, task_id: String, start_time: i64, end_time: i64) {
-        self.dispatch_action(Action::SetTaskTiming(task_id, start_time, end_time));
-    }
-
     fn on_tasks_ended(&mut self, task_results: &[TaskResult]) {
         // Resize PTYs when tasks finish (they may still be displaying output)
         let _ = self.throttle_pty_resize();
@@ -4112,9 +4123,14 @@ mod tests {
     use std::collections::HashMap;
 
     fn create_test_app() -> App {
-        let tasks = vec![Task::new("app1:build", "build").with_project_root("/tmp/app1")];
+        create_test_app_with_tasks(vec![
+            Task::new("app1:build", "build").with_project_root("/tmp/app1"),
+        ])
+    }
+
+    fn create_test_app_with_tasks(tasks: Vec<Task>) -> App {
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -4139,6 +4155,232 @@ mod tests {
         App::with_state(state, TuiMode::FullScreen).unwrap()
     }
 
+    #[test]
+    fn completed_task_timing_survives_mode_switch() {
+        use crate::native::tui::inline_app::InlineApp;
+
+        #[derive(Clone, Copy, Debug)]
+        enum TimingSource {
+            Result,
+            ResultWithoutStart,
+            Streamed,
+        }
+
+        for inline in [false, true] {
+            for (source, durations) in [
+                (TimingSource::Result, ["2.0s", "5.0s"]),
+                (TimingSource::ResultWithoutStart, ["3.0s", "7.0s"]),
+                (TimingSource::Streamed, ["2.0s", "5.0s"]),
+            ] {
+                let mut app = create_test_app_with_tasks(vec![
+                    Task::new("z", "build"),
+                    Task::new("a", "build"),
+                ]);
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                app.register_action_handler(tx.clone()).unwrap();
+                let mut inline_app =
+                    inline.then(|| InlineApp::with_state(app.get_state(), None).unwrap());
+                let active_app: &mut dyn TuiApp = match &mut inline_app {
+                    Some(inline_app) => inline_app,
+                    None => &mut app,
+                };
+                let tasks = ["z", "a"]
+                    .map(|project| {
+                        let mut task = Task::new(project, "build");
+                        task.start_time = Some(1000);
+                        task
+                    })
+                    .to_vec();
+                active_app.start_tasks(tasks);
+                for (project, start, end) in [("z", 2000, 4000), ("a", 3000, 8000)] {
+                    let mut task = Task::new(project, "build");
+                    match source {
+                        TimingSource::Streamed => {
+                            active_app.set_task_timing(task.id.clone(), start, end);
+                        }
+                        TimingSource::Result | TimingSource::ResultWithoutStart => {
+                            if matches!(source, TimingSource::Result) {
+                                task.start_time = Some(start);
+                            }
+                            task.end_time = Some(end);
+                            active_app.end_tasks(vec![TaskResult {
+                                task: task.clone(),
+                                status: String::from("success"),
+                                code: 0,
+                                terminal_output: None,
+                            }]);
+                        }
+                    }
+                    active_app.update_task_status(&task.id, TaskStatus::Success);
+                }
+
+                for finish_stream in [false, true] {
+                    if finish_stream {
+                        if !matches!(source, TimingSource::Streamed) {
+                            break;
+                        }
+                        app.register_action_handler(tx.clone()).unwrap();
+                        let active_app: &mut dyn TuiApp = match &mut inline_app {
+                            Some(inline_app) => inline_app,
+                            None => &mut app,
+                        };
+                        active_app.end_tasks(
+                            ["z", "a"]
+                                .map(|project| TaskResult {
+                                    task: Task::new(project, "build"),
+                                    status: String::from("success"),
+                                    code: 0,
+                                    terminal_output: None,
+                                })
+                                .to_vec(),
+                        );
+                    }
+                    for restore in [false, true] {
+                        if restore || inline {
+                            app = App::with_state(app.get_state(), TuiMode::FullScreen).unwrap();
+                        } else {
+                            while let Ok(action) = rx.try_recv() {
+                                for component in &mut app.components {
+                                    if let Some(action) = component.update(action.clone()).unwrap()
+                                    {
+                                        tx.send(action).unwrap();
+                                    }
+                                }
+                            }
+                        }
+                        let mut terminal =
+                            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 10))
+                                .unwrap();
+                        terminal
+                            .draw(|frame| {
+                                let area = frame.area();
+                                app.components
+                                    .iter_mut()
+                                    .find_map(|c| c.as_any_mut().downcast_mut::<TasksList>())
+                                    .unwrap()
+                                    .draw(frame, area)
+                                    .unwrap();
+                            })
+                            .unwrap();
+                        let output = terminal.backend().to_string();
+                        for (project, duration) in ["z", "a"].into_iter().zip(durations) {
+                            let row = output
+                                .lines()
+                                .find(|line| line.contains(&format!("{project}:build")))
+                                .unwrap();
+                            assert!(
+                                row.trim_matches('"')
+                                    .split_whitespace()
+                                    .any(|value| value == duration),
+                                "{source:?}, inline={inline}, finish_stream={finish_stream}, restore={restore}: expected {duration}:\n{row}"
+                            );
+                        }
+                        assert!(
+                            output.find("z:build").unwrap() < output.find("a:build").unwrap(),
+                            "{source:?}, inline={inline}, finish_stream={finish_stream}, restore={restore}:\n{output}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn started_task_timing_survives_mode_switch() {
+        let mut app =
+            create_test_app_with_tasks(vec![Task::new("z", "build"), Task::new("a", "build")]);
+        let start_time = crate::native::utils::time::current_timestamp_millis() - 10_000;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        for (finished_project, starts, expected) in [
+            (
+                None,
+                vec![("z", start_time), ("a", start_time)],
+                [("a", start_time), ("z", start_time)],
+            ),
+            (
+                None,
+                vec![("a", start_time)],
+                [("a", start_time), ("z", start_time)],
+            ),
+            (
+                None,
+                vec![("a", start_time + 50)],
+                [("z", start_time), ("a", start_time + 50)],
+            ),
+            (
+                Some("z"),
+                vec![("z", start_time + 75)],
+                [("a", start_time + 50), ("z", start_time + 75)],
+            ),
+        ] {
+            app.register_action_handler(tx.clone()).unwrap();
+            if let Some(project) = finished_project {
+                let mut task = Task::new(project, "build");
+                task.start_time = Some(start_time);
+                task.end_time = Some(start_time + 60);
+                TuiApp::end_tasks(
+                    &mut app,
+                    vec![TaskResult {
+                        task,
+                        status: String::from("success"),
+                        code: 0,
+                        terminal_output: None,
+                    }],
+                );
+            }
+            let tasks = starts
+                .into_iter()
+                .map(|(project, time)| {
+                    let mut task = Task::new(project, "build");
+                    task.start_time = Some(time);
+                    task
+                })
+                .collect();
+            TuiApp::start_tasks(&mut app, tasks);
+            while let Ok(action) = rx.try_recv() {
+                for component in &mut app.components {
+                    if let Some(action) = component.update(action.clone()).unwrap() {
+                        tx.send(action).unwrap();
+                    }
+                }
+            }
+
+            for restore in [false, true] {
+                if restore {
+                    app = App::with_state(app.get_state(), TuiMode::FullScreen).unwrap();
+                }
+                for (project, time) in expected {
+                    assert_eq!(
+                        app.get_task_timing(&format!("{project}:build")),
+                        (Some(time), None),
+                        "timing for {project} after restore={restore}"
+                    );
+                }
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 10)).unwrap();
+                terminal
+                    .draw(|frame| {
+                        let area = frame.area();
+                        app.components
+                            .iter_mut()
+                            .find_map(|c| c.as_any_mut().downcast_mut::<TasksList>())
+                            .unwrap()
+                            .draw(frame, area)
+                            .unwrap();
+                    })
+                    .unwrap();
+                let output = terminal.backend().to_string();
+                let first = format!("{}:build", expected[0].0);
+                let second = format!("{}:build", expected[1].0);
+                assert!(
+                    output.find(&first).unwrap() < output.find(&second).unwrap(),
+                    "{first} must precede {second} after restore={restore}:\n{output}"
+                );
+            }
+        }
+    }
+
     /// Clicks on the cloud link resolve through `link_at`, which chains the
     /// status bar's registry after the component registries.
     #[test]
@@ -4154,6 +4396,41 @@ mod tests {
             Some("https://nx.app/runs/abc".to_string())
         );
         assert_eq!(app.link_at(5, 29), None);
+    }
+
+    #[test]
+    fn test_spacebar_pane_hidden_while_filter_matches_nothing() {
+        fn tasks_list(app: &mut App) -> &mut TasksList {
+            app.components
+                .iter_mut()
+                .find_map(|c| c.as_any_mut().downcast_mut::<TasksList>())
+                .unwrap()
+        }
+
+        let mut app = create_test_app();
+        app.frame_area = Some(Rect::new(0, 0, 200, 40));
+        tasks_list(&mut app).apply_filter();
+        app.selection_manager.lock().select_task("app1:build");
+        app.toggle_output_visibility()
+            .expect("app1:build is selected");
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
+
+        // Between tasks the selection is empty, but the pane stays.
+        app.selection_manager.lock().await_next_allocation();
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
+
+        tasks_list(&mut app).enter_filter_mode();
+        tasks_list(&mut app).add_filter_char('z');
+        app.sync_spacebar_pane_arrangement();
+        let layout = app.layout_areas.as_ref().unwrap();
+        assert!(layout.terminal_panes.is_empty());
+        assert_eq!(layout.task_list.unwrap().width, 200);
+
+        tasks_list(&mut app).clear_filter();
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
     }
 
     /// A press on the status bar arms a text selection over the bar so a drag
@@ -4731,6 +5008,7 @@ mod tests {
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
             selection_area: None,
+            body_text: String::new(),
         });
         app.mouse_regions = vec![MouseRegion {
             rect: Rect::new(20, 0, 40, 8),

@@ -14,6 +14,7 @@ function buildContext(overrides: Partial<RunbookContext> = {}): RunbookContext {
     createCommits: true,
     validate: true,
     finalValidation: true,
+    singleMigration: false,
     ...overrides,
   };
 }
@@ -158,6 +159,22 @@ describe('renderRunbook', () => {
     );
   });
 
+  it('points a single run at the handoff summary instead of the issue ledger, and says to re-run rather than resume', () => {
+    const runbook = renderRunbook(
+      buildContext({ singleMigration: true, finalValidation: false })
+    );
+
+    expect(runbook).toContain(
+      "Nx prints the handoff's `summary` when the run ends"
+    );
+    expect(runbook).not.toMatch(/Reporting issues|recorded issues|run\s+issue/);
+    expect(runbook).not.toContain('An `existing-run` action');
+    expect(runbook).toContain(
+      'same `nx migrate --run-migration` command again afterwards'
+    );
+    expect(runbook).not.toContain('resume the run');
+  });
+
   it('carries the issue-reporting contract: shapes, mapping vocabulary, and update scoping', () => {
     const runbook = renderRunbook(buildContext());
 
@@ -186,9 +203,13 @@ describe('renderRunbook', () => {
     const runbook = renderRunbook(buildContext());
 
     expect(runbook).toContain(
-      'Claude Code: session permission grants propagate'
+      'Claude Code and Grok Build: session permission grants propagate'
     );
     expect(runbook).toContain('Codex: subagents inherit the live sandbox');
+    expect(runbook).toContain(
+      "Copilot CLI and Antigravity CLI: subagents get this session's permission"
+    );
+    expect(runbook).toContain('subagent not to run any `nx migrate` command');
     // Run-scoped, not a wildcard: a grant configured from this line must not
     // reach another run's handoffs.
     expect(runbook).toContain('.nx/migrate-runs/run-1/handoffs/**');

@@ -13,7 +13,8 @@ import { Linter, LinterType } from '../../utils/lint';
 import { generateWorkspaceFiles } from './generate-workspace-files';
 import { addPresetDependencies, generatePreset } from './generate-preset';
 import { execSync } from 'child_process';
-import { Agent } from '@nx/devkit/internal';
+import { acknowledgeDeclaredBuildScripts, Agent } from '@nx/devkit/internal';
+import { getNpmPackageVersion } from '../utils/get-npm-package-version';
 
 interface Schema {
   directory: string;
@@ -55,9 +56,9 @@ interface Schema {
 }
 
 export interface NormalizedSchema extends Schema {
-  presetVersion?: string;
+  presetVersion?: string | null;
   isCustomPreset: boolean;
-  nxCloudToken?: string;
+  nxCloudToken?: string | null;
   workspaceGlobs?: string[];
   aiAgents?: Agent[];
 }
@@ -72,6 +73,17 @@ export async function newGenerator(tree: Tree, opts: Schema) {
   options.nxCloudToken = token;
 
   addPresetDependencies(tree, options, presetDependencies);
+  if (options.isCustomPreset && options.presetVersion) {
+    // The preset generator only runs after the install below, so the
+    // decisions it declares for its dependency tree are recorded here.
+    await acknowledgeDeclaredBuildScripts(
+      tree,
+      options.packageManager as PackageManager,
+      options.preset,
+      options.presetVersion,
+      options.directory
+    );
+  }
 
   await formatFiles(tree);
 
@@ -82,7 +94,7 @@ export async function newGenerator(tree: Tree, opts: Schema) {
       );
       if (pmc.preInstall) {
         execSync(pmc.preInstall, {
-          cwd: joinPathFragments(tree.root, options.directory),
+          cwd: join(tree.root, options.directory),
           stdio:
             process.env.NX_GENERATE_QUIET === 'true' ? 'ignore' : 'inherit',
           windowsHide: true,
@@ -199,6 +211,11 @@ function normalizeOptions(options: Schema): NormalizedSchema {
   normalized.isCustomPreset = !Object.values(Preset).includes(
     options.preset as any
   );
+  if (normalized.isCustomPreset) {
+    normalized.presetVersion =
+      process.env['NX_E2E_PRESET_VERSION'] ??
+      getNpmPackageVersion(normalized.preset, normalized.presetVersion);
+  }
 
   return normalized as NormalizedSchema;
 }

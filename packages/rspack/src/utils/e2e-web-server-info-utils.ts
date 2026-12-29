@@ -8,12 +8,11 @@ export async function getRspackE2EWebServerInfo(
   tree: Tree,
   projectName: string,
   configFilePath: string,
-  isPluginBeingAdded: boolean,
   e2ePortOverride?: number
 ) {
   const nxJson = readNxJson(tree);
   let e2ePort = e2ePortOverride ?? 4200;
-  const servePort = readTargetDefaultsForTarget('serve', nxJson.targetDefaults)
+  const servePort = readTargetDefaultsForTarget('serve', nxJson?.targetDefaults)
     ?.options?.port;
 
   // targetDefaults is a workspace-wide fallback, so it fills in only when the caller
@@ -39,7 +38,6 @@ export async function getRspackE2EWebServerInfo(
       defaultE2ECiBaseUrl: `http://localhost:${e2ePort}`,
       defaultE2EPort: e2ePort,
       e2EPortIsExplicit: e2ePortOverride != null,
-    },
-    isPluginBeingAdded
+    }
   );
 }

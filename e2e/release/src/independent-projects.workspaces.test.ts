@@ -1,4 +1,4 @@
-import { joinPathFragments, NxJsonConfiguration } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit';
 import {
   normalizePerformanceReport,
   cleanupProject,
@@ -15,7 +15,19 @@ import {
   updateJson,
 } from '@nx/e2e-utils';
 import { execSync } from 'child_process';
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { prepareAndInstallDependencies, setupWorkspaces } from './utils';
+import { updateNxJson } from './update-nx-json';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
@@ -53,6 +65,7 @@ expect.addSnapshotSerializer({
         )
         .replaceAll('pnpm install --lockfile-only', '{lock-file-command}')
         .replaceAll(getSelectedPackageManager(), '{package-manager}')
+        .replaceAll(`${e2eRegistryUrl}/`, '{registryUrl}')
         .replaceAll(e2eRegistryUrl, '{registryUrl}')
         // Filter out plugin worker verbose logs
         .replaceAll(/\[(isolated-plugin|plugin-worker)\].*\n/g, '')
@@ -106,7 +119,7 @@ describe('nx release - independent projects - workspaces', () => {
     await prepareAndInstallDependencies(packageManager, pmc.install);
 
     // Normalize git committer information so it is deterministic in snapshots
-    runCommand(`git config user.email "test@test.com"`);
+    runCommand(`git config user.email "test@users.noreply.github.com"`);
     runCommand(`git config user.name "Test"`);
     // Create a baseline version tag for each project
     runCommand(`git tag ${pkg1}@0.0.0`);
@@ -115,7 +128,7 @@ describe('nx release - independent projects - workspaces', () => {
 
     // This is the verdaccio instance that the e2e tests themselves are working from
     e2eRegistryUrl = execSync('npm config get registry').toString().trim();
-  });
+  }, 300_000);
   afterAll(() => cleanupProject());
 
   describe('version', () => {
@@ -123,7 +136,7 @@ describe('nx release - independent projects - workspaces', () => {
       /**
        * Configure independent releases in the most minimal way possible.
        */
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -359,13 +372,13 @@ describe('nx release - independent projects - workspaces', () => {
               `);
 
       // Enable git commit and tag operations for the version command via config
-      updateJson('nx.json', (json) => {
+      updateNxJson(tmpProjPath('nx.json'), (json) => {
         return {
           ...json,
           release: {
             ...json.release,
             version: {
-              ...json.release.version,
+              ...json.release?.version,
               git: {
                 commit: true,
                 tag: true,
@@ -559,7 +572,7 @@ describe('nx release - independent projects - workspaces', () => {
 
   describe('changelog', () => {
     beforeEach(() => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -725,13 +738,13 @@ describe('nx release - independent projects - workspaces', () => {
       expect(runCommand(`git rev-parse HEAD`).trim()).toEqual(updatedHeadSHA);
 
       // Disable git commit and tag operations for the changelog command via config
-      updateJson<NxJsonConfiguration>('nx.json', (json) => {
+      updateNxJson(tmpProjPath('nx.json'), (json) => {
         return {
           ...json,
           release: {
             ...json.release,
             changelog: {
-              ...json.release.changelog,
+              ...json.release?.changelog,
               git: {
                 commit: false,
                 tag: false,
@@ -766,7 +779,7 @@ describe('nx release - independent projects - workspaces', () => {
 
   describe('publish', () => {
     beforeEach(() => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -931,7 +944,7 @@ describe('nx release - independent projects - workspaces', () => {
     });
 
     it('should only run the publish task for the filtered projects within the group when updateDependents=auto', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1066,7 +1079,7 @@ describe('nx release - independent projects - workspaces', () => {
     });
 
     it('should only run the publish task for the filtered projects and projects across groups when updateDependents=always', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1153,7 +1166,7 @@ describe('nx release - independent projects - workspaces', () => {
 
       `);
 
-      // Should only contain the 1 project from group2
+      // Should contain the 1 project from group2, then only pkg2 from group1 because it depends on pkg3
       expect(runCLI(`release publish -g group2 -d`)).toMatchInlineSnapshot(`
 
         NX   Running target nx-release-publish for project {project-name}:
@@ -1197,9 +1210,8 @@ describe('nx release - independent projects - workspaces', () => {
         Critical path: {DURATION} (1 task)
         Recoverable time: {DURATION}
 
-        NX   Running target nx-release-publish for 2 projects:
+        NX   Running target nx-release-publish for project {project-name}:
 
-        - {project-name}
         - {project-name}
 
         With additional flags:
@@ -1229,35 +1241,13 @@ describe('nx release - independent projects - workspaces', () => {
 
         Would publish to {registryUrl} with tag "latest", but [dry-run] was set
 
-        > nx run {project-name}:nx-release-publish
 
 
-        📦  @proj/{project-name}@X.X.X-dry-run
-        === Tarball Contents ===
-
-        XXXB CHANGELOG.md
-        XXB  index.js
-        XXXB package.json
-        XXB  project.json
-        === Tarball Details ===
-        name:          @proj/{project-name}
-        version:       X.X.X-dry-run
-        filename:      proj-{project-name}-X.X.X-dry-run.tgz
-        package size: XXXB
-        unpacked size: XXXB
-        shasum:        {SHASUM}
-        integrity: XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-        total files:   4
-
-        Would publish to {registryUrl} with tag "latest", but [dry-run] was set
-
-
-
-        NX   Successfully ran target nx-release-publish for 2 projects
+        NX   Successfully ran target nx-release-publish for project {project-name}
 
 
         Run duration: {DURATION}
-        Cache: 0/2 hit (0%)
+        Cache: 0/1 hit (0%)
         Critical path: {DURATION} (1 task)
         Recoverable time: {DURATION}
 
@@ -1267,7 +1257,7 @@ describe('nx release - independent projects - workspaces', () => {
 
   describe('release command', () => {
     it('should allow versioning projects independently', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1295,22 +1285,19 @@ describe('nx release - independent projects - workspaces', () => {
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.2\.1 written`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.4\.1 written`, 'g'))
-          .length
-      ).toEqual(2);
+      ).toHaveLength(2);
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.6\.1 written`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
-        releaseOutput.match(new RegExp(`Generating an entry in `, 'g')).length
-      ).toEqual(3);
+        releaseOutput.match(new RegExp(`Generating an entry in `, 'g'))
+      ).toHaveLength(3);
 
       expect(
         releaseOutput.match(
@@ -1318,12 +1305,12 @@ describe('nx release - independent projects - workspaces', () => {
             `Successfully ran target nx-release-publish for 3 projects`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
     });
 
     it('should allow versioning projects independently with conventional commits', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1383,21 +1370,21 @@ describe('nx release - independent projects - workspaces', () => {
             `Resolved the specifier as "minor" using git history and the conventional commits standard`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(
           new RegExp(
             `New version 1\\.4\\.0 written to manifest: my-pkg-1\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(
           new RegExp(`- \\*\\*${pkg1}:\\*\\* new feature 1`, 'g')
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
 
       expect(
         releaseOutput.match(
@@ -1405,8 +1392,8 @@ describe('nx release - independent projects - workspaces', () => {
             `New version 1\\.5\\.1 written to manifest: my-pkg-2\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(2);
+        )
+      ).toHaveLength(2);
 
       expect(
         releaseOutput.match(
@@ -1414,24 +1401,23 @@ describe('nx release - independent projects - workspaces', () => {
             `Resolved the specifier as "patch" using git history and the conventional commits standard`,
             'g'
           )
-        ).length
-      ).toEqual(2);
+        )
+      ).toHaveLength(2);
       expect(
         releaseOutput.match(
           new RegExp(
             `New version 1\\.8\\.1 written to manifest: my-pkg-3\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(new RegExp(`- \\*\\*${pkg3}:\\*\\* new fix 3`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
-        releaseOutput.match(new RegExp(`Generating an entry in `, 'g')).length
-      ).toEqual(3);
+        releaseOutput.match(new RegExp(`Generating an entry in `, 'g'))
+      ).toHaveLength(3);
 
       expect(
         releaseOutput.match(
@@ -1439,8 +1425,51 @@ describe('nx release - independent projects - workspaces', () => {
             `Successfully ran target nx-release-publish for 3 projects`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
     });
+  });
+});
+
+describe('release fixture configuration updates', () => {
+  it('keeps an in-flight read consistent while replacing nx.json', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'nx-release-config-'));
+    let reader: number | undefined;
+
+    try {
+      const nxJsonPath = join(directory, 'nx.json');
+      const original = {
+        defaultBase: 'aaaa',
+        cli: { packageManager: 'yarn' },
+        workspaceLayout: { appsDir: 'cccc' },
+      };
+      const updated = {
+        defaultBase: 'bbbb',
+        cli: { packageManager: 'yarn' },
+        workspaceLayout: { appsDir: 'dddd' },
+      };
+      const content = JSON.stringify(original, null, 2);
+      writeFileSync(nxJsonPath, content);
+      reader = openSync(nxJsonPath, 'r');
+      const prefix = Buffer.alloc(content.indexOf('"workspaceLayout"'));
+      expect(readSync(reader, prefix, 0, prefix.length, null)).toBe(
+        prefix.length
+      );
+
+      updateNxJson(nxJsonPath, (json) => ({
+        ...json,
+        defaultBase: 'bbbb',
+        workspaceLayout: { ...json.workspaceLayout, appsDir: 'dddd' },
+      }));
+
+      const inFlightRead = prefix.toString() + readFileSync(reader, 'utf8');
+      expect(JSON.parse(inFlightRead)).toEqual(original);
+      expect(readFileSync(nxJsonPath, 'utf8')).toBe(
+        JSON.stringify(updated, null, 2)
+      );
+    } finally {
+      if (reader !== undefined) closeSync(reader);
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

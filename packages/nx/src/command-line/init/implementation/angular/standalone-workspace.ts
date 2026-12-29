@@ -17,6 +17,7 @@ import {
   addVsCodeRecommendedExtensions,
   createNxJsonFile,
   upsertTargetDefaultEntry,
+  writePackageJson,
 } from '../utils';
 import type {
   AngularJsonConfig,
@@ -35,21 +36,17 @@ export async function setupStandaloneWorkspace(
   const workspaceCapabilities = getWorkspaceCapabilities(angularJson.projects);
   createNxJson(
     repoRoot,
-    angularJson,
     cacheableOperations,
     workspaceCapabilities,
     workspaceTargets
   );
-  addVsCodeRecommendedExtensions(
-    repoRoot,
-    [
-      'nrwl.angular-console',
-      'angular.ng-template',
-      workspaceCapabilities.eslintProjectConfigFile
-        ? 'dbaeumer.vscode-eslint'
-        : undefined,
-    ].filter(Boolean)
-  );
+  addVsCodeRecommendedExtensions(repoRoot, [
+    'nrwl.angular-console',
+    'angular.ng-template',
+    ...(workspaceCapabilities.eslintProjectConfigFile
+      ? ['dbaeumer.vscode-eslint']
+      : []),
+  ]);
   replaceNgWithNxInPackageJsonScripts(repoRoot);
 
   // convert workspace config format to standalone project configs
@@ -76,7 +73,6 @@ export async function setupStandaloneWorkspace(
 
 function createNxJson(
   repoRoot: string,
-  angularJson: AngularJsonConfig,
   cacheableOperations: string[],
   {
     eslintProjectConfigFile,
@@ -97,8 +93,8 @@ function createNxJson(
         ? [
             '!{projectRoot}/tsconfig.spec.json',
             '!{projectRoot}/**/*.spec.[jt]s',
-            karmaProjectConfigFile ? '!{projectRoot}/karma.conf.js' : undefined,
-          ].filter(Boolean)
+            ...(karmaProjectConfigFile ? ['!{projectRoot}/karma.conf.js'] : []),
+          ]
         : []),
       ...(eslintProjectConfigFile
         ? ['!{projectRoot}/.eslintrc.json', '!{projectRoot}/eslint.config.cjs']
@@ -170,7 +166,12 @@ function updateProjectOutputs(
         target.options.outputPath = posix.join('dist', projectName);
         target.outputs = ['{options.outputPath}'];
       }
+    } else if (target.executor === '@angular/build:library') {
+      target.options ??= {};
+      target.options.outputPath ??= posix.join('dist', projectName);
+      target.outputs = ['{options.outputPath}'];
     } else if (
+      target.executor !== undefined &&
       [
         '@angular-devkit/build-angular:browser-esbuild',
         '@angular-devkit/build-angular:browser',
@@ -275,13 +276,12 @@ function projectHasEslintConfig(
 function replaceNgWithNxInPackageJsonScripts(repoRoot: string): void {
   const packageJsonPath = join(repoRoot, 'package.json');
   const packageJson = readJsonFile<PackageJson>(packageJsonPath);
-  packageJson.scripts ??= {};
-  Object.keys(packageJson.scripts).forEach((script) => {
-    packageJson.scripts[script] = packageJson.scripts[script]
+  const scripts = (packageJson.scripts ??= {});
+  Object.keys(scripts).forEach((script) => {
+    scripts[script] = scripts[script]
       .replace(/^nx$/, 'nx')
       .replace(/^ng /, 'nx ')
       .replace(/ ng /g, ' nx ');
   });
-  writeJsonFile(packageJsonPath, packageJson);
-  recordInitWrite(packageJsonPath);
+  writePackageJson(packageJsonPath, packageJson);
 }

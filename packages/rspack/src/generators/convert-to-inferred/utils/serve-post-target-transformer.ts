@@ -1,24 +1,34 @@
 import {
+  ensureTypescript,
+  printNodeUpdate,
   processTargetOutputs,
   toProjectRelativePath,
+  tsquery,
+  type TypescriptAst,
 } from '@nx/devkit/internal';
 import {
   parseTargetString,
-  readJson,
-  readTargetOptions,
-  type ExecutorContext,
-  type ProjectsConfigurations,
   type TargetConfiguration,
   type Tree,
 } from '@nx/devkit';
-import { ast, query } from '@phenomnomnominal/tsquery';
 import { basename, resolve } from 'path';
-import * as ts from 'typescript';
+import type {
+  ObjectLiteralExpression,
+  PropertyAssignment,
+  SourceFile,
+  VariableStatement,
+} from 'typescript';
 import type { RspackOptionsNormalized } from '@rspack/core';
 import { buildServePath } from '../../../executors/dev-server/lib/serve-path';
 import type { DevServerExecutorSchema as DevServerExecutorOptions } from '../../../executors/dev-server/schema';
-import { toPropertyAssignment } from './ast';
+import {
+  hasMigratedConfigValues,
+  toPropertyAssignment,
+  toPropertyName,
+} from './ast';
 import type { MigrationContext, TransformerContext } from './types';
+
+let ts: TypescriptAst;
 
 export function servePostTargetTransformerFactory(
   migrationContext: MigrationContext
@@ -36,7 +46,6 @@ export function servePostTargetTransformerFactory(
     };
 
     const { devServerOptions, rspackConfigPath } = await processOptions(
-      tree,
       target,
       context
     );
@@ -54,9 +63,8 @@ export function servePostTargetTransformerFactory(
   };
 }
 
-type RspackConfigDevServerOptions = Exclude<
-  RspackOptionsNormalized['devServer'],
-  false
+type RspackConfigDevServerOptions = NonNullable<
+  Exclude<RspackOptionsNormalized['devServer'], false>
 >;
 type ExtractedOptions = {
   default: RspackConfigDevServerOptions;
@@ -64,37 +72,45 @@ type ExtractedOptions = {
 };
 
 async function processOptions(
-  tree: Tree,
   target: TargetConfiguration<DevServerExecutorOptions>,
   context: TransformerContext
 ): Promise<{
   devServerOptions: ExtractedOptions;
   rspackConfigPath: string;
 }> {
-  const executorContext = {
-    cwd: process.cwd(),
-    nxJsonConfiguration: readJson(tree, 'nx.json'),
-    projectGraph: context.projectGraph,
-    projectName: context.projectName,
-    projectsConfigurations: Object.entries(context.projectGraph.nodes).reduce(
-      (acc, [projectName, project]) => {
-        acc.projects[projectName] = project.data;
-        return acc;
-      },
-      { version: 1, projects: {} } as ProjectsConfigurations
-    ),
-    root: context.workspaceRoot,
-  } as ExecutorContext;
+  const options = target.options;
+  if (!options) {
+    throw new Error(
+      `The "buildTarget" option is missing for project ${context.projectName}.`
+    );
+  }
   const buildTarget = parseTargetString(
-    target.options.buildTarget,
-    executorContext
+    options.buildTarget,
+    context.projectGraph
   );
-  const buildOptions = readTargetOptions(buildTarget, executorContext);
+  const buildConfiguration =
+    context.projectGraph.nodes[buildTarget.project].data.targets?.[
+      buildTarget.target
+    ];
+  if (!buildConfiguration) {
+    throw new Error(
+      `Could not find the build target ${options.buildTarget} for project ${context.projectName}.`
+    );
+  }
+  const buildConfigurationName =
+    buildTarget.configuration ?? buildConfiguration.defaultConfiguration;
+  // The build executor is removed in v24; do not resolve its schema.
+  const buildOptions = {
+    ...buildConfiguration.options,
+    ...(buildConfigurationName
+      ? buildConfiguration.configurations?.[buildConfigurationName]
+      : undefined),
+  };
 
   // it must exist, we validated it in the project filter
   const rspackConfigPath = buildOptions.rspackConfig;
 
-  const defaultOptions = extractDevServerOptions(target.options, context);
+  const defaultOptions = extractDevServerOptions(options, context);
   applyDefaults(defaultOptions, buildOptions);
   const devServerOptions: ExtractedOptions = {
     default: defaultOptions,
@@ -113,7 +129,8 @@ function extractDevServerOptions(
   options: DevServerExecutorOptions,
   context: TransformerContext
 ): RspackConfigDevServerOptions {
-  const devServerOptions: RspackConfigDevServerOptions = {};
+  const devServerOptions: RspackConfigDevServerOptions &
+    Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(options)) {
     if (key === 'ssl' || key === 'sslCert' || key === 'sslKey') {
@@ -164,10 +181,10 @@ function extractDevServerOptions(
         delete options.sslKey;
       }
     } else if (key === 'buildTarget') {
-      delete options.buildTarget;
+      Reflect.deleteProperty(options, 'buildTarget');
     } else {
       devServerOptions[key] = value;
-      delete options[key];
+      Reflect.deleteProperty(options, key);
     }
   }
 
@@ -203,14 +220,20 @@ function updateRspackConfig(
   devServerOptions: ExtractedOptions,
   context: TransformerContext
 ): void {
-  let sourceFile: ts.SourceFile;
-  let rspackConfigText: string;
-
-  const updateSources = () => {
-    rspackConfigText = tree.read(rspackConfigPath, 'utf-8');
-    sourceFile = ast(rspackConfigText);
+  const readSources = () => {
+    const text = tree.read(rspackConfigPath, 'utf-8');
+    if (text === null) {
+      throw new Error(`Cannot read ${rspackConfigPath}`);
+    }
+    return { text, sourceFile: tsquery.ast(text) };
   };
-  updateSources();
+  let { text: rspackConfigText, sourceFile } = readSources();
+
+  // A target kept on its executor is converted again on rerun, and its options
+  // are already in the config.
+  if (hasMigratedConfigValues(sourceFile, 'serve')) {
+    return;
+  }
 
   setOptionsInRspackConfig(
     tree,
@@ -219,7 +242,7 @@ function updateRspackConfig(
     rspackConfigPath,
     devServerOptions
   );
-  updateSources();
+  ({ text: rspackConfigText, sourceFile } = readSources());
 
   setDevServerOptionsInRspackConfig(
     tree,
@@ -233,15 +256,16 @@ function updateRspackConfig(
 function setOptionsInRspackConfig(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   rspackConfigPath: string,
   devServerOptions: ExtractedOptions
 ) {
+  ts ??= ensureTypescript();
   const { default: defaultOptions, ...configurationOptions } = devServerOptions;
 
   const configValuesSelector =
     'VariableDeclaration:has(Identifier[name=configValues]) ObjectLiteralExpression';
-  const configValuesObject = query<ts.ObjectLiteralExpression>(
+  const configValuesObject = tsquery.query<ObjectLiteralExpression>(
     sourceFile,
     configValuesSelector
   )[0];
@@ -275,7 +299,7 @@ function setOptionsInRspackConfig(
           ...(configurationOptions
             ? Object.entries(configurationOptions).map(([key, value]) =>
                 ts.factory.createPropertyAssignment(
-                  key,
+                  toPropertyName(key),
                   ts.factory.createObjectLiteralExpression(
                     Object.entries(value).map(([key, value]) =>
                       toPropertyAssignment(key, value)
@@ -289,20 +313,18 @@ function setOptionsInRspackConfig(
     ]
   );
 
-  text = `${text.slice(0, configValuesObject.getStart())}${ts
-    .createPrinter()
-    .printNode(
-      ts.EmitHint.Unspecified,
-      updatedConfigValuesObject,
-      sourceFile
-    )}${text.slice(configValuesObject.getEnd())}`;
+  text = `${text.slice(0, configValuesObject.getStart())}${printNodeUpdate(
+    configValuesObject,
+    updatedConfigValuesObject,
+    rspackConfigPath
+  )}${text.slice(configValuesObject.getEnd())}`;
 
   tree.write(rspackConfigPath, text);
 
-  sourceFile = ast(text);
+  sourceFile = tsquery.ast(text);
   const buildOptionsSelector =
     'VariableStatement:has(VariableDeclaration:has(Identifier[name=buildOptions]))';
-  const buildOptionsStatement = query<ts.VariableStatement>(
+  const buildOptionsStatement = tsquery.query<VariableStatement>(
     sourceFile,
     buildOptionsSelector
   )[0];
@@ -319,13 +341,14 @@ function setOptionsInRspackConfig(
 function setDevServerOptionsInRspackConfig(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   rspackConfigPath: string,
   context: TransformerContext
 ) {
+  ts ??= ensureTypescript();
   const rspackConfigDevServerSelector =
     'ObjectLiteralExpression > PropertyAssignment:has(Identifier[name=devServer])';
-  const rspackConfigDevServer = query<ts.PropertyAssignment>(
+  const rspackConfigDevServer = tsquery.query<PropertyAssignment>(
     sourceFile,
     rspackConfigDevServerSelector
   )[0];
@@ -351,7 +374,7 @@ function setDevServerOptionsInRspackConfig(
 
   const rspackConfigSelector =
     'ObjectLiteralExpression:has(PropertyAssignment:has(Identifier[name=plugins]))';
-  const rspackConfig = query<ts.ObjectLiteralExpression>(
+  const rspackConfig = tsquery.query<ObjectLiteralExpression>(
     sourceFile,
     rspackConfigSelector
   )[0];
@@ -367,13 +390,11 @@ function setDevServerOptionsInRspackConfig(
     ]
   );
 
-  text = `${text.slice(0, rspackConfig.getStart())}${ts
-    .createPrinter()
-    .printNode(
-      ts.EmitHint.Unspecified,
-      updatedRspackConfig,
-      sourceFile
-    )}${text.slice(rspackConfig.getEnd())}`;
+  text = `${text.slice(0, rspackConfig.getStart())}${printNodeUpdate(
+    rspackConfig,
+    updatedRspackConfig,
+    rspackConfigPath
+  )}${text.slice(rspackConfig.getEnd())}`;
 
   tree.write(rspackConfigPath, text);
 }

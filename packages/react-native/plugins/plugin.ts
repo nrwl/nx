@@ -16,12 +16,13 @@ import {
   detectPackageManager,
   joinPathFragments,
   NxJsonConfiguration,
+  offsetFromRoot,
   readJsonFile,
   TargetConfiguration,
 } from '@nx/devkit';
 import { dirname, join } from 'path';
 import { getLockFileName } from '@nx/js';
-import { readdirSync } from 'fs';
+import { existsSync, readdirSync } from 'fs';
 
 export interface ReactNativePluginOptions {
   startTargetName?: string;
@@ -34,6 +35,8 @@ export interface ReactNativePluginOptions {
   syncDepsTargetName?: string;
   upgradeTargetName?: string;
 }
+
+type NormalizedReactNativePluginOptions = Required<ReactNativePluginOptions>;
 
 type ReactNativeTargets = Record<
   string,
@@ -107,7 +110,7 @@ export const createNodesV2 = createNodes;
 
 async function createNodesInternal(
   configFile: string,
-  options: ReactNativePluginOptions,
+  options: NormalizedReactNativePluginOptions,
   context: CreateNodesContext,
   targetsCache: PluginCache<ReactNativeTargets>,
   hash: string
@@ -132,17 +135,13 @@ async function createNodesInternal(
 
 function buildReactNativeTargets(
   projectRoot: string,
-  options: ReactNativePluginOptions,
+  options: NormalizedReactNativePluginOptions,
   context: CreateNodesContext
 ) {
   const namedInputs = getNamedInputs(projectRoot, context);
 
   const targets: Record<string, TargetConfiguration> = {
-    [options.startTargetName]: {
-      command: `react-native start`,
-      continuous: true,
-      options: { cwd: projectRoot },
-    },
+    [options.startTargetName]: getStartTarget(projectRoot, context),
     [options.podInstallTargetName]: {
       command: `pod install`,
       options: { cwd: joinPathFragments(projectRoot, 'ios') },
@@ -191,6 +190,31 @@ function buildReactNativeTargets(
   };
 
   return targets;
+}
+
+const METRO_REPORTER_PATH =
+  'node_modules/@nx/react-native/dist/plugins/metro-reporter.js';
+
+function getStartTarget(
+  projectRoot: string,
+  context: CreateNodesContext
+): TargetConfiguration {
+  const target: TargetConfiguration = {
+    command: `react-native start`,
+    continuous: true,
+    options: { cwd: projectRoot },
+  };
+  // react-native start fails on a missing reporter, as when the plugin is
+  // installed outside the root node_modules (e.g. .nx/installation)
+  if (!existsSync(join(context.workspaceRoot, METRO_REPORTER_PATH))) {
+    return target;
+  }
+  return {
+    ...target,
+    // Relative to the task's cwd, so the graph holds no machine-specific path
+    command: `react-native start --custom-log-reporter-path ${offsetFromRoot(projectRoot)}${METRO_REPORTER_PATH}`,
+    readyWhen: { signal: true },
+  };
 }
 
 function getAppConfig(
@@ -253,7 +277,7 @@ async function filterReactNativeConfigs(
 }
 
 function getInputs(
-  namedInputs: NxJsonConfiguration['namedInputs']
+  namedInputs: NonNullable<NxJsonConfiguration['namedInputs']>
 ): TargetConfiguration['inputs'] {
   return [
     ...('production' in namedInputs
@@ -274,17 +298,18 @@ function getOutputs(projectRoot: string, dir: string) {
 }
 
 function normalizeOptions(
-  options: ReactNativePluginOptions
-): ReactNativePluginOptions {
+  options: ReactNativePluginOptions | undefined
+): NormalizedReactNativePluginOptions {
   options ??= {};
-  options.startTargetName ??= 'start';
-  options.podInstallTargetName ??= 'pod-install';
-  options.runIosTargetName ??= 'run-ios';
-  options.runAndroidTargetName ??= 'run-android';
-  options.buildIosTargetName ??= 'build-ios';
-  options.buildAndroidTargetName ??= 'build-android';
-  options.bundleTargetName ??= 'bundle';
-  options.syncDepsTargetName ??= 'sync-deps';
-  options.upgradeTargetName ??= 'upgrade';
-  return options;
+  return Object.assign(options, {
+    startTargetName: options.startTargetName ?? 'start',
+    podInstallTargetName: options.podInstallTargetName ?? 'pod-install',
+    runIosTargetName: options.runIosTargetName ?? 'run-ios',
+    runAndroidTargetName: options.runAndroidTargetName ?? 'run-android',
+    buildIosTargetName: options.buildIosTargetName ?? 'build-ios',
+    buildAndroidTargetName: options.buildAndroidTargetName ?? 'build-android',
+    bundleTargetName: options.bundleTargetName ?? 'bundle',
+    syncDepsTargetName: options.syncDepsTargetName ?? 'sync-deps',
+    upgradeTargetName: options.upgradeTargetName ?? 'upgrade',
+  });
 }

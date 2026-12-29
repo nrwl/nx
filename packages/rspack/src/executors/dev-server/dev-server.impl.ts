@@ -13,15 +13,12 @@ import { isMode } from '../../utils/mode-utils';
 import { normalizeOptions } from '../rspack/lib/normalize-options';
 import { getDevServerOptions } from './lib/get-dev-server-config';
 import { DevServerExecutorSchema } from './schema';
-import { warnRspackDevServerExecutorDeprecation } from '../../utils/deprecation';
 
 type DevServer = Configuration['devServer'];
 export default async function* runExecutor(
   options: DevServerExecutorSchema,
   context: ExecutorContext
 ): AsyncIterableIterator<{ success: boolean; baseUrl?: string }> {
-  warnRspackDevServerExecutorDeprecation();
-
   process.env.NODE_ENV ??= options.mode ?? 'development';
 
   if (isMode(process.env.NODE_ENV)) {
@@ -38,6 +35,9 @@ export default async function* runExecutor(
   process.env.NX_BUILD_LIBS_FROM_SOURCE = `${buildOptions.buildLibsFromSource}`;
   process.env.NX_BUILD_TARGET = options.buildTarget;
 
+  if (!context.projectName) {
+    throw new Error('The dev-server executor requires a project name.');
+  }
   const metadata = context.projectsConfigurations.projects[context.projectName];
   const sourceRoot = getProjectSourceRoot(metadata);
   const normalizedBuildOptions = normalizeOptions(

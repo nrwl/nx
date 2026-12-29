@@ -1,0 +1,12 @@
+[package]
+name = "nx_js_value"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ryu = "1.0.22"
+serde = "1.0.219"
+
+[dev-dependencies]
+serde_json = { version = "1.0.140", features = ["float_roundtrip"] }

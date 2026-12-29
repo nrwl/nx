@@ -2,13 +2,7 @@ import {
   determineProjectNameAndRootOptions,
   ensureRootProjectName,
 } from '@nx/devkit/internal';
-import {
-  getProjects,
-  logger,
-  normalizePath,
-  readNxJson,
-  Tree,
-} from '@nx/devkit';
+import { getProjects, logger, normalizePath, Tree } from '@nx/devkit';
 import { NormalizedSchema, Schema } from '../schema';
 import {
   normalizeLinterOption,
@@ -50,12 +44,6 @@ export async function normalizeOptions(
       bundler = 'vite';
     }
   }
-  const nxJson = readNxJson(host);
-
-  const addPlugin =
-    process.env.NX_ADD_PLUGINS !== 'false' &&
-    nxJson.useInferencePlugins !== false;
-
   const isUsingTsSolutionConfig = isUsingTsSolutionSetup(host);
 
   let appMain: string | undefined;
@@ -63,6 +51,9 @@ export async function normalizeOptions(
 
   if (options.appProject) {
     const appProjectConfig = getProjects(host).get(options.appProject);
+    if (!appProjectConfig) {
+      throw new Error(`Cannot find project "${options.appProject}"`);
+    }
     const appProjectType = getProjectType(
       host,
       appProjectConfig.root,
@@ -78,7 +69,11 @@ export async function normalizeOptions(
     const projectSourceRoot = getProjectSourceRoot(appProjectConfig, host);
 
     try {
-      appMain = appProjectConfig.targets.build.options.main;
+      const buildOptions = appProjectConfig.targets?.build?.options;
+      if (!buildOptions) {
+        throw new Error();
+      }
+      appMain = buildOptions.main;
       appSourceRoot = normalizePath(projectSourceRoot);
     } catch (e) {
       throw new Error(
@@ -88,7 +83,6 @@ export async function normalizeOptions(
   }
 
   const normalized: NormalizedSchema = {
-    addPlugin,
     ...options,
     projectName:
       isUsingTsSolutionConfig && !options.name ? importPath : projectName,

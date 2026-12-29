@@ -8,6 +8,7 @@ import tailwindcss from '@tailwindcss/vite';
 import sitemap from '@astrojs/sitemap';
 import { unified } from '@astrojs/markdown-remark';
 import { sidebar } from './sidebar.mts';
+import { redirects } from './redirects.mjs';
 import rehypeTableOptionLinks from './src/plugins/utils/rehype-table-option-links.ts';
 import { resolveNxDevUrl } from './src/utils/resolve-nx-dev-url.ts';
 
@@ -51,78 +52,7 @@ export default defineConfig({
   // elements and joins words together in prose.
   compressHTML: true,
   trailingSlash: 'never',
-  redirects: {
-    '/features/ci-features/flaky-tasks': '/docs/kb/flaky-tasks',
-    '/features/ci-features/split-e2e-tasks': '/docs/kb/split-e2e-tasks',
-    '/features/ci-features/resource-usage': '/docs/kb/resource-usage',
-    '/features/ci-features/github-integration': '/docs/kb/github-integration',
-    '/features/ci-features/sandboxing': '/docs/kb/sandboxing',
-    '/features/ci-features/dedicated-compute-cluster':
-      '/docs/kb/dedicated-compute-cluster',
-    '/features/ci-features/docker-layer-caching':
-      '/docs/kb/docker-layer-caching',
-    '/features/ci-features/docker-read-through-cache':
-      '/docs/kb/docker-read-through-cache',
-    '/features/ci-features/npm-read-through-cache':
-      '/docs/kb/npm-read-through-cache',
-    '/guides/nx-cloud/optimize-your-ttg': '/docs/kb/optimize-your-ttg',
-    '/guides/nx-cloud/record-commands': '/docs/kb/record-commands',
-    '/guides/nx-cloud/cipe-affected-project-graph':
-      '/docs/kb/cipe-affected-project-graph',
-    '/guides/nx-cloud/encryption': '/docs/kb/encryption',
-    '/guides/nx-cloud/google-auth': '/docs/kb/google-auth',
-    '/features/ci-features/dynamic-agents':
-      '/docs/features/ci-features/distribute-task-execution#scale-agents-with-pr-size',
-    '/getting-started/nx-cloud': '/docs/features/ci-features',
-    '/concepts/ci-concepts/parallelization-distribution':
-      '/docs/concepts/ci-concepts/building-blocks-fast-ci',
-    '/platform-features/orchestration-ci':
-      '/docs/platform-features/continuous-integration-ci',
-    '/kb/setup-ci': '/docs/getting-started/setup-ci',
-    '/concepts/inferred-tasks': '/docs/concepts/mental-model',
-    '/concepts/executors-and-configurations':
-      '/docs/kb/executors-and-configurations',
-    '/concepts/nx-daemon': '/docs/reference/nx-daemon',
-    '/guides/tips-n-tricks/define-environment-variables':
-      '/docs/reference/environment-variables#loading-environment-variables',
-    '/technologies/angular/guides/use-environment-variables-in-angular':
-      '/docs/reference/environment-variables#loading-environment-variables',
-    '/technologies/react/guides/use-environment-variables-in-react':
-      '/docs/reference/environment-variables#loading-environment-variables',
-    '/knowledge-base/installation': '/docs/kb/installation-and-updates',
-    '/kb/overview-react': '/docs/kb/storybook-for-react',
-    '/kb/project-graph-plugins': '/docs/kb/add-language-support',
-    '/kb/intro': '/docs/kb/add-language-support',
-    '/kb/tooling-plugin': '/docs/kb/add-language-support',
-    '/guides/nx-cloud/source-control-integration/github':
-      '/docs/kb/github-integration',
-    '/concepts/decisions/overview': '/docs/kb/monorepo-vs-polyrepo',
-    '/concepts/decisions/why-monorepos': '/docs/kb/what-is-a-monorepo',
-    '/features/maintain-typescript-monorepos':
-      '/docs/technologies/typescript/introduction',
-    '/guides/nx-cloud/ci-resource-usage': '/docs/kb/resource-usage',
-    '/guides/nx-cloud/enable-ai-features': '/docs/kb/enable-ai-features',
-    '/reference/remote-cache-plugins':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/s3-cache':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/s3-cache/overview':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/gcs-cache':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/gcs-cache/overview':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/azure-cache':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/azure-cache/overview':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/shared-fs-cache':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/shared-fs-cache/overview':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-    '/reference/remote-cache-plugins/shared-fs-cache/generators':
-      '/docs/reference/deprecated/self-hosted-cache-packages',
-  },
+  redirects,
   // This adapter doesn't support local previews, so only load it on Netlify.
   adapter: process.env['NETLIFY'] ? netlify() : undefined,
   integrations: [
@@ -133,8 +63,8 @@ export default defineConfig({
       customCss: ['./src/styles/global.css'],
       favicon: '/favicon.svg',
       logo: {
-        light: './src/assets/nx/Nx-dark.png',
-        dark: './src/assets/nx/Nx-light.png',
+        light: './src/assets/nx/nx-lockup-light.svg',
+        dark: './src/assets/nx/nx-lockup-dark.svg',
         replacesTitle: true,
       },
       disable404Route: true,
@@ -161,7 +91,7 @@ export default defineConfig({
 // Only run on the production hostname (inert in dev/preview)
 var h = window.location.hostname;
 if (h === "nx.dev") {
-  posthog.init('phc_eTmACxF0EKeNRjAZbfpdszbHYumyKhWqsIpMU4Wi53c', {
+  posthog.init('phc_AvCzuW8igoTzPjicJYCakEcJeFDuasArYQ79Dq7xgVFi', {
     api_host: 'https://pha-prx.ops.cloud.nx.app',
     ui_host: 'https://us.posthog.com',
     defaults: '2026-05-30',
@@ -211,6 +141,24 @@ if (h === "nx.dev") {
           attrs: {
             src: `${BASE}/global-scripts.js`,
             defer: true,
+          },
+        },
+        // Link unfurlers (Slack) skip SVG favicons and fall back to /favicon.ico.
+        {
+          tag: 'link',
+          attrs: {
+            rel: 'icon',
+            type: 'image/png',
+            sizes: '32x32',
+            href: `${BASE}/favicon-32x32.png`,
+          },
+        },
+        {
+          tag: 'link',
+          attrs: {
+            rel: 'apple-touch-icon',
+            sizes: '180x180',
+            href: `${BASE}/apple-touch-icon.png`,
           },
         },
       ],

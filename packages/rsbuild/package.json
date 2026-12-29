@@ -6,6 +6,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -47,18 +48,24 @@
       ],
       "src/*.js": [
         "dist/src/*.d.ts"
+      ],
+      "ready-check": [
+        "dist/ready-check.d.ts"
+      ],
+      "ready-signal": [
+        "dist/ready-signal.d.ts"
       ]
     }
   },
   "generators": "./generators.json",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "dependencies": {
     "tslib": "catalog:typescript",
     "@nx/devkit": "workspace:*",
     "@nx/js": "workspace:*",
     "minimatch": "catalog:",
-    "semver": "catalog:",
-    "@phenomnomnominal/tsquery": "catalog:typescript"
+    "semver": "catalog:"
   },
   "devDependencies": {
     "nx": "workspace:*"
@@ -96,6 +103,16 @@
       "@nx/nx-source": "./config-utils.ts",
       "types": "./dist/config-utils.d.ts",
       "default": "./dist/config-utils.js"
+    },
+    "./ready-check": {
+      "@nx/nx-source": "./ready-check.ts",
+      "types": "./dist/ready-check.d.ts",
+      "default": "./dist/ready-check.js"
+    },
+    "./ready-signal": {
+      "@nx/nx-source": "./ready-signal.ts",
+      "types": "./dist/ready-signal.d.ts",
+      "default": "./dist/ready-signal.js"
     },
     "./src/*": {
       "@nx/nx-source": "./src/*.ts",

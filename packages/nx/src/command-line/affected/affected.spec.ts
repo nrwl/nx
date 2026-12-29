@@ -27,8 +27,8 @@ vi.mock('../../utils/command-line-utils', async (importOriginal) => ({
 const runCommand = vi.hoisted(() => vi.fn());
 vi.mock('../../tasks-runner/run-command', () => ({
   runCommand,
-  runnerInputsForSelection: async () => ({}),
-  selectTasksForProjects: vi.fn(),
+  runnerInputsForSelection: () => ({}),
+  selectTasksForProjects: vi.fn(() => ({})),
 }));
 const tasks = vi.hoisted(() => ({
   enabled: false,
@@ -36,6 +36,7 @@ const tasks = vi.hoisted(() => ({
 }));
 vi.mock('../../project-graph/affected/affected-tasks', () => ({
   selectsAffectedTasks: () => tasks.enabled,
+  taskGranularityRequirement: () => 'affected.legacy unset or false in nx.json',
   computeAffectedTasks: tasks.computeAffectedTasks,
 }));
 
@@ -117,8 +118,17 @@ describe('nx affected --explain', () => {
   // Project selection has no task layers to explain.
   it('refuses to explain when projects are selected', async () => {
     await expect(run({ explain: true })).rejects.toThrow(
-      '--explain needs NX_LEGACY_AFFECTED=false.'
+      '--explain needs affected.legacy unset or false in nx.json.'
     );
     expect(runCommand).not.toHaveBeenCalled();
+  });
+
+  // Project selection skips nothing on Ultracache's account, which Nx Cloud
+  // must be able to tell from an Nx too old to report.
+  it('reports nothing skipped by Ultracache when projects are selected', async () => {
+    await expect(run({ targets: ['build'], all: true })).rejects.toThrow(
+      'exit'
+    );
+    expect(runCommand.mock.calls[0][0].ultracacheSkippedTaskIds).toEqual([]);
   });
 });

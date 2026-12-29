@@ -25,7 +25,6 @@ import {
 import { checkWithOxfmt, writeWithOxfmt } from '../../utils/formatters/oxfmt';
 import {
   checkWithPrettier,
-  filterToPrettierSupportedFiles,
   writeWithPrettier,
 } from '../../utils/formatters/prettier';
 import { getIgnoreObject } from '../../utils/ignore';
@@ -70,7 +69,7 @@ export async function format(
     readNxJson()
   );
 
-  const patterns = await getPatterns(formatterType, {
+  const patterns = await getPatterns({
     ...args,
     ...nxArgs,
   } as any);
@@ -113,7 +112,6 @@ export async function format(
 }
 
 async function getPatterns(
-  formatterType: FormatterType,
   args: NxArgs & { libsAndApps: boolean; _: string[] }
 ): Promise<string[]> {
   const allFilesPattern = ['.'];
@@ -128,19 +126,13 @@ async function getPatterns(
       return getPatternsFromProjects(args.projects, graph);
     }
 
-    const p = parseFiles(args);
+    const p = await parseFiles(args);
 
     // Deleted files still show up in the changed-file set, and neither
     // formatter should be handed a path that is no longer there.
-    let patterns = p.files
+    const patterns = p.files
       .map((f) => path.relative(workspaceRoot, f))
       .filter((f) => fileExists(f));
-
-    if (formatterType === 'prettier') {
-      // oxfmt needs no equivalent filter - it silently skips file types it
-      // does not handle, and its base args keep an all-skipped run green.
-      patterns = await filterToPrettierSupportedFiles(patterns);
-    }
 
     // exclude patterns in .nxignore or .gitignore
     const nonIgnoredPatterns = getIgnoreObject().filter(patterns);
@@ -152,7 +144,7 @@ async function getPatterns(
   } catch (err) {
     output.error({
       title:
-        err?.message ||
+        (err instanceof Error && err.message) ||
         'Something went wrong when resolving the list of files for the formatter',
       bodyLines: [`Defaulting to all files pattern: "${allFilesPattern}"`],
     });
@@ -178,14 +170,14 @@ function addRootConfigFiles(chunkList: string[][], nxArgs: NxArgs): void {
   if (nxArgs.all) {
     return;
   }
-  const chunk = [];
+  const chunk: string[] = [];
   const addToChunkIfNeeded = (file: string) => {
     if (chunkList.every((c) => !c.includes(file))) {
       chunk.push(file);
     }
   };
   ['nx.json', getRootTsConfigFileName()]
-    .filter(Boolean)
+    .filter((file): file is string => !!file)
     .forEach(addToChunkIfNeeded);
 
   if (chunk.length > 0) {
@@ -248,6 +240,9 @@ async function check(
 function sortTsConfig() {
   try {
     const tsconfigPath = getRootTsConfigPath();
+    if (!tsconfigPath) {
+      return;
+    }
     const tsconfig = readJsonFile(tsconfigPath);
     const sortedPaths = sortObjectByKeys(tsconfig.compilerOptions.paths);
     tsconfig.compilerOptions.paths = sortedPaths;

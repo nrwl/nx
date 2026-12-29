@@ -1,58 +1,73 @@
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
-import { readNxJson } from '../config/configuration';
 import { flushChanges, FsTree } from '../generators/tree';
-import {
-  canInstallNxConsoleForEditor,
-  isAiAgent,
-  isEditorInstalled,
-  SupportedEditor,
-} from '../native';
+import { isAiAgent } from '../native';
 import { readJsonFile } from '../utils/fileutils';
+import { parseJson } from '../utils/json';
 import { isSandbox } from '../utils/is-sandbox';
-import { isNxCloudUsed } from '../utils/nx-cloud-utils';
 import { output } from '../utils/output';
 import {
-  agentsMdPath,
-  claudeMdPath,
   codexConfigTomlPath,
-  geminiMdPath,
-  geminiSettingsPath,
-  nxMcpTomlHeader,
-  opencodeMcpPath,
-  parseGeminiSettings,
+  hasNxMcpTomlServer,
+  isCodexPluginEnabled,
+  LEGACY_CLAUDE_NX_PLUGIN,
+  NX_PLUGIN,
+  OPENCODE_CONFIG_FILES,
 } from './constants';
+import { hasOpencodeNxPlugin } from './set-up-ai-agents/opencode-config';
 import setupAiAgentsGenerator from './set-up-ai-agents/set-up-ai-agents';
 
 // when adding new agents, be sure to also update the list in
 // packages/create-nx-workspace/src/create-workspace-options.ts
-export const supportedAgents = [
-  'claude',
-  'codex',
-  'copilot',
-  'cursor',
-  'gemini',
-  'opencode',
-] as const;
+export const supportedAgents = ['claude', 'codex', 'opencode'] as const;
 export type Agent = (typeof supportedAgents)[number];
 export const agentDisplayMap: Record<Agent, string> = {
   claude: 'Claude Code',
-  gemini: 'Gemini',
   codex: 'OpenAI Codex',
-  copilot: 'GitHub Copilot for VSCode',
-  cursor: 'Cursor',
   opencode: 'OpenCode',
 };
+
+/**
+ * Agents earlier versions configured, for which Nx cannot set up the Nx
+ * plugins. They are still accepted on the command line, but only produce a
+ * warning.
+ */
+export const removedAgents = ['copilot', 'cursor', 'gemini'] as const;
+const removedAgentDisplayMap: Record<(typeof removedAgents)[number], string> = {
+  copilot: 'GitHub Copilot',
+  cursor: 'Cursor',
+  gemini: 'Gemini',
+};
+
+/**
+ * Keeps the supported agents from a requested list, warning about agents Nx
+ * no longer configures.
+ */
+export function filterSupportedAgents(agents: readonly string[]): Agent[] {
+  const removed = removedAgents.filter((agent) => agents.includes(agent));
+  if (removed.length > 0) {
+    output.warn({
+      title: `Nx no longer configures ${new Intl.ListFormat('en').format(
+        removed.map((agent) => removedAgentDisplayMap[agent])
+      )}`,
+      bodyLines: [
+        'Nx sets up agents through the Nx agent plugins, and cannot set them up for these agents. Continuing with the other agents.',
+      ],
+    });
+  }
+  return agents.filter((agent): agent is Agent =>
+    supportedAgents.includes(agent as Agent)
+  );
+}
 
 export type AgentConfiguration = {
   name: Agent;
   displayName: string;
-  rules: boolean;
-  mcp: boolean;
-  rulesPath: string;
-  mcpPath: string | null;
+  /** Whether the workspace has the agent's Nx MCP server or plugin set up. */
+  configured: boolean;
+  /** The file that holds that setup. */
+  configPath: string;
   outdated: boolean;
-  disabled?: boolean;
 };
 
 export async function getAgentConfigurations(
@@ -60,35 +75,29 @@ export async function getAgentConfigurations(
   workspaceRoot: string
 ): Promise<{
   nonConfiguredAgents: AgentConfiguration[];
+  /** Always empty; kept for older Nx versions that load this module. */
   partiallyConfiguredAgents: AgentConfiguration[];
   fullyConfiguredAgents: AgentConfiguration[];
+  /** Always empty; kept for older Nx versions that load this module. */
   disabledAgents: AgentConfiguration[];
 }> {
   const nonConfiguredAgents: AgentConfiguration[] = [];
-  const partiallyConfiguredAgents: AgentConfiguration[] = [];
   const fullyConfiguredAgents: AgentConfiguration[] = [];
-  const disabledAgents: AgentConfiguration[] = [];
 
   for (const agent of agentsToConsider) {
     const configuration = await getAgentConfiguration(agent, workspaceRoot);
-    if (configuration.disabled) {
-      disabledAgents.push(configuration);
-      continue;
-    }
-    if (configuration.mcp && configuration.rules) {
+    if (configuration.configured) {
       fullyConfiguredAgents.push(configuration);
-    } else if (!configuration.mcp && !configuration.rules) {
-      nonConfiguredAgents.push(configuration);
     } else {
-      partiallyConfiguredAgents.push(configuration);
+      nonConfiguredAgents.push(configuration);
     }
   }
 
   return {
     nonConfiguredAgents,
-    partiallyConfiguredAgents,
+    partiallyConfiguredAgents: [],
     fullyConfiguredAgents,
-    disabledAgents,
+    disabledAgents: [],
   };
 }
 
@@ -102,7 +111,8 @@ async function getAgentConfiguration(
   >;
   switch (agent) {
     case 'claude': {
-      // Claude uses a plugin from marketplace which includes the MCP server
+      // The Nx plugin includes the MCP server. A workspace that only enables
+      // the legacy plugin counts as configured; the generator then updates it.
       const claudeSettingsPath = resolve(
         workspaceRoot,
         '.claude',
@@ -110,135 +120,53 @@ async function getAgentConfiguration(
       );
       let pluginConfigured: boolean;
       try {
-        const settingsContents = readJsonFile(claudeSettingsPath);
+        const enabledPlugins =
+          readJsonFile(claudeSettingsPath)?.['enabledPlugins'];
         pluginConfigured =
-          !!settingsContents?.['enabledPlugins']?.['nx@nx-claude-plugins'];
+          !!enabledPlugins?.[NX_PLUGIN] ||
+          !!enabledPlugins?.[LEGACY_CLAUDE_NX_PLUGIN];
       } catch {
         pluginConfigured = false;
       }
-      const rulesPath = claudeMdPath(workspaceRoot);
-      const rulesExists = existsSync(rulesPath);
       agentConfiguration = {
-        rules: rulesExists,
-        mcp: pluginConfigured,
-        rulesPath: rulesPath,
-        mcpPath: claudeSettingsPath,
-      };
-      break;
-    }
-    case 'gemini': {
-      const geminiRulePath = geminiMdPath(workspaceRoot);
-      const geminiMdExists = existsSync(geminiRulePath);
-      const settingsPath = geminiSettingsPath(workspaceRoot);
-
-      let mcpConfigured: boolean;
-
-      const geminiSettings = parseGeminiSettings(workspaceRoot);
-      const customContextFilePath: string | undefined =
-        typeof geminiSettings?.contextFileName === 'string'
-          ? geminiSettings.contextFileName
-          : undefined;
-
-      const customContextFilePathExists = customContextFilePath
-        ? existsSync(resolve(workspaceRoot, customContextFilePath))
-        : false;
-      mcpConfigured = geminiSettings?.['mcpServers']?.['nx-mcp'];
-
-      agentConfiguration = {
-        rules:
-          (!customContextFilePath && geminiMdExists) ||
-          (customContextFilePath && customContextFilePathExists),
-        mcp: mcpConfigured,
-        rulesPath: customContextFilePath ?? geminiRulePath,
-        mcpPath: settingsPath,
-      };
-      break;
-    }
-    case 'copilot': {
-      const rulesPath = agentsMdPath(workspaceRoot);
-      const hasInstalledVSCode = await isEditorInstalled(
-        SupportedEditor.VSCode
-      );
-      const hasInstalledVSCodeInsiders = await isEditorInstalled(
-        SupportedEditor.VSCodeInsiders
-      );
-      const hasInstalledNxConsoleForVSCode =
-        hasInstalledVSCode &&
-        !(await canInstallNxConsoleForEditor(SupportedEditor.VSCode));
-      const hasInstalledNxConsoleForVSCodeInsiders =
-        hasInstalledVSCodeInsiders &&
-        !(await canInstallNxConsoleForEditor(SupportedEditor.VSCodeInsiders));
-
-      const agentsMdExists = existsSync(rulesPath);
-
-      agentConfiguration = {
-        mcp:
-          hasInstalledNxConsoleForVSCode ||
-          hasInstalledNxConsoleForVSCodeInsiders,
-        rules: agentsMdExists,
-        rulesPath,
-        mcpPath: null,
-        disabled: !hasInstalledVSCode && !hasInstalledVSCodeInsiders,
-      };
-      break;
-    }
-    case 'cursor': {
-      const rulesPath = agentsMdPath(workspaceRoot);
-      const hasInstalledCursor = await isEditorInstalled(
-        SupportedEditor.Cursor
-      );
-      const hasInstalledNxConsole = !(await canInstallNxConsoleForEditor(
-        SupportedEditor.Cursor
-      ));
-      const agentsMdExists = existsSync(rulesPath);
-
-      agentConfiguration = {
-        mcp: hasInstalledCursor ? hasInstalledNxConsole : false,
-        rules: agentsMdExists,
-        rulesPath,
-        mcpPath: null,
-        disabled: !hasInstalledCursor,
+        configured: pluginConfigured,
+        configPath: claudeSettingsPath,
       };
       break;
     }
     case 'codex': {
-      const rulesPath = agentsMdPath(workspaceRoot);
-      const agentsMdExists = existsSync(rulesPath);
-      const mcpPath = codexConfigTomlPath(workspaceRoot);
-      let mcpConfigured: boolean;
-      if (existsSync(mcpPath)) {
-        const tomlContents = readFileSync(mcpPath, 'utf-8');
-        mcpConfigured = tomlContents.includes(nxMcpTomlHeader);
-      } else {
-        mcpConfigured = false;
+      // A workspace with only the nx-mcp server that earlier versions wrote
+      // counts as configured; the generator then enables the plugin.
+      const configPath = codexConfigTomlPath(workspaceRoot);
+      let configured = false;
+      if (existsSync(configPath)) {
+        const tomlContents = readFileSync(configPath, 'utf-8');
+        configured =
+          isCodexPluginEnabled(tomlContents, NX_PLUGIN) ||
+          hasNxMcpTomlServer(tomlContents);
       }
 
       agentConfiguration = {
-        mcp: mcpConfigured,
-        rules: agentsMdExists,
-        rulesPath,
-        mcpPath,
+        configured,
+        configPath,
       };
       break;
     }
     case 'opencode': {
-      const rulesPath = agentsMdPath(workspaceRoot);
-      const agentsMdExists = existsSync(rulesPath);
-      const mcpPath = opencodeMcpPath(workspaceRoot);
-      let mcpConfigured: boolean;
-      try {
-        const mcpContents = readJsonFile(mcpPath);
-        // OpenCode uses 'mcp' property, not 'mcpServers'
-        mcpConfigured = !!mcpContents?.['mcp']?.['nx-mcp'];
-      } catch {
-        mcpConfigured = false;
-      }
-
+      // A workspace with only the nx-mcp server that earlier versions wrote
+      // counts as configured; the generator then enables the plugin.
+      const configs = OPENCODE_CONFIG_FILES.map((file) =>
+        resolve(workspaceRoot, file)
+      )
+        .filter((path) => existsSync(path))
+        .map((path) => ({ path, config: readOpencodeConfig(path) }));
+      const configured = configs.some(
+        ({ config }) =>
+          hasOpencodeNxPlugin(config, NX_PLUGIN) || !!config?.mcp?.['nx-mcp']
+      );
       agentConfiguration = {
-        mcp: mcpConfigured,
-        rules: agentsMdExists,
-        rulesPath,
-        mcpPath,
+        configured,
+        configPath: configs[0]?.path ?? resolve(workspaceRoot, 'opencode.json'),
       };
       break;
     }
@@ -247,8 +175,7 @@ async function getAgentConfiguration(
   return {
     ...agentConfiguration,
     outdated:
-      agentConfiguration.mcp &&
-      agentConfiguration.rules &&
+      agentConfiguration.configured &&
       (await agentWouldChangeWithGenerator(agent, workspaceRoot)),
     name: agent,
     displayName: agentDisplayMap[agent],
@@ -265,7 +192,6 @@ async function agentWouldChangeWithGenerator(
     {
       directory: '.',
       agents: [agent],
-      writeNxCloudRules: isNxCloudUsed(readNxJson()),
     },
     true
   );
@@ -275,19 +201,25 @@ async function agentWouldChangeWithGenerator(
   );
 }
 
+function readOpencodeConfig(path: string): any {
+  try {
+    return parseJson(readFileSync(path, 'utf-8'), { expectComments: true });
+  } catch {
+    return undefined;
+  }
+}
+
 export async function configureAgents(
   agents: Agent[],
   workspaceRoot: string,
   useLatest?: boolean
 ): Promise<void> {
-  const writeNxCloudRules = isNxCloudUsed(readNxJson());
   const tree = new FsTree(workspaceRoot, false);
   const callback = await setupAiAgentsGenerator(
     tree,
     {
       directory: '.',
       agents,
-      writeNxCloudRules,
     },
     !useLatest
   );

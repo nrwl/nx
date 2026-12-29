@@ -1,5 +1,8 @@
 import { workspaceRoot } from '@nx/devkit';
-import { isNxWebpackComposablePlugin } from '../config';
+import {
+  isNxWebpackComposablePlugin,
+  type NxWebpackExecutionContext,
+} from '../config';
 import type { Configuration } from 'webpack';
 import { readNxJsonFromDisk } from '@nx/devkit/internal';
 
@@ -13,7 +16,10 @@ import { readNxJsonFromDisk } from '@nx/devkit/internal';
  * @param webpackConfig
  */
 export async function readWebpackOptions(
-  webpackConfig: unknown
+  webpackConfig: unknown,
+  // A function config gets the production build's env unless told otherwise
+  env: Record<string, unknown> = { production: true },
+  argv: Record<string, unknown> = {}
 ): Promise<Configuration[]> {
   const configs: Configuration[] = [];
 
@@ -21,36 +27,28 @@ export async function readWebpackOptions(
     config: unknown
   ): Promise<Configuration | Configuration[]> => {
     if (isNxWebpackComposablePlugin(config)) {
-      return await config(
-        {},
-        {
-          // These values are only used during build-time, so passing stubs here just to read out
-          options: {
-            root: workspaceRoot,
-            projectRoot: '',
-            sourceRoot: '',
-            outputFileName: undefined,
-            outputPath: undefined,
-            assets: undefined,
-            useTsconfigPaths: undefined,
-          },
-          context: {
-            root: workspaceRoot,
-            cwd: undefined,
-            isVerbose: false,
-            projectsConfigurations: null,
-            projectGraph: null,
-            nxJsonConfiguration: readNxJsonFromDisk(workspaceRoot),
-          },
-        }
-      );
-    } else if (typeof config === 'function') {
-      const resolved = await config(
-        {
-          production: true, // we want the production build options
+      return await config({}, {
+        // These values are only used during build-time, so passing stubs here just to read out
+        options: {
+          root: workspaceRoot,
+          projectRoot: '',
+          sourceRoot: '',
+          outputFileName: undefined,
+          outputPath: undefined,
+          assets: undefined,
+          useTsconfigPaths: undefined,
         },
-        {}
-      );
+        context: {
+          root: workspaceRoot,
+          cwd: undefined,
+          isVerbose: false,
+          projectsConfigurations: null,
+          projectGraph: null,
+          nxJsonConfiguration: readNxJsonFromDisk(workspaceRoot),
+        },
+      } as unknown as NxWebpackExecutionContext);
+    } else if (typeof config === 'function') {
+      const resolved = await config(env, argv);
 
       // If the resolved configuration is an array, resolve each configuration
       return Array.isArray(resolved)

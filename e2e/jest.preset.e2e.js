@@ -14,6 +14,11 @@ module.exports = {
   // to still fail a suite that has genuinely hung; suites that need longer set
   // their own.
   testTimeout: 120_000,
+  setupFilesAfterEnv: ['../utils/jest-setup-after-env.ts'],
+  testEnvironment: require('path').join(
+    __dirname,
+    'utils/recording-environment.ts'
+  ),
   haste: {
     hasteMapModulePath: require.resolve('./jest-haste-map.e2e.js'),
   },

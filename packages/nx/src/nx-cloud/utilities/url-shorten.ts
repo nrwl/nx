@@ -5,7 +5,7 @@ import { httpRequest } from '../../utils/http-client';
 
 export async function createNxCloudOnboardingURL(
   onboardingSource: string,
-  accessToken?: string,
+  accessToken?: string | null,
   meta?: string,
   forceManual = false,
   forceGithub = false,
@@ -16,7 +16,7 @@ export async function createNxCloudOnboardingURL(
   signal?: AbortSignal
 ) {
   const remoteInfo = getVcsRemoteInfo(directory);
-  const apiUrl = getCloudUrl();
+  const apiUrl = getCloudUrl(directory);
 
   const installationSupportsGitHub = await getInstallationSupportsGitHub(
     apiUrl,
@@ -61,8 +61,7 @@ export async function createNxCloudOnboardingURL(
       usesGithub,
       usesGithub ? remoteInfo?.slug : null,
       apiUrl,
-      source,
-      accessToken
+      source
     );
   }
 }
@@ -81,10 +80,9 @@ function getSource(
 
 export function getURLifShortenFailed(
   usesGithub: boolean,
-  githubSlug: string | null,
+  githubSlug: string | null | undefined,
   apiUrl: string,
-  source: string,
-  accessToken?: string
+  source: string
 ) {
   if (usesGithub) {
     if (githubSlug) {
@@ -95,7 +93,7 @@ export function getURLifShortenFailed(
       return `${apiUrl}/setup/connect-workspace/github/select?source=${source}`;
     }
   }
-  return `${apiUrl}/setup/connect-workspace/manual?accessToken=${accessToken}&source=${source}`;
+  return `${apiUrl}/setup/connect-workspace/manual?source=${source}`;
 }
 
 async function getInstallationSupportsGitHub(

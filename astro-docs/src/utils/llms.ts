@@ -71,6 +71,62 @@ export function renderEntry(entry: DocEntry, siteUrl: string): string {
   return `- [${entry.title}](${url})${desc ? `: ${desc}` : ''}`;
 }
 
+/** Slugifies a sidebar group label the way the group's index page URL is built. */
+export function slugifySidebarLabel(label: string): string {
+  return label
+    .replace(/\.NET/g, 'dotnet')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export type SidebarConfigItem = {
+  label?: string;
+  link?: string;
+  items?: SidebarConfigItem[];
+};
+
+/**
+ * Markdown counterpart of SidebarGroupCards.astro for the `.md` routes, which
+ * have no resolved Starlight sidebar, so it walks the static config instead.
+ */
+export function expandSidebarGroupCards(
+  content: string,
+  sidebar: SidebarConfigItem[],
+  descriptions: Map<string, string | undefined>,
+  siteUrl: string
+): string {
+  return content.replace(
+    /\{%\s*sidebar_group_cards\s+group="([^"]+)"\s*\/%\}/g,
+    (tag, group: string) => {
+      const segments = group.split('/');
+      let items = sidebar;
+      for (const segment of segments) {
+        const match = items.find((i) => i.items && i.label === segment);
+        if (!match?.items) return tag;
+        items = match.items;
+      }
+
+      const baseSlug = segments.map(slugifySidebarLabel).join('/');
+      return items
+        .flatMap((item) => {
+          if (!item.label) return [];
+          const slug = item.items
+            ? `${baseSlug}/${slugifySidebarLabel(item.label)}`
+            : item.link?.replace(/^\//, '');
+          if (!slug || /^https?:/.test(slug)) return [];
+          return [
+            renderEntry(
+              { slug, title: item.label, description: descriptions.get(slug) },
+              siteUrl
+            ),
+          ];
+        })
+        .join('\n');
+    }
+  );
+}
+
 export interface CollectedDocs {
   /** Doc entries keyed by their top-level slug segment. */
   sections: Map<string, DocEntry[]>;

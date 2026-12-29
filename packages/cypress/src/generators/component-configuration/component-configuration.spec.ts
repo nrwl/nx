@@ -14,7 +14,10 @@ import {
 } from '@nx/devkit';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { getInstalledCypressMajorVersion } from '../../utils/versions';
+import {
+  getInstalledCypressMajorVersion,
+  nxVersion,
+} from '../../utils/versions';
 import { componentConfigurationGenerator } from './component-configuration';
 import { cypressInitGenerator } from '../init/init';
 
@@ -125,7 +128,6 @@ describe('Cypress Component Configuration', () => {
         project: 'cool-lib',
         bundler: 'vite',
         skipFormat: true,
-        addPlugin: true,
       })
     );
 
@@ -166,6 +168,20 @@ describe('Cypress Component Configuration', () => {
     );
   });
 
+  it('should add @nx/cypress when cypress is already installed', async () => {
+    mockedInstalledCypressVersion.mockReturnValue(15);
+
+    await componentConfigurationGenerator(tree, {
+      project: 'cool-lib',
+      skipFormat: true,
+      bundler: 'webpack',
+    });
+
+    expect(readJson(tree, 'package.json').devDependencies['@nx/cypress']).toBe(
+      nxVersion
+    );
+  });
+
   it('should deny the esbuild build script pulled in by the webpack dev server', async () => {
     mockedInstalledCypressVersion.mockReturnValue(10);
 
@@ -174,7 +190,6 @@ describe('Cypress Component Configuration', () => {
         project: 'cool-lib',
         skipFormat: true,
         bundler: 'webpack',
-        addPlugin: true,
       })
     );
 
@@ -191,7 +206,6 @@ describe('Cypress Component Configuration', () => {
         project: 'cool-lib',
         skipFormat: true,
         bundler: 'vite',
-        addPlugin: true,
       })
     );
 
@@ -201,9 +215,7 @@ describe('Cypress Component Configuration', () => {
   });
 
   it('should not add the target when @nx/cypress/plugin is registered', async () => {
-    await cypressInitGenerator(tree, {
-      addPlugin: true,
-    });
+    await cypressInitGenerator(tree, {});
     const nxJson = readNxJson(tree);
     nxJson.namedInputs = {
       default: ['{projectRoot}/**/*'],
@@ -214,7 +226,6 @@ describe('Cypress Component Configuration', () => {
     await componentConfigurationGenerator(tree, {
       project: 'cool-lib',
       skipFormat: false,
-      addPlugin: true,
     });
 
     expect(

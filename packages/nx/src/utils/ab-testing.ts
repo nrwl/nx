@@ -80,17 +80,6 @@ const messageOptions: Record<string, MessageData[]> = {
       footer:
         '\nFree for small teams. Remote caching and task distribution. 2-minute setup:',
     },
-    {
-      code: 'cloud-self-healing-remote-cache',
-      message: `Would you like to enable AI-powered Self-Healing CI and Remote Caching?`,
-      initial: 0,
-      choices: [
-        { value: 'yes', name: 'Yes' },
-        { value: 'skip', name: 'Skip for now' },
-      ],
-      footer: '\nLearn about it at',
-      hint: `\n(it's free and can be disabled any time)`,
-    },
   ],
   setupViewLogs: [
     {
@@ -113,8 +102,12 @@ const messageOptions: Record<string, MessageData[]> = {
 
 export type MessageKey = keyof typeof messageOptions;
 
+function isMessageKey(key: string): key is MessageKey {
+  return key in messageOptions;
+}
+
 export class PromptMessages {
-  private selectedMessages = {};
+  private selectedMessages: Partial<Record<MessageKey, number>> = {};
 
   getPrompt(key: MessageKey): MessageData {
     if (this.selectedMessages[key] === undefined) {
@@ -129,9 +122,11 @@ export class PromptMessages {
     return messageOptions[key][this.selectedMessages[key]];
   }
 
-  codeOfSelectedPromptMessage(key: string): string {
-    if (this.selectedMessages[key] === undefined) return null;
-    return messageOptions[key][this.selectedMessages[key]].code;
+  codeOfSelectedPromptMessage(key: string): string | null {
+    if (!isMessageKey(key)) return null;
+    const selected = this.selectedMessages[key];
+    if (selected === undefined) return null;
+    return messageOptions[key][selected].code;
   }
 }
 

@@ -9,15 +9,22 @@ import {
   ConfigurationResult,
   createProjectConfigurationsWithPlugins,
 } from './project-configuration-utils';
-import type { LoadedNxPlugin } from '../plugins/loaded-nx-plugin';
+import { CreateNodesHandoff } from '../plugins/create-nodes-handoff';
+import type {
+  LoadedNxPlugin,
+  LoadedNxPluginWith,
+} from '../plugins/loaded-nx-plugin';
+import type { PluginGlobs } from '../../native';
+import type { HookCallOptions } from '../plugins/isolation/plugin-lifecycle-manager';
 import {
   getNxWorkspaceFilesFromContext,
-  multiGlobWithWorkspaceContext,
+  globPluginFilesWithWorkspaceContext,
 } from '../../utils/workspace-context';
 import { join } from 'path';
 import {
   getOnlyDefaultPlugins,
   getPluginsSeparated,
+  offerDefaultPluginsCreateNodes,
   SeparatedPlugins,
 } from '../plugins/get-plugins';
 
@@ -68,44 +75,48 @@ export async function retrieveWorkspaceFiles(
 export async function retrieveProjectConfigurations(
   separatedPlugins: SeparatedPlugins,
   workspaceRoot: string,
-  nxJson: NxJsonConfiguration
+  nxJson: NxJsonConfiguration,
+  hookOptions?: HookCallOptions
 ): Promise<ConfigurationResult> {
-  const specifiedWithCreateNodes = separatedPlugins.specifiedPlugins.filter(
-    (p) => !!p.createNodes
-  );
-  const defaultWithCreateNodes = separatedPlugins.defaultPlugins.filter(
-    (p) => !!p.createNodes
-  );
-
-  const specifiedGlobPatterns = getGlobPatternsOfPlugins(
-    specifiedWithCreateNodes
-  );
-  const defaultGlobPatterns = getGlobPatternsOfPlugins(defaultWithCreateNodes);
+  const specifiedWithCreateNodes =
+    separatedPlugins.specifiedPlugins.filter(hasCreateNodes);
+  const defaultWithCreateNodes =
+    separatedPlugins.defaultPlugins.filter(hasCreateNodes);
 
   const [specifiedPluginFiles, defaultPluginFiles] = await Promise.all([
-    multiGlobWithWorkspaceContext(workspaceRoot, specifiedGlobPatterns),
-    multiGlobWithWorkspaceContext(workspaceRoot, defaultGlobPatterns),
+    globPluginFiles(workspaceRoot, specifiedWithCreateNodes),
+    globPluginFiles(workspaceRoot, defaultWithCreateNodes),
   ]);
 
-  return createProjectConfigurationsWithPlugins(
-    workspaceRoot,
-    nxJson,
-    {
-      specifiedPluginFiles: specifiedPluginFiles ?? [],
-      defaultPluginFiles: defaultPluginFiles ?? [],
-    },
-    {
-      specifiedPlugins: specifiedWithCreateNodes,
-      defaultPlugins: defaultWithCreateNodes,
-    }
-  );
+  const handoff = separatedPlugins.defaultPluginsCreateNodes;
+  try {
+    return await createProjectConfigurationsWithPlugins(
+      workspaceRoot,
+      nxJson,
+      {
+        specifiedPluginFiles: specifiedPluginFiles ?? [],
+        defaultPluginFiles: defaultPluginFiles ?? [],
+      },
+      {
+        specifiedPlugins: specifiedWithCreateNodes,
+        defaultPlugins: defaultWithCreateNodes,
+      },
+      {
+        standalone: hookOptions?.standalone,
+        // A standalone run is not a graph build, so it takes no sessions.
+        takeFrom: hookOptions?.standalone ? undefined : handoff,
+      }
+    );
+  } finally {
+    handoff?.release();
+  }
 }
 
 export async function retrieveProjectConfigurationsWithAngularProjects(
   workspaceRoot: string,
   nxJson: NxJsonConfiguration
 ): Promise<ConfigurationResult> {
-  const pluginsToLoad = nxJson?.plugins ?? [];
+  const pluginsToLoad = [...(nxJson?.plugins ?? [])];
 
   if (
     shouldMergeAngularProjects(workspaceRoot, true) &&
@@ -118,25 +129,25 @@ export async function retrieveProjectConfigurationsWithAngularProjects(
     pluginsToLoad.push(join(__dirname, '../../adapter/angular-json'));
   }
 
-  const separatedPlugins = await getPluginsSeparated(nxJson, workspaceRoot);
+  const separatedPlugins = await getPluginsSeparated(
+    { ...nxJson, plugins: pluginsToLoad },
+    workspaceRoot
+  );
 
-  const res = await retrieveProjectConfigurations(
+  // No graph build follows, so createNodes must not leave a session open.
+  return retrieveProjectConfigurations(
     separatedPlugins,
     workspaceRoot,
-    nxJson
+    nxJson,
+    { standalone: true }
   );
-  return res;
 }
 
 export async function retrieveProjectConfigurationPaths(
   root: string,
-  plugins: Array<LoadedNxPlugin>
+  plugins: Array<PluginWithCreateNodes>
 ): Promise<string[]> {
-  const projectGlobPatterns = getGlobPatternsOfPlugins(plugins);
-  const pluginConfigFiles = await multiGlobWithWorkspaceContext(
-    root,
-    projectGlobPatterns
-  );
+  const pluginConfigFiles = await globPluginFiles(root, plugins);
   return pluginConfigFiles.flat();
 }
 
@@ -146,33 +157,50 @@ const projectsWithoutPluginCache = new Map<
 >();
 
 // TODO: This function is called way too often, it should be optimized without this cache
+/**
+ * @param holdForGraphBuild The caller is loading plugins, which a graph build
+ *   may follow. The default plugins' createNodes calls are offered to it as
+ *   its own, sessions included, instead of the build running them again.
+ */
 export async function retrieveProjectConfigurationsWithoutPluginInference(
-  root: string
+  root: string,
+  { holdForGraphBuild = false }: { holdForGraphBuild?: boolean } = {}
 ): Promise<Record<string, ProjectConfiguration>> {
   const nxJson = readNxJson(root);
   const defaultPlugins = await getOnlyDefaultPlugins(); // only load default plugins
-  const pluginsWithCreateNodes = defaultPlugins.filter((p) => !!p.createNodes);
-  const projectGlobPatterns = getGlobPatternsOfPlugins(pluginsWithCreateNodes);
-  const cacheKey = root + ',' + projectGlobPatterns.join(',');
+  const pluginsWithCreateNodes = defaultPlugins.filter(hasCreateNodes);
+  const cacheKey =
+    root + ',' + JSON.stringify(pluginsWithCreateNodes.map(toPluginGlobs));
 
-  if (projectsWithoutPluginCache.has(cacheKey)) {
-    return projectsWithoutPluginCache.get(cacheKey);
+  const cached = projectsWithoutPluginCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
-  const projectFiles =
-    (await multiGlobWithWorkspaceContext(root, projectGlobPatterns)) ?? [];
-  const { projects } = await createProjectConfigurationsWithPlugins(
-    root,
-    nxJson,
-    {
-      specifiedPluginFiles: [],
-      defaultPluginFiles: projectFiles,
-    },
-    {
-      specifiedPlugins: [],
-      defaultPlugins: pluginsWithCreateNodes,
-    }
-  );
+  const projectFiles = await globPluginFiles(root, pluginsWithCreateNodes);
+  const handoff = holdForGraphBuild ? new CreateNodesHandoff() : undefined;
+  let projects: Record<string, ProjectConfiguration>;
+  try {
+    ({ projects } = await createProjectConfigurationsWithPlugins(
+      root,
+      nxJson,
+      {
+        specifiedPluginFiles: [],
+        defaultPluginFiles: projectFiles,
+      },
+      {
+        specifiedPlugins: [],
+        defaultPlugins: pluginsWithCreateNodes,
+      },
+      handoff ? { holdFor: handoff } : { standalone: true }
+    ));
+  } catch (e) {
+    handoff?.release();
+    throw e;
+  }
+  if (handoff) {
+    offerDefaultPluginsCreateNodes(handoff);
+  }
 
   projectsWithoutPluginCache.set(cacheKey, projects);
 
@@ -188,8 +216,32 @@ export function clearProjectsWithoutPluginInferenceCache(): void {
   projectsWithoutPluginCache.clear();
 }
 
-export function getGlobPatternsOfPlugins(
-  plugins: Array<LoadedNxPlugin>
-): string[] {
-  return plugins.map((p) => p.createNodes[0]);
+async function globPluginFiles(
+  root: string,
+  plugins: Array<PluginWithCreateNodes>
+): Promise<string[][]> {
+  return (
+    (await globPluginFilesWithWorkspaceContext(
+      root,
+      plugins.map(toPluginGlobs)
+    )) ?? []
+  );
+}
+
+function toPluginGlobs(plugin: PluginWithCreateNodes): PluginGlobs {
+  return {
+    pattern: plugin.createNodes[0],
+    include: plugin.include,
+    exclude: plugin.exclude,
+    name: plugin.name,
+    index: plugin.index,
+  };
+}
+
+type PluginWithCreateNodes = LoadedNxPluginWith<'createNodes'>;
+
+function hasCreateNodes(
+  plugin: LoadedNxPlugin
+): plugin is PluginWithCreateNodes {
+  return !!plugin.createNodes;
 }

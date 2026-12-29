@@ -5,7 +5,10 @@ import {
   TargetConfiguration,
 } from '../../config/workspace-json-project-json';
 import { dirname } from 'path';
-import { isProjectConfigurationsError } from '../error-types';
+import {
+  AggregateCreateNodesError,
+  isProjectConfigurationsError,
+} from '../error-types';
 import { createNodesFromFiles, NxPlugin } from '../plugins';
 import { LoadedNxPlugin } from '../plugins/loaded-nx-plugin';
 import {
@@ -16,15 +19,12 @@ import {
   mergeCreateNodesResults,
 } from './project-configuration-utils';
 import { mergeProjectConfigurationIntoRootMap } from './project-configuration/project-nodes-manager';
-import {
-  mergeTargetConfigurations,
-  isCompatibleTarget,
-} from './project-configuration/target-merging';
 import type {
   ConfigurationSourceMaps,
   SourceInformation,
 } from './project-configuration/source-maps';
 import { readTargetsFromPackageJson } from '../../utils/package-json';
+import { TempFs } from '../../internal-testing-utils/temp-fs';
 
 describe('findMatchingConfigFiles', () => {
   const files = [
@@ -60,6 +60,109 @@ describe('findMatchingConfigFiles', () => {
       'libs/a/extra/project.json',
       'libs/b/project.json',
     ]);
+  });
+
+  const libs = (...names: string[]) =>
+    names.map((name) => `libs/${name}/project.json`);
+
+  it.each([
+    [
+      'matches everything without patterns',
+      libs('a', 'b'),
+      undefined,
+      undefined,
+      libs('a', 'b'),
+    ],
+    [
+      'treats empty arrays as no patterns',
+      libs('a', 'b'),
+      [],
+      [],
+      libs('a', 'b'),
+    ],
+    [
+      'keeps only included files',
+      libs('a', 'b'),
+      ['libs/a/**'],
+      undefined,
+      libs('a'),
+    ],
+    [
+      'drops excluded files',
+      libs('a', 'b'),
+      undefined,
+      ['libs/b/**'],
+      libs('a'),
+    ],
+    [
+      'applies include and exclude together',
+      libs('a', 'b'),
+      ['libs/a/**'],
+      ['libs/b/**'],
+      libs('a'),
+    ],
+    [
+      're-includes with a later negation in exclude',
+      libs('a-e2e', 'b-e2e', 'toolkit-workspace-e2e'),
+      undefined,
+      ['**/*-e2e/**', '!**/toolkit-workspace-e2e/**'],
+      libs('toolkit-workspace-e2e'),
+    ],
+    [
+      'drops with a later negation in include',
+      libs('a', 'b', 'c'),
+      ['libs/**', '!libs/b/**'],
+      undefined,
+      libs('a', 'c'),
+    ],
+    [
+      'applies several negations in exclude',
+      libs('a', 'b', 'c', 'd'),
+      undefined,
+      ['libs/**', '!libs/b/**', '!libs/c/**'],
+      libs('b', 'c'),
+    ],
+    [
+      'starts an exclude from everything on a leading negation',
+      libs('a', 'b', 'c'),
+      undefined,
+      ['!libs/a/**'],
+      libs('a'),
+    ],
+    [
+      'starts an include from everything on a leading negation',
+      libs('a', 'b', 'c'),
+      ['!libs/b/**'],
+      undefined,
+      libs('a', 'c'),
+    ],
+    [
+      'lets the last matching pattern win',
+      [
+        'libs/a/project.json',
+        'libs/a/special/project.json',
+        'libs/b/project.json',
+      ],
+      undefined,
+      ['libs/**', '!libs/a/**', 'libs/a/special/**'],
+      libs('a'),
+    ],
+    [
+      'applies negations in include and exclude together',
+      libs('a', 'b', 'c', 'd'),
+      ['libs/**', '!libs/d/**'],
+      ['libs/b/**', '!libs/c/**'],
+      libs('a', 'c'),
+    ],
+    [
+      'matches dot directories',
+      ['.config/project.json'],
+      ['**/project.json'],
+      undefined,
+      ['.config/project.json'],
+    ],
+  ])('%s', (_, files, include, exclude, expected) => {
+    expect(findMatchingConfigFiles(files, include, exclude)).toEqual(expected);
   });
 });
 
@@ -189,11 +292,10 @@ describe('project-configuration-utils', () => {
       expect(sm['targets.processResources.executor']).toEqual(GRADLE);
     });
 
-    // The target-name cache fallback's whole premise is that an executor key
-    // beats the target name key during the real merge. Its own suite hands
-    // `validateAndNormalizeProjectRootMap` an already-merged target, so this is
-    // the only place that premise is exercised end to end.
-    it('should restore cache from a target name default the executor default shadowed', () => {
+    // `cache` resolves from the key that wins, like every other field. The
+    // normalization suite is handed an already-merged target, so this is the
+    // only place the real merge decides which key wins.
+    it('should not restore cache from a target name default the executor default shadowed', () => {
       const projectJsonResults: CreateNodesResultEntry[] = [
         [
           'nx/core/project-json',
@@ -230,8 +332,8 @@ describe('project-configuration-utils', () => {
       // name key's `dependsOn` did not.
       expect(build.inputs).toEqual(['production']);
       expect(build.dependsOn).toBeUndefined();
-      // ...and `cache` was still read back from the shadowed name key.
-      expect(build.cache).toBe(true);
+      // ...and neither did its `cache`.
+      expect(build.cache).toBeUndefined();
     });
 
     // Regression: when targetDefaults are present, the default layer is
@@ -1492,9 +1594,9 @@ describe('project-configuration-utils', () => {
       // overrides it with its own `nx:run-commands` `commands`. The two are
       // command-incompatible, so project.json replaces the inferred target —
       // but the target-name-keyed default's `dependsOn`/`cache`/`inputs`/
-      // `outputs` must still ride onto the winning project.json target. Before
-      // the fix, the synthetic defaults stayed pinned to the inferred command
-      // identity and were dropped when project.json replaced the base.
+      // `outputs` must still ride onto the winning project.json target.
+      // Synthetic defaults pinned to the inferred command identity would be
+      // dropped when project.json replaces the base.
       const specifiedResults = [
         [
           [
@@ -2586,103 +2688,6 @@ describe('project-configuration-utils', () => {
       ],
     };
 
-    it('should create nodes for files matching included patterns only', async () => {
-      const projectConfigurations =
-        await createProjectConfigurationsWithPlugins(
-          undefined,
-          {},
-          {
-            specifiedPluginFiles: [],
-            defaultPluginFiles: [
-              ['libs/a/project.json', 'libs/b/project.json'],
-            ],
-          },
-          {
-            specifiedPlugins: [],
-            defaultPlugins: [
-              new LoadedNxPlugin(fakeTagPlugin, {
-                plugin: fakeTagPlugin.name,
-              }),
-            ],
-          }
-        );
-
-      expect(projectConfigurations.projects).toEqual({
-        'libs/a': {
-          name: 'a',
-          root: 'libs/a',
-          tags: ['fake-lib'],
-        },
-        'libs/b': {
-          name: 'b',
-          root: 'libs/b',
-          tags: ['fake-lib'],
-        },
-      });
-    });
-
-    it('should create nodes for files matching included patterns only', async () => {
-      const projectConfigurations =
-        await createProjectConfigurationsWithPlugins(
-          undefined,
-          {},
-          {
-            specifiedPluginFiles: [],
-            defaultPluginFiles: [
-              ['libs/a/project.json', 'libs/b/project.json'],
-            ],
-          },
-          {
-            specifiedPlugins: [],
-            defaultPlugins: [
-              new LoadedNxPlugin(fakeTagPlugin, {
-                plugin: fakeTagPlugin.name,
-                include: ['libs/a/**'],
-              }),
-            ],
-          }
-        );
-
-      expect(projectConfigurations.projects).toEqual({
-        'libs/a': {
-          name: 'a',
-          root: 'libs/a',
-          tags: ['fake-lib'],
-        },
-      });
-    });
-
-    it('should not create nodes for files matching excluded patterns', async () => {
-      const projectConfigurations =
-        await createProjectConfigurationsWithPlugins(
-          undefined,
-          {},
-          {
-            specifiedPluginFiles: [],
-            defaultPluginFiles: [
-              ['libs/a/project.json', 'libs/b/project.json'],
-            ],
-          },
-          {
-            specifiedPlugins: [],
-            defaultPlugins: [
-              new LoadedNxPlugin(fakeTagPlugin, {
-                plugin: fakeTagPlugin.name,
-                exclude: ['libs/b/**'],
-              }),
-            ],
-          }
-        );
-
-      expect(projectConfigurations.projects).toEqual({
-        'libs/a': {
-          name: 'a',
-          root: 'libs/a',
-          tags: ['fake-lib'],
-        },
-      });
-    });
-
     it('should normalize targets', async () => {
       const { projects } = await createProjectConfigurationsWithPlugins(
         undefined,
@@ -2785,6 +2790,72 @@ describe('project-configuration-utils', () => {
           ]
         `);
       }
+    });
+
+    describe('unnamed projects with a package.json', () => {
+      let fs: TempFs;
+
+      beforeEach(() => {
+        // Keep the global workspaceRoot, so only the root passed in finds the package.json files
+        fs = new TempFs('unnamed-projects', false);
+      });
+
+      afterEach(() => fs.cleanup());
+
+      const createUnnamedProjects = (projectFiles: string[]) =>
+        createProjectConfigurationsWithPlugins(
+          fs.tempDir,
+          {},
+          {
+            specifiedPluginFiles: [],
+            defaultPluginFiles: [projectFiles],
+          },
+          {
+            specifiedPlugins: [],
+            defaultPlugins: [
+              new LoadedNxPlugin(fakeTargetsPlugin, 'fake-targets-plugin'),
+            ],
+          }
+        );
+
+      it('should read the name from the package.json under the workspace root', async () => {
+        await fs.createFiles({
+          'libs/a/package.json': JSON.stringify({ name: 'pkg-a' }),
+        });
+
+        const { projects } = await createUnnamedProjects([
+          'libs/a/project.json',
+        ]);
+
+        expect(projects['libs/a'].name).toEqual('pkg-a');
+      });
+
+      it('should validate that names read from package.json are unique', async () => {
+        await fs.createFiles({
+          'libs/a/package.json': JSON.stringify({ name: 'same-name' }),
+          'libs/b/package.json': JSON.stringify({ name: 'same-name' }),
+        });
+
+        const error = await createUnnamedProjects([
+          'libs/a/project.json',
+          'libs/b/project.json',
+        ]).catch((e) => e);
+
+        const isErrorType = isProjectConfigurationsError(error);
+        expect(isErrorType).toBe(true);
+        if (isErrorType) {
+          expect(error.errors).toMatchInlineSnapshot(`
+            [
+              [MultipleProjectsWithSameNameError: The following projects are defined in multiple locations:
+            - same-name: 
+              - libs/a
+              - libs/b
+
+            To fix this, set a unique name for each project in a project.json inside the project's root. If the project does not currently have a project.json, you can create one that contains only a name.],
+            ]
+          `);
+        }
+      });
     });
 
     it('should provide helpful error if project has task containing cache and continuous', async () => {
@@ -3035,351 +3106,64 @@ describe('project-configuration-utils', () => {
       expect(error.message).toContain('libs/my-lib:test');
     });
 
-    describe('negation pattern support', () => {
-      it('should support negation patterns in exclude to re-include specific files', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
+    it.each(['results', 'partial results'])(
+      'should drop undefined values from plugin %s without writing to them',
+      async (kind) => {
+        const nested = JSON.parse('{"__proto__": "kept"}');
+        nested.omitted = undefined;
+        const options = { nested, list: [1, undefined] };
+        const results = deepFreeze([
+          [
+            'libs/a/project.json',
             {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                [
-                  'libs/a-e2e/project.json',
-                  'libs/b-e2e/project.json',
-                  'libs/toolkit-workspace-e2e/project.json',
-                ],
-              ],
+              projects: {
+                'libs/a': {
+                  name: 'a',
+                  root: 'libs/a',
+                  targets: { build: { executor: 'nx:noop', options } },
+                },
+              },
             },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  exclude: ['**/*-e2e/**', '!**/toolkit-workspace-e2e/**'],
-                }),
-              ],
-            }
-          );
-
-        expect(projectConfigurations.projects).toEqual({
-          'libs/toolkit-workspace-e2e': {
-            name: 'toolkit-workspace-e2e',
-            root: 'libs/toolkit-workspace-e2e',
-            tags: ['fake-lib'],
+          ] as const,
+        ]);
+        const plugin = new LoadedNxPlugin(
+          {
+            name: 'frozen-results-plugin',
+            createNodes: [
+              'libs/*/project.json',
+              async () => {
+                if (kind === 'results') {
+                  return results;
+                }
+                const error = new AggregateCreateNodesError(
+                  [['libs/b/project.json', new Error('Invalid project.json')]],
+                  results
+                );
+                error.errors.forEach((tuple) => Object.freeze(tuple));
+                throw error;
+              },
+            ],
           },
-        });
-      });
+          'frozen-results-plugin'
+        );
 
-      it('should support negation patterns in include to exclude specific files', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
-            {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                [
-                  'libs/a/project.json',
-                  'libs/b/project.json',
-                  'libs/c/project.json',
-                ],
-              ],
-            },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  include: ['libs/**', '!libs/b/**'],
-                }),
-              ],
-            }
-          );
-
-        expect(projectConfigurations.projects).toEqual({
-          'libs/a': {
-            name: 'a',
-            root: 'libs/a',
-            tags: ['fake-lib'],
+        const { projects } = await createProjectConfigurationsWithPlugins(
+          undefined,
+          {},
+          {
+            specifiedPluginFiles: [['libs/a/project.json']],
+            defaultPluginFiles: [],
           },
-          'libs/c': {
-            name: 'c',
-            root: 'libs/c',
-            tags: ['fake-lib'],
-          },
-        });
-      });
+          { specifiedPlugins: [plugin], defaultPlugins: [] }
+        ).catch((e) => e.partialProjectConfigurationsResult);
 
-      it('should handle multiple negation patterns correctly', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
-            {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                [
-                  'libs/a/project.json',
-                  'libs/b/project.json',
-                  'libs/c/project.json',
-                  'libs/d/project.json',
-                ],
-              ],
-            },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  exclude: ['libs/**', '!libs/b/**', '!libs/c/**'],
-                }),
-              ],
-            }
-          );
-
-        expect(projectConfigurations.projects).toEqual({
-          'libs/b': {
-            name: 'b',
-            root: 'libs/b',
-            tags: ['fake-lib'],
-          },
-          'libs/c': {
-            name: 'c',
-            root: 'libs/c',
-            tags: ['fake-lib'],
-          },
-        });
-      });
-
-      it('should handle starting with negation pattern in exclude', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
-            {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                [
-                  'libs/a/project.json',
-                  'libs/b/project.json',
-                  'libs/c/project.json',
-                ],
-              ],
-            },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  exclude: ['!libs/a/**'],
-                }),
-              ],
-            }
-          );
-
-        // Should exclude everything except libs/a (first pattern is negation)
-        expect(projectConfigurations.projects).toEqual({
-          'libs/a': {
-            name: 'a',
-            root: 'libs/a',
-            tags: ['fake-lib'],
-          },
-        });
-      });
-
-      it('should handle starting with negation pattern in include', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
-            {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                [
-                  'libs/a/project.json',
-                  'libs/b/project.json',
-                  'libs/c/project.json',
-                ],
-              ],
-            },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  include: ['!libs/b/**'],
-                }),
-              ],
-            }
-          );
-
-        // Should include everything except libs/b (first pattern is negation)
-        expect(projectConfigurations.projects).toEqual({
-          'libs/a': {
-            name: 'a',
-            root: 'libs/a',
-            tags: ['fake-lib'],
-          },
-          'libs/c': {
-            name: 'c',
-            root: 'libs/c',
-            tags: ['fake-lib'],
-          },
-        });
-      });
-
-      it('should maintain backward compatibility with non-negation patterns', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
-            {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                ['libs/a/project.json', 'libs/b/project.json'],
-              ],
-            },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  include: ['libs/a/**'],
-                  exclude: ['libs/b/**'],
-                }),
-              ],
-            }
-          );
-
-        expect(projectConfigurations.projects).toEqual({
-          'libs/a': {
-            name: 'a',
-            root: 'libs/a',
-            tags: ['fake-lib'],
-          },
-        });
-      });
-
-      it('should handle overlapping patterns with last match winning', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
-            {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                [
-                  'libs/a/project.json',
-                  'libs/a/special/project.json',
-                  'libs/b/project.json',
-                ],
-              ],
-            },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  exclude: ['libs/**', '!libs/a/**', 'libs/a/special/**'],
-                }),
-              ],
-            }
-          );
-
-        // Exclude all libs, except a, but re-exclude a/special (last match wins)
-        expect(projectConfigurations.projects).toEqual({
-          'libs/a': {
-            name: 'a',
-            root: 'libs/a',
-            tags: ['fake-lib'],
-          },
-        });
-      });
-
-      it('should work with both include and exclude having negation patterns', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
-            {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                [
-                  'libs/a/project.json',
-                  'libs/b/project.json',
-                  'libs/c/project.json',
-                  'libs/d/project.json',
-                ],
-              ],
-            },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  include: ['libs/**', '!libs/d/**'],
-                  exclude: ['libs/b/**', '!libs/c/**'],
-                }),
-              ],
-            }
-          );
-
-        // Include: a, b, c (all except d)
-        // Exclude: b (but not c due to negation)
-        // Result: a, c
-        expect(projectConfigurations.projects).toEqual({
-          'libs/a': {
-            name: 'a',
-            root: 'libs/a',
-            tags: ['fake-lib'],
-          },
-          'libs/c': {
-            name: 'c',
-            root: 'libs/c',
-            tags: ['fake-lib'],
-          },
-        });
-      });
-
-      it('should handle empty arrays with negation support intact', async () => {
-        const projectConfigurations =
-          await createProjectConfigurationsWithPlugins(
-            undefined,
-            {},
-            {
-              specifiedPluginFiles: [],
-              defaultPluginFiles: [
-                ['libs/a/project.json', 'libs/b/project.json'],
-              ],
-            },
-            {
-              specifiedPlugins: [],
-              defaultPlugins: [
-                new LoadedNxPlugin(fakeTagPlugin, {
-                  plugin: fakeTagPlugin.name,
-                  include: [],
-                  exclude: [],
-                }),
-              ],
-            }
-          );
-
-        // Empty arrays should not filter anything
-        expect(projectConfigurations.projects).toEqual({
-          'libs/a': {
-            name: 'a',
-            root: 'libs/a',
-            tags: ['fake-lib'],
-          },
-          'libs/b': {
-            name: 'b',
-            root: 'libs/b',
-            tags: ['fake-lib'],
-          },
-        });
-      });
-    });
+        const merged = projects['libs/a'].targets.build.options;
+        expect(Object.keys(merged.nested)).toEqual(['__proto__']);
+        expect(merged.list).toEqual([1, null]);
+        expect(options.list).toEqual([1, undefined]);
+        expect('omitted' in nested).toBe(true);
+      }
+    );
 
     describe('mergeProjectConfigurationIntoRootMap spread syntax', () => {
       it('should spread arrays in target options when merging projects', () => {
@@ -4130,23 +3914,12 @@ class RootMapBuilder {
   }
 }
 
-function assertCorrectKeysInSourceMap(
-  sourceMaps: ConfigurationSourceMaps,
-  root: string,
-  ...tuples: [string, string][]
-) {
-  const sourceMap = sourceMaps[root];
-  tuples.forEach(([key, value]) => {
-    if (!sourceMap[key]) {
-      throw new Error(`Expected sourceMap to contain key ${key}`);
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    for (const key of Object.keys(value)) {
+      deepFreeze(value[key]);
     }
-    try {
-      expect(sourceMap[key][0]).toEqual(value);
-    } catch (error) {
-      // Enhancing the error message with the problematic key
-      throw new Error(
-        `Assertion failed for key '${key}': \n ${(error as Error).message}`
-      );
-    }
-  });
+    Object.freeze(value);
+  }
+  return value;
 }

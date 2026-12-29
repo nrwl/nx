@@ -6,9 +6,6 @@ exports[`ci-workflow generator > connected to nxCloud > circleci pipeline > shou
 orbs:
   nx: nrwl/nx@1.7.0
 
-env:
-  NX_BATCH_MODE: true
-
 jobs:
   main:
     environment:
@@ -22,7 +19,7 @@ jobs:
 
       # This enables task distribution via Nx Cloud
       # Run this command as early as possible, before dependencies are installed
-      # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#npx-nxcloud-startcirun
+      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-ci-run
       # Uncomment this line to enable task distribution
       # - run: ./nx start-ci-run --distribute-on="3 linux-medium-jvm" --stop-agents-after="verify-ci"
 
@@ -32,10 +29,6 @@ jobs:
       # # Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.
       - run:
           command: ./nx affected --base=$NX_BASE --head=$NX_HEAD -t verify-ci
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-      - run:
-          command: ./nx fix-ci
-          when: always
 
 workflows:
   version: 2
@@ -59,26 +52,23 @@ permissions:
   actions: read
   contents: read
 
-env:
-  NX_BATCH_MODE: true
-
 jobs:
   main:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: tree:0
 
       # This enables task distribution via Nx Cloud
       # Run this command as early as possible, before dependencies are installed
-      # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#npx-nxcloud-startcirun
+      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-ci-run
       # Uncomment this line to enable task distribution
       # - run: ./nx start-ci-run --distribute-on="3 linux-medium-jvm" --stop-agents-after="verify-ci"
 
       - name: Set up JDK 21 for x64
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -88,9 +78,45 @@ jobs:
 
       # Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.
       - run: ./nx affected -t verify-ci
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-      - run: ./nx fix-ci
-        if: always()
+"
+`;
+
+exports[`ci-workflow generator > connected to nxCloud > nx-cloud pipeline > should match snapshot 1`] = `
+"# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Nx Cloud CI runs this pipeline. It is in private beta, see https://nx.dev/docs/features/ci-features#run-ci-on-nx-cloud
+# Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+name: CI
+
+on:
+  pull-requests:
+    event: PR
+  main-pushes:
+    event: PUSH
+    branches: [main]
+
+# The public JVM launch templates set up Gradle, so Maven workspaces get their own.
+launch-templates:
+  linux-medium-maven:
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu22.04-node24.14-v1
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+      - name: Set up Nx
+        script: ./nx --version
+
+worker-templates:
+  default:
+    workers: 3 linux-medium-maven
+    stop-after:
+      - verify-ci
+
+jobs:
+  main:
+    runs-on: linux-medium-maven
+    workers: default
+    steps:
+      - run: ./nx affected -t verify-ci
 "
 `;
 
@@ -99,9 +125,6 @@ exports[`ci-workflow generator > not connected to nxCloud > circleci pipeline > 
 
 orbs:
   nx: nrwl/nx@1.7.0
-
-env:
-  NX_BATCH_MODE: true
 
 jobs:
   main:
@@ -116,7 +139,7 @@ jobs:
 
       # This enables task distribution via Nx Cloud
       # Run this command as early as possible, before dependencies are installed
-      # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#npx-nxcloud-startcirun
+      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-ci-run
       # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
       # - run: ./nx start-ci-run --distribute-on="3 linux-medium-jvm" --stop-agents-after="verify-ci"
 
@@ -126,10 +149,6 @@ jobs:
       # # Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.
       - run:
           command: ./nx affected --base=$NX_BASE --head=$NX_HEAD -t verify-ci
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-      - run:
-          command: ./nx fix-ci
-          when: always
 
 workflows:
   version: 2
@@ -153,26 +172,23 @@ permissions:
   actions: read
   contents: read
 
-env:
-  NX_BATCH_MODE: true
-
 jobs:
   main:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           filter: tree:0
 
       # This enables task distribution via Nx Cloud
       # Run this command as early as possible, before dependencies are installed
-      # Learn more at https://nx.dev/ci/reference/nx-cloud-cli#npx-nxcloud-startcirun
+      # Learn more at https://nx.dev/docs/reference/nx-cloud/ci-commands#nx-cloud-start-ci-run
       # Connect your workspace by running "nx connect" and uncomment this line to enable task distribution
       # - run: ./nx start-ci-run --distribute-on="3 linux-medium-jvm" --stop-agents-after="verify-ci"
 
       - name: Set up JDK 21 for x64
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -182,8 +198,44 @@ jobs:
 
       # Nx Affected runs only tasks affected by the changes in this PR/commit. Learn more: https://nx.dev/ci/features/affected.
       - run: ./nx affected -t verify-ci
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/ci/features/self-healing-ci
-      - run: ./nx fix-ci
-        if: always()
+"
+`;
+
+exports[`ci-workflow generator > not connected to nxCloud > nx-cloud pipeline > should match snapshot 1`] = `
+"# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+# Nx Cloud CI runs this pipeline. It is in private beta, see https://nx.dev/docs/features/ci-features#run-ci-on-nx-cloud
+# Learn how to configure this file at https://nx.dev/docs/reference/nx-cloud/ci-config
+name: CI
+
+on:
+  pull-requests:
+    event: PR
+  main-pushes:
+    event: PUSH
+    branches: [main]
+
+# The public JVM launch templates set up Gradle, so Maven workspaces get their own.
+launch-templates:
+  linux-medium-maven:
+    resource-class: docker_linux_amd64/medium
+    image: ubuntu22.04-node24.14-v1
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+      - name: Set up Nx
+        script: ./nx --version
+
+worker-templates:
+  default:
+    workers: 3 linux-medium-maven
+    stop-after:
+      - verify-ci
+
+jobs:
+  main:
+    runs-on: linux-medium-maven
+    workers: default
+    steps:
+      - run: ./nx affected -t verify-ci
 "
 `;

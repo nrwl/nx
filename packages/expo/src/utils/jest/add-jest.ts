@@ -15,9 +15,8 @@ export async function addJest(
   unitTestRunner: 'jest' | 'none',
   projectName: string,
   appProjectRoot: string,
-  js: boolean,
-  skipPackageJson: boolean,
-  addPlugin: boolean
+  js: boolean | undefined,
+  skipPackageJson: boolean | undefined
 ): Promise<GeneratorCallback> {
   if (unitTestRunner !== 'jest') {
     return () => {};
@@ -37,7 +36,6 @@ export async function addJest(
     compiler: 'babel',
     skipPackageJson,
     skipFormat: true,
-    addPlugin,
   });
 
   // Expo SDK 54+ (including 55) use the winter-runtime ImportMetaRegistry mock;

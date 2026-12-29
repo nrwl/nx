@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { runConfigCommand } from './run-config-command';
 import {
   gte,
   maxSatisfying,
@@ -119,15 +119,12 @@ interface PnpmCooldownConfig {
 // .npmrc / env / pnpm-workspace.yaml / global config across versions. Returns
 // null if pnpm cannot be run or its output is not parseable JSON, so the caller
 // defers to a real install.
-function readPnpmConfigList(root: string): Record<string, unknown> | null {
+async function readPnpmConfigList(
+  root: string
+): Promise<Record<string, unknown> | null> {
   let raw: string;
   try {
-    raw = execSync('pnpm config list --json', {
-      cwd: root,
-      encoding: 'utf-8',
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    raw = await runConfigCommand('pnpm config list --json', root);
   } catch {
     return null;
   }
@@ -218,7 +215,7 @@ export async function readPnpmPolicy(
     return { outcome: 'inactive' };
   }
 
-  const config = readPnpmConfigList(root);
+  const config = await readPnpmConfigList(root);
   if (config === null) {
     // Could not read pnpm's resolved config; defer to a real install rather than
     // guess the policy.
@@ -460,7 +457,7 @@ export function pickPnpmVersion(
 
   const wholeMapMissing = metadata.time === null;
   if (wholeMapMissing && behavior.missingTimeMap === 'error') {
-    throw missingTime(metadata, policy);
+    throw missingTime(metadata);
   }
 
   const type = classifySpec(spec);
@@ -491,7 +488,7 @@ function pickExact(
   behavior: PnpmBehavior
 ): PickOutcome {
   const unconstrained = spec;
-  if (mature(metadata, policy, spec, behavior)) {
+  if (mature(metadata, policy, spec)) {
     return { version: spec, unconstrained };
   }
   if (behavior.looseFallback) {
@@ -512,12 +509,12 @@ function pickTag(
     throw violation(metadata, policy, spec, 'tag', []);
   }
   const unconstrained = tagTarget;
-  if (mature(metadata, policy, tagTarget, behavior)) {
+  if (mature(metadata, policy, tagTarget)) {
     return { version: tagTarget, unconstrained };
   }
 
   const degraded = degradeTagToCompliant(tagTarget, metadata, (v) =>
-    mature(metadata, policy, v, behavior)
+    mature(metadata, policy, v)
   );
   if (degraded) {
     return { version: degraded, unconstrained };
@@ -540,7 +537,7 @@ function pickRange(
   behavior: PnpmBehavior,
   unconstrained: string
 ): PickOutcome {
-  const matureInRange = matureVersions(metadata, policy, behavior);
+  const matureInRange = matureVersions(metadata, policy);
   const newest = maxSatisfying(matureInRange, spec, {
     includePrerelease: false,
   });
@@ -568,10 +565,9 @@ function pickRange(
 
 function matureVersions(
   metadata: RegistryMetadata,
-  policy: MinReleaseAgePolicy,
-  behavior: PnpmBehavior
+  policy: MinReleaseAgePolicy
 ): string[] {
-  return metadata.versions.filter((v) => mature(metadata, policy, v, behavior));
+  return metadata.versions.filter((v) => mature(metadata, policy, v));
 }
 
 // pnpm blocks a version whose individual time entry is missing (treated too
@@ -579,8 +575,7 @@ function matureVersions(
 function mature(
   metadata: RegistryMetadata,
   policy: MinReleaseAgePolicy,
-  version: string,
-  behavior: PnpmBehavior
+  version: string
 ): boolean {
   if (policy.isExcluded(metadata.name, version)) {
     return true;
@@ -702,10 +697,7 @@ function failOnImmatureDetail(
   );
 }
 
-function missingTime(
-  metadata: RegistryMetadata,
-  policy: MinReleaseAgePolicy
-): MinReleaseAgeViolationError {
+function missingTime(metadata: RegistryMetadata): MinReleaseAgeViolationError {
   return new MinReleaseAgeViolationError({
     packageManager: 'pnpm',
     packageName: metadata.name,
