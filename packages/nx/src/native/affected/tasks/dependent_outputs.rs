@@ -568,6 +568,7 @@ mod tests {
                         transitive: Some(false),
                     },
                 )]
+                .into()
             }),
             ..Default::default()
         };

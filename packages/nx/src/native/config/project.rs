@@ -1,8 +1,9 @@
 use indexmap::IndexMap;
-use napi::bindgen_prelude::{FromNapiValue, Result, TypeName, ValidateNapiValue, ValueType};
-use napi::sys;
+use napi::bindgen_prelude::{Array, FromNapiValue, Result, TypeName, ValidateNapiValue, ValueType};
+use napi::{check_status, sys};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_with::skip_serializing_none;
+use std::ops::Deref;
 use std::ptr;
 
 use super::nx_json::{
@@ -10,8 +11,8 @@ use super::nx_json::{
     NxReleaseDockerConfiguration, VersionPrefix,
 };
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
-use crate::native::ipc::js::Js;
-use crate::native::ipc::value::{DaemonValue, type_of};
+use crate::native::ipc::js;
+use crate::native::ipc::value::{DaemonValue, JsReader, type_of};
 
 /// Keeps `null` apart from a missing key in `T | null` fields.
 fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
@@ -361,30 +362,69 @@ pub enum InputEntry {
     Definition(InputDefinition),
 }
 
-impl TypeName for InputEntry {
+/// A list of inputs as napi reads it, with one reader for all its objects.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct InputEntries(Vec<InputEntry>);
+
+impl From<Vec<InputEntry>> for InputEntries {
+    fn from(entries: Vec<InputEntry>) -> Self {
+        Self(entries)
+    }
+}
+
+impl FromIterator<InputEntry> for InputEntries {
+    fn from_iter<I: IntoIterator<Item = InputEntry>>(entries: I) -> Self {
+        Self(entries.into_iter().collect())
+    }
+}
+
+impl Deref for InputEntries {
+    type Target = [InputEntry];
+
+    fn deref(&self) -> &[InputEntry] {
+        &self.0
+    }
+}
+
+impl TypeName for InputEntries {
     fn type_name() -> &'static str {
-        "InputEntry"
+        "InputEntries"
     }
 
     fn value_type() -> ValueType {
-        ValueType::Unknown
+        ValueType::Object
     }
 }
 
-impl ValidateNapiValue for InputEntry {
-    unsafe fn validate(_env: sys::napi_env, _value: sys::napi_value) -> Result<sys::napi_value> {
-        Ok(ptr::null_mut())
+impl ValidateNapiValue for InputEntries {
+    unsafe fn validate(env: sys::napi_env, value: sys::napi_value) -> Result<sys::napi_value> {
+        unsafe { Array::validate(env, value) }
     }
 }
 
-impl FromNapiValue for InputEntry {
+impl FromNapiValue for InputEntries {
     unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
-        // Most inputs are strings, which need no serde reader.
-        if unsafe { type_of(env, value)? } == sys::ValueType::napi_string {
-            return unsafe { String::from_napi_value(env, value) }.map(InputEntry::Named);
+        let mut len = 0;
+        check_status!(
+            unsafe { sys::napi_get_array_length(env, value, &mut len) },
+            "Failed to get Array length"
+        )?;
+        let mut entries = Vec::with_capacity(len as usize);
+        let mut reader = None;
+        for index in 0..len {
+            let mut item = ptr::null_mut();
+            check_status!(unsafe { sys::napi_get_element(env, value, index, &mut item) })?;
+            // Most inputs are strings, which need no serde reader.
+            entries.push(
+                if unsafe { type_of(env, item)? } == sys::ValueType::napi_string {
+                    InputEntry::Named(unsafe { String::from_napi_value(env, item)? })
+                } else {
+                    let reader = reader.get_or_insert_with(|| JsReader::new(env));
+                    InputEntry::Definition(unsafe { js::read(reader, item)? })
+                },
+            );
         }
-        unsafe { Js::from_napi_value(env, value) }
-            .map(|Js(definition)| Self::Definition(definition))
+        Ok(Self(entries))
     }
 }
 

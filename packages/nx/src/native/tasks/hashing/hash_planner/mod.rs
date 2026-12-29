@@ -549,7 +549,7 @@ mod plan_memo_tests {
                     "lib".into(),
                     project(
                         "libs/lib",
-                        vec![InputEntry::Named("{projectRoot}/**/*".into())],
+                        vec![InputEntry::Named("{projectRoot}/**/*".into())].into(),
                     ),
                 ),
                 (
@@ -562,7 +562,8 @@ mod plan_memo_tests {
                                 dependent_tasks_output_files: "**/*.js".into(),
                                 transitive: None,
                             }),
-                        ],
+                        ]
+                        .into(),
                     ),
                 ),
             ]),
@@ -673,7 +674,10 @@ mod continuous_inputs_tests {
         let files = || InputEntry::Named("{projectRoot}/**/*".into());
         let graph = HashingProjectGraph {
             nodes: HashMap::from([
-                ("e2e".into(), project("apps/e2e", "e2e", vec![files()])),
+                (
+                    "e2e".into(),
+                    project("apps/e2e", "e2e", vec![files()].into()),
+                ),
                 (
                     "app".into(),
                     project(
@@ -685,11 +689,18 @@ mod continuous_inputs_tests {
                                 dependent_tasks_output_files: "**/*.js".into(),
                                 transitive: None,
                             }),
-                        ],
+                        ]
+                        .into(),
                     ),
                 ),
-                ("api".into(), project("apps/api", "serve", vec![files()])),
-                ("lib".into(), project("libs/lib", "build", vec![files()])),
+                (
+                    "api".into(),
+                    project("apps/api", "serve", vec![files()].into()),
+                ),
+                (
+                    "lib".into(),
+                    project("libs/lib", "build", vec![files()].into()),
+                ),
             ]),
             dependencies: ["e2e", "app", "api", "lib"]
                 .into_iter()

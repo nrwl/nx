@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use tracing::trace;
 
 use super::locators::all_project_names;
-use crate::native::config::project::{InputDefinition, InputEntry};
+use crate::native::config::project::{InputDefinition, InputEntries, InputEntry};
 use crate::native::glob::normalize_glob;
 use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
 use crate::native::tasks::hashing::hashers::FileSet;
@@ -85,7 +85,7 @@ fn is_under(file: &str, folder: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-type NamedInputs<'a> = HashMap<&'a str, &'a Vec<InputEntry>>;
+type NamedInputs<'a> = HashMap<&'a str, &'a InputEntries>;
 
 fn nx_json_named_inputs(nx_json: &NxJson) -> NamedInputs<'_> {
     nx_json
@@ -161,14 +161,14 @@ mod tests {
     use super::*;
     use crate::native::test_utils::{files, graph, project};
 
-    fn string_inputs(values: &[&str]) -> Vec<InputEntry> {
+    fn string_inputs(values: &[&str]) -> InputEntries {
         values
             .iter()
             .map(|v| InputEntry::Named(v.to_string()))
             .collect()
     }
 
-    fn fileset_inputs(values: &[(&str, bool)]) -> Vec<InputEntry> {
+    fn fileset_inputs(values: &[(&str, bool)]) -> InputEntries {
         values
             .iter()
             .map(|(fileset, include_ignored)| {

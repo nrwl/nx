@@ -368,7 +368,7 @@ mod always_tests {
             nodes.get_mut(project).unwrap().targets.insert(
                 target.into(),
                 Target {
-                    inputs: Some(inputs),
+                    inputs: Some(inputs.into()),
                     ..Default::default()
                 },
             );

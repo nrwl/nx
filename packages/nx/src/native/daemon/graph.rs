@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::native::config::project::InputEntry;
+use crate::native::config::project::{InputEntries, InputEntry};
 use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::hashing::{ExternalNode, HashingProjectGraph, Project, Target};
 
@@ -210,7 +210,7 @@ fn strings(value: Option<&DaemonValue>) -> Option<Vec<String>> {
     )
 }
 
-fn input_list(inputs: &DaemonValue) -> Result<Vec<InputEntry>> {
+fn input_list(inputs: &DaemonValue) -> Result<InputEntries> {
     inputs
         .as_array()
         .ok_or("inputs must be an array")?

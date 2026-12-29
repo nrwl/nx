@@ -420,15 +420,18 @@ mod tests {
             root: root.into(),
             named_inputs: Some(HashMap::from([(
                 "production".into(),
-                vec![InputEntry::Named("!{projectRoot}/**/*.spec.ts".into())],
+                vec![InputEntry::Named("!{projectRoot}/**/*.spec.ts".into())].into(),
             )])),
             targets: HashMap::from([(
                 "build".into(),
                 Target {
-                    inputs: Some(vec![
-                        InputEntry::Named("production".into()),
-                        InputEntry::Named("^production".into()),
-                    ]),
+                    inputs: Some(
+                        vec![
+                            InputEntry::Named("production".into()),
+                            InputEntry::Named("^production".into()),
+                        ]
+                        .into(),
+                    ),
                     ..Default::default()
                 },
             )]),

@@ -1,4 +1,4 @@
-use crate::native::config::project::InputEntry;
+use crate::native::config::project::InputEntries;
 use crate::native::tasks::types::Task;
 use std::collections::HashMap;
 
@@ -19,7 +19,7 @@ pub struct Target {
     #[napi(
         ts_type = "Array<import('../config/workspace-json-project-json').InputDefinition | string>"
     )]
-    pub inputs: Option<Vec<InputEntry>>,
+    pub inputs: Option<InputEntries>,
     pub outputs: Option<Vec<String>>,
     pub options: Option<String>,
     pub configurations: Option<String>,
@@ -43,7 +43,7 @@ pub struct Project {
     #[napi(
         ts_type = "Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>"
     )]
-    pub named_inputs: Option<HashMap<String, Vec<InputEntry>>>,
+    pub named_inputs: Option<HashMap<String, InputEntries>>,
     pub tags: Option<Vec<String>>,
     pub targets: HashMap<String, Target>,
     /// `metadata.targetGroups`' values, for the task orchestrator

@@ -683,20 +683,23 @@ mod tests {
                     Project {
                         root: name.to_string(),
                         named_inputs: Some(HashMap::from([
-                            ("prod".into(), prod),
+                            ("prod".into(), prod.into()),
                             (
                                 "spec".into(),
-                                vec![InputEntry::Named("{projectRoot}/spec".into())],
+                                vec![InputEntry::Named("{projectRoot}/spec".into())].into(),
                             ),
                         ])),
                         targets: HashMap::from([(
                             "build".into(),
                             Target {
-                                inputs: Some(vec![
-                                    InputEntry::Named("default".into()),
-                                    InputEntry::Named("^prod".into()),
-                                    InputEntry::Named("^spec".into()),
-                                ]),
+                                inputs: Some(
+                                    vec![
+                                        InputEntry::Named("default".into()),
+                                        InputEntry::Named("^prod".into()),
+                                        InputEntry::Named("^spec".into()),
+                                    ]
+                                    .into(),
+                                ),
                                 ..Default::default()
                             },
                         )]),

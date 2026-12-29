@@ -1,4 +1,4 @@
-use crate::native::config::project::InputEntry;
+use crate::native::config::project::{InputEntries, InputEntry};
 use crate::native::project_graph::hashing::{HashingProjectGraph, Project};
 use crate::native::tasks::types::Task;
 use crate::native::types::{Input, NxJson};
@@ -368,7 +368,7 @@ pub(super) fn expand_named_input<'a>(
 /// The definition a name resolves to, so the built-in `default` fallback is
 /// expressed in one place rather than re-tested at each call site.
 enum NamedInput<'a> {
-    Configured(&'a Vec<InputEntry>),
+    Configured(&'a [InputEntry]),
     BuiltInDefault,
 }
 
@@ -376,8 +376,8 @@ enum NamedInput<'a> {
 /// of rebuilding and parsing every named input on each dependency visit.
 /// An explicitly empty definition overrides both workspace and built-in values.
 pub(super) struct NamedInputs<'a> {
-    workspace: Option<&'a HashMap<String, Vec<InputEntry>>>,
-    project: Option<&'a HashMap<String, Vec<InputEntry>>>,
+    workspace: Option<&'a HashMap<String, InputEntries>>,
+    project: Option<&'a HashMap<String, InputEntries>>,
 }
 
 impl<'a> NamedInputs<'a> {
@@ -409,7 +409,7 @@ pub(super) fn get_named_inputs<'a>(nx_json: &'a NxJson, project: &'a Project) ->
 mod tests {
     use super::*;
 
-    fn strings(values: &[&str]) -> Vec<InputEntry> {
+    fn strings(values: &[&str]) -> InputEntries {
         values
             .iter()
             .map(|v| InputEntry::Named(v.to_string()))
@@ -476,7 +476,7 @@ mod tests {
                 always: false,
             }]
         ));
-        nx_json.named_inputs = Some(HashMap::from([("default".into(), vec![])]));
+        nx_json.named_inputs = Some(HashMap::from([("default".into(), vec![].into())]));
         assert!(
             expand_named_input("default", &get_named_inputs(&nx_json, &project))
                 .unwrap()
@@ -486,7 +486,7 @@ mod tests {
             "default".into(),
             strings(&["{workspaceRoot}/file"]),
         )]));
-        project.named_inputs = Some(HashMap::from([("default".into(), vec![])]));
+        project.named_inputs = Some(HashMap::from([("default".into(), vec![].into())]));
         assert!(
             expand_named_input("default", &get_named_inputs(&nx_json, &project))
                 .unwrap()

@@ -44,17 +44,27 @@ impl<T> ValidateNapiValue for Js<T> {
 
 impl<T: DeserializeOwned> FromNapiValue for Js<T> {
     unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
-        let mut reader = JsReader::new(env);
-        T::deserialize(JsDeserializer {
-            reader: &mut reader,
-            value,
-            key: Key::Root,
-            depth: 0,
-            resolved: None,
-        })
-        .map(Js)
-        .map_err(|e| Error::new(Status::InvalidArg, e.0))
+        unsafe { read(&mut JsReader::new(env), value) }.map(Js)
     }
+}
+
+/// `Js::from_napi_value` with a reader that several values share.
+///
+/// # Safety
+/// `value` must belong to the reader's env, on its JS thread, and the reader
+/// must have been made in the same native call.
+pub(crate) unsafe fn read<T: DeserializeOwned>(
+    reader: &mut JsReader,
+    value: sys::napi_value,
+) -> Result<T> {
+    T::deserialize(JsDeserializer {
+        reader,
+        value,
+        key: Key::Root,
+        depth: 0,
+        resolved: None,
+    })
+    .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))
 }
 
 impl<T: Serialize> Js<T> {
@@ -67,7 +77,7 @@ impl<T: Serialize> Js<T> {
                 sink: &mut sink,
                 bigint: false,
             })
-            .map_err(|e| Error::from_reason(e.0))
+            .map_err(|e| Error::from_reason(e.to_string()))
     }
 }
 
@@ -98,11 +108,19 @@ fn drop_off_thread<T: Send + 'static>(value: T) {
 }
 
 #[derive(Debug)]
-pub struct JsError(String);
+pub enum JsError {
+    Message(String),
+    /// Built for each variant of an untagged enum that does not match, and
+    /// mostly dropped unread, so its text waits for `Display`.
+    MissingField(&'static str),
+}
 
 impl fmt::Display for JsError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            JsError::Message(message) => f.write_str(message),
+            JsError::MissingField(field) => write!(f, "missing field `{field}`"),
+        }
     }
 }
 
@@ -110,18 +128,22 @@ impl std::error::Error for JsError {}
 
 impl de::Error for JsError {
     fn custom<T: fmt::Display>(message: T) -> Self {
-        JsError(message.to_string())
+        JsError::Message(message.to_string())
+    }
+
+    fn missing_field(field: &'static str) -> Self {
+        JsError::MissingField(field)
     }
 }
 
 impl ser::Error for JsError {
     fn custom<T: fmt::Display>(message: T) -> Self {
-        JsError(message.to_string())
+        JsError::Message(message.to_string())
     }
 }
 
 fn js_error(error: Error) -> JsError {
-    JsError(error.reason.clone())
+    JsError::Message(error.reason.clone())
 }
 
 fn skipped_in_objects(ty: i32) -> bool {
@@ -152,7 +174,7 @@ impl JsDeserializer<'_> {
 
     fn nested(&self) -> JsResult<usize> {
         if self.depth >= MAX_DEPTH {
-            return Err(JsError(format!(
+            return Err(JsError::Message(format!(
                 "Cannot send a value nested deeper than {MAX_DEPTH} levels; it may be circular"
             )));
         }
@@ -266,7 +288,7 @@ impl<'de> de::Deserializer<'de> for JsDeserializer<'_> {
                     JsMap::new(self.reader, value, depth)
                 }?))
             }
-            _ => Err(JsError(
+            _ => Err(JsError::Message(
                 "An enum must be a string or an object with one key".into(),
             )),
         }
@@ -401,7 +423,7 @@ impl<'de> MapAccess<'de> for JsMap<'_> {
         let (value, ty) = self
             .pending
             .take()
-            .ok_or_else(|| JsError("A map value was read before its key".into()))?;
+            .ok_or_else(|| JsError::Message("A map value was read before its key".into()))?;
         seed.deserialize(JsDeserializer {
             reader: self.reader,
             value,
@@ -424,7 +446,7 @@ pub struct SinkSerializer<'s, S> {
 }
 
 fn sink_error(message: String) -> JsError {
-    JsError(message)
+    JsError::Message(message)
 }
 
 impl<'s, S: Sink> SinkSerializer<'s, S> {
@@ -702,7 +724,7 @@ impl<S: Sink> ser::SerializeMap for MapBuilder<'_, S> {
         let key = self
             .key
             .take()
-            .ok_or_else(|| JsError("A map value was written before its key".into()))?;
+            .ok_or_else(|| JsError::Message("A map value was written before its key".into()))?;
         let value = self.value(value)?;
         self.entries.push((key, value));
         Ok(())
@@ -757,7 +779,9 @@ impl<S: Sink> KeySerializer<'_, S> {
 }
 
 fn key_error<T>() -> JsResult<T> {
-    Err(JsError("An object key must be a string or a number".into()))
+    Err(JsError::Message(
+        "An object key must be a string or a number".into(),
+    ))
 }
 
 impl<S: Sink> ser::Serializer for KeySerializer<'_, S> {

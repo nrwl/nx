@@ -836,11 +836,14 @@ mod tests {
                         "check".into(),
                         Target {
                             executor: Some("nx:run-commands".into()),
-                            inputs: Some(vec![InputEntry::Definition(
-                                InputDefinition::ExternalDependencies {
-                                    external_dependencies: vec!["is-number".into()],
-                                },
-                            )]),
+                            inputs: Some(
+                                vec![InputEntry::Definition(
+                                    InputDefinition::ExternalDependencies {
+                                        external_dependencies: vec!["is-number".into()],
+                                    },
+                                )]
+                                .into(),
+                            ),
                             ..Default::default()
                         },
                     )]),
@@ -926,8 +929,8 @@ mod tests {
                 "app".into(),
                 Project {
                     root: "packages/app".into(),
-                    named_inputs: Some(HashMap::from([("probeext".into(), vec![])])),
-                    targets: build(vec![no_externals(), app_input]),
+                    named_inputs: Some(HashMap::from([("probeext".into(), vec![].into())])),
+                    targets: build(vec![no_externals(), app_input].into()),
                     ..Default::default()
                 },
             );
@@ -947,8 +950,8 @@ mod tests {
                 "lib".into(),
                 Project {
                     root: "packages/lib".into(),
-                    named_inputs: Some(HashMap::from([("probeext".into(), probeext)])),
-                    targets: build(vec![no_externals()]),
+                    named_inputs: Some(HashMap::from([("probeext".into(), probeext.into())])),
+                    targets: build(vec![no_externals()].into()),
                     ..Default::default()
                 },
             );
@@ -1010,7 +1013,7 @@ mod nested_project_tests {
             targets: HashMap::from([(
                 "build".into(),
                 Target {
-                    inputs,
+                    inputs: inputs.map(Into::into),
                     ..Default::default()
                 },
             )]),
