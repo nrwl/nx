@@ -123,7 +123,7 @@ export class WatcherFailedError extends Error {
 const MAX_CONSECUTIVE_FRAMING_FAILURES = 3;
 
 export class TsDaemonClient implements DaemonClient {
-  private readonly enablement = new DaemonEnablement();
+  private readonly enablement = new DaemonEnablement(false);
 
   constructor() {
     this.reset();
