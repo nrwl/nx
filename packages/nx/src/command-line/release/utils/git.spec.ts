@@ -87,6 +87,50 @@ describe('git utils', () => {
       });
     });
 
+    it.each([
+      [
+        'fix(js): type of readJson(): T',
+        {
+          type: 'fix',
+          scope: 'js',
+          description: 'type of readJson(): T',
+          breaking: false,
+        },
+      ],
+      [
+        'feat(core)!: drop foo(): bar',
+        {
+          type: 'feat',
+          scope: 'core',
+          description: 'drop foo(): bar',
+          breaking: true,
+        },
+      ],
+      [
+        'feat(core): support run(x)!: y',
+        {
+          type: 'feat',
+          scope: 'core',
+          description: 'support run(x)!: y',
+          breaking: false,
+        },
+      ],
+      [
+        'docs(nxdev): Revert "docs(nxdev): flavors banner"',
+        {
+          type: 'docs',
+          scope: 'nxdev',
+          description: 'Revert "docs(nxdev): flavors banner"',
+          breaking: false,
+        },
+      ],
+    ])(
+      'should end the scope at the first closing parenthesis in "%s"',
+      (message, result) => {
+        expect(parseConventionalCommitsMessage(message)).toEqual(result);
+      }
+    );
+
     it('should classify a non-conventional message as invalid', () => {
       expect(
         parseConventionalCommitsMessage('This is not a conventional commit')
