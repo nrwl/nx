@@ -7,7 +7,7 @@ impl LocalCache for FakeCache {
         self.directory.clone().unwrap_or_else(|| "cache".into())
     }
 
-    /// As `getTaskOutputsPath` joins it
+    /// One file per hash; the real cache keeps one per run
     fn task_outputs_path(&self, hash: &str) -> String {
         let directory = self.cache_directory();
         let path = std::path::Path::new(&directory).join("terminalOutputs");

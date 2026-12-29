@@ -84,7 +84,9 @@ export abstract class RemoteCacheV2 {
             if (
               filePath === outputDir ||
               file === 'code' ||
-              file === 'terminalOutput'
+              file === 'terminalOutput' ||
+              // `RESULT_FILE` in cache.rs, which a local hit replays
+              file === '.nx-task-result'
             ) {
               return;
             }

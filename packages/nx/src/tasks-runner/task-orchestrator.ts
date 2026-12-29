@@ -2700,12 +2700,10 @@ export class TaskOrchestrator {
   }
 
   /**
-   * Guarantee that every task that actually ran leaves its terminal output
-   * where `terminalOutputPathForHash` finds it, whatever its cache setting,
-   * output style, or batch membership. That is `<cacheDir>/terminalOutputs/<hash>`
-   * unless a stored result owns that file. That path is what `--output-style=summary`
-   * addresses each failure by, what the DB cache reads back on a hit
-   * (`build_cached_result`), and what Nx Cloud falls back to reading when a
+   * Guarantee that every task that actually ran leaves its terminal output at
+   * `<cacheDir>/terminalOutputs/<hash>`, whatever its cache setting, output
+   * style, or batch membership. That path is what `--output-style=summary`
+   * addresses each failure by, and what Nx Cloud falls back to reading when a
    * task's in-memory output is undefined, so a task that reaches a terminal
    * state without a file there is a dangling reference.
    *
@@ -2716,16 +2714,16 @@ export class TaskOrchestrator {
    *
    * Written exactly once per task: tasks whose runner owns the file are
    * recorded in `tasksWithPersistedOutput`, and tasks `cache.put` is about to
-   * write are skipped here. Cache hits are skipped by status — their output was
-   * read from this very file — except a replayed cached *failure*, which comes
-   * back as `failure` and is written to the run's own file.
+   * write are skipped here. Cache hits are skipped by status — their output is
+   * already in this very file — except a replayed cached *failure*, which comes
+   * back as `failure` and is rewritten with the bytes it was just read with.
    * Skipped tasks never ran, so there is nothing to write.
    *
    * Every file written without a cache entry behind it is then registered with
-   * the cache, because `removeOldCacheRecords` only collects hashes it finds in
-   * the database — an unregistered file would never be cleaned up. That covers
-   * files this method wrote AND ones a runner wrote, which are equally
-   * invisible to the GC.
+   * the cache, which moves it from `cache.temporaryOutputPath` to
+   * `<cacheDir>/terminalOutputs/<hash>` and records the hash, because
+   * `removeOldCacheRecords` only collects hashes it finds in the database. That
+   * covers files this method wrote AND ones a runner wrote.
    */
   private persistTerminalOutputs(
     results: {

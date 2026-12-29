@@ -16,9 +16,8 @@ import type { PostTasksExecutionContext } from './public-api';
  * thing across the socket, once per boundary. The strings themselves exist
  * either way: the runner puts them on each result as its task completes, and
  * the receiver reads them back eagerly. The bytes are
- * already on disk where `terminalOutputPathForHash` finds them, so transports
- * carry paths and each receiver reads them back before any plugin sees the
- * context.
+ * already on disk at `<cacheDir>/terminalOutputs/<hash>`, so transports carry
+ * paths and each receiver reads them back before any plugin sees the context.
  *
  * This is no longer a crash fix. The fallback used to be
  * `v8.serialize(...).toString('binary')`, which put an oversized payload back

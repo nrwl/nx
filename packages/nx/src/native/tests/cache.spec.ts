@@ -1,9 +1,4 @@
-import {
-  TaskDetails,
-  NxCache,
-  getFilesForOutputsBatch,
-  resolveTerminalOutputPath,
-} from '../index';
+import { TaskDetails, NxCache, getFilesForOutputsBatch } from '../index';
 import { join } from 'path';
 import { TempFs } from '../../internal-testing-utils/temp-fs';
 import { readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
@@ -248,13 +243,11 @@ describe('Cache', () => {
       writeFileSync(cache.getRunOutputPath('123'), 'failed');
       cache.recordTerminalOutputs([{ hash: '123', size: 6 }]);
 
+      const latest = () =>
+        readFileSync(cache.getTaskOutputsPath('123'), 'utf-8');
+      expect(latest()).toEqual('failed');
       expect(cache.get('123').terminalOutput).toEqual('output 123');
-      expect(
-        readFileSync(
-          resolveTerminalOutputPath(cache.cacheDirectory, '123'),
-          'utf-8'
-        )
-      ).toEqual('failed');
+      expect(latest()).toEqual('output 123');
     });
 
     it('should ignore an empty batch', () => {

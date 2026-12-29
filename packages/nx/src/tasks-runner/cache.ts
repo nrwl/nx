@@ -75,7 +75,8 @@ export function sweepBatchOutputs(): void {
 
 /**
  * Where a batch worker's own log lives. Mirrors `batch_outputs_path` in
- * cache.rs, which is what sweeps the directory.
+ * cache.rs, which is what sweeps the directory — the same mirroring
+ * `terminalOutputPathForHash` does for `get_task_outputs_path_internal`.
  */
 export function batchOutputPathForKey(key: string): string {
   return join(cacheDir, 'batchOutputs', `${key}.log`);
@@ -346,10 +347,10 @@ export class DbCache {
   }
 
   /**
-   * Register terminal outputs that were written outside of `put` — uncacheable
-   * tasks, and cacheable ones run with `--skip-nx-cache`. `removeOldCacheRecords`
-   * only collects hashes it finds in the database, so without this the files
-   * would never be cleaned up.
+   * Settle terminal outputs that were written outside of `put` — uncacheable
+   * tasks, and cacheable ones run with `--skip-nx-cache`. Each run's file moves
+   * to `terminalOutputs/<hash>` and gets a row, since `removeOldCacheRecords`
+   * only collects hashes it finds in the database.
    */
   recordTerminalOutputs(records: { hash: string; size: number }[]) {
     this.cache.recordTerminalOutputs(records);

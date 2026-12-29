@@ -1,4 +1,11 @@
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'fs';
 import { join } from 'path';
 import {
   defaultTasksRunner,
@@ -108,6 +115,17 @@ describe('RemoteCacheV2.fromCacheV1', () => {
       terminalOutput: 'built',
       code: 0,
     });
+  });
+
+  it('leaves the result a local hit replays in the entry when storing', async () => {
+    writeFileSync(join(entry, '.nx-task-result'), '0\nbuilt');
+    writeFileSync(join(entry, 'main.js'), 'main');
+    const cache = await RemoteCacheV2.fromCacheV1(v1Cache(() => {}));
+
+    await cache.store(hash, cacheDirectory, 'built', 0);
+
+    expect(existsSync(join(entry, '.nx-task-result'))).toBe(true);
+    expect(existsSync(join(entry, 'outputs', 'main.js'))).toBe(true);
   });
 
   it('treats a symlinked terminal output as a miss', async () => {

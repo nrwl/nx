@@ -46,7 +46,8 @@ pub trait LocalCache: Send + Sync {
             .to_string_lossy()
             .into_owned()
     }
-    /// Rows for terminal output files written without a cache entry, by size
+    /// Moves terminal output files written without a cache entry to where they
+    /// are read, and records them by size
     fn record_terminal_outputs(&self, records: Vec<(String, u64)>) -> anyhow::Result<()>;
     fn write_terminal_output(&self, hash: &str, output: &str) -> std::io::Result<()> {
         std::fs::write(self.task_outputs_path(hash), output)

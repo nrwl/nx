@@ -946,7 +946,6 @@ module.exports.resolveDaemonSocketPath = nativeBinding.resolveDaemonSocketPath
 module.exports.resolveForkedProcessSocketPath = nativeBinding.resolveForkedProcessSocketPath
 module.exports.resolveNxConsoleSocketPath = nativeBinding.resolveNxConsoleSocketPath
 module.exports.resolvePluginSocketPath = nativeBinding.resolvePluginSocketPath
-module.exports.resolveTerminalOutputPath = nativeBinding.resolveTerminalOutputPath
 module.exports.restoreTerminal = nativeBinding.restoreTerminal
 module.exports.RunMode = nativeBinding.RunMode
 module.exports.silenceTerminal = nativeBinding.silenceTerminal

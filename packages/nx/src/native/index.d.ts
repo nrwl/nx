@@ -266,8 +266,9 @@ export declare class NxCache {
    */
   getBatch(hashes: Array<string>): Array<CachedResult | undefined | null>
   /**
-   * Stores a result, unless one is already stored for `hash`: that one is
-   * kept, and this run's terminal output stays in its own file.
+   * Stores a result. One already stored for `hash` is kept, except that a
+   * success replaces a failure. Either way this run's terminal output becomes
+   * `terminalOutputs/<hash>`.
    */
   put(hash: string, terminalOutput: string, outputs: Array<string>, code: number): CachedOutputs
   /**
@@ -280,10 +281,8 @@ export declare class NxCache {
    * Register terminal outputs that were written without a cache entry —
    * uncacheable tasks, and cacheable ones run with `--skip-nx-cache`.
    *
-   * Each run's own file moves to `terminalOutputs/<hash>`, unless
-   * `<cacheDir>/<hash>` holds a result, whose log is the one to replay. The
-   * run's file then stays put until it is swept. The check and the move hold
-   * the write lock that `record_to_cache` writes a stored log under.
+   * Each run's own file moves to `terminalOutputs/<hash>`. A stored result
+   * replays the output in its `RESULT_FILE`, so this never changes it.
    *
    * Without a row the file is invisible to `remove_old_cache_records`,
    * which only ever walks hashes it finds in the database, so these files
@@ -302,8 +301,8 @@ export declare class NxCache {
   recordTerminalOutputs(records: Array<TerminalOutputRecord>): void
   getTaskOutputsPath(hash: string): string
   /**
-   * Where a run writes its terminal output. `put` or
-   * `record_terminal_outputs` settles what becomes of the file.
+   * Where a run writes its terminal output until `put` or
+   * `record_terminal_outputs` moves it to `terminalOutputs/<hash>`.
    */
   getRunOutputPath(hash: string): string
   /**
@@ -2081,12 +2080,6 @@ export declare function resolveNxConsoleSocketPath(workspaceRoot: string, env?: 
  */
 export declare function resolvePluginSocketPath(workspaceRoot: string, id: string, env?: Record<string, string> | undefined | null): SocketDirDetails
 
-/**
- * Where this process finds the terminal output of a task it ran or replayed:
- * the run's own file while there is one, otherwise `terminalOutputs/<hash>`.
- */
-export declare function resolveTerminalOutputPath(cachePath: string, hash: string): string
-
 export declare function restoreTerminal(): void
 
 export declare const enum RunMode {
@@ -2247,7 +2240,7 @@ export declare const enum SupportedEditor {
 }
 
 /**
- * Deletes batch logs by age, then oldest-first while the directory is over
+ * Deletes logs by age, then oldest-first while the directory is over
  * budget.
  *
  * No database rows: nothing looks a batch log up by key, so a row would be
