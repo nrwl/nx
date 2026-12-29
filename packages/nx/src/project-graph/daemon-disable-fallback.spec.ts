@@ -10,9 +10,12 @@ vi.mock('../daemon/client', () => ({
   },
 }));
 vi.mock('../daemon/tmp-dir', () => ({
-  disableDaemonForThisProcess: vi.fn(),
   markDaemonAsDisabled: vi.fn(),
   writeDaemonLogs: vi.fn(() => '/tmp/daemon.log'),
+}));
+vi.mock('../native', async () => ({
+  ...(await vi.importActual('../native')),
+  disableDaemonForThisProcess: vi.fn(),
 }));
 vi.mock('../daemon/sandbox-socket-hint', () => ({
   sandboxSocketHint: () => ['<hint>'],
@@ -20,10 +23,8 @@ vi.mock('../daemon/sandbox-socket-hint', () => ({
 vi.mock('../utils/is-sandbox', () => ({ isSandbox: vi.fn() }));
 
 import { daemonClient } from '../daemon/client';
-import {
-  disableDaemonForThisProcess,
-  markDaemonAsDisabled,
-} from '../daemon/tmp-dir';
+import { markDaemonAsDisabled } from '../daemon/tmp-dir';
+import { disableDaemonForThisProcess } from '../native';
 import { isSandbox } from '../utils/is-sandbox';
 import { output } from '../utils/output';
 import * as projectGraph from './project-graph';

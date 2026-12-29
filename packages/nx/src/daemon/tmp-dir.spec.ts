@@ -1,17 +1,13 @@
 import type { Mock } from 'vitest';
 import {
-  disableDaemonForThisProcess,
   getDaemonSocketPath,
   getForkedProcessSocketPath,
   getNxConsoleSocketPath,
   getPluginSocketPath,
   InvalidSocketDirConfigured,
-  isDaemonDisabledForThisProcess,
   resetSocketDirWarningsForTesting,
 } from './tmp-dir';
 import {
-  disableDaemonForThisProcess as disableDaemonForThisProcessInRust,
-  isDaemonDisabledForThisProcess as isDaemonDisabledForThisProcessInRust,
   resolveDaemonSocketPath,
   resolveForkedProcessSocketPath,
   resolveNxConsoleSocketPath,
@@ -28,14 +24,8 @@ import { NX_HOME_TMP_DIR, NX_TMP_DIR } from '../utils/nx-tmp-dir';
 // sentence a resolution produces, which of them fire once per process, and what
 // the length error `assertWithinBudget` composes. So the resolvers are stubbed
 // and the tests stage their return value.
-const binding = vi.hoisted(() => ({ isWasm: false }));
 vi.mock('../native', async () => ({
   ...(await vi.importActual('../native')),
-  get IS_WASM() {
-    return binding.isWasm;
-  },
-  disableDaemonForThisProcess: vi.fn(),
-  isDaemonDisabledForThisProcess: vi.fn(),
   resolveDaemonSocketPath: vi.fn(),
   resolveForkedProcessSocketPath: vi.fn(),
   resolvePluginSocketPath: vi.fn(),
@@ -420,37 +410,5 @@ describe('socket directories', () => {
         );
       }
     });
-  });
-});
-
-describe('the daemon switch for this process', () => {
-  beforeEach(() => {
-    (disableDaemonForThisProcessInRust as Mock).mockReset();
-    (isDaemonDisabledForThisProcessInRust as Mock).mockReset();
-  });
-
-  afterEach(() => {
-    binding.isWasm = false;
-  });
-
-  it('should be kept in Rust', () => {
-    (isDaemonDisabledForThisProcessInRust as Mock).mockReturnValue(true);
-
-    disableDaemonForThisProcess('no sockets here');
-
-    expect(disableDaemonForThisProcessInRust).toHaveBeenCalledWith(
-      'no sockets here'
-    );
-    expect(isDaemonDisabledForThisProcess()).toBe(true);
-  });
-
-  it('should be left alone on WASM, whose binding has no daemon module', () => {
-    binding.isWasm = true;
-
-    disableDaemonForThisProcess('no sockets here');
-
-    expect(disableDaemonForThisProcessInRust).not.toHaveBeenCalled();
-    expect(isDaemonDisabledForThisProcess()).toBe(false);
-    expect(isDaemonDisabledForThisProcessInRust).not.toHaveBeenCalled();
   });
 });

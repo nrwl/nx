@@ -1,6 +1,5 @@
 pub mod client;
 pub mod discovery;
-pub mod enablement;
 pub mod error;
 pub mod graph;
 pub mod launcher;

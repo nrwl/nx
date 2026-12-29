@@ -15,9 +15,6 @@ import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'path';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import {
-  disableDaemonForThisProcess as disableDaemonForThisProcessInRust,
-  IS_WASM,
-  isDaemonDisabledForThisProcess as isDaemonDisabledForThisProcessInRust,
   resolveDaemonSocketPath,
   resolveForkedProcessSocketPath,
   resolveNxConsoleSocketPath,
@@ -92,26 +89,6 @@ export function writeDaemonLogs(error: string) {
 
 export function markDaemonAsDisabled(reason: string) {
   writeFileSync(join(DAEMON_DIR_FOR_CURRENT_WORKSPACE, 'disabled'), reason);
-}
-
-/**
- * Turns the daemon off for this process only, leaving no marker behind.
- *
- * For a cause that belongs to the environment rather than to the workspace: a
- * sandbox refusing the socket says nothing about the next run from an ordinary
- * terminal, and the marker `markDaemonAsDisabled` writes would follow the
- * checkout there. It would also survive the user doing exactly what Nx told
- * them to do, since nothing clears it but `nx reset`.
- */
-export function disableDaemonForThisProcess(reason: string) {
-  // WASM never turns the daemon on, and its binding has no daemon module
-  if (!IS_WASM) {
-    disableDaemonForThisProcessInRust(reason);
-  }
-}
-
-export function isDaemonDisabledForThisProcess() {
-  return !IS_WASM && isDaemonDisabledForThisProcessInRust();
 }
 
 /**
