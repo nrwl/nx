@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import { renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import {
   resetWorkspaceContext,
@@ -125,17 +125,88 @@ describe('populateProjectGraph', () => {
     expect(getCurrentProjectGraphReport().nodes).toEqual({});
   });
 
-  it('should not run a wrapper the plugin excludes from either hook', async () => {
+  async function runHooks(files: string[], options = {}) {
     const context = {
       workspaceRoot: tempFs.tempDir,
       nxJsonConfiguration: {},
       projects: {},
     } as any;
     resetWorkspaceContext();
-    await createNodes[1](['build.gradle'], {}, context);
+    await createNodes[1](files, options, context);
+    const dependencies = await createDependencies(options, context);
+    const ran = (getNxProjectGraphLines as Mock).mock.calls.map(([wrapper]) =>
+      relative(tempFs.tempDir, wrapper)
+    );
+    return { dependencies, ran };
+  }
 
-    expect(await createDependencies({}, context)).toEqual([]);
-    expect(getNxProjectGraphLines).not.toHaveBeenCalled();
+  it('should not run the wrapper of an excluded build from either hook', async () => {
+    await tempFs.createFiles({
+      'legacy/gradlew': '',
+      'legacy/build.gradle': '',
+    });
+
+    expect(await runHooks(['gradlew', 'build.gradle'])).toEqual({
+      dependencies: [],
+      ran: ['gradlew'],
+    });
+  });
+
+  it('should run nothing when every build is excluded', async () => {
+    expect(await runHooks([])).toEqual({ dependencies: [], ran: [] });
+  });
+
+  it('should run the wrapper above an included build that `include` does not match', async () => {
+    await tempFs.createFiles({
+      'apps/a/build.gradle': '',
+      'apps/b/build.gradle.kts': '',
+    });
+
+    const { ran } = await runHooks([
+      'apps/a/build.gradle',
+      'apps/b/build.gradle.kts',
+    ]);
+
+    expect(ran).toEqual(['gradlew']);
+    expect(Object.keys(getCurrentProjectGraphReport().nodes)).toEqual(['app']);
+  });
+
+  it('should add a wrapper only for a build with no matched one above it', async () => {
+    await tempFs.createFiles({
+      'apps/a/gradlew': '',
+      'apps/a/lib/build.gradle': '',
+      'apps/b/build.gradle': '',
+    });
+
+    const { ran } = await runHooks([
+      'apps/a/gradlew',
+      'apps/a/lib/build.gradle',
+      'apps/b/build.gradle',
+    ]);
+
+    expect(ran).toEqual(['apps/a/gradlew', 'gradlew']);
+  });
+
+  it('should use the wrapper in gradleExecutableDirectory for a build with none above it', async () => {
+    await tempFs.createFiles({
+      'tools/gradlew': '',
+      'apps/a/build.gradle': '',
+    });
+
+    const { ran } = await runHooks(['tools/gradlew', 'apps/a/build.gradle'], {
+      gradleExecutableDirectory: './tools',
+    });
+
+    expect(ran).toEqual(['tools/gradlew']);
+  });
+
+  it('should run nothing for a build with no wrapper', async () => {
+    rmSync(gradlew());
+
+    expect(await runHooks(['build.gradle'])).toEqual({
+      dependencies: [],
+      ran: [],
+    });
   });
 
   it('should not reuse a report once local.properties moves to another build', async () => {

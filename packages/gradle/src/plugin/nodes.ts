@@ -9,8 +9,9 @@ import {
   normalizePath,
   logger,
 } from '@nx/devkit';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
+import { findGradlewFile } from '../utils/exec-gradle';
 import {
   gradleConfigAndTestGlob,
   splitConfigFiles,
@@ -104,14 +105,54 @@ function extractNxConfigOnly(
   return result;
 }
 
+/**
+ * The matched wrappers, plus the nearest one of each matched build file that has
+ * none above it, as `include` can match a build but not its wrapper.
+ */
+function findWrappers(
+  files: readonly string[],
+  options: GradlePluginOptions | undefined,
+  workspaceRoot: string
+): string[] {
+  const { buildFiles, gradlewFiles } = splitConfigFiles(files);
+  const matchedDirs = new Set(gradlewFiles.map((file) => dirname(file)));
+  const wrappers = new Set(
+    gradlewFiles.map((file) => resolve(workspaceRoot, file))
+  );
+  for (const buildFile of buildFiles) {
+    if (isUnderAny(buildFile, matchedDirs)) continue;
+    try {
+      const wrapper = findGradlewFile(
+        buildFile,
+        workspaceRoot,
+        options?.gradleExecutableDirectory
+      );
+      wrappers.add(resolve(workspaceRoot, wrapper));
+    } catch {
+      logger.verbose(
+        `[@nx/gradle] no Gradle wrapper found for "${buildFile}"; skipping it.`
+      );
+    }
+  }
+  return [...wrappers];
+}
+
+function isUnderAny(file: string, dirs: Set<string>): boolean {
+  let dir = dirname(file);
+  while (!dirs.has(dir)) {
+    const parent = dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+  return true;
+}
+
 export const createNodes: CreateNodes<GradlePluginOptions> = [
   gradleConfigAndTestGlob,
   async (files, options, context) => {
-    const { gradlewFiles } = splitConfigFiles(files);
-
     await populateProjectGraph(
       context.workspaceRoot,
-      gradlewFiles.map((f) => join(context.workspaceRoot, f)),
+      findWrappers(files, options, context.workspaceRoot),
       options
     );
     const report = getCurrentProjectGraphReport();
