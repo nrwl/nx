@@ -1,5 +1,6 @@
 //! Whether this process uses the daemon: `DaemonEnablement.enabled()` of
-//! `daemon/client/enablement.ts`, for the native client
+//! `daemon/client/enablement.ts` for the native client, and the per-process
+//! switch both clients read
 
 use std::fs;
 use std::path::Path;
