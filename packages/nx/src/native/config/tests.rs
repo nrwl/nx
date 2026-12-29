@@ -41,8 +41,9 @@ fn assert_round_trips<T: DeserializeOwned + Serialize>(file: &Path) {
     );
 }
 
-/// What users write is the real test of the types: every nx.json and
-/// project.json in this repo reads and writes back unchanged.
+/// What users write is the real test of the types: the nx.json and every
+/// project.json in this repo reads and writes back unchanged. The benchmarks'
+/// generated ones are left out: `.nxignore` keeps them from the task's hash.
 #[test]
 fn every_config_file_in_this_repo_round_trips() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -50,7 +51,7 @@ fn every_config_file_in_this_repo_round_trips() {
     let listed = std::process::Command::new("git")
         .arg("-C")
         .arg(&root)
-        .args(["ls-files", "*project.json"])
+        .args(["ls-files", "*project.json", ":!benchmarks/packages"])
         .output()
         .unwrap();
     let files: Vec<_> = String::from_utf8(listed.stdout)
