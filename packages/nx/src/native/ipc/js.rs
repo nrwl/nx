@@ -44,7 +44,7 @@ impl<T> ValidateNapiValue for Js<T> {
 
 impl<T: DeserializeOwned> FromNapiValue for Js<T> {
     unsafe fn from_napi_value(env: sys::napi_env, value: sys::napi_value) -> Result<Self> {
-        let mut reader = unsafe { JsReader::new(env)? };
+        let mut reader = JsReader::new(env);
         T::deserialize(JsDeserializer {
             reader: &mut reader,
             value,
