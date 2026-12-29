@@ -2196,7 +2196,11 @@ describe('package-manager', () => {
 
         const [command, options] = exec.mock.calls[0];
         expect(command).toBe(expectedCommand);
-        expect((options as any).env.YARN_ENABLE_SCRIPTS).toBe('false');
+        expect((options as any).env).toMatchObject({
+          YARN_ENABLE_SCRIPTS: 'false',
+          YARN_NODE_LINKER: 'node-modules',
+          SKIP_YARN_COREPACK_CHECK: 'true',
+        });
       }
     );
 

@@ -5370,6 +5370,8 @@ module.exports = {
           JSON.stringify({
             args: process.argv.slice(2),
             YARN_ENABLE_SCRIPTS: process.env.YARN_ENABLE_SCRIPTS,
+            YARN_NODE_LINKER: process.env.YARN_NODE_LINKER,
+            SKIP_YARN_COREPACK_CHECK: process.env.SKIP_YARN_COREPACK_CHECK,
           })
         );`
       );
@@ -5387,6 +5389,8 @@ module.exports = {
         ).toEqual({
           args: ['mypackage@latest', '--ignore-scripts'],
           YARN_ENABLE_SCRIPTS: 'false',
+          YARN_NODE_LINKER: 'node-modules',
+          SKIP_YARN_COREPACK_CHECK: 'true',
         });
       } finally {
         rmSync(dir, { recursive: true, force: true });

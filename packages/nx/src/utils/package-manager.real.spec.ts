@@ -561,4 +561,80 @@ describe('createTempNpmDirectory', () => {
     expect(existsSync(link)).toBe(true);
     expect(existsSync(join(outside, 'keep'))).toBe(true);
   });
+
+  describe('packageManager field', () => {
+    const berry = 'yarn@4.6.0+sha512.abc123';
+
+    async function createFromWorkspace(
+      files: Record<string, string>,
+      skipCopy?: boolean
+    ) {
+      const home = join(root, 'home');
+      const workspace = join(root, 'workspace');
+      mkdirSync(home);
+      mkdirSync(workspace);
+      for (const [name, contents] of Object.entries(files)) {
+        writeFileSync(join(workspace, name), contents);
+      }
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('USERPROFILE', home);
+      vi.stubEnv('NX_WORKSPACE_ROOT_PATH', workspace);
+      await treatDirsAboveRootAsSystemDirs();
+      vi.resetModules();
+      const { createTempNpmDirectory } = await import('./package-manager');
+      return createTempNpmDirectory(skipCopy).dir;
+    }
+
+    const readManifest = (dir: string) =>
+      JSON.parse(readFileSync(join(dir, 'package.json'), 'utf-8'));
+
+    it('pins the yarn version of the workspace and marks a project root', async () => {
+      const dir = await createFromWorkspace({
+        'nx.json': '{}',
+        'package.json': JSON.stringify({ name: 'ws', packageManager: berry }),
+        'yarn.lock': '',
+      });
+
+      expect(readManifest(dir)).toEqual({ packageManager: berry });
+      expect(readFileSync(join(dir, 'yarn.lock'), 'utf-8')).toBe('');
+    });
+
+    it('pins the pnpm version of the workspace', async () => {
+      const dir = await createFromWorkspace({
+        'nx.json': '{}',
+        'package.json': JSON.stringify({ packageManager: 'pnpm@9.15.9' }),
+        'pnpm-lock.yaml': '',
+      });
+
+      expect(readManifest(dir)).toEqual({ packageManager: 'pnpm@9.15.9' });
+      expect(existsSync(join(dir, 'yarn.lock'))).toBe(false);
+    });
+
+    it('ignores a field that names a package manager Nx does not use here', async () => {
+      const dir = await createFromWorkspace({
+        'nx.json': JSON.stringify({ cli: { packageManager: 'pnpm' } }),
+        'package.json': JSON.stringify({ packageManager: berry }),
+      });
+
+      expect(readManifest(dir)).toEqual({});
+      expect(existsSync(join(dir, 'yarn.lock'))).toBe(false);
+    });
+
+    it.each([
+      ['the workspace has no package.json', {}, false],
+      ['the workspace has no field', { 'package.json': '{}' }, false],
+      [
+        'copying is skipped',
+        { 'package.json': JSON.stringify({ packageManager: berry }) },
+        true,
+      ],
+    ])('writes an empty manifest when %s', async (_, files, skipCopy) => {
+      const dir = await createFromWorkspace(
+        { 'nx.json': '{}', 'yarn.lock': '', ...files },
+        skipCopy
+      );
+
+      expect(readManifest(dir)).toEqual({});
+    });
+  });
 });

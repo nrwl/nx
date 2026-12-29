@@ -59,6 +59,7 @@ import {
   packageRegistryPack,
   packageRegistryView,
   parseRegistryViewJson,
+  TEMP_INSTALL_YARN_ENV,
 } from '../../utils/package-manager';
 import { MinReleaseAgeViolationError } from '../../utils/min-release-age/errors';
 import {
@@ -2350,8 +2351,7 @@ async function getPackageMigrationsUsingInstallImpl(
         env: {
           ...process.env,
           npm_config_legacy_peer_deps: 'true',
-          // Yarn Berry has no flag to skip lifecycle scripts.
-          YARN_ENABLE_SCRIPTS: 'false',
+          ...TEMP_INSTALL_YARN_ENV,
         },
       });
     } catch (e) {
