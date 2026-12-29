@@ -190,7 +190,9 @@ If you write the target by hand, add the version to its `inputs`:
           "json": "{workspaceRoot}/package.json",
           "fields": ["packageManager"]
         },
-        { "runtime": "node -e \"try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').tmpdir()}}).toString().trim())}catch{console.log('pnpm unavailable')}\"" }
+        {
+          "runtime": "node -e \"try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').tmpdir()}}).toString().trim())}catch{console.log('pnpm unavailable')}\""
+        }
       ]
     }
   }
