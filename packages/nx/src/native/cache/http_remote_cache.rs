@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    cache::CachedResult,
+    cache::{CachedResult, RESULT_FILE},
     errors::{
         HttpRemoteCacheErrors, convert_request_error, convert_response_to_error,
         report_request_error,
@@ -201,7 +201,7 @@ impl HttpRemoteCache {
         let outputs_path = cache_directory.join(&hash);
 
         trace!("Adding cache artifacts to tarball");
-        archive.append_dir_all("", &outputs_path)?;
+        append_artifacts(&mut archive, &outputs_path)?;
         trace!("Added cache directory to tarball");
 
         trace!("Adding terminal output to tarball");
@@ -508,6 +508,24 @@ fn resolves_outside(root: &Path, path: &Path) -> bool {
     dunce::canonicalize(existing).map_or(true, |resolved| !resolved.starts_with(&root))
 }
 
+/// `RESULT_FILE` stays behind: the output and code have entries of their own,
+/// and an older Nx would restore it as an artifact.
+fn append_artifacts<W: io::Write>(archive: &mut Builder<W>, entry: &Path) -> io::Result<()> {
+    for artifact in fs::read_dir(entry)? {
+        let artifact = artifact?;
+        let name = artifact.file_name();
+        if name == RESULT_FILE {
+            continue;
+        }
+        if artifact.file_type()?.is_dir() {
+            archive.append_dir_all(name, artifact.path())?;
+        } else {
+            archive.append_path_with_name(artifact.path(), name)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -554,6 +572,37 @@ mod test {
             builder.append(header, data.as_slice()).unwrap();
         }
         builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn an_upload_holds_the_artifacts_without_the_result_file() {
+        let entry = TempDir::new().unwrap();
+        fs::create_dir_all(entry.path().join("dist/nested")).unwrap();
+        fs::write(entry.path().join("dist/nested/main.js"), "built").unwrap();
+        fs::write(entry.path().join(".dotfile"), "").unwrap();
+        fs::write(entry.path().join(RESULT_FILE), "0\nlog").unwrap();
+        // A dangling link has to be archived as a link, not read.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("missing", entry.path().join("link")).unwrap();
+
+        let mut archive = Builder::new(vec![]);
+        archive.follow_symlinks(false);
+        append_artifacts(&mut archive, entry.path()).unwrap();
+
+        let archive = archive.into_inner().unwrap();
+        let mut files: Vec<_> = Archive::new(&archive[..])
+            .entries()
+            .unwrap()
+            .map(|file| file.unwrap())
+            .filter(|file| !file.header().entry_type().is_dir())
+            .map(|file| file.path().unwrap().into_owned())
+            .collect();
+        files.sort();
+        let mut expected = vec![Path::new(".dotfile"), Path::new("dist/nested/main.js")];
+        if cfg!(unix) {
+            expected.push(Path::new("link"));
+        }
+        assert_eq!(files, expected);
     }
 
     #[test]

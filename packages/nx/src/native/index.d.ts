@@ -266,9 +266,9 @@ export declare class NxCache {
    */
   getBatch(hashes: Array<string>): Array<CachedResult | undefined | null>
   /**
-   * Stores a result. One already stored for `hash` is kept, except that a
-   * success replaces a failure. Either way this run's terminal output becomes
-   * `terminalOutputs/<hash>`.
+   * Stores a result. One already stored for `hash` is kept, unless this one
+   * is a success and that one is a failure or has no row in this database.
+   * Either way this run's terminal output becomes `terminalOutputs/<hash>`.
    */
   put(hash: string, terminalOutput: string, outputs: Array<string>, code: number): CachedOutputs
   /**

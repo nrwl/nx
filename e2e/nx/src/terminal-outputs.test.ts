@@ -276,7 +276,7 @@ describe('terminal outputs on disk', () => {
 
     const replay = runCLI(`echo ${lib}`);
     expect(replay).toContain('read the output from the cache');
-    // The replay reads this very file, so it must still be there afterwards.
+    // A hit leaves the output it replayed here, where Nx Cloud reads it.
     expect(terminalOutputContains(marker)).toBe(true);
   }, 120000);
 });
