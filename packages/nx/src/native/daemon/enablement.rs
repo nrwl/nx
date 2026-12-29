@@ -7,9 +7,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::native::utils::ci::is_ci;
-use crate::native::utils::socket_path::workspace_data_directory;
 
-/// What only Node resolves
+/// What only JS knows
 #[napi(object, object_to_js = false)]
 pub struct DaemonEnablementFacts {
     /// `isNxVersionMismatch()`
@@ -19,6 +18,8 @@ pub struct DaemonEnablementFacts {
     pub use_daemon_process: Option<Value>,
     /// `isDaemonDisabledForThisProcess()`
     pub disabled_for_this_process: bool,
+    /// `DAEMON_DIR_FOR_CURRENT_WORKSPACE`, where JS writes the disabled marker
+    pub daemon_dir: String,
 }
 
 #[napi(object)]
@@ -33,7 +34,8 @@ pub fn daemon_enablement(
     workspace_root: String,
     facts: DaemonEnablementFacts,
 ) -> DaemonEnablementResult {
-    let nx_daemon = std::env::var("NX_DAEMON").ok();
+    // Node decodes a value that is not UTF-8 instead of dropping it
+    let nx_daemon = std::env::var_os("NX_DAEMON").map(|value| value.to_string_lossy().into_owned());
     let nx_daemon = nx_daemon.as_deref();
     let has_nx_json = Path::new(&workspace_root).join("nx.json").exists();
     if ruled_out(&facts, nx_daemon, is_ci() || is_docker(), has_nx_json) {
@@ -42,9 +44,8 @@ pub fn daemon_enablement(
             disabled_marker_reason: None,
         };
     }
-    // `NX_DAEMON=true` overrides the marker
     let disabled_marker_reason = (nx_daemon != Some("true"))
-        .then(|| disabled_marker(&workspace_data_directory(&workspace_root, None).join("d")))
+        .then(|| disabled_marker(Path::new(&facts.daemon_dir)))
         .flatten();
     DaemonEnablementResult {
         enabled: disabled_marker_reason.is_none(),
@@ -97,6 +98,7 @@ mod tests {
             version_mismatch: false,
             use_daemon_process,
             disabled_for_this_process: false,
+            daemon_dir: String::new(),
         }
     }
 

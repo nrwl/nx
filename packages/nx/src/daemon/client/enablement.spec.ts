@@ -12,13 +12,15 @@ const workspace = await vi.hoisted(async () => {
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  // The marker's directory is resolved from these when its module loads
+  // The marker's directory is resolved from these when its module loads. An
+  // empty value is a directory to TS and unset to Rust's own resolver, so the
+  // marker is found only where JS says it writes it.
   const dataDirectoryEnv = {
     NX_WORKSPACE_DATA_DIRECTORY: process.env.NX_WORKSPACE_DATA_DIRECTORY,
     NX_PROJECT_GRAPH_CACHE_DIRECTORY:
       process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY,
   };
-  delete process.env.NX_WORKSPACE_DATA_DIRECTORY;
+  process.env.NX_WORKSPACE_DATA_DIRECTORY = '';
   delete process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY;
   return {
     root: mkdtempSync(join(tmpdir(), 'nx-enablement-')),
