@@ -1023,16 +1023,12 @@ export declare function createOutput(settings: OutputSettings): TerminalOutput |
 
 export declare function daemonEnablement(workspaceRoot: string, facts: DaemonEnablementFacts): DaemonEnablementResult
 
-/** What only JS knows */
+/** What takes Node's module resolution to work out */
 export interface DaemonEnablementFacts {
   /** `isNxVersionMismatch()` */
   versionMismatch: boolean
   /** `useDaemonProcess` of `readNxJson()`, which follows `extends` */
   useDaemonProcess?: unknown
-  /** `isDaemonDisabledForThisProcess()` */
-  disabledForThisProcess: boolean
-  /** `DAEMON_DIR_FOR_CURRENT_WORKSPACE`, where JS writes the disabled marker */
-  daemonDir: string
 }
 
 export interface DaemonEnablementResult {
@@ -1225,6 +1221,9 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  * order. `nx release` version plans ignore implicit and config-derived touches.
  */
 export declare function directlyTouchedProjects(projectGraph: ExternalObject<HashingProjectGraph>, touchedFiles: Array<string>): Array<string>
+
+/** Turns the daemon off for this process only, leaving no marker behind */
+export declare function disableDaemonForThisProcess(reason: string): void
 
 /** A log line that the daemon or a plugin worker sent this process to print. */
 export interface EmitLog {
@@ -1562,6 +1561,8 @@ export declare const IS_WASM: boolean
  * the client that connected to it.
  */
 export declare function isAiAgent(): boolean
+
+export declare function isDaemonDisabledForThisProcess(): boolean
 
 export declare function isEditorInstalled(editor: SupportedEditor): Promise<boolean>
 

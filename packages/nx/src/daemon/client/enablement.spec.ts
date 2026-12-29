@@ -13,8 +13,8 @@ const workspace = await vi.hoisted(async () => {
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   // The marker's directory is resolved from these when its module loads. An
-  // empty value is a directory to TS and unset to Rust's own resolver, so the
-  // marker is found only where JS says it writes it.
+  // empty value has to mean unset to TS and to Rust alike, or one writes the
+  // marker where the other does not look.
   const dataDirectoryEnv = {
     NX_WORKSPACE_DATA_DIRECTORY: process.env.NX_WORKSPACE_DATA_DIRECTORY,
     NX_PROJECT_GRAPH_CACHE_DIRECTORY:
@@ -26,7 +26,6 @@ const workspace = await vi.hoisted(async () => {
     root: mkdtempSync(join(tmpdir(), 'nx-enablement-')),
     dataDirectoryEnv,
     versionMismatch: false,
-    disabledForThisProcess: false,
   };
 });
 vi.mock('../../utils/workspace-root', async (importOriginal) => ({
@@ -36,13 +35,12 @@ vi.mock('../../utils/workspace-root', async (importOriginal) => ({
 vi.mock('../is-nx-version-mismatch', () => ({
   isNxVersionMismatch: () => workspace.versionMismatch,
 }));
-vi.mock('../tmp-dir', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../tmp-dir')>()),
-  isDaemonDisabledForThisProcess: () => workspace.disabledForThisProcess,
-}));
 
 import { output } from '../../utils/output';
-import { DAEMON_DIR_FOR_CURRENT_WORKSPACE } from '../tmp-dir';
+import {
+  DAEMON_DIR_FOR_CURRENT_WORKSPACE,
+  disableDaemonForThisProcess,
+} from '../tmp-dir';
 import {
   DaemonEnablement,
   resetDisabledMarkerWarningForTesting,
@@ -55,7 +53,6 @@ type Scenario = {
   marker: string | undefined;
   nxJson: boolean;
   versionMismatch: boolean;
-  disabledForThisProcess: boolean;
 };
 
 const ENV_KEYS = ['NX_DAEMON', 'CI', 'NX_TASK_TARGET_PROJECT'] as const;
@@ -76,7 +73,6 @@ describe('the daemon enabled check in Rust', () => {
     marker: undefined,
     nxJson: true,
     versionMismatch: false,
-    disabledForThisProcess: false,
   };
   let warn: Mock;
 
@@ -103,7 +99,29 @@ describe('the daemon enabled check in Rust', () => {
       writeFileSync(markerPath, scenario.marker);
     }
     workspace.versionMismatch = scenario.versionMismatch;
-    workspace.disabledForThisProcess = scenario.disabledForThisProcess;
+  }
+
+  function* everyMix(): Generator<Scenario> {
+    for (const useDaemonProcess of [undefined, null, true, false, 'false']) {
+      for (const nxDaemon of [undefined, 'true', 'false', '']) {
+        for (const ci of either) {
+          for (const marker of [undefined, 'daemon blew up\nlog line']) {
+            for (const nxJson of either) {
+              for (const versionMismatch of either) {
+                yield {
+                  useDaemonProcess,
+                  nxDaemon,
+                  ci,
+                  marker,
+                  nxJson,
+                  versionMismatch,
+                };
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   function decide(decidesInRust: boolean, useDaemonProcess: unknown) {
@@ -122,7 +140,9 @@ describe('the daemon enabled check in Rust', () => {
   }
 
   beforeAll(() => {
-    expect(markerPath.startsWith(workspace.root)).toBe(true);
+    expect(DAEMON_DIR_FOR_CURRENT_WORKSPACE).toBe(
+      join(workspace.root, '.nx', 'workspace-data', 'd')
+    );
     mkdirSync(DAEMON_DIR_FOR_CURRENT_WORKSPACE, { recursive: true });
     for (const key of ENV_KEYS) {
       savedEnv[key] = process.env[key];
@@ -144,35 +164,14 @@ describe('the daemon enabled check in Rust', () => {
 
   it('should decide as the TS check does for every mix of its inputs', () => {
     let compared = 0;
-    for (const useDaemonProcess of [undefined, null, true, false, 'false']) {
-      for (const nxDaemon of [undefined, 'true', 'false', '']) {
-        for (const ci of either) {
-          for (const marker of [undefined, 'daemon blew up\nlog line']) {
-            for (const nxJson of either) {
-              for (const versionMismatch of either) {
-                for (const disabledForThisProcess of either) {
-                  const scenario: Scenario = {
-                    useDaemonProcess,
-                    nxDaemon,
-                    ci,
-                    marker,
-                    nxJson,
-                    versionMismatch,
-                    disabledForThisProcess,
-                  };
-                  stage(scenario);
-                  const inTs = decide(false, useDaemonProcess);
-                  const inRust = decide(true, useDaemonProcess);
-                  expect(inRust, JSON.stringify(scenario)).toEqual(inTs);
-                  compared++;
-                }
-              }
-            }
-          }
-        }
-      }
+    for (const scenario of everyMix()) {
+      stage(scenario);
+      const inTs = decide(false, scenario.useDaemonProcess);
+      const inRust = decide(true, scenario.useDaemonProcess);
+      expect(inRust, JSON.stringify(scenario)).toEqual(inTs);
+      compared++;
     }
-    expect(compared).toBe(640);
+    expect(compared).toBe(320);
   });
 
   it('should let NX_DAEMON=true override CI, docker and the marker', () => {
@@ -188,7 +187,6 @@ describe('the daemon enabled check in Rust', () => {
 
   it.each<[string, Partial<Scenario>]>([
     ['another nx version is installed', { versionMismatch: true }],
-    ['it was disabled for this process', { disabledForThisProcess: true }],
     ['the workspace has no nx.json', { nxJson: false }],
   ])('should keep the daemon off when %s', (_, unusable) => {
     const decision = decideInRust({ ...usable, nxDaemon: 'true', ...unusable });
@@ -211,4 +209,21 @@ describe('the daemon enabled check in Rust', () => {
       expect(warnings[0].bodyLines[0]).toBe('Reason: daemon blew up');
     }
   );
+
+  // Last: nothing turns the daemon back on for this process
+  it('should keep the daemon off once it is disabled for this process', () => {
+    expect(decideInRust({ ...usable, nxDaemon: 'true' }).enabled).toBe(true);
+
+    disableDaemonForThisProcess('no sockets in this sandbox');
+
+    for (const scenario of everyMix()) {
+      stage(scenario);
+      for (const decidesInRust of either) {
+        expect(
+          decide(decidesInRust, scenario.useDaemonProcess),
+          JSON.stringify({ ...scenario, decidesInRust })
+        ).toEqual({ enabled: false, warnings: [] });
+      }
+    }
+  });
 });
