@@ -258,12 +258,11 @@ export async function getCachedSerializedProjectGraphPromise(
 
     await resetInternalStateIfNxDepsMissing();
 
-    // Yield one macrotask boundary so any TSFN-queued watcher callbacks
-    // run before we read collected*. Without this, an event that left
-    // the native side but is still queued in libuv's I/O queue (behind
-    // our request handler) would be invisible here and we'd serve a
-    // stale graph. Placed right before the read so no microtask gap
-    // separates them.
+    // Let any TSFN-queued watcher callbacks run before we read collected*,
+    // or we'd serve a stale graph. libuv delivers them when it polls, and the
+    // first setImmediate can run before the next poll, so wait for a second.
+    // Placed right before the read so no microtask gap separates them.
+    await new Promise(setImmediate);
     await new Promise(setImmediate);
 
     // The queue can hold evidence against the settled cached graph itself: a
