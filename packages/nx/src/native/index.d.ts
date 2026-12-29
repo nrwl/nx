@@ -1021,6 +1021,24 @@ export interface CreateNodesPayload {
 /** The renderer a run's output style needs */
 export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
+export declare function daemonEnablement(workspaceRoot: string, facts: DaemonEnablementFacts): DaemonEnablementResult
+
+/** What only Node resolves */
+export interface DaemonEnablementFacts {
+  /** `isNxVersionMismatch()` */
+  versionMismatch: boolean
+  /** `useDaemonProcess` of `readNxJson()`, which follows `extends` */
+  useDaemonProcess?: unknown
+  /** `isDaemonDisabledForThisProcess()` */
+  disabledForThisProcess: boolean
+}
+
+export interface DaemonEnablementResult {
+  enabled: boolean
+  /** The on-disk marker's reason, when the marker is what turned the daemon off */
+  disabledMarkerReason?: string
+}
+
 /** `daemon_env` over `process.env`. */
 export declare function daemonEnv(env: NodeJS.ProcessEnv): Record<string, string>
 

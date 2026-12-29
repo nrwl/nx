@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { readNxJson } from '../../config/configuration';
 import { hasNxJson, type NxJsonConfiguration } from '../../config/nx-json';
-import { IS_WASM } from '../../native';
+import { daemonEnablement, IS_WASM } from '../../native';
 import { isCI } from '../../utils/is-ci';
 import { output } from '../../utils/output';
 import { workspaceRoot } from '../../utils/workspace-root';
@@ -17,7 +17,8 @@ export class DaemonEnablement {
   private _enabled: boolean | undefined;
   private _disabledMarkerReason: string | undefined;
 
-  constructor() {
+  /** `decidesInRust` needs a native build: WASM has no `daemonEnablement` */
+  constructor(private readonly decidesInRust = false) {
     try {
       this.nxJson = readNxJson();
     } catch {
@@ -29,6 +30,16 @@ export class DaemonEnablement {
     if (this._enabled === undefined) {
       this._disabledMarkerReason = undefined;
       const useDaemonProcessOption = this.nxJson?.useDaemonProcess;
+      if (this.decidesInRust) {
+        const decision = daemonEnablement(workspaceRoot, {
+          versionMismatch: isNxVersionMismatch(),
+          useDaemonProcess: useDaemonProcessOption,
+          disabledForThisProcess: isDaemonDisabledForThisProcess(),
+        });
+        this._disabledMarkerReason = decision.disabledMarkerReason;
+        this._enabled = decision.enabled;
+        return this._enabled;
+      }
       const env = process.env.NX_DAEMON;
 
       // env takes precedence

@@ -880,6 +880,7 @@ module.exports.closeDbConnections = nativeBinding.closeDbConnections
 module.exports.connectToNxDb = nativeBinding.connectToNxDb
 module.exports.copy = nativeBinding.copy
 module.exports.createOutput = nativeBinding.createOutput
+module.exports.daemonEnablement = nativeBinding.daemonEnablement
 module.exports.daemonEnv = nativeBinding.daemonEnv
 module.exports.DaemonErrorCode = nativeBinding.DaemonErrorCode
 module.exports.daemonSpawnEnv = nativeBinding.daemonSpawnEnv
