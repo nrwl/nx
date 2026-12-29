@@ -167,7 +167,8 @@ impl IsolatedPluginClient {
         };
         let lifecycle = Lifecycle::new(&offered_hooks(&result));
         let shutdown_now = lifecycle.should_shutdown_immediately();
-        *self.inner.name.write().unwrap_or_else(|e| e.into_inner()) = as_text(result.name.raw());
+        *self.inner.name.write().unwrap_or_else(|e| e.into_inner()) =
+            result.name.raw().to_js_string();
         *lock(&self.inner.lifecycle) = Some(lifecycle);
         self.inner
             .shutdown_timer
@@ -739,7 +740,7 @@ impl IsolatedPluginClient {
                         Err(_) => Err(timed_out().into()),
                     }
                 }
-                // Shut down on purpose: requests already sent may still answer.
+                // Shut down on purpose: on Unix, requests already sent may still answer.
                 Ok(Err(error)) if worker.is_closed() => Err(error),
                 Ok(Err(error)) => match timeout(EXIT_REPORT, receiver).await {
                     Ok(reply) => settle(reply),
@@ -778,7 +779,7 @@ impl IsolatedPluginClient {
         match kind {
             "load" => {
                 let plugin = self.inner.options.load.plugin.raw();
-                let module = as_text(plugin.get("plugin").unwrap_or(plugin));
+                let module = plugin.get("plugin").unwrap_or(plugin).to_js_string();
                 format!(
                     "Loading \"{module}\" timed out after {TIMEOUT_MINUTES} minutes. {TIMEOUT_HINT}"
                 )
@@ -787,14 +788,6 @@ impl IsolatedPluginClient {
                 "{name} timed out after {TIMEOUT_MINUTES} minutes during {kind}. {TIMEOUT_HINT}"
             ),
         }
-    }
-}
-
-/// A value for a message, which a plugin may not have written as a string.
-fn as_text(value: &DaemonValue) -> String {
-    match value.as_str() {
-        Some(text) => text.to_owned(),
-        None => serde_json::to_string(value).unwrap_or_default(),
     }
 }
 

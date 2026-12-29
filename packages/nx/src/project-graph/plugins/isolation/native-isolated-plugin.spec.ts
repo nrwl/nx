@@ -233,6 +233,15 @@ describe('NativeIsolatedPlugin', () => {
       `
     );
     writeFileSync(
+      join(root, 'bigint-name-crash-plugin.js'),
+      `
+      module.exports = {
+        name: 5n,
+        createMetadata: () => process.exit(3),
+      };
+      `
+    );
+    writeFileSync(
       join(root, 'loose-plugin.js'),
       `
       module.exports = {
@@ -534,6 +543,27 @@ describe('NativeIsolatedPlugin', () => {
       metadata: [['__proto__', { metadata: {} }]],
       answer: undefined,
     });
+  }, 60_000);
+
+  it('names a plugin whose name is not a string when its worker dies', async () => {
+    const [ts, native] = await Promise.all(
+      [IsolatedPlugin, NativeIsolatedPlugin].map(async (implementation) => {
+        const plugin = await implementation.load(
+          { plugin: './bigint-name-crash-plugin.js' },
+          root,
+          0
+        );
+        plugins.push(plugin);
+        const failure = await plugin.createMetadata!(
+          { nodes: {}, dependencies: {} },
+          { nxJsonConfiguration: {}, workspaceRoot: root }
+        ).catch((e) => e);
+        return failure.message;
+      })
+    );
+
+    expect(native).toBe(ts);
+    expect(native).toBe('Plugin worker "5" exited unexpectedly (exit code 3).');
   }, 60_000);
 
   it.each(['the call', 'setWorkerEnv'])(

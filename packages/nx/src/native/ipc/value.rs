@@ -84,6 +84,31 @@ impl DaemonValue {
         matches!(self, DaemonValue::Null)
     }
 
+    /// The value as JavaScript's `String()` writes it, except that a number is
+    /// never in exponent form.
+    pub fn to_js_string(&self) -> String {
+        match self {
+            DaemonValue::Null => "null".into(),
+            DaemonValue::Bool(b) => b.to_string(),
+            DaemonValue::Number(n) if n.is_infinite() => {
+                if *n > 0.0 { "Infinity" } else { "-Infinity" }.into()
+            }
+            // Adding zero drops the sign of -0.
+            DaemonValue::Number(n) => (n + 0.0).to_string(),
+            DaemonValue::BigInt { negative, words } => bigint_to_decimal(*negative, words),
+            DaemonValue::String(s) => s.clone(),
+            DaemonValue::Array(items) => items
+                .iter()
+                .map(|item| match item {
+                    DaemonValue::Null => String::new(),
+                    item => item.to_js_string(),
+                })
+                .collect::<Vec<_>>()
+                .join(","),
+            DaemonValue::Object(_) => "[object Object]".into(),
+        }
+    }
+
     /// Whether JSON can carry the value; a BigInt needs MessagePack.
     pub fn is_json_safe(&self) -> bool {
         match self {
@@ -512,6 +537,29 @@ unsafe fn read_utf16(env: sys::napi_env, value: sys::napi_value) -> Result<Strin
     })
 }
 
+fn bigint_to_decimal(negative: bool, words: &[u64]) -> String {
+    const CHUNK: u128 = 10_000_000_000_000_000_000;
+    let mut words = words.to_vec();
+    let mut chunks = Vec::new();
+    while words.iter().any(|word| *word != 0) {
+        let mut remainder = 0;
+        for word in words.iter_mut().rev() {
+            let n = (remainder << 64) | u128::from(*word);
+            *word = (n / CHUNK) as u64;
+            remainder = n % CHUNK;
+        }
+        chunks.push(remainder);
+    }
+    let Some(first) = chunks.pop() else {
+        return "0".into();
+    };
+    let mut text = format!("{}{first}", if negative { "-" } else { "" });
+    for chunk in chunks.iter().rev() {
+        text.push_str(&format!("{chunk:019}"));
+    }
+    text
+}
+
 pub(crate) unsafe fn read_bigint(
     env: sys::napi_env,
     value: sys::napi_value,
@@ -586,6 +634,43 @@ mod tests {
             serde_json::to_string(&DaemonValue::Number(f64::NAN)).unwrap(),
             "null"
         );
+    }
+
+    #[test]
+    fn writes_text_as_js_string_does() {
+        let bigint = |negative, words: &[u64]| DaemonValue::BigInt {
+            negative,
+            words: words.to_vec(),
+        };
+        let json = |text| serde_json::from_str::<DaemonValue>(text).unwrap();
+
+        for (value, text) in [
+            (bigint(false, &[5]), "5"),
+            (bigint(true, &[5]), "-5"),
+            (bigint(false, &[]), "0"),
+            // 2n ** 64n, 10n ** 19n and 2n ** 128n - 1n
+            (bigint(false, &[0, 1]), "18446744073709551616"),
+            (
+                bigint(false, &[10_000_000_000_000_000_000]),
+                "10000000000000000000",
+            ),
+            (
+                bigint(false, &[u64::MAX, u64::MAX]),
+                "340282366920938463463374607431768211455",
+            ),
+            (json("\"a\""), "a"),
+            (json("null"), "null"),
+            (json("true"), "true"),
+            (json("5"), "5"),
+            (json("-0.0"), "0"),
+            (json("1.5"), "1.5"),
+            (DaemonValue::Number(f64::NAN), "NaN"),
+            (DaemonValue::Number(f64::NEG_INFINITY), "-Infinity"),
+            (json(r#"["a", null, [1, 2]]"#), "a,,1,2"),
+            (json(r#"{ "a": 1 }"#), "[object Object]"),
+        ] {
+            assert_eq!(value.to_js_string(), text);
+        }
     }
 
     #[test]
