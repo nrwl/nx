@@ -75,6 +75,7 @@ describe('installPackageToTmp', () => {
         expect.objectContaining({
           env: expect.objectContaining({
             YARN_ENABLE_SCRIPTS: 'false',
+            YARN_NODE_LINKER: 'node-modules',
             SKIP_YARN_COREPACK_CHECK: 'true',
           }),
         })

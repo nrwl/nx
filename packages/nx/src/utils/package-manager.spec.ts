@@ -503,7 +503,7 @@ describe('package-manager', () => {
   describe('modifyYarnRcYmlToFitNewDirectory', () => {
     it('should update paths properly', () => {
       expect(
-        modifyYarnRcYmlToFitNewDirectory('yarnPath: ./bin/yarn.js')
+        modifyYarnRcYmlToFitNewDirectory('yarnPath: ./bin/yarn.js', '/ws')
       ).toEqual('');
     });
 
@@ -516,9 +516,66 @@ describe('package-manager', () => {
             '  - ./scripts/yarn-plugin.js',
             '  - path: .yarn/plugins/imported-plugin.js',
             '    spec: imported-plugin',
-          ].join('\n')
+          ].join('\n'),
+          '/ws'
         )
       ).toEqual('enableProgressBars: false\n');
+    });
+
+    it('should drop settings that belong to the removed plugins', () => {
+      expect(
+        parse(
+          modifyYarnRcYmlToFitNewDirectory(
+            [
+              'npmRegistryServer: "https://npm.example.com"',
+              'npmScopes:',
+              '  acme:',
+              '    npmAuthToken: "${NPM_TOKEN}"',
+              'npmMinimalAgeGate: 1440',
+              'tsEnableAutoTypes: true',
+              'plugins:',
+              '  - path: .yarn/plugins/@yarnpkg/plugin-typescript.cjs',
+              '    spec: "@yarnpkg/plugin-typescript"',
+            ].join('\n'),
+            '/ws'
+          )
+        )
+      ).toEqual({
+        npmRegistryServer: 'https://npm.example.com',
+        npmScopes: { acme: { npmAuthToken: '${NPM_TOKEN}' } },
+        npmMinimalAgeGate: 1440,
+      });
+    });
+
+    it('should resolve certificate paths from the original directory', () => {
+      const absolute = join(tmpdir(), 'client.pem');
+
+      expect(
+        parse(
+          modifyYarnRcYmlToFitNewDirectory(
+            [
+              'httpsCaFilePath: ./certs/ca.pem',
+              `httpsCertFilePath: ${JSON.stringify(absolute)}`,
+              'httpsKeyFilePath: "${CERTS}/client.key"',
+              'networkSettings:',
+              '  "*.example.com":',
+              '    httpsCaFilePath: certs/example.pem',
+              '    enableNetwork: true',
+            ].join('\n'),
+            tmpdir()
+          )
+        )
+      ).toEqual({
+        httpsCaFilePath: join(tmpdir(), 'certs', 'ca.pem'),
+        httpsCertFilePath: absolute,
+        httpsKeyFilePath: '${CERTS}/client.key',
+        networkSettings: {
+          '*.example.com': {
+            httpsCaFilePath: join(tmpdir(), 'certs', 'example.pem'),
+            enableNetwork: true,
+          },
+        },
+      });
     });
   });
 

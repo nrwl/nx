@@ -599,6 +599,19 @@ describe('createTempNpmDirectory', () => {
       expect(readFileSync(join(dir, 'yarn.lock'), 'utf-8')).toBe('');
     });
 
+    it('turns off lifecycle scripts for yarn classic over the copied config', async () => {
+      const dir = await createFromWorkspace({
+        'nx.json': '{}',
+        'package.json': JSON.stringify({ packageManager: berry }),
+        'yarn.lock': '',
+        '.yarnrc': 'ignore-scripts false',
+      });
+
+      expect(readFileSync(join(dir, '.yarnrc'), 'utf-8')).toBe(
+        'ignore-scripts false\nignore-scripts true\n'
+      );
+    });
+
     it('pins the pnpm version of the workspace', async () => {
       const dir = await createFromWorkspace({
         'nx.json': '{}',
@@ -635,6 +648,7 @@ describe('createTempNpmDirectory', () => {
       );
 
       expect(readManifest(dir)).toEqual({});
+      expect(existsSync(join(dir, 'yarn.lock'))).toBe(false);
     });
   });
 });
