@@ -508,8 +508,7 @@ fn resolves_outside(root: &Path, path: &Path) -> bool {
     dunce::canonicalize(existing).map_or(true, |resolved| !resolved.starts_with(&root))
 }
 
-/// `RESULT_FILE` stays behind: the output and code have entries of their own,
-/// and an older Nx would restore it as an artifact.
+/// `RESULT_FILE` stays behind: the output and code have entries of their own.
 fn append_artifacts<W: io::Write>(archive: &mut Builder<W>, entry: &Path) -> io::Result<()> {
     for artifact in fs::read_dir(entry)? {
         let artifact = artifact?;
@@ -574,23 +573,57 @@ mod test {
         builder.into_inner().unwrap().finish().unwrap()
     }
 
-    #[test]
-    fn an_upload_holds_the_artifacts_without_the_result_file() {
-        let entry = TempDir::new().unwrap();
-        fs::create_dir_all(entry.path().join("dist/nested")).unwrap();
-        fs::write(entry.path().join("dist/nested/main.js"), "built").unwrap();
-        fs::write(entry.path().join(".dotfile"), "").unwrap();
-        fs::write(entry.path().join(RESULT_FILE), "0\nlog").unwrap();
+    /// Answers one request with 200 and returns its body.
+    fn accept_upload(listener: std::net::TcpListener) -> Vec<u8> {
+        use std::io::{BufRead, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+            if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+        body
+    }
+
+    #[tokio::test]
+    async fn an_upload_holds_the_artifacts_without_the_result_file() {
+        let cache_dir = TempDir::new().unwrap();
+        let entry = cache_dir.path().join("123");
+        fs::create_dir_all(entry.join("dist/nested")).unwrap();
+        fs::write(entry.join("dist/nested/main.js"), "built").unwrap();
+        fs::write(entry.join(".dotfile"), "").unwrap();
+        fs::write(entry.join(RESULT_FILE), "0\nlog").unwrap();
         // A dangling link has to be archived as a link, not read.
         #[cfg(unix)]
-        std::os::unix::fs::symlink("missing", entry.path().join("link")).unwrap();
+        std::os::unix::fs::symlink("missing", entry.join("link")).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let cache = HttpRemoteCache::with_read_timeouts(
+            format!("http://{}", listener.local_addr().unwrap()),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+        let server = std::thread::spawn(move || accept_upload(listener));
 
-        let mut archive = Builder::new(vec![]);
-        archive.follow_symlinks(false);
-        append_artifacts(&mut archive, entry.path()).unwrap();
+        let stored = cache
+            .store("123".into(), cache_dir.to_path_buf(), "log".into(), 0)
+            .await
+            .unwrap();
 
-        let archive = archive.into_inner().unwrap();
-        let mut files: Vec<_> = Archive::new(&archive[..])
+        assert!(stored);
+        let body = server.join().unwrap();
+        let mut files: Vec<_> = Archive::new(flate2::read::GzDecoder::new(&body[..]))
             .entries()
             .unwrap()
             .map(|file| file.unwrap())
@@ -598,11 +631,15 @@ mod test {
             .map(|file| file.path().unwrap().into_owned())
             .collect();
         files.sort();
-        let mut expected = vec![Path::new(".dotfile"), Path::new("dist/nested/main.js")];
+        let mut expected = vec![".dotfile", "code", "dist/nested/main.js"];
         if cfg!(unix) {
-            expected.push(Path::new("link"));
+            expected.push("link");
         }
-        assert_eq!(files, expected);
+        expected.push("terminalOutput");
+        assert_eq!(
+            files,
+            expected.iter().map(PathBuf::from).collect::<Vec<_>>()
+        );
     }
 
     #[test]

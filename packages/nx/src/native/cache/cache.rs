@@ -113,7 +113,8 @@ const STAGED_RESULT_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Holds, inside `<cacheDir>/<hash>`, the exit code and the terminal output a
 /// hit replays: the code on the first line, then the output. They are part of
 /// the directory so that one rename publishes them with the artifacts. It is
-/// not an artifact itself: a restore and an upload both leave it out.
+/// not an artifact itself, so a restore and `HttpRemoteCache` leave it out.
+/// Other remote caches upload the whole directory.
 pub(super) const RESULT_FILE: &str = ".nx-task-result";
 
 /// Never writes through a link by that name, which an output may have supplied.
@@ -147,9 +148,10 @@ fn stored_output_size(terminal_output: &str) -> i64 {
 
 /// Whether the result stored for `hash` is kept over a new one with `code`.
 ///
-/// A failure never replaces an entry. A success replaces a stored failure,
-/// which is a miss without `NX_CACHE_FAILURES`, and an entry without a row in
-/// this database, which this cache never serves.
+/// A failure never replaces a stored result. A success replaces a stored
+/// failure, which is a miss without `NX_CACHE_FAILURES`, and a result without a
+/// row in this database, which this cache never serves. A directory without an
+/// exit code is no result: a remote download that failed leaves one behind.
 fn stored_result_outranks(
     conn: &Connection,
     entry: &Path,
@@ -159,9 +161,6 @@ fn stored_result_outranks(
     if !entry.is_dir() {
         return Ok(false);
     }
-    if code != 0 {
-        return Ok(true);
-    }
     let recorded: Option<i16> = conn
         .query_row(
             "SELECT code FROM cache_outputs WHERE hash = ?1 AND is_cache_entry",
@@ -169,8 +168,8 @@ fn stored_result_outranks(
             |row| row.get(0),
         )
         .optional()?;
-    Ok(recorded
-        .is_some_and(|recorded| read_result(entry).map_or(recorded, |(stored, _)| stored) == 0))
+    let stored = read_result(entry).map(|(code, _)| code).or(recorded);
+    Ok(stored.is_some_and(|stored| code != 0 || (stored == 0 && recorded.is_some())))
 }
 
 /// `is_cache_entry` is forced back to TRUE on conflict: an earlier uncacheable
@@ -186,7 +185,7 @@ fn record_entry(conn: &Connection, hash: &str, code: i16, size: i64) -> rusqlite
 }
 
 /// Moves `staged` to `entry`, after moving the entry there to `replaced`.
-/// Without `replaced`, fails when there is one.
+/// Without `replaced`, fails when there is a non-empty one.
 fn swap_in(staged: &Path, entry: &Path, replaced: Option<&Path>) -> std::io::Result<()> {
     if let Some(replaced) = replaced {
         rename(entry, replaced)?;
@@ -849,8 +848,10 @@ impl NxCache {
             db.transaction_immediate(|conn| {
                 let mut recorded_bytes = 0;
                 for record in records.iter() {
-                    self.keep_replayed_output(conn, &record.hash)?;
-                    if let Err(e) = self.settle_run_output(&record.hash)
+                    if let Err(e) = self.keep_replayed_output(conn, &record.hash)? {
+                        // The later output would replace the only copy.
+                        debug!("Unable to keep the output of {}: {}", record.hash, e);
+                    } else if let Err(e) = self.settle_run_output(&record.hash)
                         && e.kind() != std::io::ErrorKind::NotFound
                     {
                         debug!("Unable to move the output of {}: {}", record.hash, e);
@@ -882,10 +883,14 @@ impl NxCache {
     /// An Nx version without `RESULT_FILE` stored the output to replay only at
     /// `terminalOutputs/<hash>`. Copies it into the entry before a later run's
     /// output takes that path.
-    fn keep_replayed_output(&self, conn: &Connection, hash: &str) -> rusqlite::Result<()> {
+    fn keep_replayed_output(
+        &self,
+        conn: &Connection,
+        hash: &str,
+    ) -> rusqlite::Result<std::io::Result<()>> {
         let entry = self.cache_path.join(hash);
         if !entry.is_dir() || has_result(&entry) {
-            return Ok(());
+            return Ok(Ok(()));
         }
         let code: Option<i16> = conn
             .query_row(
@@ -894,27 +899,23 @@ impl NxCache {
                 |row| row.get(0),
             )
             .optional()?;
-        if let Some(code) = code {
-            // A hit on an entry whose output is gone replays nothing.
-            let output =
-                read_to_string(self.get_task_outputs_path_internal(hash)).unwrap_or_default();
-            if let Err(e) = self.add_result(hash, code, &output) {
-                debug!("Unable to keep the terminal output stored for {hash}: {e}");
-            }
-        }
-        Ok(())
+        let Some(code) = code else {
+            return Ok(Ok(()));
+        };
+        // A hit on an entry whose output is gone replays nothing.
+        let output = read_to_string(self.get_task_outputs_path_internal(hash)).unwrap_or_default();
+        Ok(self.add_result(hash, code, &output))
     }
 
     /// Adds `RESULT_FILE` to an entry already in place. A rename, so no reader
-    /// sees part of it and a link by that name is replaced, not followed.
+    /// sees part of it. Whatever an artifact supplied by that name goes first,
+    /// since a rename keeps its spelling on a case-insensitive filesystem.
     fn add_result(&self, hash: &str, code: i16, terminal_output: &str) -> std::io::Result<()> {
         let result = self.cache_path.join(hash).join(RESULT_FILE);
         let staging = self.staging_path(hash);
         create_dir_all(&staging)?;
         let added = write_result(&staging, code, terminal_output).and_then(|()| {
-            if result.is_dir() {
-                remove_path(&result)?;
-            }
+            remove_path(&result)?;
             rename(staging.join(RESULT_FILE), &result)
         });
         let _ = remove_items(&[&staging]);
@@ -2337,20 +2338,54 @@ mod test {
     }
 
     #[test]
-    fn a_failure_never_replaces_an_entry_whose_code_is_unknown() {
+    fn a_failure_is_stored_over_what_a_failed_download_left() {
         let temp = TempDir::new().unwrap();
         let cache = cache_in(&temp);
         record_task(&cache, "1");
-        // As an older Nx with a database of its own stores it.
-        let entry = cache.cache_path.join("1/dist/1");
-        create_dir_all(&entry).unwrap();
-        std::fs::write(entry.join("main.js"), "from the older Nx").unwrap();
+        let partial = cache.cache_path.join("1/dist/1");
+        create_dir_all(&partial).unwrap();
+        std::fs::write(partial.join("partial.js"), "part").unwrap();
         build(&cache, "1", "broken");
 
-        assert!(put_with_code(&cache, "1", "failed", 1).already_stored);
+        assert!(!put_with_code(&cache, "1", "failed", 1).already_stored);
 
-        assert_eq!(stored_file(&cache, "1"), "from the older Nx");
-        assert!(cache.get("1".to_string()).unwrap().is_none());
+        assert_eq!(hit(&cache, "1"), (1, "failed".to_string()));
+        assert_eq!(stored_file(&cache, "1"), "broken");
+        assert!(!partial.join("partial.js").exists());
+    }
+
+    #[test]
+    fn a_later_output_waits_when_the_stored_one_cannot_be_kept() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        put_output(&mut cache, "1");
+        remove_file(cache.cache_path.join("1").join(RESULT_FILE)).unwrap();
+        let staged = staged_results_path(&cache.cache_path);
+        std::fs::remove_dir_all(&staged).unwrap();
+        std::fs::write(&staged, "blocks staging").unwrap();
+
+        run_uncached(&cache, "1", "failed");
+
+        assert_eq!(hit(&cache, "1"), (0, "log".to_string()));
+    }
+
+    #[test]
+    fn a_result_file_in_another_case_is_replaced_by_name() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        put_output(&mut cache, "1");
+        let entry = cache.cache_path.join("1");
+        remove_file(entry.join(RESULT_FILE)).unwrap();
+        std::fs::write(entry.join(RESULT_FILE.to_uppercase()), "7\nplanted").unwrap();
+
+        cache.add_result("1", 0, "log").unwrap();
+
+        let names: Vec<_> = read_dir(&entry)
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .collect();
+        assert!(names.contains(&RESULT_FILE.into()), "{names:?}");
+        assert_eq!(hit(&cache, "1"), (0, "log".to_string()));
     }
 
     #[test]
