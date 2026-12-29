@@ -60,8 +60,8 @@ const CONNECT_DELAY: Duration = Duration::from_millis(10);
 const CONNECT_ATTEMPTS: u32 = 10_000;
 
 pub struct IsolatedPluginClientOptions {
-    /// What a worker's first load asks for. Later loads name the plugin as the
-    /// last worker did.
+    /// What a worker's first load asks for. Later loads use the name the
+    /// first worker reported.
     pub load: PluginWorkerLoadPayload,
     /// Stamped on every message; the worker drops messages from another root.
     pub workspace_root: String,
