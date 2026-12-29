@@ -6,10 +6,23 @@ import { NxJsonConfiguration } from '../../../config/nx-json';
 import { readNxJson } from '../../../generators/utils/nx-json';
 import { formatChangedFiles } from '../../../generators/internal-utils/format-changed-files';
 import { createNxCloudOnboardingURL } from '../../utilities/url-shorten';
-import { getCloudUrl } from '../../utilities/get-cloud-options';
+import {
+  getCloudOptions,
+  getCloudUrl,
+} from '../../utilities/get-cloud-options';
 import { join } from 'path';
 import { getVcsRemoteInfo } from '../../../utils/git-utils';
 import { HttpError, httpRequest } from '../../../utils/http-client';
+import {
+  createNxCloudClientUnavailableError,
+  createNxCloudLoginRequiredError,
+  getNxCloudConnectCommand,
+  normalizeNxCloudUrl,
+} from '../../utilities/nx-cloud-login-error';
+import type {
+  CreateWorkspaceWithLoginOptions,
+  CreateWorkspaceWithLoginResult,
+} from '../../update-manager';
 
 function printCloudConnectionDisabledMessage() {
   output.error({
@@ -98,6 +111,114 @@ async function createNxCloudWorkspaceV2(
   }
 
   return response.data;
+}
+
+/**
+ * Nx Cloud answered 401: it creates workspaces only for logged-in users. The
+ * client bundle owns the stored `nx login` (and its OAuth refresh), so the
+ * credentialed request goes through it.
+ */
+async function createNxCloudWorkspaceWithLogin(
+  options: CreateWorkspaceWithLoginOptions,
+  generateToken: boolean | undefined
+): Promise<{ nxCloudId: string; url: string }> {
+  const nxCloudUrl = normalizeNxCloudUrl(options.nxCloudUrl);
+  const client = await loadCreateWorkspaceWithLogin(
+    options.nxCloudUrl,
+    options.customProxyConfigPath
+  );
+  if (client.status !== 'loaded') {
+    throw createNxCloudClientUnavailableError(
+      nxCloudUrl,
+      getNxCloudConnectCommand({ generateToken }),
+      client.status === 'failed' ? client.error : undefined
+    );
+  }
+
+  let result: CreateWorkspaceWithLoginResult;
+  try {
+    result = await client.createWorkspaceWithLogin(options);
+  } catch (e) {
+    // A stored login Nx Cloud rejects (revoked or expired) needs a new one.
+    if (!isHttpStatus(e, 401)) {
+      throw e;
+    }
+    result = { status: 'login-required', nxCloudUrl };
+  }
+  if (result.status === 'created') {
+    return { nxCloudId: result.nxCloudId, url: result.url };
+  }
+  throw createNxCloudLoginRequiredError(
+    result.nxCloudUrl,
+    getNxCloudConnectCommand({ generateToken })
+  );
+}
+
+function isHttpStatus(error: unknown, status: number): boolean {
+  const e = error as
+    | { status?: unknown; response?: { status?: unknown } }
+    | null
+    | undefined;
+  return e?.status === status || e?.response?.status === status;
+}
+
+type LoadedCreateWorkspaceWithLogin =
+  | {
+      status: 'loaded';
+      createWorkspaceWithLogin: (
+        options: CreateWorkspaceWithLoginOptions
+      ) => Promise<CreateWorkspaceWithLoginResult>;
+    }
+  | { status: 'missing-export' }
+  | { status: 'failed'; error: unknown };
+
+async function loadCreateWorkspaceWithLogin(
+  nxCloudUrl: string,
+  customProxyConfigPath: string | undefined
+): Promise<LoadedCreateWorkspaceWithLogin> {
+  try {
+    return await tryLoadCreateWorkspaceWithLogin(
+      nxCloudUrl,
+      customProxyConfigPath
+    );
+  } catch (error) {
+    const { debugLog } = await import('../../debug-logger.js');
+    debugLog('Could not load the Nx Cloud client: ', error);
+    return { status: 'failed', error };
+  }
+}
+
+async function tryLoadCreateWorkspaceWithLogin(
+  nxCloudUrl: string,
+  customProxyConfigPath: string | undefined
+): Promise<LoadedCreateWorkspaceWithLogin> {
+  // Imported lazily: this module is on the @nx/devkit/internal barrel.
+  const { verifyOrUpdateNxCloudClient } =
+    await import('../../update-manager.js');
+  const { findAncestorNodeModules } =
+    await import('../../resolution-helpers.js');
+
+  // The installed bundle can predate the export, or come from another Nx
+  // Cloud instance, so a miss revalidates it once against this one.
+  for (const forceRevalidate of [false, true]) {
+    const { nxCloudClient } = await verifyOrUpdateNxCloudClient({
+      url: nxCloudUrl,
+      customProxyConfigPath,
+      forceRevalidate,
+    });
+    const createWorkspaceWithLogin = nxCloudClient.createWorkspaceWithLogin;
+    if (typeof createWorkspaceWithLogin === 'function') {
+      nxCloudClient.configureLightClientRequire()(
+        findAncestorNodeModules(__dirname, [])
+      );
+      return {
+        status: 'loaded',
+        createWorkspaceWithLogin: (options) =>
+          createWorkspaceWithLogin.call(nxCloudClient, options),
+      };
+    }
+  }
+  return { status: 'missing-export' };
 }
 
 export async function printSuccessMessage(
@@ -213,7 +334,8 @@ export async function connectToNxCloud(
   )
     return null;
 
-  const apiUrl = getCloudUrl(join(tree.root, schema.directory ?? ''));
+  const workspaceDirectory = join(tree.root, schema.directory ?? '');
+  const apiUrl = getCloudUrl(workspaceDirectory);
   try {
     responseFromCreateNxCloudWorkspaceV2 = await createNxCloudWorkspaceV2(
       apiUrl,
@@ -229,6 +351,19 @@ export async function connectToNxCloud(
         schema.installationSource,
         getNxInitDate()
       );
+    } else if (e instanceof HttpError && e.response.status === 401) {
+      responseFromCreateNxCloudWorkspaceV2 =
+        await createNxCloudWorkspaceWithLogin(
+          {
+            nxCloudUrl: apiUrl,
+            workspaceName: getRootPackageName(tree, schema.directory),
+            installationSource: schema.installationSource,
+            nxInitDate: getNxInitDate(),
+            customProxyConfigPath:
+              getCloudOptions(workspaceDirectory).customProxyConfigPath,
+          },
+          schema.generateToken
+        );
     } else {
       throw e;
     }

@@ -113,9 +113,10 @@ export default async function (globalConfig: Config.ConfigGlobals) {
     process.env.NX_SKIP_PROVENANCE_CHECK = 'true';
 
     // Workspace installs would unzip the Cypress binary into the user's cache
-    // with no lock, and two unzips at once can clear it mid-unzip. Suites that
-    // run Cypress get it from `ensureCypressInstallation`, which locks first
-    // and installs from the developer's binary source saved here.
+    // with no lock, and two unzips at once can clear it mid-unzip. Suites pass
+    // the saved value (`cypressTaskEnv`) on calls that run Cypress, so the
+    // workspace's locked cypress-install task installs from the developer's
+    // binary source.
     const cypressInstallBinary = process.env.CYPRESS_INSTALL_BINARY;
     // Cypress trims and dequotes the value before comparing it to `0`.
     if (

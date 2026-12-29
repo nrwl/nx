@@ -14,6 +14,9 @@ const HtmlCommentRegex = /<!--[\s\S]*?-->/g;
 // git keeps \r, U+2028 and U+2029 inside commit text, and each of them ends a line.
 const LineTerminatorRegex = /\r\n|[\n\r\u2028\u2029]/g;
 
+// Conventional Commits accepts BREAKING-CHANGE as a synonym of BREAKING CHANGE.
+const BreakingChangeTokenRegex = /BREAKING[ -]CHANGE:/;
+
 // Keyed on email: agent display names track model versions (e.g. "Claude Opus
 // 5 (1M context)"), and a human contributor can share a name with an agent.
 const AiAgentAuthorEmails = new Set([
@@ -521,14 +524,14 @@ export default class DefaultChangelogRenderer {
       return null;
     }
 
-    const breakingChangeIdentifier = 'BREAKING CHANGE:';
-    const startIndex = message.indexOf(breakingChangeIdentifier);
+    const breakingChangeToken = BreakingChangeTokenRegex.exec(message);
 
-    if (startIndex === -1) {
+    if (!breakingChangeToken) {
       return null;
     }
 
-    const startOfBreakingChange = startIndex + breakingChangeIdentifier.length;
+    const startOfBreakingChange =
+      breakingChangeToken.index + breakingChangeToken[0].length;
 
     // A squash-merged PR body can trail the note with template sections,
     // trailers, and git metadata. Strip comments (they can appear anywhere),
@@ -537,7 +540,7 @@ export default class DefaultChangelogRenderer {
       .slice(startOfBreakingChange)
       .replace(HtmlCommentRegex, '')
       .split(LineTerminatorRegex);
-    // The rest of the "BREAKING CHANGE:" line is always kept; scan from the next.
+    // The rest of the token's line is always kept; scan from the next.
     const explanationLines: string[] = [lines[0]];
     for (let i = 1; i < lines.length; i++) {
       if (this.isBreakingChangeBoundary(lines[i])) {

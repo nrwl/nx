@@ -92,7 +92,7 @@ describe('nx release version plans', () => {
     await runCommandAsync(`git tag -a ${pkg4}@0.0.0 -m "${pkg4}@0.0.0"`);
     await runCommandAsync(`git tag -a ${pkg5}@0.0.0 -m "${pkg5}@0.0.0"`);
     baseline = recordGitBaseline();
-  }, 180_000);
+  });
 
   beforeEach(() => restoreGitBaseline(baseline));
 

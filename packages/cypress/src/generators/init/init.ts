@@ -73,6 +73,11 @@ export function addPlugin(
         'cypress-component-test',
       ],
       ciTargetName: ['e2e-ci', 'cypress:e2e-ci', 'cypress-e2e-ci'],
+      installBinary: [
+        undefined,
+        { targetName: 'cypress:install' },
+        { targetName: 'cypress-install-binary' },
+      ],
     },
     updatePackageScripts
   );

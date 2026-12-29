@@ -7,7 +7,8 @@ vi.mock('child_process', async () => ({
 
 const mockCommitMigrationIfRequested = vi.fn();
 const mockCommitCheckpointBeforeMigrations = vi.fn();
-vi.mock('./migrate-commits', () => ({
+vi.mock('./migrate-commits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./migrate-commits')>()),
   commitMigrationIfRequested: (...args: unknown[]) =>
     mockCommitMigrationIfRequested(...args),
   commitCheckpointBeforeMigrations: (...args: unknown[]) =>
@@ -36,6 +37,7 @@ vi.mock('../../project-graph/project-graph', () => ({
     mockReadProjectsConfigurationFromProjectGraph(...args),
 }));
 
+import { execSync } from 'child_process';
 import { EventEmitter } from 'events';
 import {
   existsSync,
@@ -49,6 +51,7 @@ import {
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import type { MigrationsJson } from '../../config/misc-interfaces';
+import type { FileChange } from '../../generators/tree';
 import { logger } from '../../utils/logger';
 import { output } from '../../utils/output';
 import {
@@ -493,6 +496,278 @@ describe('runNxOrAngularMigration', () => {
     // Angular schematics have no return channel, so they can never waive
     // their AI step.
     expect(result.skipAgentic).toBe(false);
+  });
+
+  describe('in a git repository', () => {
+    function git(cwd: string, command: string) {
+      execSync(`git ${command}`, { cwd, stdio: 'pipe', windowsHide: true });
+    }
+
+    function commitFiles(files: Record<string, string>) {
+      for (const [path, content] of Object.entries(files)) {
+        mkdirSync(dirname(join(tmpRoot, path)), { recursive: true });
+        writeFileSync(join(tmpRoot, path), content);
+      }
+      git(tmpRoot, 'init -q');
+      git(tmpRoot, 'config user.email test@test');
+      git(tmpRoot, 'config user.name test');
+      git(tmpRoot, 'add -A');
+      git(tmpRoot, 'commit -q --no-verify -m init');
+    }
+
+    function typesAndPaths(changes: FileChange[]) {
+      return changes.map(({ type, path }) => ({ type, path }));
+    }
+
+    beforeEach(() => {
+      // The developer's git config would reach the git processes too.
+      for (const key of Object.keys(process.env)) {
+        if (/^GIT_/i.test(key)) vi.stubEnv(key, undefined);
+      }
+      vi.stubEnv('GIT_CONFIG_GLOBAL', join(tmpRoot, 'no-such-gitconfig'));
+      vi.stubEnv('GIT_CONFIG_SYSTEM', join(tmpRoot, 'no-such-gitconfig'));
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      ['at the repository root', ''],
+      ['nested in the repository', 'workspace'],
+    ])(
+      'reports files a migration writes outside the tree, with the workspace %s',
+      async (_, workspaceDir) => {
+        const root = join(tmpRoot, workspaceDir);
+        commitFiles({
+          [join(workspaceDir, '.gitignore')]: 'node_modules\n',
+          [join(workspaceDir, 'kept.txt')]: 'old',
+          [join(workspaceDir, 'removed.txt')]: 'old',
+        });
+        const pkgDir = installMigrationPackage(root, 'pkg-cli', {
+          generators: {
+            'run-cli': { version: '1.0.0', implementation: './impl.js' },
+          },
+        });
+        writeImplFile(
+          pkgDir,
+          'impl.js',
+          `const { rmSync, writeFileSync } = require('fs');
+          const { join } = require('path');
+          module.exports.default = async function (tree) {
+            tree.write('from-tree.txt', 'new');
+            writeFileSync(join(tree.root, 'created.txt'), 'new');
+            writeFileSync(join(tree.root, 'kept.txt'), 'new');
+            rmSync(join(tree.root, 'removed.txt'));
+          };`
+        );
+
+        const result = await runNxOrAngularMigration(
+          root,
+          { package: 'pkg-cli', name: 'run-cli', version: '1.0.0' },
+          false
+        );
+
+        expect(result.madeChanges).toBe(true);
+        expect(typesAndPaths(result.changes)).toEqual([
+          { type: 'CREATE', path: 'from-tree.txt' },
+          { type: 'CREATE', path: 'created.txt' },
+          { type: 'UPDATE', path: 'kept.txt' },
+          { type: 'DELETE', path: 'removed.txt' },
+        ]);
+      }
+    );
+
+    it.each([
+      [
+        'a file with a directory',
+        'config',
+        `rmSync(join(tree.root, 'config'));
+        mkdirSync(join(tree.root, 'config'));
+        writeFileSync(join(tree.root, 'config/settings.json'), '{}');`,
+        [
+          { type: 'DELETE', path: 'config' },
+          { type: 'CREATE', path: 'config/settings.json' },
+        ],
+      ],
+      [
+        'a directory with a file',
+        'dir/a.txt',
+        `rmSync(join(tree.root, 'dir'), { recursive: true });
+        writeFileSync(join(tree.root, 'dir'), 'new');`,
+        [
+          { type: 'CREATE', path: 'dir' },
+          { type: 'DELETE', path: 'dir/a.txt' },
+        ],
+      ],
+    ])(
+      'reports the deleted path when a migration replaces %s',
+      async (_, committedPath, action, expected) => {
+        commitFiles({ '.gitignore': 'node_modules\n', [committedPath]: 'old' });
+        const pkgDir = installMigrationPackage(tmpRoot, 'pkg-cli', {
+          generators: {
+            'run-cli': { version: '1.0.0', implementation: './impl.js' },
+          },
+        });
+        writeImplFile(
+          pkgDir,
+          'impl.js',
+          `const { mkdirSync, rmSync, writeFileSync } = require('fs');
+          const { join } = require('path');
+          module.exports.default = async function (tree) {
+            ${action}
+          };`
+        );
+
+        const result = await runNxOrAngularMigration(
+          tmpRoot,
+          { package: 'pkg-cli', name: 'run-cli', version: '1.0.0' },
+          false
+        );
+
+        expect(typesAndPaths(result.changes)).toEqual(expected);
+      }
+    );
+
+    it('reports a file that already had uncommitted changes only when the migration changes it', async () => {
+      commitFiles({
+        '.gitignore': 'node_modules\n',
+        'untouched.txt': 'old',
+        'shared.txt': 'old',
+      });
+      writeFileSync(join(tmpRoot, 'untouched.txt'), 'local edit');
+      writeFileSync(join(tmpRoot, 'shared.txt'), 'local edit');
+      writeFileSync(join(tmpRoot, 'notes.txt'), 'untracked');
+      const pkgDir = installMigrationPackage(tmpRoot, 'pkg-cli', {
+        generators: {
+          'run-cli': { version: '1.0.0', implementation: './impl.js' },
+        },
+      });
+      writeImplFile(
+        pkgDir,
+        'impl.js',
+        `const { writeFileSync } = require('fs');
+        const { join } = require('path');
+        module.exports.default = async function (tree) {
+          writeFileSync(join(tree.root, 'shared.txt'), 'from the migration');
+        };`
+      );
+
+      const result = await runNxOrAngularMigration(
+        tmpRoot,
+        { package: 'pkg-cli', name: 'run-cli', version: '1.0.0' },
+        false
+      );
+
+      expect(typesAndPaths(result.changes)).toEqual([
+        { type: 'UPDATE', path: 'shared.txt' },
+      ]);
+    });
+
+    const commitInSubmodule = `writeFileSync(join(sub, 'file.txt'), 'edited');
+        execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@test', 'commit', '-qam', 'edit'], { cwd: sub });`;
+    it.each([
+      [
+        'edits a file in it',
+        false,
+        `writeFileSync(join(sub, 'file.txt'), 'edited');`,
+        [],
+      ],
+      [
+        'commits in it',
+        false,
+        commitInSubmodule,
+        [{ type: 'UPDATE', path: 'libs/sub' }],
+      ],
+      [
+        'commits in it after its checkout already moved',
+        true,
+        commitInSubmodule,
+        [{ type: 'UPDATE', path: 'libs/sub' }],
+      ],
+    ])(
+      'reports a submodule only when its commit changes, when a migration %s',
+      async (_, movedBefore, action, expected) => {
+        const source = mkdtempSync(join(tmpdir(), 'nx-migrate-submodule-'));
+        try {
+          writeFileSync(join(source, 'file.txt'), 'old');
+          git(source, 'init -q');
+          git(source, 'add -A');
+          git(
+            source,
+            '-c user.name=test -c user.email=test@test commit -q --no-verify -m init'
+          );
+          commitFiles({ '.gitignore': 'node_modules\n' });
+          git(
+            tmpRoot,
+            `-c protocol.file.allow=always submodule add -q ${JSON.stringify(source)} libs/sub`
+          );
+          git(tmpRoot, 'commit -q --no-verify -m submodule');
+          if (movedBefore) {
+            const sub = join(tmpRoot, 'libs/sub');
+            writeFileSync(join(sub, 'file.txt'), 'moved');
+            git(
+              sub,
+              '-c user.name=test -c user.email=test@test commit -q --no-verify -am moved'
+            );
+          }
+          const pkgDir = installMigrationPackage(tmpRoot, 'pkg-cli', {
+            generators: {
+              'run-cli': { version: '1.0.0', implementation: './impl.js' },
+            },
+          });
+          writeImplFile(
+            pkgDir,
+            'impl.js',
+            `const { execFileSync } = require('child_process');
+            const { writeFileSync } = require('fs');
+            const { join } = require('path');
+            module.exports.default = async function (tree) {
+              const sub = join(tree.root, 'libs/sub');
+              ${action}
+            };`
+          );
+
+          const result = await runNxOrAngularMigration(
+            tmpRoot,
+            { package: 'pkg-cli', name: 'run-cli', version: '1.0.0' },
+            false
+          );
+
+          expect(typesAndPaths(result.changes)).toEqual(expected);
+        } finally {
+          rmSync(source, { recursive: true, force: true });
+        }
+      }
+    );
+
+    it('reports files an Angular migration writes outside its schematic', async () => {
+      commitFiles({ '.gitignore': 'node_modules\n' });
+      installMigrationPackage(tmpRoot, 'pkg-ng', {
+        schematics: {
+          'ng-mig': { version: '1.0.0', factory: './does-not-matter' },
+        },
+      });
+      mockCreateProjectGraphAsync.mockResolvedValue({});
+      mockReadProjectsConfigurationFromProjectGraph.mockReturnValue({
+        projects: {},
+      });
+      mockNgRunMigration.mockImplementation(async () => {
+        writeFileSync(join(tmpRoot, 'from-cli.txt'), 'new');
+        return { changes: [], madeChanges: false, loggingQueue: [] };
+      });
+
+      const result = await runNxOrAngularMigration(
+        tmpRoot,
+        { package: 'pkg-ng', name: 'ng-mig', version: '1.0.0' },
+        false
+      );
+
+      expect(result.madeChanges).toBe(true);
+      expect(typesAndPaths(result.changes)).toEqual([
+        { type: 'CREATE', path: 'from-cli.txt' },
+      ]);
+    });
   });
 });
 

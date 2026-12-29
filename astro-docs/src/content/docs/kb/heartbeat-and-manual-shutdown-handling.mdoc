@@ -43,7 +43,7 @@ On [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud), the run ends wh
 ### Caveats
 
 In some specific cases, though, the heartbeat process will not work properly.
-`.nx/pipelines/ci.yaml` has no key to turn it off, so start the run with [`nx-cloud start-ci-run --require-explicit-completion`](/docs/reference/nx-cloud-cli#nx-cloud-start-ci-run) and manage completion yourself.
+`.nx/pipelines/ci.yaml` has no key to turn it off, so start the run with [`nx-cloud start-ci-run --require-explicit-completion`](/docs/reference/nx-cloud/ci-commands#nx-cloud-start-ci-run) and manage completion yourself.
 This command takes its configuration from CLI flags:
 
 ```yaml

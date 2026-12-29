@@ -464,7 +464,7 @@ describe('createConfig', () => {
     10000
   );
 
-  it.each(['20.3.16', '21.0.6', '21.1.0', '21.1.4'])(
+  it.each(['21.0.6', '21.1.0', '21.1.4'])(
     'should reject the "security.allowedHosts" option when @angular/ssr %s does not support it',
     async (ssrVersion) => {
       const root = await createSsrProjectRoot(ssrVersion);
@@ -478,7 +478,7 @@ describe('createConfig', () => {
             security: { allowedHosts: ['example.com'] },
           })
         ).rejects.toThrow(
-          `The "security.allowedHosts" option requires "@angular/ssr" version 21.2.0 or greater, 21.1.5 or greater within 21.1, or 20.3.17 or greater within 20.3. You are currently using version ${ssrVersion}.`
+          `The "security.allowedHosts" option requires "@angular/ssr" version 21.2.0 or greater, or 21.1.5 or greater within 21.1. You are currently using version ${ssrVersion}.`
         );
       } finally {
         await rm(root, { recursive: true, force: true });
@@ -487,7 +487,7 @@ describe('createConfig', () => {
     10000
   );
 
-  it.each(['20.3.17', '21.1.5', '21.2.0'])(
+  it.each(['21.1.5', '21.2.0'])(
     'should accept the "security.allowedHosts" option when @angular/ssr %s supports it',
     async (ssrVersion) => {
       const root = await createSsrProjectRoot(ssrVersion);
@@ -833,7 +833,7 @@ describe('createConfig', () => {
     10000
   );
 
-  it.each(['20.3.17', '20.3.24', '21.1.5', '21.2.0'])(
+  it.each(['21.1.5', '21.2.0'])(
     'should warn when @angular/ssr %s cannot disable the engine host check',
     async (ssrVersion) => {
       const root = await createSsrProjectRoot(ssrVersion);
@@ -862,7 +862,7 @@ describe('createConfig', () => {
     10000
   );
 
-  it.each(['20.3.25', '21.2.1', '22.0.0'])(
+  it.each(['21.2.1', '22.0.0'])(
     'should not warn about the engine host check when @angular/ssr %s can disable it',
     async (ssrVersion) => {
       const root = await createSsrProjectRoot(ssrVersion);

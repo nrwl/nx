@@ -42,9 +42,27 @@ export interface CypressPluginOptions {
    * the only behavior in Nx 25. This option will be removed in Nx 25.
    */
   waitForServerReady?: boolean;
+  /**
+   * Whether to infer a target on the workspace root that installs the Cypress
+   * binary, which the targets that run Cypress depend on. Defaults to true. Set
+   * it to `false` to not infer the target, or to an object to configure it.
+   */
+  installBinary?: boolean | InstallBinaryOptions;
 }
 
-type NormalizedCypressPluginOptions = CypressPluginOptions &
+interface InstallBinaryOptions {
+  /** Defaults to `cypress-install`. */
+  targetName?: string;
+}
+
+interface NormalizedInstallBinaryOptions extends InstallBinaryOptions {
+  targetName: string;
+}
+
+type NormalizedCypressPluginOptions = Omit<
+  CypressPluginOptions,
+  'installBinary'
+> &
   Required<
     Pick<
       CypressPluginOptions,
@@ -53,7 +71,9 @@ type NormalizedCypressPluginOptions = CypressPluginOptions &
       | 'componentTestingTargetName'
       | 'ciTargetName'
     >
-  >;
+  > & {
+    installBinary: NormalizedInstallBinaryOptions | false;
+  };
 
 const cypressConfigGlob = '**/cypress.config.{js,ts,mjs,cjs}';
 const defaultPatterns = {
@@ -122,6 +142,24 @@ export const createNodes: CreateNodes<CypressPluginOptions> = [
         } else {
           throw e;
         }
+      }
+
+      if (normalizedOptions.installBinary && results.length > 0) {
+        results = [
+          ...results,
+          [
+            results[0][0],
+            {
+              projects: {
+                '.': {
+                  targets: buildInstallBinaryTargets(
+                    normalizedOptions.installBinary
+                  ),
+                },
+              },
+            },
+          ],
+        ];
       }
 
       const allErrors = [...preErrors, ...nodeErrors];
@@ -440,6 +478,7 @@ async function buildCypressTargets(
     } else {
       targets[options.targetName].parallelism = false;
     }
+    dependOnInstallTarget(targets[options.targetName], options.installBinary);
 
     if (Object.keys(webServerCommands ?? {}).length > 0) {
       const configurations = (targets[options.targetName].configurations ??=
@@ -558,6 +597,8 @@ async function buildCypressTargets(
           file,
           { ignoreServerInputs: true }
         );
+        // After the directives, which mark dependencies naming projects as servers
+        dependOnInstallTarget(targets[targetName], options.installBinary);
       }
 
       targets[options.ciTargetName] = {
@@ -597,26 +638,32 @@ async function buildCypressTargets(
     );
 
     // This will not override the e2e target if it is the same
-    targets[options.componentTestingTargetName] ??= {
-      command: `cypress run --component`,
-      options: {
-        cwd: projectRoot,
-        env: { TS_NODE_COMPILER_OPTIONS: tsNodeCompilerOptions },
-      },
-      cache: true,
-      inputs,
-      outputs,
-      metadata: {
-        technologies: ['cypress'],
-        description: 'Runs Cypress Component Tests',
-        help: {
-          command: `${pmc.exec} cypress run --help`,
-          example: {
-            args: ['--dev', '--headed'],
+    if (!targets[options.componentTestingTargetName]) {
+      targets[options.componentTestingTargetName] = {
+        command: `cypress run --component`,
+        options: {
+          cwd: projectRoot,
+          env: { TS_NODE_COMPILER_OPTIONS: tsNodeCompilerOptions },
+        },
+        cache: true,
+        inputs,
+        outputs,
+        metadata: {
+          technologies: ['cypress'],
+          description: 'Runs Cypress Component Tests',
+          help: {
+            command: `${pmc.exec} cypress run --help`,
+            example: {
+              args: ['--dev', '--headed'],
+            },
           },
         },
-      },
-    };
+      };
+      dependOnInstallTarget(
+        targets[options.componentTestingTargetName],
+        options.installBinary
+      );
+    }
 
     if (options.ciComponentTestingTargetName) {
       const { specFiles, specPatterns, excludeSpecPatterns } =
@@ -690,6 +737,7 @@ async function buildCypressTargets(
             },
           },
         };
+        dependOnInstallTarget(targets[targetName], options.installBinary);
         dependsOn.push({
           target: targetName,
           params: 'forward',
@@ -737,6 +785,7 @@ async function buildCypressTargets(
       },
     },
   };
+  dependOnInstallTarget(targets[options.openTargetName], options.installBinary);
 
   return { targets, metadata };
 }
@@ -757,7 +806,51 @@ function normalizeOptions(
     openTargetName: options.openTargetName,
     componentTestingTargetName: options.componentTestingTargetName,
     ciTargetName: options.ciTargetName,
+    installBinary: normalizeInstallBinaryOptions(options.installBinary),
   };
+}
+
+function normalizeInstallBinaryOptions(
+  option: CypressPluginOptions['installBinary']
+): NormalizedInstallBinaryOptions | false {
+  if (option === false) {
+    return false;
+  }
+  const configured =
+    typeof option === 'object' && option !== null ? option : {};
+  return {
+    ...configured,
+    targetName: configured.targetName ?? 'cypress-install',
+  };
+}
+
+function buildInstallBinaryTargets({
+  targetName,
+}: NormalizedInstallBinaryOptions): Record<string, TargetConfiguration> {
+  return {
+    [targetName]: {
+      executor: '@nx/cypress:install-binary',
+      cache: false,
+      options: {},
+      metadata: {
+        technologies: ['cypress'],
+        description: 'Installs the Cypress binary the Cypress tests use.',
+      },
+    },
+  };
+}
+
+function dependOnInstallTarget(
+  targetConfig: TargetConfiguration,
+  installBinary: NormalizedCypressPluginOptions['installBinary']
+): void {
+  if (installBinary) {
+    targetConfig.dependsOn = [
+      ...(targetConfig.dependsOn ?? []),
+      // Nx names the root project later, so only its directory is known here
+      { projects: ['directory:.'], target: installBinary.targetName },
+    ];
+  }
 }
 
 function getInputs(

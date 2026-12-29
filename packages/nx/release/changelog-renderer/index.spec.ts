@@ -1426,6 +1426,51 @@ M	packages/angular/src/utils/versions.ts
           - Test User"
         `);
       });
+
+      it('should extract the explanation from a BREAKING-CHANGE footer', async () => {
+        const breakingChangeWithHyphenatedToken: ChangelogChange = {
+          shortHash: 'def456',
+          authors: [{ name: 'Test User', email: 'test@example.com' }],
+          body:
+            'BREAKING-CHANGE: The old API has been removed.\n' +
+            '"\n\nM\tpackages/nx/file.ts\n"',
+          description: 'remove the old API',
+          type: 'feat',
+          scope: 'core',
+          githubReferences: [{ value: 'def456', type: 'hash' }],
+          isBreaking: true,
+          revertedHashes: [],
+          affectedProjects: ['nx'],
+        };
+
+        const markdown = await new DefaultChangelogRenderer({
+          changes: [breakingChangeWithHyphenatedToken],
+          remoteReleaseClient,
+          changelogEntryVersion: 'v1.1.0',
+          project: null,
+          isVersionPlans: false,
+          entryWhenNoChanges: false,
+          changelogRenderOptions: { authors: true },
+          conventionalCommitsConfig: DEFAULT_CONVENTIONAL_COMMITS_CONFIG,
+        }).render();
+
+        expect(markdown).toMatchInlineSnapshot(`
+          "## v1.1.0
+
+          ### 🚀 Features
+
+          - ⚠️  **core:** remove the old API
+
+          ### ⚠️  Breaking Changes
+
+          - **core:** remove the old API
+            The old API has been removed.
+
+          ### ❤️ Thank You
+
+          - Test User"
+        `);
+      });
     });
 
     describe('dependency bumps', () => {

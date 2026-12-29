@@ -42,10 +42,8 @@ function withVersions(
 // pnpm 10 also needs decisions for packages added during preset generation.
 const presetDependencyBuildScripts: Record<string, Record<string, boolean>> = {
   '@nx/angular-rspack': {
-    // Its @nx/angular-rspack-compiler dependency patches `@angular/build`
-    // versions below 20.2.0, so that one has to run. The rest come from the
-    // compiler's `@angular/build` and `@rsbuild/core` peers.
-    '@nx/angular-rspack-compiler': true,
+    // These come from the `@angular/build` and `@rsbuild/core` peers of its
+    // @nx/angular-rspack-compiler dependency.
     'core-js': false,
     esbuild: false,
     lmdb: false,

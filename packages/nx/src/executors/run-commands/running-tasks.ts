@@ -4,12 +4,7 @@ import type { Readable } from 'stream';
 import { env as appendLocalEnv } from 'npm-run-path';
 import { isAbsolute, join } from 'path';
 import { ExecutorContext } from '../../config/misc-interfaces';
-import {
-  IS_WASM,
-  killProcessTree,
-  killProcessTreeGraceful,
-  LogMatcher,
-} from '../../native';
+import { IS_WASM, LogMatcher, registerTaskProcessStart } from '../../native';
 import {
   createPseudoTerminal,
   PseudoTerminal,
@@ -17,12 +12,15 @@ import {
 } from '../../tasks-runner/pseudo-terminal';
 import { RunningTask } from '../../tasks-runner/running-tasks/running-task';
 import {
+  killProcessTree,
+  killProcessTreeGraceful,
+} from '../../utils/kill-process-tree';
+import {
   loadAndExpandDotEnvFile,
   unloadDotEnvFile,
 } from '../../tasks-runner/task-env';
 import { readEnv } from '../../tasks-runner/tokens';
 import type { Task } from '../../config/task-graph';
-import { registerTaskProcessStart } from '../../tasks-runner/task-io-service';
 import { hasExited, whenStdioClosed } from '../../utils/child-process';
 import { signalToCode } from '../../utils/exit-codes';
 import { output as cliOutput } from '../../utils/output';

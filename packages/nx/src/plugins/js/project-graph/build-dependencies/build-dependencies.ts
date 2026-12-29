@@ -10,14 +10,14 @@ import { buildExplicitPackageJsonDependencies } from './explicit-package-json-de
 import { buildExplicitTypeScriptDependencies } from './explicit-project-dependencies';
 import { TargetProjectLocator } from './target-project-locator';
 
-export function buildExplicitDependencies(
+export async function buildExplicitDependencies(
   jsPluginConfig: {
     analyzeSourceFiles?: boolean;
     analyzePackageJson?: boolean;
   },
   ctx: CreateDependenciesContext,
   installedLocalPathNodes?: Record<string, Record<string, string>>
-): RawProjectGraphDependency[] {
+): Promise<RawProjectGraphDependency[]> {
   if (totalNumberOfFilesToProcess(ctx) === 0) return [];
 
   let dependencies: RawProjectGraphDependency[] = [];
@@ -50,7 +50,7 @@ export function buildExplicitDependencies(
       );
     }
     dependencies = dependencies.concat(
-      buildExplicitTypeScriptDependencies(ctx, targetProjectLocator)
+      await buildExplicitTypeScriptDependencies(ctx, targetProjectLocator)
     );
   }
   if (

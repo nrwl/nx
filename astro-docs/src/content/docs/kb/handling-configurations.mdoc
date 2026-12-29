@@ -10,7 +10,7 @@ topics:
 
 Configurations are handled slightly differently compared to the Angular CLI. Rsbuild and Rspack use `mode` instead of configurations to handle different environments by default. This means that a different solution is needed to handle different build configurations you may have to match the behavior of Angular configuration handling.
 
-The [`createConfig`](/docs/kb/create-config) function helps you to handle this. It uses the `NGRS_CONFIG` environment variable to determine which configuration to use. The default configuration is `production`.
+The [`createConfig`](/docs/kb/create-config) function helps you to handle this. It uses the `NGRS_CONFIG` environment variable to determine which configuration to use. The default configuration is `production`, or `development` when Rspack runs the dev server.
 
 {% aside type="tip" title="Roll your own" %}
 You can handle configurations by yourself if you prefer, all you need is some manner of detecting the environment and then merging the options passed to `createConfig`.
@@ -51,7 +51,7 @@ export default createConfig(
 
 The above example shows how to handle the `production` configuration. The `options` are the same as the default options but with the `fileReplacements` property added, and the `rspackConfigOverrides` are the same as the default `rspackConfigOverrides`.
 
-The `NGRS_CONFIG` environment variable is used to determine which configuration to use. If the environment variable is not set, the `production` configuration is used by default.
+The `NGRS_CONFIG` environment variable is used to determine which configuration to use. If the environment variable is not set, the `production` configuration is used by default, or the `development` configuration when Rspack runs the dev server.
 If a production configuration is not provided, the default configuration is used.
 
 To run the build with the `production` configuration:

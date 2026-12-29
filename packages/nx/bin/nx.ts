@@ -140,7 +140,7 @@ async function main() {
 
     // this file is already in the local workspace
     if (isNxCloudCommand(process.argv[2])) {
-      const { daemonClient } = await import('../src/daemon/client/client.js');
+      const { daemonClient } = await import('../src/daemon/client.js');
       if (!daemonClient.enabled() && workspace !== null) {
         const { setupWorkspaceContext } =
           await import('../src/utils/workspace-context.js');
@@ -151,7 +151,7 @@ async function main() {
       process.env.NX_DAEMON = 'false';
       (await import('nx/src/command-line/nx-commands')).commandsObject.argv;
     } else if (isLocalInstall) {
-      const { daemonClient } = await import('../src/daemon/client/client.js');
+      const { daemonClient } = await import('../src/daemon/client.js');
       if (!daemonClient.enabled() && workspace !== null) {
         const { setupWorkspaceContext } =
           await import('../src/utils/workspace-context.js');

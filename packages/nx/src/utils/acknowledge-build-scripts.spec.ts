@@ -86,6 +86,40 @@ describe('acknowledgeBuildScripts', () => {
     `);
   });
 
+  it.each([
+    ['versions', '"@parcel/watcher@2.5.1 || 2.6.0": true'],
+    ['a dependency path', '"@parcel/watcher@2.6.0(typescript@5.9.3)": true'],
+    [
+      'a Git repository',
+      '"@parcel/watcher@git+https://github.com/parcel-bundler/watcher.git": true',
+    ],
+  ])('should not deny a package the user approved for %s', (_, approval) => {
+    const content = `allowBuilds:\n  ${approval}\n`;
+    tree.write('pnpm-workspace.yaml', content);
+
+    acknowledgeBuildScripts(tree, 'pnpm', { '@parcel/watcher': false });
+
+    expect(tree.read('pnpm-workspace.yaml', 'utf-8')).toBe(content);
+  });
+
+  it.each([
+    ['a denial for some versions', '"@parcel/watcher@2.5.1": false', false],
+    [
+      'an approval for another package',
+      '"@parcel/watcher-wasm@2.6.0": true',
+      false,
+    ],
+    ['an approval for some versions', '"@parcel/watcher@2.6.0": true', true],
+  ])('should record a package-wide decision next to %s', (_, rule, allowed) => {
+    tree.write('pnpm-workspace.yaml', `allowBuilds:\n  ${rule}\n`);
+
+    acknowledgeBuildScripts(tree, 'pnpm', { '@parcel/watcher': allowed });
+
+    expect(tree.read('pnpm-workspace.yaml', 'utf-8')).toBe(
+      `allowBuilds:\n  ${rule}\n  "@parcel/watcher": ${allowed}\n`
+    );
+  });
+
   it('should preserve comments in a file that has no entries yet', () => {
     tree.write('pnpm-workspace.yaml', '# team notes\n');
 
@@ -415,6 +449,27 @@ describe('acknowledgeDeclaredBuildScripts', () => {
           esbuild: false
         "
       `);
+    });
+
+    it('should ask about a package the owner approved only for some versions and keep that approval when declined', async () => {
+      const content = 'allowBuilds:\n  "workerd@1.0.0 || 1.1.0": true\n';
+      tree.write('pnpm-workspace.yaml', content);
+      vi.mocked(packageRegistryView).mockResolvedValueOnce(
+        JSON.stringify({ workerd: true })
+      );
+      vi.mocked(multiselectPrompt).mockResolvedValueOnce([]);
+
+      await acknowledgeDeclaredBuildScripts(
+        tree,
+        'pnpm',
+        '@org/preset',
+        '1.2.3'
+      );
+
+      expect(multiselectPrompt).toHaveBeenCalledWith(
+        expect.objectContaining({ choices: ['workerd'] })
+      );
+      expect(tree.read('pnpm-workspace.yaml', 'utf-8')).toBe(content);
     });
 
     it('should not ask when the generator runs with --no-interactive', async () => {

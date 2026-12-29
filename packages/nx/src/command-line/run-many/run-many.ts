@@ -1,6 +1,7 @@
 import {
   runCommand,
   selectTasksForProjects,
+  startUltracacheConfigurationsLoad,
 } from '../../tasks-runner/run-command';
 import {
   NxArgs,
@@ -50,6 +51,9 @@ export async function runMany(
 
   await connectToNxCloudIfExplicitlyAsked(nxArgs);
 
+  const ultracacheConfigurationOutcome = nxArgs.graph
+    ? undefined
+    : startUltracacheConfigurationsLoad(nxArgs, nxJson);
   const projectGraph = await createProjectGraphAsync({ exitOnError: true });
   const projects = projectsToRun(nxArgs, projectGraph);
 
@@ -83,7 +87,10 @@ export async function runMany(
     );
   } else {
     const status = await runCommand(
-      selectTasks(),
+      {
+        ...selectTasks(),
+        ultracacheConfigurationOutcome: await ultracacheConfigurationOutcome,
+      },
       projectGraph,
       { nxJson },
       nxArgs,
@@ -115,6 +122,20 @@ export function projectsToRun(
       selectedProjects[projectName] = projectGraph.nodes[projectName];
     }
   } else {
+    const unmatchedPatterns = (nxArgs.projects ?? []).filter(
+      (pattern) =>
+        pattern.length > 0 &&
+        !pattern.startsWith('!') &&
+        findMatchingProjects([pattern], projectGraph.nodes).length === 0
+    );
+    if (unmatchedPatterns.length > 0) {
+      throw new Error(
+        `The following --projects patterns did not match any projects in the workspace:\n${unmatchedPatterns
+          .map((pattern) => `- ${pattern}`)
+          .join('\n')}`
+      );
+    }
+
     const matchingProjects = findMatchingProjects(
       nxArgs.projects,
       projectGraph.nodes

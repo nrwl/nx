@@ -79,7 +79,8 @@ jobs:
       - run: npx nx affected -t lint test build
 ```
 
-To generate a starting file with workers set up, run `nx g @nx/workspace:ci-workflow --ci=nx-cloud`.
+Run `nx g @nx/workspace:ci-workflow --ci=nx-cloud` to generate a pipeline with one `main` job.
+The job runs on one machine unless you [add workers](#distribute-tasks-with-workers).
 
 `linux-medium-js` is a pre-built [launch template](/docs/kb/launch-templates) that checks out your repository and installs its dependencies.
 Before your first step, Nx Cloud sets `NX_BASE` and `NX_HEAD`, so `nx affected` needs no extra setup.
@@ -87,7 +88,7 @@ Before your first step, Nx Cloud sets `NX_BASE` and `NX_HEAD`, so `nx affected` 
 Each file reports one status on the pull request for the whole run, named `Nx Cloud: <name>`, where `<name>` is the file's `name` or, without one, its file name.
 To also get a check for each job, named `<name> / <job>`, turn on **Show check runs for individual Nx Cloud CI jobs** in the VCS integration settings of your [workspace](https://cloud.nx.app/go/workspace/settings).
 A configuration error in the file shows as its own failed check, `<file> / configuration`, either way.
-Nx Cloud CI runs alongside any CI you already have, so CI runs twice until you remove the old workflow.
+Nx Cloud CI runs alongside any CI you already have, so CI runs twice until you turn off the old workflow.
 A newer push to a pull request cancels the older run of the same file.
 
 ### Distribute tasks with workers
@@ -140,7 +141,8 @@ To limit which tasks it fixes, use the [`self-healing`](/docs/reference/nx-cloud
 The file reads like a GitHub Actions workflow, and most step-level syntax carries over.
 To convert a workflow, see [move a GitHub Actions workflow to Nx Cloud CI](/docs/kb/migrate-from-github-actions).
 
-Scheduled runs, GitHub Marketplace actions, and macOS and Windows machines aren't supported yet.
+Steps can run actions written for GitHub Actions, see [use GitHub Actions in Nx Cloud CI](/docs/kb/nx-cloud-ci-github-actions).
+Docker container actions and macOS and Windows machines aren't supported yet.
 For the full list, see [Nx Cloud CI limits](/docs/reference/nx-cloud/ci-config#nx-cloud-ci-limits).
 
 ## Building blocks of fast CI

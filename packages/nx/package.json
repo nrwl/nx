@@ -87,7 +87,7 @@
   "peerDependencies": {
     "@swc-node/register": "catalog:swc",
     "@swc/core": "catalog:swc",
-    "typescript": "^5.8.0 || ^6.0.0"
+    "typescript": "^5.9.0 || ^6.0.0"
   },
   "peerDependenciesMeta": {
     "@swc-node/register": {

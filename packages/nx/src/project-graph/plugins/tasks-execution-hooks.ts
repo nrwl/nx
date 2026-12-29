@@ -3,7 +3,7 @@ import { readNxJson } from '../../config/nx-json';
 import { getPlugins } from './get-plugins';
 import type { LoadedNxPluginWith } from './loaded-nx-plugin';
 import { isOnDaemon } from '../../daemon/is-on-daemon';
-import { daemonClient, isDaemonEnabled } from '../../daemon/client/client';
+import { daemonClient, isDaemonEnabled } from '../../daemon/client';
 import { workspaceRoot } from '../../utils/workspace-root';
 import {
   stubTerminalOutputs,

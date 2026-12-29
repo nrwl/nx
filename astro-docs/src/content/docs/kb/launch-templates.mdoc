@@ -304,7 +304,7 @@ launch-templates:
               cargo fetch
               cargo check --locked
           - name: NPM Install
-            uses: 'nrwl/nx-cloud-workflows/main/workflow-steps/install-node-modules/main.yaml'
+            uses: 'nrwl/nx-cloud-workflows/v6/workflow-steps/install-node-modules/main.yaml'
           - name: Install Poetry
             script: |
               curl -sSL https://install.python-poetry.org | python3 -

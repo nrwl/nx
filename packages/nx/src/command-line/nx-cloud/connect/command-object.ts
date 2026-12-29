@@ -15,9 +15,14 @@ export const yargsConnectCommand: CommandModule = {
   handler: async (args: any) => {
     exitWithHelpIfRequested();
     const checkRemote = process.env.NX_SKIP_CHECK_REMOTE !== 'true';
-    await (
-      await handleImport('./connect-to-nx-cloud.js', __dirname)
-    ).connectToNxCloudCommand({ ...args, checkRemote });
+    const { connectToNxCloudCommand, exitOnNxCloudLoginError } =
+      await handleImport('./connect-to-nx-cloud.js', __dirname);
+    try {
+      await connectToNxCloudCommand({ ...args, checkRemote });
+    } catch (e) {
+      exitOnNxCloudLoginError(e);
+      throw e;
+    }
     process.exit(0);
   },
 };

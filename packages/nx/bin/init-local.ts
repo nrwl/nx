@@ -5,7 +5,7 @@ import { isHelpRequested } from '../src/command-line/yargs-utils/documentation';
 import { WorkspaceTypeAndRoot } from '../src/utils/find-workspace-root';
 import { resolveInstalledPackage } from '../src/utils/installation-directory';
 import { stripIndents } from '../src/utils/strip-indents';
-import { daemonClient } from '../src/daemon/client/client';
+import { daemonClient } from '../src/daemon/client';
 import { confirmationPrompt } from '../src/utils/prompt-helpers';
 import { output } from '../src/utils/output';
 import { flushAnalytics } from '../src/analytics';

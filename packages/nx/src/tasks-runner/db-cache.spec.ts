@@ -8,6 +8,8 @@ const nativeCache = vi.hoisted(() => ({
   getBatch: vi.fn(),
   applyRemoteCacheResults: vi.fn(),
   put: vi.fn(),
+  pin: vi.fn(),
+  unpin: vi.fn(),
 }));
 
 vi.mock('../native', async (importOriginal) => ({

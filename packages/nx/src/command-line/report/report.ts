@@ -30,12 +30,11 @@ import { reverse } from '../../project-graph/operators';
 import { nxVersion } from '../../utils/versions';
 import {
   DbCache,
-  dbCacheEnabled,
   formatCacheSize,
   resolveMaxCacheSize,
 } from '../../tasks-runner/cache';
 import { cacheDir } from '../../utils/cache-directory';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { readNxPackageGroup } from '../../utils/nx-package-group';
 
 const nxPackageJson = readJsonFile<NxPackageJson>(
@@ -361,13 +360,11 @@ export async function getReportData(): Promise<ReportData> {
 
   const native = isNativeAvailable();
 
-  let cache = dbCacheEnabled()
-    ? {
-        max: resolveMaxCacheSize(nxJson),
-        used: new DbCache({ nxCloudRemoteCache: null }).getUsedCacheSpace(),
-        location: cacheDir,
-      }
-    : null;
+  const cache = {
+    max: resolveMaxCacheSize(nxJson),
+    used: new DbCache({ nxCloudRemoteCache: null }).getUsedCacheSpace(),
+    location: cacheDir,
+  };
 
   return {
     pm,

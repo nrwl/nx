@@ -87,7 +87,7 @@ import {
 } from '../../utils/installed-nx-version';
 import { readNxJson } from '../../config/configuration';
 import { readInstalledNxBin, runNxArgvSync } from '../../utils/child-process';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { isNxCloudUsed, isNxCloudDisabled } from '../../utils/nx-cloud-utils';
 import { formatFileContents } from '../../generators/internal-utils/format-changed-files';
 import {
@@ -2345,6 +2345,7 @@ async function getPackageMigrationsUsingInstallImpl(
       .join(' ');
     try {
       await execAsync(addCommand, {
+        windowsHide: true,
         cwd: dir,
         env: {
           ...process.env,

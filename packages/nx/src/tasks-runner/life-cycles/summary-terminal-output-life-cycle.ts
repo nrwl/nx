@@ -3,12 +3,13 @@ import { output } from '../../utils/output';
 import { terminalOutputPathForHash } from '../terminal-output-path';
 import type { LifeCycle, TaskResult } from '../life-cycle';
 
+const FAILURE_TAIL_LINES = 10;
+
 /**
- * Prints a run as a handful of lines rather than a transcript: counts, then one
- * line per failure naming the file that holds its output. Task output stops
- * being a stream to read and becomes an artifact to address, so the size of this
- * renderer's output depends on how many tasks failed, never on how loud they
- * were.
+ * Prints a run as a handful of lines rather than a transcript: counts, then
+ * each failure's last few lines of output and the file that holds all of it.
+ * The size of this renderer's output depends on how many tasks failed, never
+ * on how loud they were.
  *
  * Selected by `--output-style=summary`, and by default when Nx is driven by an
  * AI agent, which otherwise reads thousands of lines of passing output to find
@@ -18,6 +19,7 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
   private readonly failed: {
     task: Task;
     hasOutput: boolean;
+    tail: string[];
   }[] = [];
   private readonly stopped: {
     task: Task;
@@ -57,6 +59,7 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
           this.failed.push({
             task,
             hasOutput: !!terminalOutput,
+            tail: lastLines(terminalOutput, FAILURE_TAIL_LINES),
           });
           break;
         case 'stopped':
@@ -85,8 +88,8 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
     const skipped = this.tasks.filter((t) => !this.completed.has(t.id)).length;
     const bodyLines: string[] = [];
 
-    for (const { task, hasOutput } of this.failed) {
-      bodyLines.push('', ...this.failureBlock(task, hasOutput));
+    for (const { task, hasOutput, tail } of this.failed) {
+      bodyLines.push('', ...this.failureBlock(task, hasOutput, tail));
     }
     if (this.stopped.length > 0) {
       bodyLines.push(
@@ -98,7 +101,7 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
             ? [
                 line,
                 output.dim(
-                  `  full log: ${terminalOutputPathForHash(task.hash)}`
+                  `  full output available in ${terminalOutputPathForHash(task.hash)}`
                 ),
               ]
             : [line];
@@ -156,7 +159,11 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
     }: ${parts.join(', ')}`;
   }
 
-  private failureBlock(task: Task, hasOutput: boolean): string[] {
+  private failureBlock(
+    task: Task,
+    hasOutput: boolean,
+    tail: string[]
+  ): string[] {
     // No exit code: `completeTasks` rebuilds `TaskResult.code` from the status,
     // so every failure arrives as 1 and a task killed with 137 or a missing
     // binary's 127 would all render `(exit 1)`. Printing a number that is
@@ -165,17 +172,25 @@ export class SummaryTerminalOutputLifeCycle implements LifeCycle {
     // reads the same here as it does under --output-style=static.
     const lines = [
       `${output.colors.red('✖')} ${output.formatCommand(task.id)}`,
+      ...tail.map((line) => `  ${line}`),
     ];
 
-    // The log is addressed, not reproduced. `hash` is optional on the type but
-    // always set by the time a task has run — processTask hashes before it
-    // schedules — so that half only guards against printing a bogus path.
-    // `hasOutput` is the load-bearing half: no output, no file, no address.
+    // `hash` is optional on the type but always set by the time a task has
+    // run — processTask hashes before it schedules — so that half only guards
+    // against printing a bogus path. `hasOutput` is the load-bearing half: no
+    // output, no file, no address.
     if (task.hash && hasOutput) {
       lines.push(
-        output.dim(`  full log: ${terminalOutputPathForHash(task.hash)}`)
+        output.dim(
+          `  full output available in ${terminalOutputPathForHash(task.hash)}`
+        )
       );
     }
     return lines;
   }
+}
+
+function lastLines(text: string | undefined, count: number): string[] {
+  const trimmed = text?.trimEnd();
+  return trimmed ? trimmed.split(/\r?\n/).slice(-count) : [];
 }

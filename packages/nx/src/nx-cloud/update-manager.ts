@@ -97,11 +97,34 @@ export interface NxCloudClient {
   }) => Promise<{ enabled: boolean }>;
   /** Clients that dispatch a whole `nx-cloud` command line; resolves to the exit code. */
   runCLI?: (args: string[]) => Promise<number>;
+  /** Clients that create a workspace with the stored `nx login`; see `connectToNxCloud`. */
+  createWorkspaceWithLogin?: (
+    options: CreateWorkspaceWithLoginOptions
+  ) => Promise<CreateWorkspaceWithLoginResult>;
 }
-export async function verifyOrUpdateNxCloudClient(options?: {
+
+export interface CreateWorkspaceWithLoginOptions {
+  nxCloudUrl: string;
+  workspaceName: string;
+  installationSource: string;
+  nxInitDate: string | null;
+  customProxyConfigPath?: string;
+}
+
+export type CreateWorkspaceWithLoginResult =
+  | { status: 'created'; nxCloudId: string; url: string }
+  | { status: 'login-required'; nxCloudUrl: string };
+
+interface LoadNxCloudClientOptions {
   url?: string;
   customProxyConfigPath?: string;
-}): Promise<{ nxCloudClient: NxCloudClient; version: string }> {
+  /** Verify the installed bundle even within the 30 minutes after the last verification. */
+  forceRevalidate?: boolean;
+}
+
+export async function verifyOrUpdateNxCloudClient(
+  options?: LoadNxCloudClientOptions
+): Promise<{ nxCloudClient: NxCloudClient; version: string }> {
   debugLog('Verifying current cloud bundle');
 
   try {
@@ -123,15 +146,14 @@ export async function verifyOrUpdateNxCloudClient(options?: {
 
 async function loadOrUpdateNxCloudClient(
   currentBundle: CloudBundleInstall | null,
-  options?: {
-    url?: string;
-    customProxyConfigPath?: string;
-  }
+  options?: LoadNxCloudClientOptions
 ): Promise<{ nxCloudClient: NxCloudClient; version: string }> {
   const apiUrl =
     process.env.NX_CLOUD_API || options?.url || 'https://cloud.nx.app';
 
-  if (shouldVerifyInstalledRunnerBundle(currentBundle)) {
+  if (
+    shouldVerifyInstalledRunnerBundle(currentBundle, options?.forceRevalidate)
+  ) {
     const httpClient = createApiHttpClient(options);
 
     let verifyBundleResponse: HttpResponse<VerifyClientBundleResponse>;
@@ -414,9 +436,10 @@ function getLatestInstalledRunnerBundle(): CloudBundleInstall | null {
 }
 
 function shouldVerifyInstalledRunnerBundle(
-  currentBundle: CloudBundleInstall | null
+  currentBundle: CloudBundleInstall | null,
+  forceRevalidate = false
 ): boolean {
-  if (process.env.NX_CLOUD_FORCE_REVALIDATE === 'true') {
+  if (forceRevalidate || process.env.NX_CLOUD_FORCE_REVALIDATE === 'true') {
     return true;
   }
 

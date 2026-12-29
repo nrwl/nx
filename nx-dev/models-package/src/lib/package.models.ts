@@ -1,7 +1,7 @@
 import { DocumentMetadata } from '@nx/nx-dev-models-document';
 /**
  * To generate base json-schema models, you need to run the following command:
- * `npx json2ts nx-dev/models-package/src/lib/json-schema.draft-07.json > nx-dev/models-package/src/lib/json-schema.model.ts`
+ * `npx -p json-schema-to-typescript@10 json2ts nx-dev/models-package/src/lib/json-schema.draft-07.json > nx-dev/models-package/src/lib/json-schema.models.ts`
  */
 import { JsonSchema1 } from './json-schema.models';
 

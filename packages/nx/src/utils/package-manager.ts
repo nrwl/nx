@@ -47,6 +47,7 @@ import type { NpmConfigEnv } from './registry-config';
 import { redactUrlCredentials } from './redact-url-credentials';
 import { quoteShellArg } from './shell-quoting';
 import { workspaceRoot } from './workspace-root';
+import { hostValueFor, PACKAGE_MANAGER_ENV } from './host-value';
 
 const execAsync = promisify(exec);
 
@@ -508,6 +509,15 @@ export function getPackageManagerVersion(
   cwd = process.cwd()
 ): string {
   let version = readVersionFromPackageManagerField(packageManager, cwd);
+  if (!version) {
+    const fromHost = hostValueFor<{ name: string; version: string }>(
+      PACKAGE_MANAGER_ENV,
+      cwd
+    );
+    if (fromHost?.name === packageManager) {
+      version = fromHost.version;
+    }
+  }
   if (!version) {
     try {
       const probe = getVersionProbe(packageManager, cwd);

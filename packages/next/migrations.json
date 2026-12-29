@@ -58,6 +58,12 @@
       "description": "Replaces the Next.js entries Nx generated in flat ESLint configs, the `@next/next` plugin registration or the `next` configs extended through FlatCompat, with a spread of `eslint-config-next/core-web-vitals`.",
       "implementation": "./dist/src/migrations/update-24-1-0/spread-eslint-config-next",
       "documentation": "./dist/src/migrations/update-24-1-0/spread-eslint-config-next.md"
+    },
+    "update-24-2-0-update-project-next-version": {
+      "version": "24.2.0-beta.7",
+      "description": "Raises Next.js 15 ranges below 15.5.31 to `~15.5.31` and Next.js 16 ranges below 16.5.2 to `~16.5.2` in project-level `package.json` files, which the `next` package updates do not reach.",
+      "implementation": "./dist/src/migrations/update-24-2-0/update-project-next-version",
+      "documentation": "./dist/src/migrations/update-24-2-0/update-project-next-version.md"
     }
   },
   "packageJsonUpdates": {
@@ -183,6 +189,30 @@
       "packages": {
         "@next/eslint-plugin-next": {
           "version": "^16.4.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "24.2.0-next15": {
+      "version": "24.2.0-beta.7",
+      "requires": {
+        "next": ">=15.0.0 <16.0.0"
+      },
+      "packages": {
+        "next": {
+          "version": "~15.5.31",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "24.2.0-next16": {
+      "version": "24.2.0-beta.7",
+      "requires": {
+        "next": ">=16.0.0 <17.0.0"
+      },
+      "packages": {
+        "next": {
+          "version": "~16.5.2",
           "alwaysAddToPackageJson": false
         }
       }

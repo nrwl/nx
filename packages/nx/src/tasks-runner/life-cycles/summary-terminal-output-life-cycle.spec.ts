@@ -79,11 +79,11 @@ describe('SummaryTerminalOutputLifeCycle', () => {
     // A passing run is the case that has to stay small.
     expect(out).not.toContain('a body');
     expect(out).not.toContain('b body');
-    expect(out).not.toContain('full log');
+    expect(out).not.toContain('full output available in');
     expect(out.split('\n').filter((l) => l.trim()).length).toBeLessThan(6);
   });
 
-  it('prints the failure and the path to its full log', () => {
+  it('prints the failure, the end of its output and the path to all of it', () => {
     const a = makeTask('a');
     const b = makeTask('b');
     const lifeCycle = new SummaryTerminalOutputLifeCycle([a, b]);
@@ -102,10 +102,9 @@ describe('SummaryTerminalOutputLifeCycle', () => {
     // No exit code: `TaskResult.code` is rebuilt from the status, so it is
     // always 0 or 1 and would misreport a 137 or a 127 as 1.
     expect(out).not.toContain('(exit');
-    expect(out).toContain('full log: /cache/terminalOutputs/hash-b');
-    // The log is addressed, not reproduced.
-    expect(out).not.toContain('boom line 1');
-    expect(out).not.toContain('boom line 2');
+    expect(out).toContain(
+      '  boom line 1\n  boom line 2\n  full output available in /cache/terminalOutputs/hash-b'
+    );
     // Still nothing about the task that passed.
     expect(out).not.toContain('a body');
   });
@@ -122,9 +121,27 @@ describe('SummaryTerminalOutputLifeCycle', () => {
       lifeCycle.endCommand();
     });
 
-    expect(out).not.toContain('line 5000');
-    expect(out).toContain('full log: /cache/terminalOutputs/hash-a');
-    expect(out.split('\n').filter((l) => l.trim()).length).toBeLessThan(8);
+    expect(out).not.toContain('line 4990\n');
+    expect(out).toContain('line 4991\n');
+    expect(out).toContain('line 5000\n');
+    expect(out).toContain(
+      'full output available in /cache/terminalOutputs/hash-a'
+    );
+    expect(out.split('\n').filter((l) => l.trim()).length).toBeLessThan(18);
+  });
+
+  it('drops trailing blank lines before taking the tail', () => {
+    const a = makeTask('a');
+    const lifeCycle = new SummaryTerminalOutputLifeCycle([a]);
+
+    const out = captureOutput(() => {
+      lifeCycle.endTasks([result(a, 'failure', 'real error\r\n\n\n  \n')]);
+      lifeCycle.endCommand();
+    });
+
+    expect(out).toContain(
+      '  real error\n  full output available in /cache/terminalOutputs/hash-a'
+    );
   });
 
   it('counts tasks that never reported as skipped', () => {
@@ -195,8 +212,9 @@ describe('SummaryTerminalOutputLifeCycle', () => {
     });
 
     expect(out).toContain('Stopped before finishing:');
-    expect(out).toContain('full log: /cache/terminalOutputs/hash-a');
-    // Addressed, not reproduced, exactly as a failure is.
+    expect(out).toContain(
+      'full output available in /cache/terminalOutputs/hash-a'
+    );
     expect(out).not.toContain('how far gradle got');
   });
 
@@ -212,7 +230,7 @@ describe('SummaryTerminalOutputLifeCycle', () => {
     });
 
     expect(out).toContain('a:test');
-    expect(out).not.toContain('full log');
+    expect(out).not.toContain('full output available in');
   });
 
   // The production shape: `runBatch` gives every task of a stopped batch `''`,
@@ -228,7 +246,7 @@ describe('SummaryTerminalOutputLifeCycle', () => {
     });
 
     expect(out).toContain('a:test');
-    expect(out).not.toContain('full log');
+    expect(out).not.toContain('full output available in');
   });
 
   it('addresses every batch worker log it was told about', () => {
@@ -285,9 +303,8 @@ describe('SummaryTerminalOutputLifeCycle', () => {
 
     const result = captureOutput(() => {
       // A batch executor can report a failure without attributing any output to
-      // the task. `persistTerminalOutputs` skips those, so no file is written -
-      // and a summary whose whole contract is "the log is over there" must not
-      // point at one that does not exist.
+      // the task. `persistTerminalOutputs` skips those, so no file is written,
+      // and the summary must not point at one that does not exist.
       lifeCycle.endTasks([
         { task, status: 'failure', code: 1, terminalOutput: undefined } as any,
       ]);
@@ -295,7 +312,7 @@ describe('SummaryTerminalOutputLifeCycle', () => {
     });
 
     expect(result).toContain('a:build');
-    expect(result).not.toContain('full log:');
+    expect(result).not.toContain('full output available in');
   });
 
   it('still addresses the log when the failure did produce output', () => {
@@ -309,6 +326,6 @@ describe('SummaryTerminalOutputLifeCycle', () => {
       lifeCycle.endCommand();
     });
 
-    expect(result).toContain('full log:');
+    expect(result).toContain('full output available in');
   });
 });

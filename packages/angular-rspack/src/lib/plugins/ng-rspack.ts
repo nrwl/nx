@@ -1,4 +1,3 @@
-import { VERSION } from '@angular/core';
 import {
   Compiler,
   CopyRspackPlugin,
@@ -217,11 +216,7 @@ export class NgRspackPlugin implements RspackPluginInstance {
       ...(this.pluginOptions.optimization.scripts
         ? { ngDevMode: 'false' }
         : {}),
-      ngJitMode: this.pluginOptions.aot
-        ? +VERSION.major >= 21
-          ? 'false'
-          : undefined
-        : 'true',
+      ngJitMode: this.pluginOptions.aot ? 'false' : 'true',
       ngServerMode: this.isPlatformServer,
       ngHmrMode:
         this.pluginOptions.devServer?.hmr && isDevServer ? 'true' : 'false',

@@ -21,7 +21,7 @@ If you are receiving this error before your full pipeline has completed, add the
 When you use Nx Cloud with your own CI provider, it spawns a background process called the "heartbeat" to keep its status in sync with your CI provider. When the heartbeat process does not report to Nx Cloud for 30 seconds or longer, Nx Cloud assumes something has gone wrong and terminates the current CI Pipeline Execution.
 
 With `.nx/pipelines/ci.yaml`, the heartbeat has no off switch.
-To opt out, start the run with [`nx-cloud start-ci-run --require-explicit-completion`](/docs/reference/nx-cloud-cli#nx-cloud-start-ci-run) instead of `start-workers`.
+To opt out, start the run with [`nx-cloud start-ci-run --require-explicit-completion`](/docs/reference/nx-cloud/ci-commands#nx-cloud-start-ci-run) instead of `start-workers`.
 Turning the heartbeat off makes you responsible for completing the run, so the pipeline must also run `npx nx complete-ci-run` as its last step, with `if: always()` or the equivalent for your provider.
 Without it the CI Pipeline Execution may never complete. See [heartbeat and manual shutdown handling](/docs/kb/heartbeat-and-manual-shutdown-handling) for the full sequence.
 
@@ -29,7 +29,7 @@ On [Nx Cloud CI](/docs/features/ci-features#run-ci-on-nx-cloud) there is no hear
 
 ### A command was issued to stop all Workers
 
-Nx Cloud provides two commands to forcibly stop agents, [stop-all-workers and complete-ci-run](/docs/reference/nx-cloud-cli#nx-cloud-stop-all-workers). The two command options are functionally equivalent, but the `complete-ci-run` command is preferred.
+Nx Cloud provides two commands to forcibly stop agents, [stop-all-workers and complete-ci-run](/docs/reference/nx-cloud/ci-commands#nx-cloud-stop-all-workers). The two command options are functionally equivalent, but the `complete-ci-run` command is preferred.
 
 Once these commands are invoked, the current CI Pipeline Execution is closed and can no longer receive new work.
 

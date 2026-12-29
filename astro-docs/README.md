@@ -121,6 +121,13 @@ Fetch or parse errors fail the sync instead of publishing stale documentation.
 The build uses `scripts/hash-openapi-spec.mjs` as a runtime input.
 Specification changes invalidate the Nx cache without a repository change.
 
+### Nx Cloud CLI reference
+
+`/docs/reference/nx-cloud-cli` is generated before `astro build` and `astro dev` by the `prebuild-nx-cloud-cli` target.
+It runs `nx-cloud cli-reference` against cloud.nx.app and fills the placeholders in `src/content/docs/reference/_nx-cloud-cli.mdoc`.
+Edit the prose around the commands in that template, and the command text in the nx-cloud CLI.
+The generated `nx-cloud-cli.mdoc` is gitignored. When the CLI can't be reached, the target fails instead of publishing a stale page.
+
 ## Content Management
 
 ### Content Types

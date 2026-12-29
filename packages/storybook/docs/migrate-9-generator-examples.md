@@ -114,7 +114,7 @@ Essentially, the way to run the migration manually is the following:
 1. Call the Nx generator to show you the list of commands:
    `npx nx g @nx/storybook:migrate-9 --onlyShowListOfCommands`
 2. Call the Storybook upgrade script:
-   `npx storybook@latest upgrade`
+   `npx storybook@9 upgrade`
 3. Call the Storybook automigrate scripts for each one of the projects using Storybook (the `@nx/storybook:migrate-9` will give you the list of all the commands)
 
 ## Report any issues and bugs

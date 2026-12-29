@@ -10,6 +10,8 @@ import {
   ExternalNode,
   ExternalObject,
   Project,
+  prepareProjectGraphForHashing,
+  projectGraphForHashing,
   Target,
   ProjectGraph as RustProjectGraph,
   transferProjectGraph,
@@ -24,16 +26,63 @@ const transferred = new WeakMap<
   ExternalObject<RustProjectGraph>
 >();
 
-/** The graph copied into Rust, once per graph. */
+type DaemonGraphHandle = Parameters<typeof projectGraphForHashing>[0];
+
+/** Graphs the native daemon client received, which Rust already holds. */
+const fromDaemon = new WeakMap<ProjectGraph, DaemonGraphHandle>();
+
+export function adoptDaemonProjectGraph(
+  graph: ProjectGraph,
+  handle: DaemonGraphHandle
+): void {
+  fromDaemon.set(graph, handle);
+}
+
+/**
+ * Starts building the daemon's graph in Rust off the JS thread, so a later
+ * `transformProjectGraphForRust` finds it built.
+ */
+export function prepareProjectGraphForRust(graph: ProjectGraph): void {
+  const handle = fromDaemon.get(graph);
+  if (handle && !transferred.has(graph)) {
+    prepareProjectGraphForHashing(handle, executorProjects(graph));
+  }
+}
+
+/**
+ * The graph in Rust, once per graph: built from the native daemon client's
+ * copy when it has one, else copied from JS.
+ */
 export function transformProjectGraphForRust(
   graph: ProjectGraph
 ): ExternalObject<RustProjectGraph> {
   let ref = transferred.get(graph);
   if (!ref) {
-    ref = transferProjectGraph(toRustProjectGraph(graph));
+    const handle = fromDaemon.get(graph);
+    ref = handle
+      ? projectGraphForHashing(handle, executorProjects(graph))
+      : transferProjectGraph(toRustProjectGraph(graph));
     transferred.set(graph, ref);
   }
   return ref;
+}
+
+/** The project each local executor package loads from, by package name. */
+function executorProjects(
+  graph: ProjectGraph,
+  root = workspaceRoot
+): Record<string, string> {
+  const findExecutorProject = createExecutorProjectFinder(graph, root);
+  const projects: Record<string, string> = {};
+  for (const node of Object.values(graph.nodes)) {
+    for (const { executor } of Object.values(node.data.targets ?? {})) {
+      const project = findExecutorProject(executor);
+      if (project) {
+        projects[executor!.split(':')[0]] = project;
+      }
+    }
+  }
+  return projects;
 }
 
 /** Per graph like `transferred`: `nx release` runs the locators once per commit. */
@@ -117,8 +166,19 @@ export function toRustProjectGraph(
             : targetConfig.options
         ),
         configurations: JSON.stringify(targetConfig.configurations),
+        defaultConfiguration: stringOrUndefined(
+          targetConfig.defaultConfiguration
+        ),
         parallelism: targetConfig.parallelism,
         executorProject: findExecutorProject(targetConfig.executor),
+        // Validated only where tasks read it
+        readyWhen:
+          targetConfig.continuous === true
+            ? knownReadyWhenKeys(targetConfig.readyWhen)
+            : undefined,
+        nonAtomizedTarget: stringOrUndefined(
+          targetConfig.metadata?.nonAtomizedTarget
+        ),
       };
     }
     nodes[projectName] = {
@@ -126,6 +186,7 @@ export function toRustProjectGraph(
       namedInputs: projectNode.data.namedInputs,
       targets,
       tags: projectNode.data.tags,
+      targetGroups: stringArrays(projectNode.data.metadata?.targetGroups),
     };
     if (graph.dependencies[projectName]) {
       dependencies[projectName] = [];
@@ -156,6 +217,53 @@ export function toRustProjectGraph(
     externalNodes,
     dependencies,
   };
+}
+
+const READY_WHEN_KEYS = [
+  'url',
+  'port',
+  'host',
+  'command',
+  'logMatches',
+  'signal',
+  'timeout',
+  'interval',
+] as const;
+
+/**
+ * The graph validated these keys' types when it was built, but `host` only
+ * beside `port`; any other key is dropped so copying it into Rust cannot throw.
+ */
+function knownReadyWhenKeys(readyWhen: unknown): Target['readyWhen'] {
+  if (readyWhen === null) {
+    return null;
+  }
+  if (typeof readyWhen !== 'object' || Array.isArray(readyWhen)) {
+    return undefined;
+  }
+  const config = readyWhen as Record<string, unknown>;
+  const known: Record<string, unknown> = {};
+  for (const key of READY_WHEN_KEYS) {
+    const value = config[key];
+    if (value !== undefined && (key !== 'host' || typeof value === 'string')) {
+      known[key] = value;
+    }
+  }
+  return known as Target['readyWhen'];
+}
+
+/** Plugins write `targetGroups`, so a malformed group is dropped, not thrown on */
+function stringArrays(groups: unknown): string[][] | undefined {
+  if (typeof groups !== 'object' || groups === null) {
+    return undefined;
+  }
+  return Object.values(groups)
+    .filter(Array.isArray)
+    .map((group) => group.filter((t) => typeof t === 'string'));
+}
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
 }
 
 /**

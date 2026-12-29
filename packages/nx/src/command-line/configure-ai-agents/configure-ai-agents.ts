@@ -14,7 +14,7 @@ import {
   supportedAgents,
 } from '../../ai/utils';
 import { isPermissionDenied } from '../../utils/permission-errors';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { installPackageToTmp } from '../../utils/package-json';
 import { output } from '../../utils/output';
 import {

@@ -79,7 +79,7 @@ Supported formats are `default`, `agent`, `github`, and `json`.
 
 Inferred tasks hash the files Oxlint can lint, so editing a README or a JSON
 file in the project does not re-lint it. They also declare the Oxlint config,
-every config reachable through `extends`, `.eslintignore` files in the
+every config reachable through `extends`, `.eslintignore` and `.gitignore` files in the
 project's ancestor directories, local `jsPlugins` files, and any
 `tsconfig.json` referenced from outside the project root. Changing any of them
 invalidates the cache. The task does not use the `default` named input, so what

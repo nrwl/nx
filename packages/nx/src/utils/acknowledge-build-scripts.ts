@@ -30,7 +30,9 @@ const PNPM_WORKSPACE_FILE = 'pnpm-workspace.yaml';
  * @param treeOrRoot The workspace tree, or its root on disk.
  * @param packageManager The workspace package manager.
  * @param entries Package name to decision: `true` runs the package's build
- * scripts, `false` skips them. Entries the user already decided are kept.
+ * scripts, `false` skips them. Entries the user already decided are kept, and
+ * a `false` is not recorded for a package the user approved for specific
+ * versions, a dependency path or a Git repository.
  * @param directory Workspace root relative to the tree root, for generators
  * that scaffold a workspace into a subdirectory.
  *
@@ -96,9 +98,9 @@ export async function acknowledgeDeclaredBuildScripts(
     return false;
   }
 
-  const decided = readRecordedDecisions(host);
+  const { decided } = readAllowBuilds(parseWorkspaceFile(host));
   const requests = Object.keys(declared).filter(
-    (pkg) => declared[pkg] && !(pkg in decided)
+    (pkg) => declared[pkg] && !decided.has(pkg)
   );
   const prompted = requests.length > 0 && canPrompt();
   const allowed = prompted
@@ -178,8 +180,10 @@ async function readDeclaredBuildScripts(
  * Returns the entries it wrote.
  *
  * Comment-preserving. Existing entries are never overwritten, so user
- * decisions always win. pnpm < 11 warns instead of erroring and does not read
- * `allowBuilds`, so callers gate on the version first.
+ * decisions always win. A `false` is not recorded for a package that narrower
+ * keys approve, because pnpm applies every denial before any approval.
+ * pnpm < 11 warns instead of erroring and does not read `allowBuilds`, so
+ * callers gate on the version first.
  */
 function acknowledgePnpmBuildScripts(
   host: Host,
@@ -190,15 +194,14 @@ function acknowledgePnpmBuildScripts(
     return {};
   }
 
+  const { decided, partlyApproved } = readAllowBuilds(parsed);
   const recorded: Record<string, boolean> = {};
   for (const [pkg, allowed] of Object.entries(entries)) {
-    // Only a real boolean is a user decision. pnpm's non-strict installs stub
-    // undecided packages with a placeholder string ("set this to true or
-    // false"), which would fail the next strict install if left in place.
-    if (typeof parsed.getIn(['allowBuilds', pkg]) !== 'boolean') {
-      parsed.setIn(['allowBuilds', pkg], allowed);
-      recorded[pkg] = allowed;
+    if (decided.has(pkg) || (!allowed && partlyApproved.has(pkg))) {
+      continue;
     }
+    parsed.setIn(['allowBuilds', pkg], allowed);
+    recorded[pkg] = allowed;
   }
   if (Object.keys(recorded).length > 0) {
     host.write(PNPM_WORKSPACE_FILE, parsed.toString());
@@ -229,20 +232,49 @@ function parseWorkspaceFile(host: Host): Document | null {
   return parsed;
 }
 
-/** The `allowBuilds` entries that carry a real decision, not a placeholder. */
-function readRecordedDecisions(host: Host): Record<string, boolean> {
-  const allowBuilds = parseWorkspaceFile(host)?.get('allowBuilds');
+interface AllowBuilds {
+  /** Keys that carry a real decision, not a placeholder. */
+  decided: Set<string>;
+  /**
+   * Packages that narrower keys approve: versions, a dependency path or a Git
+   * repository.
+   */
+  partlyApproved: Set<string>;
+}
+
+function readAllowBuilds(parsed: Document | null): AllowBuilds {
+  const rules: AllowBuilds = { decided: new Set(), partlyApproved: new Set() };
+  const allowBuilds = parsed?.get('allowBuilds');
   if (!(allowBuilds instanceof YAMLMap)) {
-    return {};
+    return rules;
   }
-  const decisions: Record<string, boolean> = {};
   for (const pair of allowBuilds.items) {
+    // Only a real boolean is a user decision. pnpm's non-strict installs stub
+    // undecided packages with a placeholder string ("set this to true or
+    // false"), which would fail the next strict install if left in place.
     const value = isScalar(pair.value) ? pair.value.value : pair.value;
-    if (typeof value === 'boolean') {
-      decisions[String(isScalar(pair.key) ? pair.key.value : pair.key)] = value;
+    if (typeof value !== 'boolean') {
+      continue;
+    }
+    const key = String(isScalar(pair.key) ? pair.key.value : pair.key);
+    rules.decided.add(key);
+    const name = packageNameOfAllowBuildsKey(key);
+    if (value && name !== undefined && name !== key) {
+      rules.partlyApproved.add(name);
     }
   }
-  return decisions;
+  return rules;
+}
+
+/**
+ * The package an `allowBuilds` key applies to, split the way pnpm splits it:
+ * `name`, `name@<versions>`, a dependency path or `name@git+<url>`. A
+ * `git+<url>` key names no package.
+ */
+function packageNameOfAllowBuildsKey(key: string): string | undefined {
+  const at = key.indexOf('@', 1);
+  const name = at === -1 ? key : key.slice(0, at);
+  return name.includes(':') ? undefined : name;
 }
 
 interface Host {

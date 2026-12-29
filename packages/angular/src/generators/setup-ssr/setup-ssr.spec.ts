@@ -271,8 +271,8 @@ describe('setupSSR', () => {
       const tree = createTreeWithEmptyWorkspace();
       updateJson(tree, 'package.json', (json) => ({
         ...json,
-        dependencies: { '@angular/core': '~20.3.0' },
-        devDependencies: { '@angular-devkit/build-angular': '~20.3.0' },
+        dependencies: { '@angular/core': '~21.1.0' },
+        devDependencies: { '@angular-devkit/build-angular': '~21.1.0' },
       }));
       await generateTestApplication(tree, {
         directory: 'app1',
@@ -284,7 +284,7 @@ describe('setupSSR', () => {
       // the declared range is raised so every version it allows accepts the
       // option, however the package manager resolves it
       expect(readJson(tree, 'package.json').dependencies['@angular/ssr']).toBe(
-        '~20.3.17'
+        '~21.1.5'
       );
       expect(
         readProjectConfiguration(tree, 'app1').targets?.build.options.security
@@ -984,59 +984,6 @@ describe('setupSSR', () => {
   });
 
   describe('compat', () => {
-    it('should use "BootstrapContext" in the main.server.ts file when using an angular v20 version equal or greater than 20.3.0', async () => {
-      const tree = createTreeWithEmptyWorkspace();
-      updateJson(tree, 'package.json', (json) => ({
-        ...json,
-        dependencies: { '@angular/core': '20.3.0' },
-      }));
-      await generateTestApplication(tree, {
-        directory: 'app1',
-        skipFormat: true,
-      });
-
-      await setupSsr(tree, { project: 'app1', skipFormat: true });
-
-      expect(tree.read('app1/src/main.server.ts', 'utf-8'))
-        .toMatchInlineSnapshot(`
-        "import { BootstrapContext, bootstrapApplication } from '@angular/platform-browser';
-        import { App } from './app/app';
-        import { config } from './app/app.config.server';
-
-        const bootstrap = (context: BootstrapContext) =>
-          bootstrapApplication(App, config, context);
-
-        export default bootstrap;
-        "
-      `);
-    });
-
-    it('should not use "BootstrapContext" in the main.server.ts file when using an angular v20 version lower than 20.3.0', async () => {
-      const tree = createTreeWithEmptyWorkspace();
-      updateJson(tree, 'package.json', (json) => ({
-        ...json,
-        dependencies: { '@angular/core': '20.2.1' },
-      }));
-      await generateTestApplication(tree, {
-        directory: 'app1',
-        skipFormat: true,
-      });
-
-      await setupSsr(tree, { project: 'app1', skipFormat: true });
-
-      expect(tree.read('app1/src/main.server.ts', 'utf-8'))
-        .toMatchInlineSnapshot(`
-        "import { bootstrapApplication } from '@angular/platform-browser';
-        import { App } from './app/app';
-        import { config } from './app/app.config.server';
-
-        const bootstrap = () => bootstrapApplication(App, config);
-
-        export default bootstrap;
-        "
-        `);
-    });
-
     it('should not configure the allowed hosts in the server file when "@angular/ssr" does not support them', async () => {
       const tree = createTreeWithEmptyWorkspace();
       await generateTestApplication(tree, {
@@ -1046,32 +993,13 @@ describe('setupSSR', () => {
       });
       updateJson(tree, 'package.json', (json) => ({
         ...json,
-        dependencies: { ...json.dependencies, '@angular/ssr': '20.3.16' },
+        dependencies: { ...json.dependencies, '@angular/ssr': '21.1.4' },
       }));
 
       await setupSsr(tree, { project: 'app1', skipFormat: true });
 
       expect(tree.read('app1/src/server.ts', 'utf-8')).toContain(
         'const commonEngine = new CommonEngine();'
-      );
-    });
-
-    it('should import from `zone.js/node` in the server file for the browser builder in angular versions lower than v21', async () => {
-      const tree = createTreeWithEmptyWorkspace();
-      updateJson(tree, 'package.json', (json) => ({
-        ...json,
-        dependencies: { '@angular/core': '~20.3.0' },
-      }));
-      await generateTestApplication(tree, {
-        directory: 'app1',
-        bundler: 'webpack',
-        skipFormat: true,
-      });
-
-      await setupSsr(tree, { project: 'app1', skipFormat: true });
-
-      expect(tree.read('app1/src/server.ts', 'utf-8')).toContain(
-        "import 'zone.js/node';"
       );
     });
   });

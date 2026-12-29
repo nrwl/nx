@@ -2,6 +2,7 @@ import {
   detectPackageManager,
   generateFiles,
   getPackageManagerVersion,
+  logger,
   names,
   type NxJsonConfiguration,
   type PackageManager,
@@ -26,6 +27,35 @@ import {
   type PresetDependencies,
 } from './generate-preset';
 import type { NormalizedSchema } from './new';
+
+const NX_CLOUD_LOGIN_ERROR_CODES: unknown[] = [
+  'NX_CLOUD_LOGIN_REQUIRED',
+  'NX_CLOUD_CLIENT_UNAVAILABLE',
+];
+
+async function connectToNxCloudOrWarn(
+  tree: Tree,
+  options: NormalizedSchema,
+  nxJson: NxJsonConfiguration
+): Promise<string | null> {
+  try {
+    return await connectToNxCloud(
+      tree,
+      {
+        installationSource: 'create-nx-workspace',
+        directory: options.directory,
+        github: options.useGitHub,
+      },
+      nxJson
+    );
+  } catch (e) {
+    if (!NX_CLOUD_LOGIN_ERROR_CODES.includes((e as { code?: unknown })?.code)) {
+      throw e;
+    }
+    logger.warn((e as Error).message);
+    return null;
+  }
+}
 
 type PresetInfo = {
   generateAppCmd?: string | null;
@@ -193,15 +223,7 @@ export async function generateWorkspaceFiles(
 
   const token =
     options.nxCloud !== 'skip'
-      ? await connectToNxCloud(
-          tree,
-          {
-            installationSource: 'create-nx-workspace',
-            directory: options.directory,
-            github: options.useGitHub,
-          },
-          nxJson
-        )
+      ? await connectToNxCloudOrWarn(tree, options, nxJson)
       : null;
 
   await createReadme(tree, options, token);

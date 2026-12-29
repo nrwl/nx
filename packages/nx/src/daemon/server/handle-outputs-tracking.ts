@@ -1,18 +1,21 @@
-import { HandlerResult } from './server';
 import {
   outputsHashesMatchBatch,
   recordOutputsHashBatch,
 } from './outputs-tracking';
+import { EMPTY_RESPONSE, type HandlerResult } from './handler-result';
+import type {
+  DaemonRequestOf,
+  DaemonResponseOf,
+} from '../message-types/messages';
 
-export async function handleRecordOutputsHashBatch(payload: {
-  type: string;
-  data: { outputs: string[]; hash: string }[];
-}): Promise<HandlerResult> {
+export async function handleRecordOutputsHashBatch(
+  payload: DaemonRequestOf<'RECORD_OUTPUTS_HASH_BATCH'>
+): Promise<HandlerResult<DaemonResponseOf<'RECORD_OUTPUTS_HASH_BATCH'>>> {
   try {
     recordOutputsHashBatch(payload.data);
     return {
       description: 'recordOutputsHashBatch',
-      response: '{}',
+      response: EMPTY_RESPONSE,
     };
   } catch (e) {
     return {
@@ -24,10 +27,9 @@ export async function handleRecordOutputsHashBatch(payload: {
   }
 }
 
-export async function handleOutputsHashesMatchBatch(payload: {
-  type: string;
-  data: { outputs: string[]; hash: string }[];
-}): Promise<HandlerResult> {
+export async function handleOutputsHashesMatchBatch(
+  payload: DaemonRequestOf<'OUTPUTS_HASHES_MATCH_BATCH'>
+): Promise<HandlerResult<DaemonResponseOf<'OUTPUTS_HASHES_MATCH_BATCH'>>> {
   try {
     const results = outputsHashesMatchBatch(payload.data);
     return {

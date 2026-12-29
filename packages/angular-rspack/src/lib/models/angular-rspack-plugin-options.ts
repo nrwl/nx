@@ -326,7 +326,7 @@ export interface AngularRspackPluginOptions {
     /**
      * A list of hostnames that are allowed to access the server-side
      * application. Requires `@angular/ssr` version 21.2.0 or greater (also
-     * backported to 20.3.17 and 21.1.5). For more information, see
+     * backported to 21.1.5). For more information, see
      * https://angular.dev/best-practices/security#preventing-server-side-request-forgery-ssrf.
      */
     allowedHosts?: string[];

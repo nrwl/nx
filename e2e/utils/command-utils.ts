@@ -11,7 +11,6 @@ import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { execSyncRecorded, recordCommand } from './cast-recorder';
 import { packageInstall, tmpProjPath } from './create-project-utils';
-import { ensureCypressInstallation } from './ensure-browser-installation';
 import { fileExists, readJson, updateJson } from './file-utils';
 import {
   detectPackageManager,
@@ -228,16 +227,17 @@ export function getPackageManagerCommand({
   }[packageManager.trim() as PackageManager];
 }
 
+// The generated workspace's own cypress-install task installs the binary its
+// Cypress tasks need, so this only checks that e2e runs are enabled.
 export async function shouldRunCypressTests(): Promise<boolean> {
-  if (!isE2ERunEnabled()) {
-    return false;
-  }
-  const startTime = performance.now();
-  // Workspace installs skip the Cypress binary, so install it before the suite
-  // runs Cypress.
-  await ensureCypressInstallation();
-  logInfo(`Cypress ready (${secondsSince(startTime)}s)`);
-  return true;
+  return isE2ERunEnabled();
+}
+
+// global-setup.ts sets CYPRESS_INSTALL_BINARY=0 so package installs skip the
+// binary, which would also make the workspace's cypress-install task skip.
+// Pass this env on the calls that run Cypress tasks.
+export function cypressTaskEnv(): Record<string, string | undefined> {
+  return { CYPRESS_INSTALL_BINARY: process.env.NX_E2E_CYPRESS_INSTALL_BINARY };
 }
 
 // The generated workspace's own playwright-install task installs the browsers

@@ -14,7 +14,6 @@ import {
 } from '@nx/devkit';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { backwardCompatibleVersions } from '../../utils/backward-compatible-versions';
 import { createApp } from '../../utils/nx-devkit/testing';
 import { UnitTestRunner } from '../../utils/test-runners';
 import {
@@ -294,6 +293,38 @@ describe('lib', () => {
       expect(libPackageJson.dependencies?.['tslib']).toBeFalsy();
       expect(libPackageJson.private).toBe(true);
     });
+
+    // The CLI passes the schema default `skipModule: false` to standalone libraries too.
+    it.each([
+      {
+        scenario: 'a standalone library',
+        opts: { standalone: true, skipModule: false },
+        peers: ['@angular/core'],
+      },
+      {
+        scenario: 'a standalone library with routing',
+        opts: { standalone: true, skipModule: false, routing: true },
+        peers: ['@angular/core', '@angular/router'],
+      },
+      {
+        scenario: 'an NgModule library',
+        opts: { standalone: false },
+        peers: ['@angular/common', '@angular/core'],
+      },
+      {
+        scenario: 'an NgModule library without the module',
+        opts: { standalone: false, skipModule: true },
+        peers: ['@angular/core'],
+      },
+    ])(
+      'should declare the Angular packages $scenario imports as peer dependencies',
+      async ({ opts, peers }) => {
+        await runLibraryGeneratorWithOpts({ buildable: true, ...opts });
+
+        const { peerDependencies } = readJson(tree, 'my-lib/package.json');
+        expect(Object.keys(peerDependencies).sort()).toEqual(peers);
+      }
+    );
 
     it('should build a buildable library with the library builder', async () => {
       await runLibraryGeneratorWithOpts({
@@ -1777,6 +1808,25 @@ describe('lib', () => {
           "
         `);
       });
+
+      it('should ignore the vitest-analog vite config and test setup in dependency checks', async () => {
+        await runLibraryGeneratorWithOpts({
+          linter: 'eslint',
+          buildable: true,
+          unitTestRunner: UnitTestRunner.VitestAnalog,
+        });
+
+        const ignoredFiles = tree
+          .read('my-lib/eslint.config.mjs', 'utf-8')
+          ?.match(
+            /"@nx\/dependency-checks":[^\]]*?"ignoredFiles": \[([^\]]*)\]/
+          )?.[1];
+        expect(ignoredFiles?.match(/"[^"]+"/g)?.sort()).toEqual([
+          '"{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}"',
+          '"{projectRoot}/src/test-setup.ts"',
+          '"{projectRoot}/vite.config.{js,ts,mjs,mts}"',
+        ]);
+      });
     });
 
     describe('none', () => {
@@ -2195,53 +2245,6 @@ describe('lib', () => {
         export class MyLib {}
         "
       `);
-    });
-  });
-
-  describe('angular compat support', () => {
-    it('should set "typeCheckHostBindings" to true when strict is enabled for Angular v20 only', async () => {
-      updateJson(tree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.0.0',
-        },
-      }));
-
-      await runLibraryGeneratorWithOpts();
-
-      expect(readJson(tree, 'my-lib/tsconfig.json').angularCompilerOptions)
-        .toMatchInlineSnapshot(`
-        {
-          "enableI18nLegacyMessageIdFormat": false,
-          "strictInjectionParameters": true,
-          "strictInputAccessModifiers": true,
-          "strictTemplates": true,
-          "typeCheckHostBindings": true,
-        }
-      `);
-    });
-
-    it('should install vitest v3 when using vitest-analog with Angular v20', async () => {
-      updateJson(tree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.3.0',
-        },
-      }));
-
-      await runLibraryGeneratorWithOpts({
-        unitTestRunner: UnitTestRunner.VitestAnalog,
-      });
-
-      const { devDependencies } = readJson(tree, 'package.json');
-      expect(devDependencies['vitest']).toBe(
-        backwardCompatibleVersions[20].vitestVersion
-      );
-      expect(devDependencies['jsdom']).toBe(
-        backwardCompatibleVersions[20].jsdomVersion
-      );
     });
   });
 

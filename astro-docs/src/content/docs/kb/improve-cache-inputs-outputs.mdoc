@@ -150,7 +150,7 @@ ultracache:
 Runs that don't get an `ultracache` block from `ci.yaml` read the same keys from `.nx/workflows/ultracache-config.yaml`.
 
 Global `ignore-reads` and `ignore-writes` apply to all tasks.
-Use `task-exclusions` to scope exclusions to a specific project, target, or combination of both.
+Use `task-exclusions` to scope exclusions to a specific project, target, configuration, or a combination of them.
 Patterns use glob syntax relative to the workspace root, and they add to a target's own `ultracache` patterns rather than replacing them.
 
 Use sparingly, like a `ts-ignore`.

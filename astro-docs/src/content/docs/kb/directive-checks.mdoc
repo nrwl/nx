@@ -18,6 +18,8 @@ opens a file:
 - `@nx-target-name` names the task of a script that the `@nx/js/node` or `@nx/js/tsx` plugin
   runs.
 
+For the syntax and values of each directive, see [Nx file directives](/docs/reference/file-directives).
+
 When Nx can't read a directive, it ignores it silently or with a warning that's easy to miss.
 An ignored `@nx-depends-on` or `@nx-ignore-server-inputs` leaves the test's task unscoped, so
 the test reruns on every change to the app.

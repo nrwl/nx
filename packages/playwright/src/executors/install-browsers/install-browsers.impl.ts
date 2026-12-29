@@ -1,16 +1,9 @@
 import { logger, type ExecutorContext } from '@nx/devkit';
 import {
-  describeRefusal,
-  ensureOwnedPrivateDir,
-  ensureSafeSharedRoot,
-  FileLock,
-  homeDirIsDistinctFromSharedTmp,
+  type FileLock,
   IS_WASM,
   isCI,
-  isSafeAncestry,
-  NX_HOME_TMP_DIR,
-  NX_TMP_DIR,
-  NX_USER_TMP_DIR,
+  openUserLock,
   quoteShellArg,
   runCommandsExecutor,
 } from '@nx/devkit/internal';
@@ -78,7 +71,7 @@ export async function installBrowsersExecutor(
       ))
     ) {
       logger.error(
-        `Installing the system packages for the Playwright browsers failed. To skip them, install them another way and set "installBrowsers": { "withDeps": false } in the @nx/playwright/plugin options in nx.json. ${skipOnThisMachine}`
+        `\nInstalling the system packages for the Playwright browsers failed. To skip them, install them another way and set "installBrowsers": { "withDeps": false } in the @nx/playwright/plugin options in nx.json. ${skipOnThisMachine}`
       );
       return { success: false };
     }
@@ -94,7 +87,7 @@ export async function installBrowsersExecutor(
     );
     if (!success) {
       logger.error(
-        `The Playwright browser install failed. ${skipOnThisMachine} To stop inferring it, set "installBrowsers": false in the @nx/playwright/plugin options in nx.json.`
+        `\nThe Playwright browser install failed. ${skipOnThisMachine} To stop inferring it, set "installBrowsers": false in the @nx/playwright/plugin options in nx.json.`
       );
     }
     return { success };
@@ -106,58 +99,17 @@ export async function installBrowsersExecutor(
 export default installBrowsersExecutor;
 
 // Installs take turns through this lock: a second apt run fails at once,
-// Playwright doesn't lock its apt step, and its folder lock backs off. Other
-// accounts can hold this lock only if this user opens its folder, or a folder
-// above it, to them.
+// Playwright doesn't lock its apt step, and its folder lock backs off.
 function openInstallLock(): FileLock | null {
-  const problems: string[] = [];
-  const shared = ensureSafeSharedRoot(NX_TMP_DIR);
-  if (shared.status === 'ok') {
-    const lock = openLockIn(NX_USER_TMP_DIR, problems);
-    if (lock) {
-      return lock;
-    }
-  } else {
-    problems.push(describeRefusal(shared.refusal));
-  }
-  if (NX_HOME_TMP_DIR && homeDirIsDistinctFromSharedTmp()) {
-    // The wait reopens the lock path, so an account that can write a level above
-    // ~/.nx could swap in a lock it holds. ensureSafeSharedRoot judges /tmp/.nx.
-    const ancestry = isSafeAncestry(dirname(NX_HOME_TMP_DIR));
-    if (ancestry.status === 'refused') {
-      problems.push(describeRefusal(ancestry.refusal));
-    } else {
-      const lock = openLockIn(NX_HOME_TMP_DIR, problems);
-      if (lock) {
-        return lock;
-      }
-    }
-  }
-  logger.warn(
-    `Installing the Playwright browsers without waiting for other installs: ${problems.join(
-      '; '
-    )}.`
-  );
-  return null;
-}
-
-// An existing private directory can pass the guard even when this process
-// cannot create the lock file, so a failed open falls back as well.
-function openLockIn(folder: string, problems: string[]): FileLock | null {
-  const owned = ensureOwnedPrivateDir(folder);
-  if (owned.status === 'refused') {
-    problems.push(describeRefusal(owned.refusal));
-    return null;
-  }
-  const lockFile = join(folder, 'playwright-install.lock');
-  try {
-    return new FileLock(lockFile);
-  } catch (e) {
-    problems.push(
-      `could not open ${lockFile}: ${e instanceof Error ? e.message : String(e)}`
+  const { lock, problems } = openUserLock('playwright-install.lock');
+  if (!lock) {
+    logger.warn(
+      `Installing the Playwright browsers without waiting for other installs: ${problems.join(
+        '; '
+      )}.`
     );
-    return null;
   }
+  return lock;
 }
 
 function getSkipReason(): string | null {

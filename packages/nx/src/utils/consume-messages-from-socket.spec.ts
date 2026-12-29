@@ -4,10 +4,11 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { serialize as v8Serialize } from 'v8';
 import { serialize } from '../daemon/socket-utils';
+import { encodeMessagePack } from './message-pack';
 import {
   consumeMessagesFromSocket,
   frameHeader,
-  isJsonMessage,
+  messageFormat,
   DEFAULT_MAX_MESSAGE_SIZE,
   describeMessage,
   MESSAGE_HEADER_PREFIX,
@@ -177,26 +178,21 @@ describe('consumeMessagesFromSocket', () => {
   });
 });
 
-describe('isJsonMessage', () => {
-  it.each([
-    ['{}', true],
-    ['{"a":1}', true],
-    ['[1,2]', true],
-    ['"hello"', true],
-    ['true', true],
-    ['42', true],
-  ])('treats %j as JSON', (message, expected) => {
-    expect(isJsonMessage(Buffer.from(message as string, 'utf8'))).toBe(
-      expected
-    );
-  });
+describe('messageFormat', () => {
+  it.each(['{}', '{"a":1}', '[1,2]', '"hello"', 'true', '42'])(
+    'treats %j as JSON',
+    (message) => {
+      expect(messageFormat(Buffer.from(message, 'utf8'))).toBe('json');
+    }
+  );
 
   it.each([[{ a: 1 }], [[1, 2, 3]], [new Date()], [42], ['hello'], [true]])(
-    'treats the v8 encoding of %j as non-JSON',
+    'tells the v8 and MessagePack encodings of %j apart from JSON',
     (value) => {
       // Bare v8 primitives still carry the 0xFF version header, so detection
       // never confuses them with their JSON spelling.
-      expect(isJsonMessage(v8Serialize(value))).toBe(false);
+      expect(messageFormat(v8Serialize(value))).toBe('v8');
+      expect(messageFormat(encodeMessagePack(value))).toBe('msgpack');
     }
   );
 });

@@ -16,6 +16,8 @@ import { libraryGenerator } from '@nx/js';
 import { TsConfig } from '../../utils/utilities';
 import { nxVersion, storybookVersion } from '../../utils/versions';
 import configurationGenerator from './configuration';
+
+const storybook10Version = '^10.6.2';
 import * as _variousProjects from './test-configs/various-projects.json';
 const variousProjects =
   'default' in _variousProjects ? _variousProjects.default : _variousProjects;
@@ -50,6 +52,164 @@ describe('@nx/storybook:configuration', () => {
     else process.env.ESLINT_USE_FLAT_CONFIG = envBackup;
   });
 
+  describe('v11', () => {
+    let tree: Tree;
+
+    beforeEach(async () => {
+      mockStorybookMajorVersion.mockReturnValue(11);
+      tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
+      await libraryGenerator(tree, {
+        directory: 'test-ui-lib',
+        bundler: 'none',
+        skipFormat: true,
+      });
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies ??= {};
+        json.devDependencies['storybook'] = storybookVersion;
+        return json;
+      });
+    });
+
+    it('should set up the Vitest addon for interaction tests on Vite frameworks', async () => {
+      await configurationGenerator(tree, {
+        project: 'test-ui-lib',
+        uiFramework: '@storybook/react-vite',
+      });
+
+      expect(tree.read('test-ui-lib/.storybook/main.ts', 'utf-8')).toContain(
+        `addons: ['@storybook/addon-vitest']`
+      );
+      expect(
+        tree.read('test-ui-lib/vitest.storybook.config.mts', 'utf-8')
+      ).toContain(
+        `storybookTest({ configDir: join(import.meta.dirname, '.storybook') })`
+      );
+      expect(
+        tree.read('test-ui-lib/vitest.storybook.config.mts', 'utf-8')
+      ).toContain(
+        'loadConfigFromFile(configEnv, undefined, import.meta.dirname)'
+      );
+      const { devDependencies } = readJson(tree, 'package.json');
+      expect(devDependencies['@storybook/addon-vitest']).toBe(storybookVersion);
+      expect(devDependencies['playwright']).toBeDefined();
+      expect(devDependencies['@storybook/test-runner']).toBeUndefined();
+    });
+
+    it('should install the Vitest browser provider at the declared vitest version', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies['vitest'] = '^4.1.0';
+        return json;
+      });
+
+      await configurationGenerator(tree, {
+        project: 'test-ui-lib',
+        uiFramework: '@storybook/react-vite',
+      });
+
+      const { devDependencies } = readJson(tree, 'package.json');
+      expect(devDependencies['vitest']).toBe('^4.1.0');
+      expect(devDependencies['@vitest/browser-playwright']).toBe('^4.1.0');
+    });
+
+    it.each([
+      [
+        'a framework that does not use Vite',
+        '@storybook/react-webpack5',
+        undefined,
+      ],
+      ['vitest older than 4', '@storybook/react-vite', '^3.2.0'],
+    ] as const)(
+      'should not set up interaction tests for %s',
+      async (_, uiFramework, vitestVersion) => {
+        if (vitestVersion) {
+          updateJson(tree, 'package.json', (json) => {
+            json.devDependencies['vitest'] = vitestVersion;
+            return json;
+          });
+        }
+
+        await configurationGenerator(tree, {
+          project: 'test-ui-lib',
+          uiFramework,
+          interactionTests: true,
+        });
+
+        expect(
+          tree.read('test-ui-lib/.storybook/main.ts', 'utf-8')
+        ).not.toContain('@storybook/addon-vitest');
+        expect(tree.exists('test-ui-lib/vitest.storybook.config.mts')).toBe(
+          false
+        );
+        const { devDependencies } = readJson(tree, 'package.json');
+        expect(devDependencies['@storybook/addon-vitest']).toBeUndefined();
+        expect(devDependencies['@storybook/test-runner']).toBeUndefined();
+      }
+    );
+
+    it.each([
+      { installed: '11.0.3', testRunner: undefined, vitestConfig: true },
+      { installed: '10.6.10', testRunner: '^0.24.0', vitestConfig: false },
+    ])(
+      'should follow the installed Storybook $installed when the declared range spans two majors',
+      async ({ installed, testRunner, vitestConfig }) => {
+        const { storybookMajorVersion } = await vi.importActual<
+          typeof import('../../utils/utilities')
+        >('../../utils/utilities');
+        mockStorybookMajorVersion.mockImplementation(storybookMajorVersion);
+        updateJson(tree, 'package.json', (json) => {
+          json.devDependencies['storybook'] = '^10.0.0 || ^11.0.0';
+          return json;
+        });
+        writeJson(tree, 'node_modules/storybook/package.json', {
+          version: installed,
+        });
+        // With a Vite config, the generated main config has no "viteFinal".
+        tree.write('test-ui-lib/vite.config.ts', 'export default {};');
+
+        await configurationGenerator(tree, {
+          project: 'test-ui-lib',
+          uiFramework: '@storybook/react-vite',
+          interactionTests: true,
+        });
+
+        expect(
+          readJson(tree, 'package.json').devDependencies[
+            '@storybook/test-runner'
+          ]
+        ).toBe(testRunner);
+        expect(tree.exists('test-ui-lib/vitest.storybook.config.mts')).toBe(
+          vitestConfig
+        );
+      }
+    );
+
+    it('should not add the test runner target for Angular', async () => {
+      await configurationGenerator(tree, {
+        project: 'test-ui-lib',
+        uiFramework: '@storybook/angular',
+        interactionTests: true,
+      });
+
+      const { targets } = readProjectConfiguration(tree, 'test-ui-lib');
+      expect(targets['build-storybook']).toBeDefined();
+      expect(targets['test-storybook']).toBeUndefined();
+    });
+
+    it('should configure tsconfig.storybook.json for ESM configs', async () => {
+      await configurationGenerator(tree, {
+        project: 'test-ui-lib',
+        uiFramework: '@storybook/react-vite',
+      });
+
+      const { compilerOptions } = readJson(
+        tree,
+        'test-ui-lib/tsconfig.storybook.json'
+      );
+      expect(compilerOptions.module).toBe('esnext');
+      expect(compilerOptions.moduleResolution).toBe('bundler');
+    });
+  });
+
   describe('v10', () => {
     beforeEach(() => {
       // Simulate behavior when version is a range ('^10.1.0'):
@@ -70,7 +230,7 @@ describe('@nx/storybook:configuration', () => {
 
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
       });
@@ -482,7 +642,7 @@ describe('@nx/storybook:configuration', () => {
         });
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
       });
@@ -526,8 +686,8 @@ describe('@nx/storybook:configuration', () => {
         });
         writeJson(tree, 'package.json', {
           devDependencies: {
-            '@storybook/react-webpack5': storybookVersion,
-            storybook: storybookVersion,
+            '@storybook/react-webpack5': storybook10Version,
+            storybook: storybook10Version,
           },
         });
       });
@@ -727,7 +887,7 @@ describe('@nx/storybook:configuration', () => {
 
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
       });
@@ -864,7 +1024,7 @@ describe('@nx/storybook:configuration', () => {
 
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
 
@@ -965,10 +1125,9 @@ describe('@nx/storybook:configuration', () => {
           references: [],
         });
 
-        // force v9
         updateJson(tree, 'package.json', (json) => {
           json.devDependencies ??= {};
-          json.devDependencies['storybook'] = storybookVersion;
+          json.devDependencies['storybook'] = storybook10Version;
           return json;
         });
       });
@@ -1421,51 +1580,6 @@ describe('@nx/storybook:configuration', () => {
     });
 
     describe('story testing', () => {
-      it('should install a test runner without a Storybook peer on an 8.1 range', async () => {
-        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-        await libraryGenerator(tree, {
-          directory: 'test-ui-lib',
-          bundler: 'none',
-          skipFormat: true,
-        });
-        updateJson(tree, 'package.json', (json) => {
-          json.devDependencies ??= {};
-          json.devDependencies['storybook'] = '~8.1.11';
-          return json;
-        });
-
-        await configurationGenerator(tree, {
-          project: 'test-ui-lib',
-          uiFramework: '@storybook/react-vite',
-        });
-
-        // 0.20+ peers storybook ^8.2, so 8.0/8.1 fall back to the 0.17 line.
-        const { devDependencies } = readJson(tree, 'package.json');
-        expect(devDependencies['@storybook/test-runner']).toBe('^0.17.0');
-      });
-
-      it('should install a test runner compatible with a Storybook 8 caret range', async () => {
-        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-        await libraryGenerator(tree, {
-          directory: 'test-ui-lib',
-          bundler: 'none',
-          skipFormat: true,
-        });
-        updateJson(tree, 'package.json', (json) => {
-          json.devDependencies ??= {};
-          json.devDependencies['storybook'] = '^8.0.0';
-          return json;
-        });
-
-        await configurationGenerator(tree, {
-          project: 'test-ui-lib',
-          uiFramework: '@storybook/react-vite',
-        });
-
-        const { devDependencies } = readJson(tree, 'package.json');
-        expect(devDependencies['@storybook/test-runner']).toBe('^0.21.0');
-      });
-
       it('should install the test runner major that peers storybook 9', async () => {
         const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
         await libraryGenerator(tree, {
@@ -1488,35 +1602,32 @@ describe('@nx/storybook:configuration', () => {
         expect(devDependencies['@storybook/test-runner']).toBe('^0.23.0');
       });
 
-      it.each(['~8.1.11', '^8.0.0', '9.1.15'])(
-        'should not deny the jest 30 build scripts on storybook %s, whose test runner runs on jest 29',
-        async (storybookRange) => {
-          const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
-          await libraryGenerator(tree, {
-            directory: 'test-ui-lib',
-            bundler: 'none',
-            skipFormat: true,
-          });
-          updateJson(tree, 'package.json', (json) => {
-            json.devDependencies ??= {};
-            json.devDependencies['storybook'] = storybookRange;
-            return json;
-          });
+      it('should not deny the jest 30 build scripts on storybook 9, whose test runner runs on jest 29', async () => {
+        const tree = createTreeWithEmptyWorkspace({ layout: 'apps-libs' });
+        await libraryGenerator(tree, {
+          directory: 'test-ui-lib',
+          bundler: 'none',
+          skipFormat: true,
+        });
+        updateJson(tree, 'package.json', (json) => {
+          json.devDependencies ??= {};
+          json.devDependencies['storybook'] = '9.1.15';
+          return json;
+        });
 
-          await withPnpm(tree, '11.2.2', () =>
-            configurationGenerator(tree, {
-              project: 'test-ui-lib',
-              uiFramework: '@storybook/react-vite',
-              interactionTests: true,
-            })
-          );
+        await withPnpm(tree, '11.2.2', () =>
+          configurationGenerator(tree, {
+            project: 'test-ui-lib',
+            uiFramework: '@storybook/react-vite',
+            interactionTests: true,
+          })
+        );
 
-          const pnpmWorkspace = tree.read('pnpm-workspace.yaml', 'utf-8');
-          expect(pnpmWorkspace).toMatch(/['"]@swc\/core['"]: false/);
-          expect(pnpmWorkspace).not.toContain('@parcel/watcher');
-          expect(pnpmWorkspace).not.toContain('unrs-resolver');
-        }
-      );
+        const pnpmWorkspace = tree.read('pnpm-workspace.yaml', 'utf-8');
+        expect(pnpmWorkspace).toMatch(/['"]@swc\/core['"]: false/);
+        expect(pnpmWorkspace).not.toContain('@parcel/watcher');
+        expect(pnpmWorkspace).not.toContain('unrs-resolver');
+      });
     });
 
     describe('basic functionalities', () => {

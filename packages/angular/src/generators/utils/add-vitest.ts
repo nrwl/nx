@@ -24,11 +24,7 @@ import {
 import { gte, intersects, satisfies, valid, validRange } from 'semver';
 import { nxVersion, oxcProjectRuntimeVersion } from '../../utils/versions';
 import { acknowledgeAngularBuildScripts } from './acknowledge-build-scripts';
-import {
-  getInstalledAngularDevkitVersion,
-  getInstalledAngularVersionInfo,
-  versions,
-} from './version-utils';
+import { getInstalledAngularDevkitVersion, versions } from './version-utils';
 
 export type AddVitestAngularOptions = {
   name: string;
@@ -81,7 +77,7 @@ export async function addVitestAngular(
     return () => {};
   }
 
-  const pkgVersions = versions(tree, { minAngularMajorVersion: 21 });
+  const pkgVersions = versions(tree);
   const angularDevkitVersion =
     getInstalledAngularDevkitVersion(tree) ?? pkgVersions.angularDevkitVersion;
 
@@ -103,8 +99,6 @@ export async function addVitestAnalog(
   tree: Tree,
   options: AddVitestAnalogOptions
 ): Promise<GeneratorCallback> {
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
-
   const tasks: GeneratorCallback[] = [];
 
   if (!options.skipPackageJson) {
@@ -126,14 +120,6 @@ export async function addVitestAnalog(
       // it must be added here.
       '@oxc-project/runtime': oxcProjectRuntimeVersion,
     };
-
-    // Add compatible vitest/jsdom versions BEFORE calling configurationGenerator
-    // so that @nx/vitest respects existing versions
-    if (angularMajorVersion < 21) {
-      const pkgVersions = versions(tree);
-      devDependencies['vitest'] = pkgVersions.vitestVersion;
-      devDependencies['jsdom'] = pkgVersions.jsdomVersion;
-    }
 
     acknowledgeAngularBuildScripts(tree);
     tasks.push(
@@ -227,7 +213,7 @@ function validateVitestVersion(tree: Tree): void {
 
 // @angular/build 22.2.0 widened its vitest peer to `^4.0.8 || ^5.0.0`.
 function getVitestRangeAngularRequires(tree: Tree): string {
-  const { vitestVersion } = versions(tree, { minAngularMajorVersion: 21 });
+  const { vitestVersion } = versions(tree);
   const vitestV5Range = '^5.0.0';
 
   let installedPeerRange: unknown;

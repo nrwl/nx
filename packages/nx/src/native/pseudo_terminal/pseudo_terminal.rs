@@ -190,10 +190,6 @@ impl PseudoTerminal {
     ) -> napi::Result<ChildProcess> {
         let command_dir = get_directory(command_dir)?;
 
-        let quiet = quiet.unwrap_or(false);
-
-        self.quiet.store(quiet, Ordering::Relaxed);
-
         let mut cmd = command_builder();
         cmd.arg(command.as_str());
         cmd.cwd(command_dir);
@@ -208,10 +204,69 @@ impl PseudoTerminal {
             cmd.env("NX_PSEUDO_TERMINAL_EXEC_ARGV", exec_argv.join("|"));
         }
 
+        let label = command_label.unwrap_or(command);
+        self.run(cmd, label, quiet.unwrap_or(false), tty, spawn_child)
+    }
+
+    /// Runs `argv` on the pty with `fd3` on its fd 3, as Node's `ipc` stdio is
+    #[cfg(unix)]
+    pub fn run_with_fd3(
+        &mut self,
+        argv: &[String],
+        cwd: String,
+        env: HashMap<String, String>,
+        quiet: bool,
+        label: String,
+        fd3: std::os::fd::BorrowedFd,
+    ) -> napi::Result<ChildProcess> {
+        let cmd = Self::argv_command(argv, cwd, env)?;
+        self.run(cmd, label, quiet, Some(true), |open, cmd| {
+            spawn_child_with_fd3(open, cmd, fd3)
+        })
+    }
+
+    /// Runs `argv` on the pty, as Windows' forks do behind their relay
+    #[cfg(windows)]
+    pub fn run_argv(
+        &mut self,
+        argv: &[String],
+        cwd: String,
+        env: HashMap<String, String>,
+        quiet: bool,
+        label: String,
+    ) -> napi::Result<ChildProcess> {
+        let cmd = Self::argv_command(argv, cwd, env)?;
+        self.run(cmd, label, quiet, Some(true), spawn_child)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn argv_command(
+        argv: &[String],
+        cwd: String,
+        env: HashMap<String, String>,
+    ) -> napi::Result<CommandBuilder> {
+        let mut cmd = CommandBuilder::from_argv(argv.iter().map(Into::into).collect());
+        cmd.cwd(get_directory(Some(cwd))?);
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
+        Ok(cmd)
+    }
+
+    fn run(
+        &mut self,
+        cmd: CommandBuilder,
+        label: String,
+        quiet: bool,
+        tty: Option<bool>,
+        spawn: impl FnOnce(&OpenPty, CommandBuilder) -> anyhow::Result<PtyChild>,
+    ) -> napi::Result<ChildProcess> {
+        self.quiet.store(quiet, Ordering::Relaxed);
+
         let (exit_to_process_tx, exit_to_process_rx) = bounded(1);
 
-        let command_clone = command.clone();
-        let command_info = format!("> {}\n\n\r", command_label.unwrap_or(command));
+        let command_clone = label.clone();
+        let command_info = format!("> {label}\n\n\r");
         self.stdout_tx
             .send(PtyOutput::CommandHeader(command_info.clone()))
             .ok();
@@ -230,12 +285,7 @@ impl PseudoTerminal {
         let spawn_result = {
             let mut inner = lock_ready_pty(self)?;
             inner.live_children += 1;
-            let spawned = inner
-                .open
-                .as_ref()
-                .expect("pty opened above")
-                .slave
-                .spawn_command(cmd);
+            let spawned = spawn(inner.open.as_ref().expect("pty opened above"), cmd);
             match spawned {
                 Ok(child) => {
                     let open = inner.open.as_ref().expect("pty opened above");
@@ -275,9 +325,7 @@ impl PseudoTerminal {
                 should_control_raw_mode = false;
             }
         }
-        let pid = child
-            .process_id()
-            .expect("unable to determine child process id") as i32;
+        let pid = child.pid() as i32;
         let process_killer = ProcessKiller::new(pid);
 
         trace!("Getting running clone");
@@ -355,6 +403,63 @@ impl PseudoTerminal {
     }
 }
 
+enum PtyChild {
+    Forked(Box<dyn portable_pty::Child + Send + Sync>),
+    #[cfg(unix)]
+    Spawned(u32),
+}
+
+impl PtyChild {
+    fn pid(&self) -> u32 {
+        match self {
+            PtyChild::Forked(child) => child
+                .process_id()
+                .expect("unable to determine child process id"),
+            #[cfg(unix)]
+            PtyChild::Spawned(pid) => *pid,
+        }
+    }
+
+    fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+        match self {
+            PtyChild::Forked(child) => child.wait(),
+            #[cfg(unix)]
+            PtyChild::Spawned(pid) => super::posix_spawn_tty::wait(*pid).map(Into::into),
+        }
+    }
+}
+
+fn spawn_child(open: &OpenPty, cmd: CommandBuilder) -> anyhow::Result<PtyChild> {
+    #[cfg(target_os = "linux")]
+    {
+        let tty = open.master.lock().as_ref().and_then(|m| m.tty_name());
+        if let Some(spawned) = tty.and_then(|tty| super::posix_spawn_tty::spawn(&cmd, &tty, None)) {
+            return Ok(PtyChild::Spawned(spawned?));
+        }
+    }
+    Ok(PtyChild::Forked(open.slave.spawn_command(cmd)?))
+}
+
+/// portable_pty closes every fd from 3 up, so this starts the child itself
+#[cfg(unix)]
+fn spawn_child_with_fd3(
+    open: &OpenPty,
+    cmd: CommandBuilder,
+    fd3: std::os::fd::BorrowedFd,
+) -> anyhow::Result<PtyChild> {
+    let tty = open
+        .master
+        .lock()
+        .as_ref()
+        .and_then(|m| m.tty_name())
+        .ok_or_else(|| anyhow!("the pty has no tty name"))?;
+    let pid = match super::posix_spawn_tty::spawn(&cmd, &tty, Some(fd3)) {
+        Some(spawned) => spawned?,
+        None => super::posix_spawn_tty::fork(&cmd, &tty, Some(fd3))?,
+    };
+    Ok(PtyChild::Spawned(pid))
+}
+
 impl Drop for PseudoTerminal {
     fn drop(&mut self) {
         self.shutdown();
@@ -425,6 +530,7 @@ fn create_open_pty(
     let master_arc: MasterArc = Arc::new(Mutex::new(Some(master)));
     let reader_finished = spawn_output_reader(
         reader,
+        stdout(),
         writer_arc.clone(),
         is_within_nx_tui,
         parser,
@@ -509,6 +615,7 @@ fn report_cursor_position(writer: &WriterArc, parser: &ParserArc, is_within_nx_t
 
 fn spawn_output_reader(
     mut reader: impl Read + Send + 'static,
+    mut stdout: impl Write + Send + 'static,
     writer: WriterArc,
     is_within_nx_tui: bool,
     parser: ParserArc,
@@ -519,7 +626,6 @@ fn spawn_output_reader(
 ) -> Receiver<()> {
     let (done_tx, done_rx) = bounded(1);
     std::thread::spawn(move || {
-        let mut stdout = std::io::stdout();
         let mut buf = [0; 8 * 1024];
         // Local buffer for batching parser writes when inside the TUI.
         // Under firehose output, reader.read() returns a full 8KB buffer
@@ -544,6 +650,7 @@ fn spawn_output_reader(
         // terminal.
         let mut capture_filter = super::strip_queries::QueryFilter::new();
         let mut capture_decoder = super::utf8_carry::Utf8Carry::default();
+        let mut stdout_decoder = super::utf8_carry::Utf8Carry::default();
         let mut cursor_queries = CursorQueryScanner::default();
 
         'read_loop: loop {
@@ -565,6 +672,11 @@ fn spawn_output_reader(
                     held.push_str(&capture_decoder.flush());
                     if !held.is_empty() {
                         stdout_tx.send(PtyOutput::Process(held)).ok();
+                    }
+                    let held = stdout_decoder.flush();
+                    if !held.is_empty() && !quiet.load(Ordering::Relaxed) {
+                        stdout.write_all(held.as_bytes()).ok();
+                        stdout.flush().ok();
                     }
                     break;
                 }
@@ -609,7 +721,7 @@ fn spawn_output_reader(
                 if !quiet {
                     let mut logged_interrupted_error = false;
 
-                    let mut content = String::from_utf8_lossy(&buf[0..len]).to_string();
+                    let mut content = stdout_decoder.feed(&buf[..len]);
                     if content.contains("\x1B[6n") {
                         trace!("Prevented terminal escape sequence ESC[6n from being printed.");
                         content = content.replace("\x1B[6n", "");
@@ -758,6 +870,74 @@ mod cursor_query_tests {
     fn ignores_other_sequences() {
         let mut scanner = CursorQueryScanner::default();
         assert!(!scanner.feed(b"\x1b[6m\x1b[5n\x1b[?6n"));
+    }
+}
+
+#[cfg(test)]
+mod live_output_tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct ChunkedReader(VecDeque<Vec<u8>>);
+
+    impl Read for ChunkedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let chunk = self.0.pop_front().unwrap_or_default();
+            buf[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn live_output(chunks: &[&[u8]]) -> String {
+        let stdout = SharedWriter::default();
+        let (stdout_tx, _stdout_rx) = unbounded();
+        let (printing_tx, _printing_rx) = unbounded();
+        let finished = spawn_output_reader(
+            ChunkedReader(chunks.iter().map(|chunk| chunk.to_vec()).collect()),
+            stdout.clone(),
+            Arc::new(Mutex::new(Box::new(std::io::sink()))),
+            false,
+            Arc::new(RwLock::new(TerminalParser::new(24, 80, 0))),
+            stdout_tx,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(true)),
+            printing_tx,
+        );
+        finished
+            .recv_timeout(Duration::from_secs(5))
+            .expect("reader did not finish");
+        let written = stdout.0.lock().clone();
+        String::from_utf8(written).unwrap()
+    }
+
+    #[test]
+    fn prints_a_code_point_split_across_reads() {
+        let line = "═╧═".as_bytes();
+        for split in 0..=line.len() {
+            let (head, tail) = line.split_at(split);
+            // An empty read is EOF.
+            let chunks: Vec<&[u8]> = [head, tail].into_iter().filter(|c| !c.is_empty()).collect();
+            assert_eq!(live_output(&chunks), "═╧═", "split at byte {split}");
+        }
+    }
+
+    #[test]
+    fn prints_a_replacement_for_a_code_point_cut_by_eof() {
+        assert_eq!(live_output(&[&[b'a', 0xe2, 0x95]]), "a\u{FFFD}");
     }
 }
 

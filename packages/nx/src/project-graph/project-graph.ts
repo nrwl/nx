@@ -8,7 +8,7 @@ import {
   ProjectConfiguration,
   ProjectsConfigurations,
 } from '../config/workspace-json-project-json';
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import { isOnDaemon } from '../daemon/is-on-daemon';
 import { sandboxSocketHint } from '../daemon/sandbox-socket-hint';
 import {

@@ -125,9 +125,6 @@ export const packageManagerLockFile = {
   })(),
 };
 
-// Re-export browser installation utilities from ensure-browser-installation.ts
-export { ensureCypressInstallation } from './ensure-browser-installation';
-
 // webpack-dev-server's `port: 'auto'` probes from a fixed base (8080), so
 // concurrent e2e-ci tasks on one agent race to bind it (EADDRINUSE in Cypress
 // CT). Give each jest process its own base so probes start in disjoint ranges.

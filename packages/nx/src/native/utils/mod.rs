@@ -1,5 +1,6 @@
 mod find_matching_projects;
 mod get_mod_time;
+mod host;
 pub mod json;
 pub mod json_diff;
 pub mod native_experiment;
@@ -11,6 +12,9 @@ pub mod time;
 
 pub use find_matching_projects::*;
 pub use get_mod_time::*;
+#[cfg(target_arch = "wasm32")]
+pub use host::{host_name, host_platform, process_is_alive, serve_commands_while};
+pub use host::{os_temp_dir, process_id};
 pub use normalize_trait::Normalize;
 
 pub mod ai;

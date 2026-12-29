@@ -1,4 +1,5 @@
 import { TempFs } from '../../internal-testing-utils/temp-fs';
+import { nativeTaskGraph } from '../../hasher/native-task-hasher-impl';
 import { rmSync, writeFileSync } from 'fs';
 import { createHash } from 'crypto';
 import { join } from 'path';
@@ -1465,7 +1466,10 @@ describe('task planner', () => {
           files.ignoredIndex
         );
         return hasher.hashPlans(
-          reorderedPlanner.getPlansReference(['app:build'], tasks),
+          reorderedPlanner.getPlansReference(
+            ['app:build'],
+            nativeTaskGraph(tasks)
+          ),
           { 'app:build': {} },
           tempFs.tempDir,
           true
@@ -1709,7 +1713,7 @@ describe('task planner', () => {
         files.ignoredIndex
       );
       return hasher.hashPlans(
-        planner.getPlansReference(['app:build'], tasks),
+        planner.getPlansReference(['app:build'], nativeTaskGraph(tasks)),
         { 'app:build': {} },
         tempFs.tempDir,
         true
@@ -2314,6 +2318,7 @@ describe('task planner', () => {
         {
           inputs?: string[];
           outputs?: string[];
+          includeUnstableFiles?: boolean;
         }
       >
     ) {
@@ -2328,6 +2333,7 @@ describe('task planner', () => {
                 commit,
                 inputs: e.inputs ?? [],
                 outputs: e.outputs ?? [],
+                includeUnstableFiles: e.includeUnstableFiles,
               },
             ])
           )
@@ -2336,12 +2342,34 @@ describe('task planner', () => {
       return new UltracacheConfigurationStore(configurationDb).get(commit);
     }
 
+    it.each([null, undefined])(
+      'treats a nullish includeUnstableFiles (%s) as absent on JS import',
+      (includeUnstableFiles) => {
+        const { planner, taskGraph } = fixture();
+        const id = 'parent:build';
+        delete taskGraph.tasks[id].ultracache;
+        const store = new UltracacheConfigurationStore(configurationDb);
+        const entry = {
+          commit: 'head',
+          inputs: ['dist/libs/child/report.json'],
+        };
+        const omitted = store.importEntries('omitted', { [id]: entry });
+        // Untyped JS clients can also send null for a missing boolean.
+        const imported = store.importEntries('nullish', {
+          [id]: { ...entry, includeUnstableFiles } as typeof entry,
+        });
+        expect(planner.getPlans([id], taskGraph, imported)).toEqual(
+          planner.getPlans([id], taskGraph, omitted)
+        );
+        expect(getUltracacheDeferredTaskIds(imported, taskGraph)).toEqual([id]);
+      }
+    );
+
     it('keeps task hashes, exclusions, diagnostics and deferral identical across import formats', async () => {
       const { planner, taskGraph, projectGraph } = fixture();
       // The files are written after the file map is built, so read the disk.
-      taskGraph.tasks['parent:build'].ultracache = {
-        includeUnstableFiles: true,
-      };
+      delete taskGraph.tasks['parent:build'].ultracache;
+      delete taskGraph.tasks['child:build'].ultracache;
       const taskIds = ['parent:build', 'child:build'];
       const parent = {
         inputs: [
@@ -2351,10 +2379,12 @@ describe('task planner', () => {
           'libs/child/fileb.ts',
         ],
         outputs: ['dist/parent/log.txt'],
+        includeUnstableFiles: true,
       };
       const child = {
         inputs: ['libs/child/fileb.ts'],
         outputs: ['dist/libs/child/report.json'],
+        includeUnstableFiles: false,
       };
       const configs = { 'parent:build': parent, 'child:build': child };
       const sha = (bytes: string) =>
@@ -2372,6 +2402,7 @@ describe('task planner', () => {
       const compact = writeObject({
         inputs: parent.inputs.map((g) => globs.indexOf(g)),
         outputs: parent.outputs.map((g) => globs.indexOf(g)),
+        includeUnstableFiles: parent.includeUnstableFiles,
       });
       const v2 = writeObject(child);
       const parentId = sha(JSON.stringify(parent));
@@ -2439,12 +2470,19 @@ describe('task planner', () => {
       );
       const hash = (handle: typeof legacy) =>
         hasher.hashPlans(
-          planner.getPlansReference(taskIds, taskGraph, handle),
+          planner.getPlansReference(
+            taskIds,
+            nativeTaskGraph(taskGraph),
+            handle
+          ),
           { 'parent:build': {}, 'child:build': {} },
           tempFs.tempDir,
           true
         );
       const expected = hash(legacy);
+      expect(expected['child:build'].inputs.files).not.toContain(
+        'libs/child/fileb.ts'
+      );
       expect(expected['parent:build'].inputs.files).toContain(
         'libs/parent/src/file.ts'
       );
@@ -3043,6 +3081,27 @@ describe('task planner', () => {
       expect(markerWith({ includeUnstableFiles: true })).toBe(none);
       expect(markerWith({ includeUnstableFiles: false })).not.toBe(none);
     });
+
+    it.each([false, true])(
+      'uses the effective includeUnstableFiles value in the hash marker (recorded %s)',
+      (recorded) => {
+        const { planner, taskGraph } = fixture();
+        const id = 'parent:build';
+        const configurations = configurationsFor({
+          [id]: { includeUnstableFiles: recorded },
+        });
+        const marker = (override?: boolean) => {
+          taskGraph.tasks[id].ultracache = { includeUnstableFiles: override };
+          return planner
+            .getPlans([id], taskGraph, configurations)
+            [id].find((entry) => entry.startsWith('io-snapshot:'));
+        };
+        const inherited = marker();
+        expect(inherited).toBeDefined();
+        expect(marker(recorded)).toBe(inherited);
+        expect(marker(!recorded)).not.toBe(inherited);
+      }
+    );
 
     it("leaves a task that read a producer's outputs undeferred when the target excludes unstable files", () => {
       const { taskGraph } = fixture();

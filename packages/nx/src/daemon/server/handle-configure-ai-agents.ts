@@ -1,9 +1,13 @@
 import { pathToFileURL } from 'node:url';
-import type { ConfigureAiAgentsStatusResponse } from '../message-types/configure-ai-agents';
-import type { HandlerResult } from './server';
 import { serverLogger } from '../logger';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { getLatestNxTmpPath } from './latest-nx';
+import type { HandlerResult } from './handler-result';
+import type {
+  ConfigureAiAgentsStatusResponse,
+  DaemonResponseOf,
+  ResetConfigureAiAgentsStatusResponse,
+} from '../message-types/messages';
 
 const emptyStatus: ConfigureAiAgentsStatusResponse = {
   fullyConfiguredAgents: [],
@@ -20,7 +24,9 @@ const log = (...messageParts: unknown[]) => {
   serverLogger.log('[AI-AGENTS]:', ...messageParts);
 };
 
-export async function handleGetConfigureAiAgentsStatus(): Promise<HandlerResult> {
+export async function handleGetConfigureAiAgentsStatus(): Promise<
+  HandlerResult<DaemonResponseOf<'GET_CONFIGURE_AI_AGENTS_STATUS'>>
+> {
   if (cachedStatus !== null) {
     log('Returning cached agent configuration status');
     return {
@@ -72,7 +78,9 @@ export async function handleGetConfigureAiAgentsStatus(): Promise<HandlerResult>
   };
 }
 
-export async function handleResetConfigureAiAgentsStatus(): Promise<HandlerResult> {
+export async function handleResetConfigureAiAgentsStatus(): Promise<
+  HandlerResult<ResetConfigureAiAgentsStatusResponse>
+> {
   log(
     'Resetting cached agent configuration status.',
     `Previous state: cachedStatus=${cachedStatus === null ? 'null' : 'set'},`,

@@ -2604,6 +2604,48 @@
           "alwaysAddToPackageJson": false
         }
       }
+    },
+    "24.2.0-typescript-eslint-utils": {
+      "version": "24.2.0-beta.5",
+      "requires": {
+        "@typescript-eslint/utils": ">=7.0.0 <8.0.0",
+        "@typescript-eslint/eslint-plugin": ">=8.0.0 <9.0.0",
+        "eslint": ">=9.0.0 <11.0.0"
+      },
+      "packages": {
+        "typescript-eslint": {
+          "version": "^8.58.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@typescript-eslint/eslint-plugin": {
+          "version": "^8.58.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@typescript-eslint/parser": {
+          "version": "^8.58.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@typescript-eslint/utils": {
+          "version": "^8.58.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@typescript-eslint/type-utils": {
+          "version": "^8.58.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@typescript-eslint/rule-tester": {
+          "version": "^8.58.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@typescript-eslint/scope-manager": {
+          "version": "^8.58.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@typescript-eslint/typescript-estree": {
+          "version": "^8.58.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
     }
   }
 }

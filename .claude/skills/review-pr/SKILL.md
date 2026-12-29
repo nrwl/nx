@@ -7,7 +7,7 @@ description: >-
   A reproduce-verifier executes a runnable repro only when verification identifies one. The skill
   saves a GitHub-flavored draft to ~/.nx-pr-reviews/<NUMBER>.md and never posts it. Claude
   reads/executes PR code only through the sandbox CLI; credentials never enter the sandbox.
-allowed-tools: Bash(gh pr view *), Bash(gh pr list *), Bash(gh pr diff *), Bash(gh issue view *), Bash(gh api repos/nrwl/nx/compare/*), Bash(gh auth status*), Bash(polygraph whoami *), Bash(polygraph session search *), Bash(polygraph session show *), Bash(tools/review-sandbox/sandbox *), Bash(bash tools/review-sandbox/*), Bash(git -C *), Bash(git rev-parse *), Bash(mkdir -p *), Bash(rm -f /tmp/pr-*), Bash(rm -f /tmp/repro-*), Bash(mv /tmp/*), Bash(xargs *), Bash(ls *), Bash(printf *), Bash(date *), Bash(cd *), Bash(test *), Bash(echo *), Bash(head *), Bash(tail *), Bash(cat *), Bash(jq *), Bash(grep *), Bash(wc *), Bash(sed *), Bash(awk *), Write(~/.nx-pr-reviews/**), Write(/tmp/**), Edit(~/.nx-pr-reviews/**), Edit(/tmp/**), mcp__plugin_linear_linear__get_issue, mcp__plugin_linear_linear__list_comments, Read, Grep, Glob, Skill, Agent
+allowed-tools: Bash(gh pr view *), Bash(gh pr list *), Bash(gh pr diff *), Bash(gh issue view *), Bash(gh api repos/nrwl/nx/compare/*), Bash(gh auth status*), Bash(tools/review-sandbox/sandbox *), Bash(bash tools/review-sandbox/*), Bash(git -C *), Bash(git rev-parse *), Bash(mkdir -p *), Bash(rm -f /tmp/pr-*), Bash(rm -f /tmp/repro-*), Bash(mv /tmp/*), Bash(xargs *), Bash(ls *), Bash(printf *), Bash(date *), Bash(cd *), Bash(test *), Bash(echo *), Bash(head *), Bash(tail *), Bash(cat *), Bash(jq *), Bash(grep *), Bash(wc *), Bash(sed *), Bash(awk *), Write(~/.nx-pr-reviews/**), Write(/tmp/**), Edit(~/.nx-pr-reviews/**), Edit(/tmp/**), mcp__plugin_linear_linear__get_issue, mcp__plugin_linear_linear__list_comments, Read, Grep, Glob, Skill, Agent
 argument-hint: '<PR_NUMBER> [--verify-repros]'
 ---
 
@@ -125,8 +125,8 @@ open, and the verifier otherwise spends its opening tool calls rediscovering the
 
 **Two boundaries, both load-bearing:**
 
-- **Internal content never reaches `$REVIEW_BODY`.** `nrwl/nx` is public and tickets routinely carry customer names, embargoed detail, and internal planning. The ticket informs _what you check_; anything in the posted draft must stand on public evidence — the diff, the PR body, a linked GitHub issue, the repo's docs, or something this review executed. Same rule Step 5c applies to Polygraph sessions, and for the same reason.
-- **Carry the problem, not the verdict.** The bug report and its reproduction are grounding, and every agent may have them. A maintainer's comment concluding _"the right fix is X"_ is a rationale, and it belongs with the Polygraph session in Step 5c — handing it to `alternative-approach` up front is what destroys that agent's independence.
+- **Internal content never reaches `$REVIEW_BODY`.** `nrwl/nx` is public and tickets routinely carry customer names, embargoed detail, and internal planning. The ticket informs _what you check_; anything in the posted draft must stand on public evidence — the diff, the PR body, a linked GitHub issue, the repo's docs, or something this review executed.
+- **Carry the problem, not the verdict.** The bug report and its reproduction are grounding, and every agent may have them. A maintainer's comment concluding _"the right fix is X"_ is a rationale. Keep it out of the charter and every dispatch prompt — handing it to `alternative-approach` is what destroys that agent's independence.
 
 ## Step 3: Check the PR out inside the sandbox
 
@@ -139,13 +139,9 @@ Start a long-lived, locked-down sandbox and check the PR out **inside it** — t
 # in the sandbox and its result attributed to this review.
 # NOTE: /tmp/pr-<NUMBER>.json is deliberately NOT cleared here — Step 2 wrote it
 # one step ago and Step 8 still needs it for the draft frontmatter.
-# /tmp/pr-<NUMBER>.session.json IS cleared: Step 5c writes it later in this run, so
-# anything present now is a previous run's session record for this PR — and a stale
-# one would be read as this run's, downgrading findings against an outdated record.
 rm -f /tmp/pr-<NUMBER>.diff /tmp/pr-<NUMBER>.diff.tmp /tmp/pr-<NUMBER>.files \
       /tmp/pr-<NUMBER>.review-charter.md /tmp/pr-<NUMBER>.review-context.md \
-      /tmp/pr-<NUMBER>-incremental.diff /tmp/pr-<NUMBER>.evidence /tmp/repro-<NUMBER>.cmd \
-      /tmp/pr-<NUMBER>.session.json
+      /tmp/pr-<NUMBER>-incremental.diff /tmp/pr-<NUMBER>.evidence /tmp/repro-<NUMBER>.cmd
 
 # One call: starts a locked-down sandbox (caps dropped, no privilege escalation,
 # bounded memory/cpu/pids, correct isolation runtime — chosen by the CLI, which
@@ -649,8 +645,7 @@ Add an `## Established measurements` section (see the Step 5 template). Frame ev
 That phrasing is load-bearing. "Here is the answer" makes agents incurious; "here is my
 measurement, break it if you can" keeps the adversarial value at a fraction of the cost. The
 independence that matters — `alternative-approach` arriving uninformed about the _author's reasoning_ — is untouched, because a mechanical measurement
-is not a rationale. Keep giving them the measurement; keep withholding the Polygraph session until
-Step 5c.
+is not a rationale. Keep giving them the measurement; keep withholding the rationale.
 
 **Record what you tested and found clean, not only what you found.** A negative result is as
 suppressive as a positive one and costs an extra line. If your matrix covered a case that looks like
@@ -904,7 +899,7 @@ Substitute the real PR number for **every** `<NUMBER>` in the template. The one 
 
 Also resolve the `<IF …>` / `<OMIT …>` / `<For each …>` placeholders in the template — the toolchain-unavailable branch, the `## Orientation` body, and the `## Established measurements` body. A charter shipped with an unresolved angle-bracket instruction tells every dispatched agent to follow an instruction meant for you.
 
-**Fill in `## Orientation` on every review, and treat it as the cheapest thing in this step.** Unlike Step 4.7, it is not gated on the diff making a claim — every diff has surrounding code, and on a first review that surrounding code is what each agent otherwise spends its opening tool calls reconstructing, arriving at the same answer separately. You are already reading most of it to write the charter and to pick a REVIEW TARGET. The rule that keeps it honest is the one in the template: **call sites and base behavior in, rationale and conclusions out.** A brief that says "`foo()` is called from these five places and previously returned `null` here" orients every dimension without touching what any of them is supposed to judge; a brief that says "the author chose X because Y" is the Polygraph session arriving early, and Step 5c exists precisely to keep that until last.
+**Fill in `## Orientation` on every review, and treat it as the cheapest thing in this step.** Unlike Step 4.7, it is not gated on the diff making a claim — every diff has surrounding code, and on a first review that surrounding code is what each agent otherwise spends its opening tool calls reconstructing, arriving at the same answer separately. You are already reading most of it to write the charter and to pick a REVIEW TARGET. The rule that keeps it honest is the one in the template: **call sites and base behavior in, rationale and conclusions out.** A brief that says "`foo()` is called from these five places and previously returned `null` here" orients every dimension without touching what any of them is supposed to judge; a brief that says "the author chose X because Y" hands every agent the author's rationale, which is what costs `alternative-approach` its independence.
 
 **`<EVIDENCE_FILE>` is the one token that stays literal in the charter.** It differs per agent (the reproduce-verifier keeps the full diff while the others may get the incremental one), so the charter deliberately defers it — "named in your dispatch prompt" — and each _dispatch prompt_ resolves it to a real path. Substituting a single path into the charter would silently point some agents at a file they were never given.
 
@@ -1361,68 +1356,6 @@ If this is the first review (no triage file existed), skip this step entirely �
 
 The reconciled (or fresh) text becomes `$REVIEW_BODY`.
 
-## Step 5c: Verify findings against the Polygraph session (optional, read-only)
-
-Most `nrwl/nx` work is driven from a Polygraph session whose description is the author's own running record — stated goal, what they tried, the caveats they wrote down, what they deliberately deferred. That record is not in the diff and cannot be inferred from it.
-
-**Its only job here is to verify findings that already exist.** Every finding is complete before this step runs. The session never generates a finding, never redirects the review, and never reaches the agents.
-
-**Run it only if the review has a finding whose correctness turns on _why_ the author did something.** Concretely: a finding that hinges on whether a behavior was intentional, whether an apparent omission was scoped out, or whether an alternative was already considered and rejected. If every surviving finding is a plain defect — a null deref is a null deref regardless of motivation — skip this step. Skip it too when the PR body and linked issue already explain the why. **No finding of that shape ⇒ do not open the session.**
-
-### Why after, never before
-
-The `alternative-approach` reviewer is valuable precisely because it arrives uninformed. Reading the author's rationale first would bias its independent design critique, so the record stays sealed until there is nothing left for it to bias.
-
-It is the exam-marking order: sit the paper, then open the answer key. Opening it first tells you nothing about what the candidate knew.
-
-### Lookup
-
-```bash
-PRURL="https://github.com/nrwl/nx/pull/<NUMBER>"
-polygraph whoami --json >/dev/null 2>&1 || echo "POLYGRAPH_UNAVAILABLE"
-for sid in $(polygraph session search --query "<NUMBER>" --limit 10 --json 2>/dev/null | jq -r '.[]?.sessionId'); do
-  polygraph session show "$sid" --json 2>/dev/null | jq -c --arg u "$PRURL" '
-    select(any(.pullRequests[]?; .url == $u))
-    | {sessionId, title, author: .author.name, status,
-       prs: [.pullRequests[] | {url, branch, baseBranch, status}],
-       refs: [.linkedReferences[]? | {type, url}],
-       description}'
-done | jq -s 'if length == 0 then "NO_SESSION" else . end' > /tmp/pr-<NUMBER>.session.json
-```
-
-**Match on the PR URL, never on the search ranking.** Free-text search is fuzzy — querying a PR number routinely returns the right session third, behind sessions that merely mention it. `select(any(.pullRequests[]?; .url == $u))` is what makes the result trustworthy; the search is only a candidate generator. Filtering in `jq` also keeps every non-matching session out of context.
-
-**Expect zero, one, or several.** A PR can belong to more than one session (a build session and a later review-fixup session). Read all matches as one combined record.
-
-**Fails open, silently.** `POLYGRAPH_UNAVAILABLE` (no CLI, not logged in — headless and cron runs often have neither) or `NO_SESSION` means `$REVIEW_BODY` stands exactly as Step 5b left it. Never block, never warn in the draft, never treat a missing session as a finding.
-
-**Read-only — never resume, never write.** `session search` and `session show` only. Not `session resume`, `session review`, `session update`, `session logs`, or any `agent` subcommand, and never post back. The skill observes the record; it does not join the work. (`allowed-tools` grants only those two read subcommands, so this holds even if a future edit forgets it.)
-
-### What it can do to a finding
-
-Take each finding that motivated opening the session and check it against the record. Only three outcomes are permitted:
-
-1. **Downgrade.** The session shows the behavior was deliberate, or the "omission" was explicitly deferred or split into a sibling PR. Reduce it to a one-line advisory note, or move it under `### Maintainer calls`. This is the most common outcome and the main reason the step exists.
-2. **Convert to a question.** The session's stated understanding and the observed behavior do not line up. Two shapes recur: a remedy the session records as working which this review executed and found does not; and a cost used to justify a decision that turns out to be mis-stated — cheaper, dearer, or structurally impossible rather than merely awkward. A deferred decision resting on a wrong cost is worth reopening.
-3. **Leave it exactly as it is.** The default. Where the session's reasoning matches what the agents found, that is confirmation for you, not content for the draft — do not add a line congratulating it.
-
-**It can never promote or add a finding.** A concern that only becomes visible once you have read the session is out of scope for this review; the agents did not find it, and this step has no license to introduce it. And **only the diff can close a finding** — "Current progress" claiming something is fixed is never evidence that it is. The description is hand-updated and trails the branch; observed in practice describing a PR as being at `bc754648d3` when the head was two commits further on. Verify in the checkout or leave the finding standing.
-
-### Questions go in `### Questions for the author` — sourced publicly
-
-Emit at most 4 bullets. Omit the section when nothing is genuinely unresolved — a question you already know the answer to is a finding and belongs in the finding sections. If a discrepancy is a defect on public evidence alone, keep it as Critical/Important **and** ask the question.
-
-`nrwl/nx` is public, and session descriptions routinely carry embargoed material — unreleased vulnerability detail, customer names, internal ticket context, other repos' plans.
-
-> **Session content MUST NOT appear in `$REVIEW_BODY`** — not quoted, not paraphrased, not attributed, not alluded to ("as discussed internally…", "your notes say…"). It decides _which_ question is worth asking. The question itself must then stand on **public evidence only**: the diff, the PR body, the linked issue, the repo's docs, or something this review actually executed.
-
-- ✅ "`packages/nx/…/tmp-dir.ts:74`'s docstring says `mkdir -m 1777 /tmp/.nx` restores sharing. Running it, a second user is still refused one level down at `sockets/` — should all three roots be pre-created, or is the docstring the thing to fix?"
-- ❌ "Your session records `mkdir -m 1777 /tmp/.nx` as the admin remedy, but…"
-
-The first is a review comment. The second leaks internal context onto a public PR and tells the author nothing they did not write themselves. When a question cannot be de-identified, drop it from the body and record it in the triage file's `## Author follow-ups (not for the PR)` section — that file stays host-side.
-
-The adjusted text becomes the final `$REVIEW_BODY`.
-
 ## Step 6: Format for GitHub
 
 `$REVIEW_BODY` is posted as-is — no header, footer, or tool attribution. It should read like a review a maintainer wrote. The review metadata (commit, date, attempt) lives in the triage file's frontmatter, not in the posted body.
@@ -1430,6 +1363,8 @@ The adjusted text becomes the final `$REVIEW_BODY`.
 **Write to the author as a collaborator, not a gatekeeper.** The shared goal is merging this PR without letting bad code in, and the body should read that way: every Critical/Important finding keeps its `FIX:` line so the author sees the path to merge next to the defect, and the summary frames what stands between the PR and merge rather than delivering a verdict. Rigor is untouched — collaboration is the framing of the findings, never a reason to soften or drop one.
 
 **Section order.** Grounding first, then what blocks, then what doesn't: `### Close-without-merge check`, `### Reproduction verification`, `### Approach analysis`, `### Security review`, `### Critical`, `### Important`, `### Maintainer calls`, `### Questions for the author`, `### Persona check`, `### Suggestions`, `### Pre-existing`, `### Strengths`. `### Pre-existing` sits below everything actionable on this PR and carries a one-line preamble saying it is follow-up material that does not affect the verdict — otherwise a reader skimming headers counts it against the author.
+
+**Questions for the author.** Emit at most 4 bullets, and omit the section when nothing is genuinely unresolved — a question you already know the answer to is a finding and belongs in the finding sections. If a discrepancy is a defect on public evidence alone, keep it as Critical/Important **and** ask the question. Each question must stand on public evidence: the diff, the PR body, the linked issue, the repo's docs, or something this review executed. When one cannot, drop it from the body and record it in the triage file's `## Author follow-ups (not for the PR)` section — that file stays host-side.
 
 ## Step 7: Determine verdict
 
@@ -1511,8 +1446,8 @@ HEAD: `<HEAD_SHA_SHORT>` · base: `<BASE_REF>`
 
 ## Author follow-ups (not for the PR)
 
-(omit unless Step 5c matched a session and produced a question that could not be
-de-identified — this file is host-side, so embargoed context may be named here, and
+(omit unless a question for the author could not be stated from public evidence
+alone — this file is host-side, so embargoed context may be named here, and
 must not be copied into the posted body)
 
 ## Grill

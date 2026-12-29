@@ -6,7 +6,7 @@ import {
   type Tree,
 } from '@nx/devkit';
 import { nxVersion } from '../../utils/versions';
-import { getInstalledAngularVersionInfo, versions } from './version-utils';
+import { versions } from './version-utils';
 
 export type AddJestOptions = {
   name: string;
@@ -26,12 +26,6 @@ export async function addJest(
     const devDependencies: Record<string, string> = {
       'jest-preset-angular': pkgVersions.jestPresetAngularVersion,
     };
-    const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
-
-    if (angularMajorVersion < 21) {
-      // force jest v29.7.0
-      devDependencies.jest = '^29.7.0';
-    }
 
     addDependenciesToPackageJson(
       tree,

@@ -4,6 +4,7 @@ import { platform, tmpdir } from 'os';
 import { join } from 'path';
 import type { Mock } from 'vitest';
 import { deserialize as v8_deserialize } from 'v8';
+import { decodeMessagePack, MESSAGE_PACK_MARKER } from '../utils/message-pack';
 import {
   connectToDaemonSocket,
   getForkedProcessOsSocketPath,
@@ -263,14 +264,57 @@ describe('serialize', () => {
     expect(serialize({ a: 1 }).toString('utf8')).toBe('{"a":1}');
   });
 
-  it('uses v8 when the v8 serializer is enabled', () => {
-    vi.stubEnv('NX_USE_V8_SERIALIZER', 'true');
+  it('uses v8 when the binary serializer is enabled', () => {
+    vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
 
     expect(v8_deserialize(serialize({ a: 1 }))).toEqual({ a: 1 });
   });
 
   it('falls back to v8 when JSON cannot represent the data', () => {
     expect(v8_deserialize(serialize({ value: 1n }))).toEqual({ value: 1n });
+  });
+
+  describe('under NX_NATIVE_EXPERIMENT', () => {
+    beforeEach(() => {
+      vi.stubEnv('NX_NATIVE_EXPERIMENT', 'true');
+    });
+
+    it('uses MessagePack when the binary serializer is enabled', () => {
+      vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
+
+      const payload = serialize({ a: 1 });
+      expect(payload[0]).toBe(MESSAGE_PACK_MARKER);
+      expect(decodeMessagePack(payload)).toEqual({ a: 1 });
+    });
+
+    it('falls back to MessagePack when JSON cannot represent the data', () => {
+      const payload = serialize({ value: 1n });
+      expect(payload[0]).toBe(MESSAGE_PACK_MARKER);
+      expect(decodeMessagePack(payload)).toEqual({ value: 1n });
+    });
+
+    it('writes an unpaired surrogate as U+FFFD rather than fall back to JSON', () => {
+      vi.stubEnv('NX_USE_BINARY_SERIALIZER', 'true');
+
+      const payload = serialize({ value: 1n, path: 'a\uD800b' });
+
+      expect(payload[0]).toBe(MESSAGE_PACK_MARKER);
+      expect(decodeMessagePack(payload)).toEqual({
+        value: 1n,
+        path: 'a\uFFFDb',
+      });
+    });
+
+    it('does not fall back to JSON, which a MessagePack client cannot read', () => {
+      let deep: unknown = 'leaf';
+      for (let i = 0; i < 600; i++) {
+        deep = [deep];
+      }
+
+      expect(() => serializeWithFallback(deep, 'msgpack')).toThrow(
+        /could not be serialized using msgpack/
+      );
+    });
   });
 });
 

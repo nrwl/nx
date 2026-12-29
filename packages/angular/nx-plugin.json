@@ -1,0 +1,12 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/angular/plugin",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/angular.json"
+        }
+      }
+    }
+  }
+}

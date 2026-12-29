@@ -2,13 +2,14 @@ import type { Mock } from 'vitest';
 import * as http from 'node:http';
 import type { Server } from 'node:net';
 import type { FileData } from '../../config/project-graph';
-import { expandFilesInput, HashPlanner } from '../../native';
+import { HashPlanner } from '../../native';
 import {
   createProjectGraphAndSourceMapsAsync,
   createProjectGraphAsync,
 } from '../../project-graph/project-graph';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
 import { allFileData } from '../../utils/all-file-data';
+import { expandFilesInputUsingContext } from '../../utils/workspace-context';
 import {
   getExpandedTaskInputs,
   isSameOriginLocalRequest,
@@ -23,7 +24,10 @@ vi.mock('../../native', async (importOriginal) => ({
   ...(await importOriginal<any>()),
   HashPlanner: vi.fn(),
   transferProjectGraph: vi.fn((g) => g),
-  expandFilesInput: vi.fn((_root: string, globs: string[]) =>
+}));
+vi.mock('../../utils/workspace-context', async () => ({
+  ...(await vi.importActual('../../utils/workspace-context')),
+  expandFilesInputUsingContext: vi.fn(async (_root: string, globs: string[]) =>
     globs.filter((g) => !g.startsWith('!'))
   ),
 }));
@@ -227,7 +231,9 @@ describe('getExpandedTaskInputs', () => {
       'myproj:build'
     );
 
-    expect(expandFilesInput as unknown as Mock).toHaveBeenCalledWith(
+    expect(
+      expandFilesInputUsingContext as unknown as Mock
+    ).toHaveBeenCalledWith(
       expect.any(String),
       ['libs/myproj/generated/a.json', '!libs/myproj/generated/b.json'],
       ['libs/myproj']
@@ -248,7 +254,9 @@ describe('getExpandedTaskInputs', () => {
     const cache = new Map<string, Record<string, string[]>>();
     await getExpandedTaskInputs(makeResponse(), cache, 'myproj:build');
 
-    expect(expandFilesInput as unknown as Mock).toHaveBeenCalledWith(
+    expect(
+      expandFilesInputUsingContext as unknown as Mock
+    ).toHaveBeenCalledWith(
       expect.any(String),
       [
         '{nx,tsconfig.base}.json',
@@ -285,7 +293,9 @@ describe('getExpandedTaskInputs', () => {
 
     await getExpandedTaskInputs(makeResponse(), new Map(), 'myproj:build');
 
-    expect(expandFilesInput as unknown as Mock).toHaveBeenCalledWith(
+    expect(
+      expandFilesInputUsingContext as unknown as Mock
+    ).toHaveBeenCalledWith(
       expect.any(String),
       ['libs/myproj/{a.json', 'libs/myproj/b.json'],
       ['libs/myproj']

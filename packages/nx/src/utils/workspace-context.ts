@@ -6,10 +6,14 @@ import type {
   WorkspaceContext,
   WorkspaceContextOptions,
 } from '../native';
+import { realpathSync } from 'fs';
 import { performance } from 'perf_hooks';
-import { workspaceDataDirectoryForWorkspace } from './cache-directory';
+import {
+  cacheDirectoryForWorkspace,
+  workspaceDataDirectoryForWorkspace,
+} from './cache-directory';
 import { isOnDaemon } from '../daemon/is-on-daemon';
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import { handleImport } from './handle-import';
 
 /** The shapes the native watch calls back with, taken from the binding. A
@@ -31,19 +35,39 @@ let contextGeneration = 0;
 const changeListeners = new Set<WorkspaceChangesListener>();
 const eventListeners = new Set<WatchEventsListener>();
 
-export function setupWorkspaceContext(
+function createWorkspaceContext(
   workspaceRoot: string,
   options?: WorkspaceContextOptions
 ): WorkspaceContext {
   const { WorkspaceContext } =
     require('../native') as typeof import('../native');
-  performance.mark('workspace-context');
-  const cacheDir = workspaceDataDirectoryForWorkspace(workspaceRoot);
+  const workspaceDataDirectory =
+    workspaceDataDirectoryForWorkspace(workspaceRoot);
+  // Not the process-wide `cacheDir`, so a rebuilt context follows a moved cache.
+  const cacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
   // A plugin worker is only asked for files after its host finished walking
   // and wrote the archive, so it loads that rather than walking again.
-  const context = (global as any).NX_PLUGIN_WORKER
-    ? WorkspaceContext.fromArchive(workspaceRoot, cacheDir, options)
-    : new WorkspaceContext(workspaceRoot, cacheDir, options);
+  return (global as any).NX_PLUGIN_WORKER
+    ? WorkspaceContext.fromArchive(
+        workspaceRoot,
+        workspaceDataDirectory,
+        cacheDirectory,
+        options
+      )
+    : new WorkspaceContext(
+        workspaceRoot,
+        workspaceDataDirectory,
+        cacheDirectory,
+        options
+      );
+}
+
+export function setupWorkspaceContext(
+  workspaceRoot: string,
+  options?: WorkspaceContextOptions
+): WorkspaceContext {
+  performance.mark('workspace-context');
+  const context = createWorkspaceContext(workspaceRoot, options);
   workspaceContext = context;
   contextOptions = options;
   contextRoot = workspaceRoot;
@@ -325,6 +349,48 @@ export async function getFilesInDirectoryUsingContext(
     return context.getFilesInDirectory(dir);
   }
   return daemonClient.getFilesInDirectory(dir);
+}
+
+/** The files an `includeIgnored` fileset group matches on disk, skipping
+ * the directories the context's index skips. */
+export async function expandFilesInputUsingContext(
+  workspaceRoot: string,
+  globs: string[],
+  projectRoots: string[]
+): Promise<string[]> {
+  if (isOnDaemon() || !daemonClient.enabled()) {
+    const context = await ensureFilesReady(workspaceRoot);
+    return context.expandFilesInput(globs, projectRoots);
+  }
+  return daemonClient.expandFilesInput(globs, projectRoots);
+}
+
+/**
+ * `expandFilesInputUsingContext` in this process, without the daemon, for
+ * callers that need the files synchronously. A root other than the shared
+ * context's, such as its realpath, gets a one-off context rather than
+ * replacing the shared one.
+ */
+export function expandFilesInputUsingContextSync(
+  workspaceRoot: string,
+  globs: string[],
+  projectRoots?: string[]
+): string[] {
+  const context =
+    workspaceContext &&
+    isSamePath(workspaceContext.workspaceRoot, workspaceRoot)
+      ? workspaceContext
+      : createWorkspaceContext(workspaceRoot);
+  return context.expandFilesInput(globs, projectRoots);
+}
+
+function isSamePath(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
 }
 
 export function updateProjectFiles(

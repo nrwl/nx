@@ -4,7 +4,11 @@ import { findMatchingProjects } from '../../../utils/find-matching-projects';
 import { findAllProjectNodeDependencies } from '../../../utils/project-graph-utils';
 import { PromisedBasedQueue } from '../../../utils/promised-based-queue';
 import { serverLogger } from '../../logger';
-import { sendEmitLogMessageToSocket } from '../client-socket-context';
+import type { FileWatcherConfig } from '../../message-types/messages';
+import {
+  clientFormat,
+  sendEmitLogMessageToSocket,
+} from '../client-socket-context';
 import { currentProjectGraph } from '../project-graph-incremental-recomputation';
 import { handleResult } from '../server';
 import type { ChangedFile } from './changed-projects';
@@ -17,17 +21,9 @@ import {
 
 const queue = new PromisedBasedQueue();
 
-export interface RegisteredFileWatcherConfig {
-  watchProjects: string[] | 'all';
-  includeGlobalWorkspaceFiles: boolean;
-  includeDependencies: boolean;
-  includeFiles?: string[];
-  excludeFiles?: string[];
-}
-
 interface RegisteredFileWatcherSocket {
   socket: Socket;
-  config: RegisteredFileWatcherConfig;
+  config: FileWatcherConfig;
   // Include/exclude patterns are invariant for the life of the subscription, so
   // they are compiled once here rather than on every file-change batch.
   includeMatchers: Minimatch[];
@@ -47,7 +43,7 @@ export let registeredFileWatcherSockets: RegisteredFileWatcherSocket[] = [];
  */
 export function registerFileWatcherSocket(watcher: {
   socket: Socket;
-  config: RegisteredFileWatcherConfig;
+  config: FileWatcherConfig;
 }) {
   registeredFileWatcherSockets.push({
     socket: watcher.socket,
@@ -92,9 +88,9 @@ export function notifyFileWatcherSocketsOfError(error: Error) {
           () =>
             Promise.resolve({
               description: 'File watch error',
-              response: JSON.stringify({ watcherError: error.message }),
+              response: { watcherError: error.message },
             }),
-          'json'
+          clientFormat(socket)
         )
       )
     );
@@ -195,12 +191,9 @@ export function notifyFileWatcherSockets(
             () =>
               Promise.resolve({
                 description: 'File watch changed',
-                response: JSON.stringify({
-                  changedProjects,
-                  changedFiles,
-                }),
+                response: { changedProjects, changedFiles },
               }),
-            'json'
+            clientFormat(socket)
           );
         }
 

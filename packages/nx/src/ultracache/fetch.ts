@@ -19,6 +19,7 @@ export interface ReadUltracacheConfiguration {
   commit: string;
   inputs: readonly string[];
   outputs: readonly string[];
+  includeUnstableFiles?: boolean;
 }
 
 export interface ReadUltracacheConfigurationsResult {

@@ -32,9 +32,10 @@ Enabling **Bring Your Own API Key** requires an installation admin (a user with 
 3. Enable the **AI Features** toggle and accept the AI terms.
 4. Enable the **Bring Your Own API Key** toggle.
 
-Supply the key in one of two ways:
+Set your provider credentials, such as `ANTHROPIC_API_KEY`, in the CI environment where `fix-ci` runs.
+Self-healing fixes run only if the credentials are set there.
 
-- Configure the provider and API key on the organization's AI provider settings page. The key is stored encrypted.
-- Leave the UI unset and provide `ANTHROPIC_API_KEY` in the CI runner environment.
+You can also store credentials on the organization's AI provider settings page.
+Nx Cloud encrypts them, uses them only for checks on its own servers, and never sends them to CI.
 
 For provider setup, model tiers, and verification, see [Bring your own AI API key](/docs/kb/bring-your-own-ai-api-key).

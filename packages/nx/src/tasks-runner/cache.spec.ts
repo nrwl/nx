@@ -20,6 +20,8 @@ const { cachedOutputs, nativeCache } = vi.hoisted(() => {
     get: vi.fn(),
     getBatch: vi.fn(),
     put: vi.fn().mockReturnValue(cachedOutputs),
+    pin: vi.fn(),
+    unpin: vi.fn(),
     applyRemoteCacheResults: vi.fn(),
   };
   return { cachedOutputs, nativeCache };
@@ -33,9 +35,6 @@ vi.mock('../native', async (importOriginal) => ({
 }));
 vi.mock('../utils/db-connection', () => ({ getDbConnection: () => 'db' }));
 vi.mock('../config/nx-json', () => ({ readNxJson: () => ({}) }));
-vi.mock('./task-io-service', () => ({
-  getTaskIOService: () => ({ notifyTaskOutputs: vi.fn() }),
-}));
 vi.mock('../utils/output', () => ({
   output: { warn: vi.fn(), error: vi.fn(), note: vi.fn() },
 }));
@@ -148,10 +147,52 @@ describe('remote cache failures', () => {
 
     expect(nativeCache.put).toHaveBeenCalledTimes(1);
   });
+
+  it('should keep the entry pinned from the local write until the upload ends', async () => {
+    const calls: string[] = [];
+    nativeCache.pin.mockImplementation(() => calls.push('pin'));
+    nativeCache.unpin.mockImplementation(() => calls.push('unpin'));
+    nativeCache.put.mockImplementation(() => {
+      calls.push('put');
+      return cachedOutputs;
+    });
+    const store = vi.fn(async () => {
+      calls.push('store');
+    });
+    const cache = cacheWithRemote({ retrieve: vi.fn(), store });
+
+    await cache.put(task, 'output', [], 0);
+
+    expect(calls).toEqual(['pin', 'put', 'store', 'unpin']);
+    const [[hashes, holder]] = nativeCache.pin.mock.calls;
+    expect(hashes).toEqual(['hash1']);
+    expect(nativeCache.unpin).toHaveBeenCalledWith(['hash1'], holder);
+  });
+
+  it('should unpin the entry when the local write fails', async () => {
+    nativeCache.put.mockImplementation(() => {
+      throw fatalError('disk full');
+    });
+    const cache = cacheWithRemote({ retrieve: vi.fn(), store: vi.fn() });
+
+    await expect(cache.put(task, 'output', [], 0)).rejects.toThrow();
+
+    expect(nativeCache.unpin).toHaveBeenCalledWith(
+      ['hash1'],
+      expect.any(String)
+    );
+  });
 });
 
 describe('cache', () => {
   describe('parseMaxCacheSize', () => {
+    it('should read other values as their string', () => {
+      expect(parseMaxCacheSize(['10KB'] as any)).toEqual(10 * 1024);
+      expect(() => parseMaxCacheSize(true as any)).toThrow(
+        'Invalid max cache size specified in nx.json: true.'
+      );
+    });
+
     it('should support numerical byte values', () => {
       expect(parseMaxCacheSize('0')).toEqual(0);
       expect(parseMaxCacheSize(0)).toEqual(0);

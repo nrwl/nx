@@ -11,7 +11,7 @@ const POWERPACK_CONFORMANCE = '@nx/powerpack-conformance';
 const CONFORMANCE = '@nx/conformance';
 const OWNERS = '@nx/owners';
 const BUNDLE_RULES_EXECUTOR = '@nx/conformance:bundle-rules';
-const ESBUILD_VERSION = '^0.25.0';
+const ESBUILD_VERSION = '^0.27.0';
 
 const DEPENDENCY_FIELDS = [
   'dependencies',

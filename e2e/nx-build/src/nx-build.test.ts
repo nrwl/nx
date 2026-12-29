@@ -185,12 +185,7 @@ describe('Nx Build Verification', () => {
       // Update nx package versions in root and workspace-plugin to match
       // what's published in the local registry so pnpm resolves from verdaccio
       const publishedVersion = getPublishedVersion();
-      const excludedPackages = [
-        '@nx/conformance',
-        '@nx/key',
-        '@nx/powerpack-license',
-        '@nx/graph',
-      ];
+      const excludedPackages = ['@nx/conformance', '@nx/graph'];
       for (const pkgJsonPath of [
         join(repoDir, 'package.json'),
         join(repoDir, 'tools/workspace-plugin/package.json'),

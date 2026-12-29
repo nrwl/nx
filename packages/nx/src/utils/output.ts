@@ -229,8 +229,10 @@ class CLIOutput {
    * adding to it is that you are writing to stdout during a run without going
    * through {@link writeToStream}, {@link writeTaskOutputChunk} or
    * {@link noteExternalWrite}.
+   *
+   * @internal
    */
-  private atLineStart = true;
+  atLineStart = true;
 
   private writeToStream(str: string, stream: WriteStream = process.stdout) {
     // stdout and stderr share one cursor wherever this matters — a CI log, a
@@ -291,8 +293,18 @@ class CLIOutput {
         : chunk[chunk.length - 1] === 0x0a;
   }
 
+  /**
+   * Set while the native orchestrator writes the terminal: it alone knows
+   * where the cursor is.
+   *
+   * @internal
+   */
+  lineStartDelegate: (() => void) | undefined;
+
   private ensureLineStart() {
-    if (!this.atLineStart) {
+    if (this.lineStartDelegate) {
+      this.lineStartDelegate();
+    } else if (!this.atLineStart) {
       this.addNewline();
     }
   }

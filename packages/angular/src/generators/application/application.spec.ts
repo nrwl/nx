@@ -13,7 +13,6 @@ import {
 } from '@nx/devkit';
 import { withPnpm } from '@nx/devkit/internal-testing-utils';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import { backwardCompatibleVersions } from '../../utils/backward-compatible-versions';
 import { E2eTestRunner, UnitTestRunner } from '../../utils/test-runners';
 import { angularDevkitVersion, angularVersion } from '../../utils/versions';
 import { generateTestApplication } from '../utils/testing';
@@ -1580,256 +1579,89 @@ describe('app', () => {
     });
   });
 
-  describe('angular compat support', () => {
-    beforeEach(() => {
-      appTree = createTreeWithEmptyWorkspace();
-      updateJson(appTree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.0.0',
-        },
-      }));
-    });
-
-    it('should add "extract-i18n" target for Angular v20 (removed in v21+)', async () => {
-      updateJson(appTree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.0.0',
-        },
-      }));
-
-      await generateApp(appTree, 'my-app', { bundler: 'esbuild' });
-
-      const project = readProjectConfiguration(appTree, 'my-app');
-      expect(project.targets?.['extract-i18n']).toBeDefined();
-      expect(project.targets?.['extract-i18n'].executor).toBe(
-        '@angular/build:extract-i18n'
-      );
-    });
-
-    it('should set "typeCheckHostBindings" to true when strict is enabled for Angular v20 only', async () => {
-      updateJson(appTree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.0.0',
-        },
-      }));
-
-      await generateApp(appTree, 'my-app', { strict: true });
-
-      const appTsConfig = readJson(appTree, 'my-app/tsconfig.json');
-      expect(appTsConfig.angularCompilerOptions).toMatchInlineSnapshot(`
-        {
-          "enableI18nLegacyMessageIdFormat": false,
-          "strictInjectionParameters": true,
-          "strictInputAccessModifiers": true,
-          "strictTemplates": true,
-          "typeCheckHostBindings": true,
-        }
-      `);
-    });
-
-    it('should setup zone.js correctly by default for a standalone application in versions lower than v21', async () => {
-      updateJson(appTree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.3.0',
-        },
-      }));
-
+  describe('vitest-analog', () => {
+    it('should generate vite.config.mts', async () => {
       await generateApp(appTree, 'my-app', {
-        standalone: true,
-        skipFormat: true,
+        skipFormat: false,
+        unitTestRunner: UnitTestRunner.VitestAnalog,
       });
 
-      const project = readProjectConfiguration(appTree, 'my-app');
-      expect(project.targets?.build.options.polyfills).toStrictEqual([
-        'zone.js',
-      ]);
-      expect(appTree.read('my-app/src/app/app.config.ts', 'utf-8'))
-        .toMatchInlineSnapshot(`
-        "import { ApplicationConfig, provideBrowserGlobalErrorListeners, provideZoneChangeDetection } from '@angular/core';
-        import { provideRouter } from '@angular/router';
-        import { appRoutes } from './app.routes';
-
-        export const appConfig: ApplicationConfig = {
-          providers: [
-            provideBrowserGlobalErrorListeners(),
-            provideZoneChangeDetection({ eventCoalescing: true }),
-            provideRouter(appRoutes)
-          ]
-        };
-        "
-      `);
+      expect(appTree.read('my-app/vite.config.mts', 'utf-8')).toMatchSnapshot();
     });
 
-    it('should setup zone.js correctly by default for a non-standalone application in versions lower than v21', async () => {
-      updateJson(appTree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.3.0',
-        },
-      }));
+    it('should generate src/test-setup.ts', async () => {
+      await generateApp(appTree, 'my-app', {
+        unitTestRunner: UnitTestRunner.VitestAnalog,
+      });
 
-      await generateApp(appTree, 'my-app', { skipFormat: true });
-
-      const project = readProjectConfiguration(appTree, 'my-app');
-      expect(project.targets?.build.options.polyfills).toStrictEqual([
-        'zone.js',
-      ]);
-      expect(appTree.read('my-app/src/main.ts', 'utf-8'))
-        .toMatchInlineSnapshot(`
-        "import { platformBrowser } from '@angular/platform-browser';
-        import { AppModule } from './app/app-module';
-
-        platformBrowser()
-          .bootstrapModule(AppModule, { ngZoneEventCoalescing: true })
-          .catch((err) => console.error(err));
-        "
-      `);
+      expect(
+        appTree.read('my-app/src/test-setup.ts', 'utf-8')
+      ).toMatchSnapshot();
     });
 
-    it('should install vitest v3 when using vitest-analog with Angular v20', async () => {
-      updateJson(appTree, 'package.json', (json) => ({
-        ...json,
-        dependencies: {
-          ...json.dependencies,
-          '@angular/core': '~20.3.0',
-        },
-      }));
+    it('should exclude src/test-setup.ts in tsconfig.app.json', async () => {
+      await generateApp(appTree, 'my-app', {
+        unitTestRunner: UnitTestRunner.VitestAnalog,
+      });
 
+      const tsConfig = readJson(appTree, 'my-app/tsconfig.app.json');
+      expect(tsConfig.exclude).toContain('src/test-setup.ts');
+    });
+
+    it('should add tsconfig.spec.json', async () => {
+      await generateApp(appTree, 'my-app', {
+        unitTestRunner: UnitTestRunner.VitestAnalog,
+      });
+
+      expect(
+        appTree.read('my-app/tsconfig.spec.json', 'utf-8')
+      ).toMatchSnapshot();
+    });
+
+    it('should add a reference to tsconfig.spec.json in tsconfig.json', async () => {
+      await generateApp(appTree, 'my-app', {
+        unitTestRunner: UnitTestRunner.VitestAnalog,
+      });
+
+      const { references } = readJson(appTree, 'my-app/tsconfig.json');
+      expect(references).toContainEqual({
+        path: './tsconfig.spec.json',
+      });
+    });
+
+    it('should add @nx/vitest dependency', async () => {
       await generateApp(appTree, 'my-app', {
         unitTestRunner: UnitTestRunner.VitestAnalog,
       });
 
       const { devDependencies } = readJson(appTree, 'package.json');
-      expect(devDependencies['vitest']).toBe(
-        backwardCompatibleVersions[20].vitestVersion
-      );
-      expect(devDependencies['jsdom']).toBe(
-        backwardCompatibleVersions[20].jsdomVersion
-      );
+      expect(devDependencies['@nx/vitest']).toBeDefined();
     });
 
-    describe('vitest-analog & angular < 21', () => {
-      beforeEach(() => {
-        updateJson(appTree, 'package.json', (json) => ({
-          ...json,
-          dependencies: {
-            ...json.dependencies,
-            '@angular/core': '~20.3.0',
-          },
-        }));
+    it('should add vitest-angular', async () => {
+      await generateApp(appTree, 'my-app', {
+        unitTestRunner: UnitTestRunner.VitestAnalog,
       });
 
-      it('should generate vite.config.mts', async () => {
-        await generateApp(appTree, 'my-app', {
-          skipFormat: false,
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
+      const { devDependencies } = readJson(appTree, 'package.json');
+      expect(devDependencies['@analogjs/vite-plugin-angular']).toBeDefined();
+      expect(devDependencies['@analogjs/vitest-angular']).toBeDefined();
+    });
 
-        expect(
-          appTree.read('my-app/vite.config.mts', 'utf-8')
-        ).toMatchSnapshot();
+    it('should not override build configuration when using vitest-analog as a test runner', async () => {
+      await generateApp(appTree, 'my-app', {
+        unitTestRunner: UnitTestRunner.VitestAnalog,
       });
+      const { targets } = readProjectConfiguration(appTree, 'my-app');
+      expect(targets?.build.executor).toBe('@angular/build:application');
+    });
 
-      it('should generate src/test-setup.ts', async () => {
-        await generateApp(appTree, 'my-app', {
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-
-        expect(
-          appTree.read('my-app/src/test-setup.ts', 'utf-8')
-        ).toMatchSnapshot();
+    it('should not override serve configuration when using vitest-analog as a test runner', async () => {
+      await generateApp(appTree, 'my-app', {
+        unitTestRunner: UnitTestRunner.VitestAnalog,
       });
-
-      it('should exclude src/test-setup.ts in tsconfig.app.json', async () => {
-        await generateApp(appTree, 'my-app', {
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-
-        const tsConfig = readJson(appTree, 'my-app/tsconfig.app.json');
-        expect(tsConfig.exclude).toContain('src/test-setup.ts');
-      });
-
-      it('should add tsconfig.spec.json', async () => {
-        await generateApp(appTree, 'my-app', {
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-
-        expect(
-          appTree.read('my-app/tsconfig.spec.json', 'utf-8')
-        ).toMatchSnapshot();
-      });
-
-      it('should add a reference to tsconfig.spec.json in tsconfig.json', async () => {
-        await generateApp(appTree, 'my-app', {
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-
-        const { references } = readJson(appTree, 'my-app/tsconfig.json');
-        expect(references).toContainEqual({
-          path: './tsconfig.spec.json',
-        });
-      });
-
-      it('should add @nx/vitest dependency', async () => {
-        await generateApp(appTree, 'my-app', {
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-
-        const { devDependencies } = readJson(appTree, 'package.json');
-        expect(devDependencies['@nx/vitest']).toBeDefined();
-      });
-
-      it('should add vitest-angular', async () => {
-        await generateApp(appTree, 'my-app', {
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-
-        const { devDependencies } = readJson(appTree, 'package.json');
-        expect(devDependencies['@analogjs/vite-plugin-angular']).toBeDefined();
-        expect(devDependencies['@analogjs/vitest-angular']).toBeDefined();
-      });
-
-      it('should not override build configuration when using vitest-analog as a test runner', async () => {
-        await generateApp(appTree, 'my-app', {
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-        const { targets } = readProjectConfiguration(appTree, 'my-app');
-        expect(targets?.build.executor).toBe('@angular/build:application');
-      });
-
-      it('should not override serve configuration when using vitest-analog as a test runner', async () => {
-        await generateApp(appTree, 'my-app', {
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-        const { targets } = readProjectConfiguration(appTree, 'my-app');
-        expect(targets?.serve.executor).toBe('@angular/build:dev-server');
-      });
-
-      it('should use crystal vitest when --bundler=rspack', async () => {
-        await generateApp(appTree, 'app1', {
-          bundler: 'rspack',
-          unitTestRunner: UnitTestRunner.VitestAnalog,
-        });
-
-        expect(readTargets(appTree, 'app1').test).not.toBeDefined();
-
-        const nxJson = readNxJson(appTree);
-        const vitestPlugin = nxJson?.plugins?.find(
-          (p) =>
-            (typeof p === 'string' && p === '@nx/vitest') ||
-            (typeof p !== 'string' && p.plugin === '@nx/vitest')
-        );
-        expect(vitestPlugin).toBeDefined();
-      });
+      const { targets } = readProjectConfiguration(appTree, 'my-app');
+      expect(targets?.serve.executor).toBe('@angular/build:dev-server');
     });
   });
 });

@@ -8,11 +8,11 @@ import {
   writeMessage,
 } from '../../utils/consume-messages-from-socket';
 import { serialize } from '../socket-utils';
-import { DaemonClient } from './client';
+import { TsDaemonClient } from './ts-client';
 
 describe('file watcher registration readiness', () => {
   let server: Server;
-  let client: DaemonClient;
+  let client: TsDaemonClient;
   let socketDir: string;
   let sockets: Set<Socket>;
   let registrations: { socket: Socket; registrationId: string }[];
@@ -39,7 +39,7 @@ describe('file watcher registration readiness', () => {
       );
     });
     await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-    client = new DaemonClient();
+    client = new TsDaemonClient();
     vi.spyOn(client, 'getProjectGraphAndSourceMaps').mockResolvedValue(
       {} as any
     );

@@ -454,12 +454,10 @@ jobs:
           filter: tree:0
 
       - uses: pnpm/action-setup@v6
-        with:
-          version: 9
 
       - run: pnpm dlx nx-cloud start-workers
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: 'pnpm'

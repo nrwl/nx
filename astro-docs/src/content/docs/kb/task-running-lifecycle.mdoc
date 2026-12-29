@@ -70,6 +70,13 @@ function isEnvironmentValid() {
 }
 ```
 
+{% aside type="caution" title="Nx Cloud variables" %}
+In CI, Nx can load [Ultracache](/docs/features/ci-features/remote-cache#ultracache) configurations
+before `preTasksExecution` runs, so that load doesn't see variables the hook sets.
+Set Nx Cloud variables such as `NX_CLOUD_ACCESS_TOKEN` and `NX_CLOUD_USE_ULTRACACHE`
+before you run Nx.
+{% /aside %}
+
 ## Configuring your plugin
 
 Configure your plugin in `nx.json` by adding it to the `plugins` array:

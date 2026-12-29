@@ -1,6 +1,10 @@
 import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { RemoteCacheV2, type RemoteCache } from './default-tasks-runner';
+import {
+  defaultTasksRunner,
+  RemoteCacheV2,
+  type RemoteCache,
+} from './default-tasks-runner';
 
 const { root } = vi.hoisted(() => {
   const { mkdtempSync } = require('fs');
@@ -13,6 +17,56 @@ vi.mock('../utils/cache-directory', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../utils/cache-directory')>()),
   cacheDir: require('path').join(root, 'local-cache'),
 }));
+
+const native = vi.hoisted(() => ({ orchestrator: vi.fn() }));
+vi.mock('./native-task-orchestrator', () => ({
+  nativeOrchestratorEnabled: () => true,
+  NativeTaskOrchestrator: function (this: unknown) {
+    return native.orchestrator();
+  },
+}));
+
+describe('defaultTasksRunner under the native orchestrator', () => {
+  const run = (calls: string[]) =>
+    defaultTasksRunner(
+      [],
+      {
+        parallel: 3,
+        lifeCycle: {
+          startCommand: (total: number, discrete: number) => {
+            calls.push(`start ${total} ${discrete}`);
+          },
+          endCommand: () => {
+            calls.push('end');
+          },
+        },
+      } as any,
+      { taskGraph: { tasks: {}, dependencies: {}, roots: [] } } as any
+    );
+
+  it('starts and ends the command itself when the orchestrator throws first', async () => {
+    native.orchestrator.mockImplementation(() => {
+      throw new Error('no cache directory');
+    });
+    const calls: string[] = [];
+
+    await expect(run(calls)).rejects.toThrow('no cache directory');
+
+    expect(calls).toEqual(['start 3 3', 'end']);
+  });
+
+  it('leaves the command to an orchestrator that started it', async () => {
+    native.orchestrator.mockImplementation(() => ({
+      commandStarted: true,
+      run: () => Promise.reject(new Error('failed after the start')),
+    }));
+    const calls: string[] = [];
+
+    await expect(run(calls)).rejects.toThrow('failed after the start');
+
+    expect(calls).toEqual([]);
+  });
+});
 
 describe('RemoteCacheV2.fromCacheV1', () => {
   const cacheDirectory = join(root, 'remote');

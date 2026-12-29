@@ -44,6 +44,7 @@
     "generators.json",
     "executors.json",
     "migrations.json",
+    "nx-plugin.json",
     "!dist/tsconfig.lib.tsbuildinfo"
   ],
   "scripts": {},
@@ -61,6 +62,7 @@
   },
   "executors": "./executors.json",
   "generators": "./generators.json",
+  "nx-plugins": "./nx-plugin.json",
   "nx-migrations": {
     "migrations": "./migrations.json",
     "supportsOptionalMigrations": true

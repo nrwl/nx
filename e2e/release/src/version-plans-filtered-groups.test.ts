@@ -74,7 +74,7 @@ describe('nx release with version plans and multiple release groups', () => {
 
     await runCommandAsync(`git add .`);
     await runCommandAsync(`git commit -m "chore: initial setup"`);
-  }, 120000);
+  });
 
   afterAll(() => cleanupProject());
 

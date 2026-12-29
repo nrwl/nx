@@ -1,13 +1,22 @@
 import type { Socket } from 'net';
 
 vi.mock('../server', () => ({ handleResult: vi.fn() }));
+vi.mock('./changed-projects', () => ({
+  getProjectsAndGlobalChanges: () => ({
+    projects: { app: [{ path: 'apps/app/main.ts', type: 'update' }] },
+    globalFiles: [],
+  }),
+}));
 vi.mock('../project-graph-incremental-recomputation', () => ({
   currentProjectGraph: undefined,
 }));
 
 import { parseMessage } from '../../../utils/consume-messages-from-socket';
+import { serializeWithFallback } from '../../socket-utils';
+import { recordClientFormat } from '../client-socket-context';
 import { handleResult } from '../server';
 import {
+  notifyFileWatcherSockets,
   notifyFileWatcherSocketsOfError,
   registeredFileWatcherSockets,
   registerFileWatcherSocket,
@@ -66,7 +75,7 @@ describe('notifyFileWatcherSocketsOfError', () => {
     const [, , buildResult] = handleResultMock.mock.calls[0];
     const { response } = await buildResult();
 
-    expect(JSON.parse(response)).toEqual({
+    expect(response).toEqual({
       watcherError: 'inotify_add_watch failed',
     });
   });
@@ -74,18 +83,26 @@ describe('notifyFileWatcherSocketsOfError', () => {
   // The client decides between a change event and a failure by reading
   // `watcherError` off the parsed message, so the payload has to survive
   // parseMessage's JSON-vs-v8 detection with that key intact.
-  it('survives the client-side parse the daemon client actually uses', async () => {
-    registerSocket({} as Socket);
+  it.each(['json', 'msgpack'] as const)(
+    'pushes in the %s format the client wrote, and the client reads it back',
+    async (format) => {
+      const socket = {} as Socket;
+      recordClientFormat(socket, format);
+      registerSocket(socket);
 
-    notifyFileWatcherSocketsOfError(new Error('inotify_add_watch failed'));
-    await flushQueue();
+      notifyFileWatcherSocketsOfError(new Error('inotify_add_watch failed'));
+      await flushQueue();
 
-    const [, , buildResult] = handleResultMock.mock.calls[0];
-    const { response } = await buildResult();
+      const [, , buildResult, mode] = handleResultMock.mock.calls[0];
+      const { response } = await buildResult();
+      const parsed = parseMessage<{ watcherError?: string }>(
+        serializeWithFallback(response, mode)
+      );
 
-    const parsed = parseMessage<{ watcherError?: string }>(response);
-    expect(parsed.watcherError).toEqual('inotify_add_watch failed');
-  });
+      expect(mode).toEqual(format);
+      expect(parsed.watcherError).toEqual('inotify_add_watch failed');
+    }
+  );
 
   it('does nothing when no client is watching', async () => {
     notifyFileWatcherSocketsOfError(new Error('inotify_add_watch failed'));
@@ -93,4 +110,34 @@ describe('notifyFileWatcherSocketsOfError', () => {
 
     expect(handleResultMock).not.toHaveBeenCalled();
   });
+});
+
+describe('notifyFileWatcherSockets', () => {
+  beforeEach(() => {
+    handleResultMock.mockReset();
+    for (const { socket } of [...registeredFileWatcherSockets]) {
+      removeRegisteredFileWatcherSocket(socket);
+    }
+  });
+
+  it.each(['json', 'msgpack'] as const)(
+    'pushes a change in the %s format the client wrote',
+    async (format) => {
+      const socket = {} as Socket;
+      recordClientFormat(socket, format);
+      registerSocket(socket);
+
+      notifyFileWatcherSockets(null, ['apps/app/main.ts'], []);
+      await flushQueue();
+
+      const [, , buildResult, mode] = handleResultMock.mock.calls[0];
+      const { response } = await buildResult();
+      const parsed = parseMessage<{ changedProjects: string[] }>(
+        serializeWithFallback(response, mode)
+      );
+
+      expect(mode).toEqual(format);
+      expect(parsed.changedProjects).toEqual(['app']);
+    }
+  );
 });

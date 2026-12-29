@@ -20,13 +20,18 @@ pub mod workspace;
 
 mod config;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod daemon;
+pub mod daemon_environment;
 pub mod db;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod metrics;
+pub mod ipc;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod metrics;
 pub mod pseudo_terminal;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod telemetry;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod terminal;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tui;
 #[cfg(not(target_arch = "wasm32"))]

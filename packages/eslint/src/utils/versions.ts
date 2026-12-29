@@ -1,6 +1,5 @@
 import { type Tree } from '@nx/devkit';
 import {
-  getDeclaredPackageVersion,
   getInstalledPackageVersion,
   getResolvedPackageVersion,
 } from '@nx/devkit/internal';
@@ -51,9 +50,9 @@ export function versions(tree: Tree): EslintVersions {
   }
   // Fresh install: latest stack (v10) by default. A workspace that stays on
   // eslintrc gets v9, the last major that reads it, so the scaffolded config
-  // stays readable. Angular 20 and Next.js < 16 get v9 too: no release of
-  // angular-eslint 20 or eslint-config-next < 16 supports ESLint v10. A
-  // workspace that declares a package below its ESLint v10 floor gets v9 too.
+  // stays readable. Next.js < 16 gets v9 too: no release of
+  // eslint-config-next < 16 supports ESLint v10. A workspace that declares a
+  // package below its ESLint v10 floor gets v9 too.
   return useFlatConfig(tree) && !declaresPackageWithoutEslintV10Support(tree)
     ? latestVersions
     : versionMap[9];
@@ -82,15 +81,8 @@ export const ESLINT_V10_FLOORS = {
 };
 
 function declaresPackageWithoutEslintV10Support(tree: Tree): boolean {
-  // @nx/angular picks angular-eslint from the declared version, which can be a
-  // lower major than the resolved one (`>=20.0.0 <22.0.0` with 21 installed).
-  const angularVersions = [
-    getResolvedPackageVersion(tree, '@angular/core'),
-    getDeclaredPackageVersion(tree, '@angular/core'),
-  ];
   const nextVersion = getResolvedPackageVersion(tree, 'next');
   return (
-    angularVersions.some((version) => !!version && major(version) < 21) ||
     (!!nextVersion && major(nextVersion) < 16) ||
     Object.entries(ESLINT_V10_FLOORS).some(([name, floor]) => {
       const version = getResolvedPackageVersion(tree, name);

@@ -106,7 +106,7 @@ describe('replace-powerpack-conformance', () => {
       '@nx/conformance:create-rule': { directory: 'x' },
     });
     expect(readJson(tree, 'package.json').devDependencies.esbuild).toBe(
-      '^0.25.0'
+      '^0.27.0'
     );
   });
 

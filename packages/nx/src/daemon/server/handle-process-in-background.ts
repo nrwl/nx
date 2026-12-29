@@ -1,14 +1,16 @@
-import { HandlerResult } from './server';
 import { serverLogger } from '../logger';
 import { getNxRequirePaths } from '../../utils/installation-directory';
 import { serializeResult } from '../socket-utils';
 import { requireWithNativeJsLoader } from './native-js-loader';
+import type { HandlerResult } from './handler-result';
+import type {
+  DaemonRequestOf,
+  DaemonResponseOf,
+} from '../message-types/messages';
 
-export async function handleProcessInBackground(payload: {
-  type: string;
-  requirePath: string;
-  data: any;
-}): Promise<HandlerResult> {
+export async function handleProcessInBackground(
+  payload: DaemonRequestOf<'PROCESS_IN_BACKGROUND'>
+): Promise<HandlerResult<DaemonResponseOf<'PROCESS_IN_BACKGROUND'>>> {
   let fn;
   try {
     fn = requireWithNativeJsLoader(

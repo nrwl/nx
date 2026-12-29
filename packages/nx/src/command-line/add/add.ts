@@ -25,7 +25,7 @@ import {
 import { globalSpinner } from '../../utils/spinner';
 import { NxPackageJson } from '../../utils/package-json';
 import { reportNxAddCommand } from '../../analytics';
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 
 export function addHandler(options: AddOptions): Promise<number> {
   return handleErrors(options.verbose ?? false, async () => {

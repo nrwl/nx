@@ -505,6 +505,7 @@ const referenceGroups: SidebarItems = [
         link: 'reference/environment-variables',
       },
       { label: 'nxignore', link: 'reference/nxignore' },
+      { label: 'File directives', link: 'reference/file-directives' },
       { label: 'Nx Daemon', link: 'reference/nx-daemon' },
       { label: 'Code formatting', link: 'reference/code-formatting' },
       { label: 'Glossary', link: 'reference/glossary' },
@@ -519,6 +520,10 @@ const referenceGroups: SidebarItems = [
       {
         label: 'CI configuration file',
         link: 'reference/nx-cloud/ci-config',
+      },
+      {
+        label: 'Nx Cloud CI commands',
+        link: 'reference/nx-cloud/ci-commands',
       },
       { label: 'Telemetry', link: 'reference/telemetry' },
       {

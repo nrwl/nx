@@ -1,6 +1,6 @@
 import { spawn } from 'child_process';
 import * as path from 'path';
-import { killProcessTreeGraceful } from '../../native';
+import { killProcessTreeGraceful } from '../../utils/kill-process-tree';
 import type { ExecutorContext } from '../../config/misc-interfaces';
 import {
   createPseudoTerminal,

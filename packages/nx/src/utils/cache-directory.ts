@@ -21,7 +21,7 @@ import {
   SHARED_SEGMENT,
   type SharedDataKind,
 } from './shared-data-roots';
-import { generateWorkspaceId } from './workspace-id';
+import { generateWorkspaceId, type RepoKeyStore } from './workspace-id';
 import { workspaceRoot } from './workspace-root';
 
 const S_ISVTX = 0o1000;
@@ -366,10 +366,41 @@ function workspaceIdFor(root: string): string | null {
     // process down: this runs at module scope and there is a better error
     // waiting further in. `generateWorkspaceId` swallows its own git
     // failures.
-    id = generateWorkspaceId(root, readNxJson(root));
+    id = generateWorkspaceId(root, readNxJson(root), () =>
+      openLocalRepoKeyStore(root)
+    );
   } catch {}
   workspaceIds.set(root, id);
   return id;
+}
+
+/**
+ * Names the DB in a checkout's own workspace data. It leaves out the machine,
+ * so the DB still applies where CI restores that directory.
+ */
+export const LOCAL_DB_NAME = 'workspace';
+
+/**
+ * The checkout's own DB, which never depends on the repo key: the shared one's
+ * location is derived from it. `null` where the native DB is unavailable.
+ */
+function openLocalRepoKeyStore(root: string): RepoKeyStore | null {
+  try {
+    const native: typeof import('../native') = require('../native');
+    const db = native.connectToNxDb(
+      workspaceDataDirectoryForWorkspace(root),
+      LOCAL_DB_NAME
+    );
+    const keys = new native.RepoKeys(db);
+    return {
+      get: (workspaceRoot, fingerprint) => keys.get(workspaceRoot, fingerprint),
+      record: (workspaceRoot, fingerprint, repoKey) =>
+        keys.record(workspaceRoot, fingerprint, repoKey),
+      close: () => native.closeDbConnection(db),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

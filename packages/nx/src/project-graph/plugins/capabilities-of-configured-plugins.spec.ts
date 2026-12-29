@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../daemon/is-on-daemon', () => ({ isOnDaemon: mocks.isOnDaemon }));
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   isDaemonEnabled: mocks.isDaemonEnabled,
   daemonClient: { getPluginCapabilities: mocks.getPluginCapabilities },
 }));

@@ -1,0 +1,20 @@
+{
+  "plugins": {
+    ".": {
+      "name": "@nx/rolldown",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/rolldown.config.{js,cjs,mjs,ts,cts,mts}"
+        }
+      }
+    },
+    "./plugin": {
+      "name": "@nx/rolldown/plugin",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/rolldown.config.{js,cjs,mjs,ts,cts,mts}"
+        }
+      }
+    }
+  }
+}

@@ -259,4 +259,11 @@ if (require.cache) {
 // A direct re-export: node's CommonJS export lexer follows this form, so ESM
 // importers see the named exports. Assigning via a variable hides them.
 module.exports = require('./native-bindings.js');
+// TODO(v25): remove. The Nx Cloud client calls it on Nx before 24.2.
+module.exports.expandFilesInput = (workspaceRoot, globs, projectRoots) =>
+  require('../utils/workspace-context').expandFilesInputUsingContextSync(
+    workspaceRoot,
+    globs,
+    projectRoots
+  );
 Module._load = originalLoad;

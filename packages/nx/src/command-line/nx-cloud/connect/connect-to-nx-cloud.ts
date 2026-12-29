@@ -27,6 +27,10 @@ import { workspaceRoot } from '../../../utils/workspace-root';
 import { getVcsRemoteInfo } from '../../../utils/git-utils';
 import * as pc from 'picocolors';
 import { Spinner } from '../../../utils/spinner';
+import {
+  isNxCloudLoginError,
+  printNxCloudLoginError,
+} from '../../../nx-cloud/utilities/nx-cloud-login-error';
 
 export function onlyDefaultRunnerIsUsed(nxJson: NxJsonConfiguration) {
   const defaultRunner = nxJson.tasksRunnerOptions?.default?.runner;
@@ -226,6 +230,14 @@ async function runConnectToNxCloud(
   return true;
 }
 
+/** Prints an Nx Cloud login error and exits 1; returns for any other error. */
+export function exitOnNxCloudLoginError(error: unknown): void {
+  if (isNxCloudLoginError(error)) {
+    printNxCloudLoginError(error, 'error');
+    process.exit(1);
+  }
+}
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -268,7 +280,17 @@ export async function connectToNxCloudWithPrompt(command: string) {
   );
   let useCloud = false;
   if (setNxCloud === 'yes') {
-    useCloud = await connectToNxCloudCommand({ generateToken: false }, command);
+    try {
+      useCloud = await connectToNxCloudCommand(
+        { generateToken: false },
+        command
+      );
+    } catch (e) {
+      if (!isNxCloudLoginError(e)) {
+        throw e;
+      }
+      printNxCloudLoginError(e, 'warn');
+    }
   }
   await recordStat({
     command,

@@ -8,7 +8,6 @@ import {
 import { getNeededCompilerOptionOverrides } from '@nx/js/internal';
 import { getDefinedCompilerOption } from '../../utils/tsconfig-utils';
 import { updateProjectRootTsConfig } from '../../utils/update-project-root-tsconfig';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import type { NormalizedSchema } from './normalized-schema';
 
 export function updateTsConfigFiles(
@@ -49,7 +48,6 @@ export function updateTsConfigFiles(
     throw new Error('Cannot find the root tsconfig file.');
   }
 
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
   // Angular warns about emitDecoratorMetadata when isolatedModules is enabled,
   // so disable it if it's set in the root tsconfig.
   if (
@@ -61,9 +59,7 @@ export function updateTsConfigFiles(
   ) {
     compilerOptions.emitDecoratorMetadata = false;
   }
-  if (angularMajorVersion >= 21) {
-    compilerOptions.moduleResolution = 'bundler';
-  }
+  compilerOptions.moduleResolution = 'bundler';
   compilerOptions.module = 'preserve';
 
   const tsconfigPath = joinPathFragments(options.projectRoot, 'tsconfig.json');
@@ -83,7 +79,6 @@ export function updateTsConfigFiles(
         ...json.angularCompilerOptions,
         strictInjectionParameters: true,
         strictInputAccessModifiers: true,
-        typeCheckHostBindings: angularMajorVersion === 20 ? true : undefined,
         strictTemplates: true,
       };
     }

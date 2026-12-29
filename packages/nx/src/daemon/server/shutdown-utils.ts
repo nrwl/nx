@@ -1,7 +1,8 @@
 import { workspaceRoot } from '../../utils/workspace-root';
 import type { Server, Socket } from 'net';
 import { serverLogger } from '../logger';
-import { serializeResult } from '../socket-utils';
+import { serializedReply, serializeResult } from '../socket-utils';
+import { clientFormat } from './client-socket-context';
 import { deleteDaemonJsonProcessCache } from '../cache';
 import {
   DaemonProjectGraphError,
@@ -194,7 +195,7 @@ export async function respondWithError(
   // Respond with the original error
   await respondToClient(
     socket,
-    Buffer.from(serializeResult(error, null, null), 'utf8'),
+    serializedReply(serializeResult(error, null, null), clientFormat(socket)),
     null
   );
 }

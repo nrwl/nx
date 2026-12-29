@@ -509,9 +509,7 @@ async function runInit(options: InitArgs): Promise<void> {
       ? await connectExistingRepoToNxCloudPrompt('init', 'setupNxCloud', false)
       : 'skip';
   }
-  if (nxCloudChoice === 'yes') {
-    await initCloud('nx-init');
-  }
+  const useCloud = nxCloudChoice === 'yes' && (await initCloud('nx-init'));
 
   const analyticsPrompt = await ensureAnalyticsPreferenceSet(
     repoRoot,
@@ -521,7 +519,7 @@ async function runInit(options: InitArgs): Promise<void> {
   await recordStat({
     command: 'init',
     nxVersion: version,
-    useCloud: nxCloudChoice === 'yes',
+    useCloud,
     meta: {
       type: 'complete',
       nxCloudArg: nxCloudChoice,

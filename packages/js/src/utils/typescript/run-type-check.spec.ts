@@ -328,7 +328,7 @@ describe.each(typescriptInstalls)(
             relative(process.cwd(), join(projectRoot, 'source.ts')),
             '<source.ts>'
           )
-          .replace(/\d{1,2}:\d{2}:\d{2}(?:\s[AP]M)?/g, '<time>')
+          .replace(/\d{1,2}:\d{2}:\d{2}(?:\s?[AaPp]\.?[Mm]\.?)?/g, '<time>')
       ).toMatchInlineSnapshot(`
         "<clear screen><time> - Starting compilation in watch mode...
 

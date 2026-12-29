@@ -8,9 +8,9 @@
 // rejection crashes the process. We collect any rejection promises that appear
 // while loading prettier and mark them handled via .catch().
 const path = require('path');
-const realPrettierPath = require.resolve('prettier', {
-  paths: [path.join(__dirname, '../../node_modules')],
-});
+// Absolute path: newer jest-resolve applies moduleNameMapper to
+// require.resolve('prettier'), which would return this mock.
+const realPrettierPath = path.join(__dirname, '../../node_modules/prettier');
 
 // Install a short-lived listener that captures rejection promises created
 // by prettier's top-level import(). We .catch() them after loading to

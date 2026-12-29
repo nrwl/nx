@@ -170,6 +170,7 @@ import '@myorg/checkout/checkout-page';
 `@nx-depends-on` takes a colon and a comma-separated list of project names or patterns, such as `tag:scope:shared`.
 Repeat the line to list more.
 `@nx-ignore-server-inputs` takes no value.
+For the full syntax and the warnings Nx prints, see [Nx file directives](/docs/reference/file-directives).
 
 An exclusion such as `!shop-legacy` is allowed to match no project.
 Any other pattern that matches no project fails every Nx command that includes the task, with an error that names the task and the pattern:

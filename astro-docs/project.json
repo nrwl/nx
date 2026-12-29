@@ -31,6 +31,7 @@
       },
       "dependsOn": [
         "prebuild-banner",
+        "prebuild-nx-cloud-cli",
         {
           "projects": [
             "nx",
@@ -58,6 +59,7 @@
       "dependsOn": [
         "prebuild-banner",
         "prebuild-agent-skills",
+        "prebuild-nx-cloud-cli",
         {
           "projects": [
             "nx",
@@ -95,6 +97,7 @@
           "json": "{workspaceRoot}/tsconfig.json",
           "fields": ["compilerOptions"]
         },
+        { "dependentTasksOutputFiles": "**/nx-cloud-cli.mdoc" },
         {
           "dependentTasksOutputFiles": "**/*.{d.ts,json,md,js,cjs,mjs}",
           "transitive": true
@@ -234,6 +237,19 @@
       ],
       "outputs": ["{projectRoot}/public/.well-known/agent-skills"],
       "command": "node scripts/sync-agent-skills.mjs",
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "prebuild-nx-cloud-cli": {
+      "//": "Writes reference/nx-cloud-cli.mdoc from reference/_nx-cloud-cli.mdoc and `nx-cloud cli-reference` on cloud.nx.app; fails when the CLI can't be reached",
+      "cache": false,
+      "inputs": [
+        "{projectRoot}/scripts/generate-nx-cloud-cli.mjs",
+        "{projectRoot}/src/content/docs/reference/_nx-cloud-cli.mdoc"
+      ],
+      "outputs": ["{projectRoot}/src/content/docs/reference/nx-cloud-cli.mdoc"],
+      "command": "node scripts/generate-nx-cloud-cli.mjs",
       "options": {
         "cwd": "{projectRoot}"
       }

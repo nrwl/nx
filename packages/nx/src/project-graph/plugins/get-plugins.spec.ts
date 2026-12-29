@@ -14,8 +14,9 @@ vi.mock('./isolation', () => ({
   disposeIsolatedPlugins: vi.fn(),
   wantPlugins: vi.fn(),
 }));
+const angularJson = vi.hoisted(() => ({ exists: false }));
 vi.mock('../../adapter/angular-json', () => ({
-  shouldMergeAngularProjects: () => false,
+  shouldMergeAngularProjects: () => angularJson.exists,
 }));
 vi.mock('./in-process-loader', () => ({
   loadNxPlugin: vi.fn(),
@@ -74,6 +75,7 @@ describe('getPluginsSeparated', () => {
     // level, so a stale cache would mask the behavior under test.
     vi.resetModules();
     pendingPluginLoads = new Map();
+    angularJson.exists = false;
 
     ({ wantPlugins } = (await import('./isolation')) as any);
     wantPlugins.mockClear();
@@ -189,6 +191,17 @@ describe('getPluginsSeparated', () => {
     expect(afterRace.specifiedPlugins.map((p) => p.name)).toEqual(['test-b']);
   });
 
+  it('loads the angular.json adapter once angular.json appears', async () => {
+    const isAdapter = (p: { name: string }) => p.name.endsWith('angular-json');
+
+    const before = await getPluginsSeparated({ plugins: [] });
+    expect(before.defaultPlugins.some(isAdapter)).toBe(false);
+
+    angularJson.exists = true;
+    const after = await getPluginsSeparated({ plugins: [] });
+    expect(after.defaultPlugins.some(isAdapter)).toBe(true);
+  });
+
   it('shares a single load between concurrent calls for the same plugin set', async () => {
     const first = getPluginsSeparated({ plugins: ['test-a'] });
     const second = getPluginsSeparated({ plugins: ['test-a'] });
@@ -216,6 +229,66 @@ describe('getPluginsSeparated', () => {
     // resolution would be resolved against a stale project layout — missing
     // its own project — and collapse to the workspace root.
     expect(resetResolvePluginCache).toHaveBeenCalled();
+  });
+
+  describe('default plugin createNodes calls offered during a load', () => {
+    let offerDefaultPluginsCreateNodes: typeof import('./get-plugins').offerDefaultPluginsCreateNodes;
+    let getPlugins: typeof import('./get-plugins').getPlugins;
+
+    beforeEach(async () => {
+      ({ offerDefaultPluginsCreateNodes, getPlugins } =
+        await import('./get-plugins'));
+    });
+
+    function createHandoff() {
+      return { release: vi.fn() } as any;
+    }
+
+    it('hands them to the callers of that load', async () => {
+      const handoff = createHandoff();
+      const first = getPluginsSeparated({ plugins: ['test-a'] });
+      const second = getPluginsSeparated({ plugins: ['test-a'] });
+      offerDefaultPluginsCreateNodes(handoff);
+      finishLoading('test-a');
+
+      expect((await first).defaultPluginsCreateNodes).toBe(handoff);
+      expect((await second).defaultPluginsCreateNodes).toBe(handoff);
+      expect(handoff.release).not.toHaveBeenCalled();
+    });
+
+    it('releases them on the next call, which is served from the cache', async () => {
+      const handoff = createHandoff();
+      const load = getPluginsSeparated({ plugins: ['test-a'] });
+      offerDefaultPluginsCreateNodes(handoff);
+      finishLoading('test-a');
+      await load;
+
+      const cached = await getPluginsSeparated({ plugins: ['test-a'] });
+
+      expect(cached.defaultPluginsCreateNodes).toBeUndefined();
+      expect(handoff.release).toHaveBeenCalled();
+    });
+
+    it('releases what was offered before the load started', async () => {
+      const handoff = createHandoff();
+      offerDefaultPluginsCreateNodes(handoff);
+
+      const load = getPluginsSeparated({ plugins: ['test-a'] });
+      finishLoading('test-a');
+
+      expect((await load).defaultPluginsCreateNodes).toBeUndefined();
+      expect(handoff.release).toHaveBeenCalled();
+    });
+
+    it('releases them for a caller that only wants the plugin list', async () => {
+      const handoff = createHandoff();
+      const load = getPlugins({ plugins: ['test-a'] });
+      offerDefaultPluginsCreateNodes(handoff);
+      finishLoading('test-a');
+      await load;
+
+      expect(handoff.release).toHaveBeenCalled();
+    });
   });
 
   describe('getPluginsIfLoadedOrLoading', () => {
