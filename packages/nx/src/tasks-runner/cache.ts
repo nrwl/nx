@@ -75,8 +75,7 @@ export function sweepBatchOutputs(): void {
 
 /**
  * Where a batch worker's own log lives. Mirrors `batch_outputs_path` in
- * cache.rs, which is what sweeps the directory — the same mirroring
- * `terminalOutputPathForHash` does for `get_task_outputs_path_internal`.
+ * cache.rs, which is what sweeps the directory.
  */
 export function batchOutputPathForKey(key: string): string {
   return join(cacheDir, 'batchOutputs', `${key}.log`);
@@ -292,12 +291,19 @@ export class DbCache {
     // evict this entry for size while its upload is still reading it.
     this.cache.pin([hash], PIN_HOLDER);
     try {
-      const { expandedOutputs, files, outputsBelowALink } = await tryAndRetry(
-        async () => this.cache.put(hash, terminalOutput, outputs, code)
-      );
+      const { expandedOutputs, files, outputsBelowALink, alreadyStored } =
+        await tryAndRetry(async () =>
+          this.cache.put(hash, terminalOutput, outputs, code)
+        );
 
       // Notify task IO subscribers of actual output files
       notifyTaskOutputs(task.id, expandedOutputs);
+
+      // The stored artifacts are another run's, so they are not this one's to
+      // upload or to stamp.
+      if (alreadyStored) {
+        return undefined;
+      }
 
       if (outputsBelowALink.length > 0) {
         output.warn({
@@ -360,7 +366,7 @@ export class DbCache {
   }
 
   temporaryOutputPath(task: Task) {
-    return this.cache.getTaskOutputsPath(getTaskHash(task));
+    return this.cache.getRunOutputPath(getTaskHash(task));
   }
 
   private async getRemoteCache(): Promise<RemoteCacheV2 | null> {

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs::{
-    create_dir_all, metadata, read_dir, read_to_string, remove_file, symlink_metadata, write,
+    create_dir_all, metadata, read_dir, read_to_string, remove_file, rename, symlink_metadata,
+    write,
 };
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -10,7 +11,7 @@ use tracing::{debug, trace};
 use fs_extra::remove_items;
 use rayon::prelude::*;
 use regex::Regex;
-use rusqlite::{params, types::Value};
+use rusqlite::{Connection, OptionalExtension, params, types::Value};
 
 use crate::native::cache::expand_outputs::{
     _expand_outputs, all_literal, ensure_negated_outputs_kept, normalize_outputs,
@@ -26,7 +27,7 @@ use crate::native::utils::Normalize;
 use crate::native::workspace::outputs_tracking::OutputFile;
 use napi::bindgen_prelude::External;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// What `put` copied into the cache.
 #[napi(object)]
@@ -38,6 +39,8 @@ pub struct CachedOutputs {
     /// Outputs that exist only through a linked directory. When there are
     /// any, nothing is stored and the task is not cached.
     pub outputs_below_a_link: Vec<String>,
+    /// The hash already had a stored result, which was kept over this one.
+    pub already_stored: bool,
 }
 
 /// Each workspace file in `paths` as it is now. Only a regular file, or a
@@ -57,12 +60,13 @@ fn stamp_all<'a>(
         .collect()
 }
 
-/// Batch logs older than this are swept. Matches `remove_old_cache_records`.
-const BATCH_OUTPUT_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-/// Budget for `batchOutputs/`, separate from `maxCacheSize`.
-const BATCH_OUTPUT_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+/// Batch and run logs older than this are swept. Matches `remove_old_cache_records`.
+const LOG_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Budget for each of `batchOutputs/` and `runOutputs/`, separate from
+/// `maxCacheSize`.
+const LOG_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 /// How recently a log must have been written to count as live.
-const BATCH_OUTPUT_MIN_EVICTION_AGE: Duration = Duration::from_secs(60 * 60);
+const LOG_MIN_EVICTION_AGE: Duration = Duration::from_secs(60 * 60);
 
 /// One row per holder of a pin, so one holder's unpin leaves another's in
 /// place. Holders that renew their pins keep them; a holder that died stops
@@ -85,6 +89,49 @@ pub(crate) fn batch_outputs_path(cache_path: &Path) -> PathBuf {
     cache_path.join("batchOutputs")
 }
 
+/// Sets this process's run logs apart from those of other runs of a hash.
+static RUN_ID: LazyLock<String> = LazyLock::new(|| format!("{:016x}", rand::random::<u64>()));
+
+fn run_outputs_path(cache_path: &Path) -> PathBuf {
+    cache_path.join("runOutputs")
+}
+
+fn run_output_path(cache_path: &Path, hash: &str) -> PathBuf {
+    run_outputs_path(cache_path).join(format!("{hash}-{}", *RUN_ID))
+}
+
+fn stored_output_path(cache_path: &Path, hash: &str) -> PathBuf {
+    cache_path.join("terminalOutputs").join(hash)
+}
+
+/// Where this process finds the terminal output of a task it ran or replayed:
+/// the run's own file while there is one, otherwise `terminalOutputs/<hash>`.
+#[napi]
+pub fn resolve_terminal_output_path(cache_path: String, hash: String) -> String {
+    let cache_path = Path::new(&cache_path);
+    let run_output = run_output_path(cache_path, &hash);
+    let path = if run_output.is_file() {
+        run_output
+    } else {
+        stored_output_path(cache_path, &hash)
+    };
+    path.to_string_lossy().into_owned()
+}
+
+/// Whether the entry stored for `hash` outranks a result with `code`. Only a
+/// success replaces a stored failure, which is a miss without
+/// `NX_CACHE_FAILURES`.
+fn stored_result_outranks(conn: &Connection, hash: &str, code: i16) -> rusqlite::Result<bool> {
+    let stored: Option<i16> = conn
+        .query_row(
+            "SELECT code FROM cache_outputs WHERE hash = ?1 AND is_cache_entry",
+            params![hash],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(stored.is_some_and(|stored| stored == 0 || code != 0))
+}
+
 /// Deletes batch logs by age, then oldest-first while the directory is over
 /// budget.
 ///
@@ -98,25 +145,25 @@ pub(crate) fn batch_outputs_path(cache_path: &Path) -> PathBuf {
 /// artifacts, and sharing a budget would let one evict a replayable cache
 /// entry — trading a rebuild for a text file.
 ///
-/// The age sweep deletes at `BATCH_OUTPUT_MAX_AGE`; the eviction skips
-/// anything written within `BATCH_OUTPUT_MIN_EVICTION_AGE`. That is
+/// The age sweep deletes at `LOG_MAX_AGE`; the eviction skips
+/// anything written within `LOG_MIN_EVICTION_AGE`. That is
 /// last-write, not creation, so a batch silent through a long quiet phase is
 /// not protected.
 #[napi]
 pub fn sweep_batch_outputs(cache_path: PathBuf) -> anyhow::Result<()> {
-    sweep_batch_outputs_with(
+    sweep_logs(
         &batch_outputs_path(&cache_path),
         SystemTime::now(),
-        BATCH_OUTPUT_MAX_AGE,
-        BATCH_OUTPUT_MAX_BYTES,
-        BATCH_OUTPUT_MIN_EVICTION_AGE,
+        LOG_MAX_AGE,
+        LOG_MAX_BYTES,
+        LOG_MIN_EVICTION_AGE,
     )
 }
 
 /// The sweep proper, with its thresholds as parameters. Split out so tests can
 /// drive the eviction path without writing a gigabyte, and pin the age window
 /// without waiting a week.
-fn sweep_batch_outputs_with(
+fn sweep_logs(
     dir: &Path,
     now: SystemTime,
     max_age: Duration,
@@ -266,6 +313,7 @@ impl NxCache {
     ) -> anyhow::Result<Self> {
         create_dir_all(&cache_path)?;
         create_dir_all(cache_path.join("terminalOutputs"))?;
+        create_dir_all(run_outputs_path(&cache_path))?;
 
         let max_cache_size = max_cache_size.unwrap_or(0);
 
@@ -452,6 +500,8 @@ impl NxCache {
         })
     }
 
+    /// Stores a result, unless one is already stored for `hash`: that one is
+    /// kept, and this run's terminal output stays in its own file.
     #[napi]
     pub fn put(
         &self,
@@ -462,6 +512,9 @@ impl NxCache {
     ) -> anyhow::Result<CachedOutputs> {
         let start = Instant::now();
         trace!("PUT {}", &hash);
+        if !self.claim(&hash, code)? {
+            return self.keep_stored_result(&hash, &terminal_output, outputs);
+        }
         let task_dir = self.cache_path.join(&hash);
 
         // Remove the task directory
@@ -476,21 +529,17 @@ impl NxCache {
         create_dir_all(&task_dir)?;
         trace!("Successfully created task directory: {:?}", &task_dir);
 
-        // Write the terminal outputs into a file
-        let task_outputs_path = self.get_task_outputs_path_internal(&hash);
-        trace!("Writing terminal outputs to: {:?}", &task_outputs_path);
         let mut total_size: i64 = terminal_output.len() as i64;
-        write(task_outputs_path, terminal_output)?;
-        trace!("Successfully wrote terminal outputs ({} bytes)", total_size);
         crate::native::profiler::record("cache::put:reset_dir", span);
         let span = crate::native::profiler::start();
 
         // Expand the outputs
-        let outputs = normalize_outputs(&self.workspace_root, outputs)?;
-        let linked = outputs_below_a_link(&self.workspace_root, &outputs);
+        let normalized = normalize_outputs(&self.workspace_root, outputs.clone())?;
+        let linked = outputs_below_a_link(&self.workspace_root, &normalized);
         if !linked.is_empty() {
             debug!("PUT {} skipped, outputs below a link: {:?}", &hash, linked);
             remove_items(&[&task_dir])?;
+            write(run_output_path(&self.cache_path, &hash), terminal_output)?;
             self.record_terminal_outputs(vec![TerminalOutputRecord {
                 hash: hash.clone(),
                 size: total_size,
@@ -499,9 +548,10 @@ impl NxCache {
                 expanded_outputs: vec![],
                 files: vec![],
                 outputs_below_a_link: linked,
+                already_stored: false,
             });
         }
-        let expanded_outputs = _expand_outputs(&self.workspace_root, outputs)?;
+        let expanded_outputs = _expand_outputs(&self.workspace_root, normalized)?;
         trace!("Successfully expanded {} outputs", expanded_outputs.len());
         crate::native::profiler::record("cache::put:expand", span);
         let span = crate::native::profiler::start();
@@ -531,8 +581,12 @@ impl NxCache {
         crate::native::profiler::record("cache::put:copy", span);
 
         let span = crate::native::profiler::start();
-        self.record_to_cache(hash.clone(), code, total_size)?;
+        let recorded = self.record_to_cache(&hash, code, total_size, &terminal_output)?;
         crate::native::profiler::record("cache::put:record", span);
+        if !recorded {
+            return self.keep_stored_result(&hash, &terminal_output, outputs);
+        }
+        let _ = remove_file(run_output_path(&self.cache_path, &hash));
         debug!("PUT {} {:?}", &hash, start.elapsed());
         let span = crate::native::profiler::start();
         let files = stamp_all(&self.workspace_root, written.par_iter().map(|(src, _)| src));
@@ -542,6 +596,39 @@ impl NxCache {
             expanded_outputs,
             files,
             outputs_below_a_link: vec![],
+            already_stored: false,
+        })
+    }
+
+    /// Whether a result with `code` may be stored for `hash`. An entry it
+    /// replaces stops being served before its directory is rewritten.
+    fn claim(&self, hash: &str, code: i16) -> anyhow::Result<bool> {
+        self.db.lock().unwrap().transaction_immediate(|conn| {
+            if self.cache_path.join(hash).is_dir() && stored_result_outranks(conn, hash, code)? {
+                return Ok(false);
+            }
+            conn.execute(
+                "UPDATE cache_outputs SET is_cache_entry = FALSE WHERE hash = ?1 AND is_cache_entry",
+                params![hash],
+            )?;
+            Ok(true)
+        })
+    }
+
+    fn keep_stored_result(
+        &self,
+        hash: &str,
+        terminal_output: &str,
+        outputs: Vec<String>,
+    ) -> anyhow::Result<CachedOutputs> {
+        debug!("PUT {} skipped, a result is already stored", hash);
+        write(run_output_path(&self.cache_path, hash), terminal_output)?;
+        let outputs = normalize_outputs(&self.workspace_root, outputs)?;
+        Ok(CachedOutputs {
+            expanded_outputs: _expand_outputs(&self.workspace_root, outputs)?,
+            files: vec![],
+            outputs_below_a_link: vec![],
+            already_stored: true,
         })
     }
 
@@ -576,15 +663,17 @@ impl NxCache {
                 size += try_and_retry(|| self.restore(result.clone(), outputs.clone()))?.0;
             }
         }
-        write(self.get_task_outputs_path(hash.clone()), &terminal_output)?;
-
-        let code: i16 = result.code;
-        self.record_to_cache(hash, code, size)?;
+        self.record_to_cache(&hash, result.code, size, &terminal_output)?;
         Ok(Some(terminal_output))
     }
 
     /// Register terminal outputs that were written without a cache entry —
     /// uncacheable tasks, and cacheable ones run with `--skip-nx-cache`.
+    ///
+    /// Each run's own file moves to `terminalOutputs/<hash>`, unless
+    /// `<cacheDir>/<hash>` holds a result, whose log is the one to replay. The
+    /// run's file then stays put until it is swept. The check and the move hold
+    /// the write lock that `record_to_cache` writes a stored log under.
     ///
     /// Without a row the file is invisible to `remove_old_cache_records`,
     /// which only ever walks hashes it finds in the database, so these files
@@ -609,10 +698,25 @@ impl NxCache {
         }
         trace!("RECORD_TERMINAL_OUTPUTS {}", records.len());
 
-        {
+        let recorded_bytes = {
             let mut db = self.db.lock().unwrap();
-            db.transaction(|conn| {
+            db.transaction_immediate(|conn| {
+                let mut recorded_bytes = 0;
                 for record in records.iter() {
+                    if self.cache_path.join(&record.hash).is_dir() {
+                        conn.execute(
+                            "UPDATE cache_outputs SET accessed_at = CURRENT_TIMESTAMP WHERE hash = ?1",
+                            params![record.hash],
+                        )?;
+                        continue;
+                    }
+                    let run_output = run_output_path(&self.cache_path, &record.hash);
+                    let moved = rename(&run_output, self.get_task_outputs_path_internal(&record.hash));
+                    if let Err(e) = moved
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        debug!("Unable to move {:?}: {}", run_output, e);
+                    }
                     // `code` is meaningless for a row that can't be replayed;
                     // the reads all filter it out before it could be read.
                     conn.execute(
@@ -628,16 +732,17 @@ impl NxCache {
                              size = CASE WHEN NOT is_cache_entry THEN excluded.size ELSE size END",
                         params![record.hash, record.size],
                     )?;
+                    recorded_bytes += record.size;
                 }
-                Ok(())
-            })?;
-        }
+                Ok(recorded_bytes)
+            })?
+        };
 
-        self.count_recorded_bytes(records.iter().map(|r| r.size).sum())
+        self.count_recorded_bytes(recorded_bytes)
     }
 
     fn get_task_outputs_path_internal(&self, hash: &str) -> PathBuf {
-        self.cache_path.join("terminalOutputs").join(hash)
+        stored_output_path(&self.cache_path, hash)
     }
 
     #[napi]
@@ -646,17 +751,43 @@ impl NxCache {
             .to_normalized_string()
     }
 
-    fn record_to_cache(&self, hash: String, code: i16, size: i64) -> anyhow::Result<()> {
-        trace!("Recording to cache: {}, {}, {}", &hash, code, size);
+    /// Where a run writes its terminal output. `put` or
+    /// `record_terminal_outputs` settles what becomes of the file.
+    #[napi]
+    pub fn get_run_output_path(&self, hash: String) -> String {
+        run_output_path(&self.cache_path, &hash).to_normalized_string()
+    }
+
+    /// Writes the log a hit replays along with its row. Returns `false`,
+    /// writing neither, when another run stored a result first.
+    fn record_to_cache(
+        &self,
+        hash: &str,
+        code: i16,
+        size: i64,
+        terminal_output: &str,
+    ) -> anyhow::Result<bool> {
+        trace!("Recording to cache: {}, {}, {}", hash, code, size);
         // `is_cache_entry` is forced back to TRUE on conflict: an earlier
         // uncacheable run of the same hash (`--skip-nx-cache`) may have left a
         // terminal-output-only row, and this run did write the artifacts.
-        self.db.lock().unwrap().execute(
-            "INSERT INTO cache_outputs (hash, code, size, is_cache_entry) VALUES (?1, ?2, ?3, TRUE)
-             ON CONFLICT(hash) DO UPDATE SET code = excluded.code, size = excluded.size, is_cache_entry = TRUE, created_at = CURRENT_TIMESTAMP, accessed_at = CURRENT_TIMESTAMP",
-            params![hash, code, size],
-        )?;
-        self.count_recorded_bytes(size)
+        let recorded = self.db.lock().unwrap().transaction_immediate(|conn| {
+            if stored_result_outranks(conn, hash, code)? {
+                return Ok(false);
+            }
+            write(self.get_task_outputs_path_internal(hash), terminal_output)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+            conn.execute(
+                "INSERT INTO cache_outputs (hash, code, size, is_cache_entry) VALUES (?1, ?2, ?3, TRUE)
+                 ON CONFLICT(hash) DO UPDATE SET code = excluded.code, size = excluded.size, is_cache_entry = TRUE, created_at = CURRENT_TIMESTAMP, accessed_at = CURRENT_TIMESTAMP",
+                params![hash, code, size],
+            )?;
+            Ok(true)
+        })?;
+        if recorded {
+            self.count_recorded_bytes(size)?;
+        }
+        Ok(recorded)
     }
 
     /// Measures the cache only once `size` more bytes could carry it past
@@ -903,6 +1034,13 @@ impl NxCache {
             .collect::<Vec<_>>();
 
         remove_items(&outdated_cache)?;
+        sweep_logs(
+            &run_outputs_path(&self.cache_path),
+            SystemTime::now(),
+            LOG_MAX_AGE,
+            LOG_MAX_BYTES,
+            LOG_MIN_EVICTION_AGE,
+        )?;
         self.db.lock().unwrap().execute(
             &format!("DELETE FROM cache_pins WHERE pinned_at <= {PIN_LEASE}"),
             [],
@@ -1098,7 +1236,7 @@ mod test {
     const HOUR: Duration = Duration::from_secs(3600);
 
     fn sweep(dir: &Path, max_bytes: u64) {
-        sweep_batch_outputs_with(dir, SystemTime::now(), 7 * 24 * HOUR, max_bytes, HOUR).unwrap();
+        sweep_logs(dir, SystemTime::now(), 7 * 24 * HOUR, max_bytes, HOUR).unwrap();
     }
 
     #[test]
@@ -1396,7 +1534,7 @@ mod test {
                             std::fs::write(artifacts.join(file.to_string()), b"built").unwrap();
                         }
                         record_task(cache, &hash);
-                        cache.record_to_cache(hash, 0, 10).unwrap();
+                        cache.record_to_cache(&hash, 0, 10, "").unwrap();
                     }
                 });
             }
@@ -1430,15 +1568,15 @@ mod test {
         cache.max_cache_size = 1000;
 
         record_task(&cache, "first");
-        cache.record_to_cache("first".into(), 0, 100).unwrap();
+        cache.record_to_cache("first", 0, 100, "").unwrap();
         record_elsewhere(&cache, "elsewhere", 5000);
 
         record_task(&cache, "within");
-        cache.record_to_cache("within".into(), 0, 10).unwrap();
+        cache.record_to_cache("within", 0, 10, "").unwrap();
         assert_eq!(cache.get_cache_size().unwrap(), 5110);
 
         record_task(&cache, "crossing");
-        cache.record_to_cache("crossing".into(), 0, 890).unwrap();
+        cache.record_to_cache("crossing", 0, 890, "").unwrap();
         assert!(cache.get_cache_size().unwrap() <= 900);
     }
 
@@ -1449,7 +1587,7 @@ mod test {
         cache.max_cache_size = 1000;
 
         record_task(&cache, "first");
-        cache.record_to_cache("first".into(), 0, 100).unwrap();
+        cache.record_to_cache("first", 0, 100, "").unwrap();
         record_elsewhere(&cache, "elsewhere", 5000);
 
         cache.remove_old_cache_records().unwrap();
@@ -1666,9 +1804,136 @@ mod test {
         );
     }
 
+    /// Leaves `log` as this process's own output for an uncached run of `hash`.
+    fn run_uncached(cache: &NxCache, hash: &str, log: &str) {
+        record_task(cache, hash);
+        std::fs::write(cache.get_run_output_path(hash.to_string()), log).unwrap();
+        cache
+            .record_terminal_outputs(vec![TerminalOutputRecord {
+                hash: hash.to_string(),
+                size: log.len() as i64,
+            }])
+            .unwrap();
+    }
+
+    fn put_with_code(cache: &NxCache, hash: &str, log: &str, code: i16) -> CachedOutputs {
+        cache
+            .put(
+                hash.to_string(),
+                log.to_string(),
+                vec![format!("dist/{hash}")],
+                code,
+            )
+            .unwrap()
+    }
+
+    fn resolved_output(cache: &NxCache, hash: &str) -> String {
+        let cache_path = cache.cache_directory.clone();
+        read_to_string(resolve_terminal_output_path(cache_path, hash.to_string())).unwrap()
+    }
+
+    #[test]
+    fn an_uncached_run_leaves_a_stored_terminal_output_alone() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        put_output(&mut cache, "1");
+        let stored = record_for(&cache, "1");
+
+        run_uncached(&cache, "1", "failed");
+
+        let hit = cache.get("1".to_string()).unwrap().unwrap();
+        assert_eq!(hit.terminal_output.as_deref(), Some("log"));
+        assert_eq!(record_for(&cache, "1"), stored);
+        assert_eq!(resolved_output(&cache, "1"), "failed");
+    }
+
+    #[test]
+    fn an_uncached_run_is_logged_under_its_hash_when_nothing_is_stored() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+
+        run_uncached(&cache, "1", "failed");
+
+        let path = cache.get_task_outputs_path_internal("1");
+        assert_eq!(read_to_string(&path).unwrap(), "failed");
+        assert_eq!(resolved_output(&cache, "1"), "failed");
+        assert!(cache.get("1".to_string()).unwrap().is_none());
+
+        put_output(&mut cache, "1");
+        let hit = cache.get("1".to_string()).unwrap().unwrap();
+        assert_eq!(hit.terminal_output.as_deref(), Some("log"));
+        assert_eq!(resolved_output(&cache, "1"), "log");
+    }
+
+    #[test]
+    fn put_keeps_a_stored_result() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        put_output(&mut cache, "1");
+        let stored = record_for(&cache, "1");
+        let output = cache.workspace_root.join("dist/1/main.js");
+        std::fs::write(&output, b"rebuilt differently").unwrap();
+
+        for code in [0, 1] {
+            assert!(put_with_code(&cache, "1", "second", code).already_stored);
+        }
+
+        let hit = cache.get("1".to_string()).unwrap().unwrap();
+        assert_eq!((hit.code, hit.terminal_output.as_deref()), (0, Some("log")));
+        assert_eq!(record_for(&cache, "1"), stored);
+        let cached = cache.cache_path.join("1/dist/1/main.js");
+        assert_eq!(read_to_string(cached).unwrap(), "built");
+        assert_eq!(resolved_output(&cache, "1"), "second");
+    }
+
+    #[test]
+    fn a_result_stored_while_another_is_copied_is_kept() {
+        let temp = TempDir::new().unwrap();
+        let mut cache = cache_in(&temp);
+        record_task(&cache, "1");
+        assert!(cache.claim("1", 0).unwrap());
+        put_output(&mut cache, "1");
+
+        assert!(!cache.record_to_cache("1", 0, 6, "second").unwrap());
+
+        let hit = cache.get("1".to_string()).unwrap().unwrap();
+        assert_eq!(hit.terminal_output.as_deref(), Some("log"));
+    }
+
+    #[test]
+    fn a_success_replaces_a_stored_failure() {
+        let temp = TempDir::new().unwrap();
+        let cache = cache_in(&temp);
+        record_task(&cache, "1");
+        assert!(!put_with_code(&cache, "1", "failed", 1).already_stored);
+        assert!(put_with_code(&cache, "1", "failed again", 1).already_stored);
+
+        assert!(!put_with_code(&cache, "1", "passed", 0).already_stored);
+
+        let hit = cache.get("1".to_string()).unwrap().unwrap();
+        assert_eq!(
+            (hit.code, hit.terminal_output.as_deref()),
+            (0, Some("passed"))
+        );
+    }
+
+    #[test]
+    fn remove_old_cache_records_sweeps_old_run_outputs() {
+        let temp = TempDir::new().unwrap();
+        let cache = cache_in(&temp);
+        let dir = run_outputs_path(&cache.cache_path);
+        let old = write_log(&dir, "1-other", 16, 8 * 24 * HOUR);
+        let fresh = write_log(&dir, "2-other", 16, HOUR);
+
+        cache.remove_old_cache_records().unwrap();
+
+        assert!(!old.exists());
+        assert!(fresh.exists());
+    }
+
     #[cfg(unix)]
     #[test]
-    fn put_through_a_link_replaces_an_earlier_entry_with_a_miss() {
+    fn put_through_a_link_keeps_an_earlier_entry() {
         let temp = TempDir::new().unwrap();
         let mut cache = cache_in(&temp);
         put_output(&mut cache, "1");
@@ -1676,7 +1941,9 @@ mod test {
         create_dir_all(elsewhere.join("api")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, cache.workspace_root.join("dist/packages")).unwrap();
 
-        cache
+        let stored = record_for(&cache, "1");
+
+        let put = cache
             .put(
                 "1".to_string(),
                 "log".to_string(),
@@ -1685,8 +1952,9 @@ mod test {
             )
             .unwrap();
 
-        assert!(cache.get("1".to_string()).unwrap().is_none());
-        assert_eq!(record_for(&cache, "1"), Some((false, LOG_SIZE)));
+        assert!(put.already_stored);
+        assert!(cache.get("1".to_string()).unwrap().is_some());
+        assert_eq!(record_for(&cache, "1"), stored);
     }
 
     #[cfg(unix)]

@@ -122,6 +122,22 @@ describe('DbCache put', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('stores nothing remotely when the hash already had a stored result', async () => {
+    nativeCache.put.mockReturnValue({
+      expandedOutputs: ['dist/app'],
+      files: [],
+      outputsBelowALink: [],
+      alreadyStored: true,
+    });
+    const { cache, store } = cacheWithRemoteStore();
+
+    const files = await cache.put(task('a'), 'log', ['dist/app'], 0);
+
+    expect(files).toBeUndefined();
+    expect(store).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('warns and stores nothing remotely when outputs are below a link', async () => {
     nativeCache.put.mockReturnValue({
       expandedOutputs: [],

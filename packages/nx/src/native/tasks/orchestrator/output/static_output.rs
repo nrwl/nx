@@ -3,11 +3,11 @@
 //! through the terminal queue.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use napi_derive::napi;
 
 use super::{CROSS, Out, OutputResult, OutputTask, parse_status};
+use crate::native::cache::cache::resolve_terminal_output_path;
 use crate::native::tasks::task_status::TaskStatus;
 use crate::native::terminal;
 
@@ -52,7 +52,7 @@ enum Style {
 struct Ended {
     task: usize,
     has_output: bool,
-    log_path: Option<String>,
+    hash: Option<String>,
     /// The output's last lines, printed for a failure
     tail: Vec<String>,
 }
@@ -181,13 +181,7 @@ impl TerminalOutput {
                 task,
                 tail,
                 has_output: r.terminal_output.is_some_and(|o| !o.is_empty()),
-                log_path: r.task.hash.map(|hash| {
-                    Path::new(&self.cache_dir)
-                        .join("terminalOutputs")
-                        .join(hash)
-                        .to_string_lossy()
-                        .into_owned()
-                }),
+                hash: r.task.hash,
             };
             match parse_status(&r.status) {
                 Some(TaskStatus::Failure) => self.failed.push(ended),
@@ -240,6 +234,11 @@ impl TerminalOutput {
 }
 
 impl TerminalOutput {
+    fn log_path(&self, ended: &Ended) -> Option<String> {
+        let hash = ended.hash.clone()?;
+        Some(resolve_terminal_output_path(self.cache_dir.clone(), hash))
+    }
+
     fn dash(&self, out: &Out, text: &str) -> String {
         format!("{} {text}", out.paint("dim", "-"))
     }
@@ -469,8 +468,8 @@ impl TerminalOutput {
                 out.command_of(&self.tasks[e.task].id)
             ));
             body.extend(e.tail.iter().map(|line| format!("  {line}")));
-            if let (true, Some(path)) = (e.has_output, &e.log_path) {
-                body.push(log(out, path));
+            if let (true, Some(path)) = (e.has_output, self.log_path(e)) {
+                body.push(log(out, &path));
             }
         }
         if !self.stopped.is_empty() {
@@ -478,8 +477,8 @@ impl TerminalOutput {
             body.push(out.paint("dim", "Stopped before finishing:"));
             for e in &self.stopped {
                 body.push(self.dash(out, &self.tasks[e.task].id));
-                if let (true, Some(path)) = (e.has_output, &e.log_path) {
-                    body.push(log(out, path));
+                if let (true, Some(path)) = (e.has_output, self.log_path(e)) {
+                    body.push(log(out, &path));
                 }
             }
         }

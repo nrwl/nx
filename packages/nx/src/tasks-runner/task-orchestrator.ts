@@ -309,7 +309,7 @@ export class TaskOrchestrator {
   private cleanupPromise: Promise<void> | null = null;
   private signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
   // Tasks whose runner already owns the write to
-  // `<cacheDir>/terminalOutputs/<hash>` — forked processes write it as they
+  // `cache.temporaryOutputPath` — forked processes write it as they
   // exit, and the paths that never spawn one write it inline. The backstop in
   // postRunSteps consults this so a task's output is written exactly once.
   private tasksWithPersistedOutput = new Set<string>();
@@ -2700,9 +2700,10 @@ export class TaskOrchestrator {
   }
 
   /**
-   * Guarantee that every task that actually ran leaves its terminal output at
-   * `<cacheDir>/terminalOutputs/<hash>`, whatever its cache setting, output
-   * style, or batch membership. That path is what `--output-style=summary`
+   * Guarantee that every task that actually ran leaves its terminal output
+   * where `terminalOutputPathForHash` finds it, whatever its cache setting,
+   * output style, or batch membership. That is `<cacheDir>/terminalOutputs/<hash>`
+   * unless a stored result owns that file. That path is what `--output-style=summary`
    * addresses each failure by, what the DB cache reads back on a hit
    * (`build_cached_result`), and what Nx Cloud falls back to reading when a
    * task's in-memory output is undefined, so a task that reaches a terminal
@@ -2717,7 +2718,7 @@ export class TaskOrchestrator {
    * recorded in `tasksWithPersistedOutput`, and tasks `cache.put` is about to
    * write are skipped here. Cache hits are skipped by status — their output was
    * read from this very file — except a replayed cached *failure*, which comes
-   * back as `failure` and is rewritten with the bytes it was just read with.
+   * back as `failure` and is written to the run's own file.
    * Skipped tasks never ran, so there is nothing to write.
    *
    * Every file written without a cache entry behind it is then registered with

@@ -7,7 +7,7 @@ use super::*;
 /// off this thread.
 pub trait LocalCache: Send + Sync {
     fn cache_directory(&self) -> String;
-    /// `temporaryOutputPath`: where a task's terminal output is kept
+    /// `temporaryOutputPath`: where a run writes a task's terminal output
     fn task_outputs_path(&self, hash: &str) -> String;
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>>;
     /// Indexes an entry the remote cache extracted and restores its outputs; `None`
@@ -70,7 +70,7 @@ impl LocalCache for NxCache {
     }
 
     fn task_outputs_path(&self, hash: &str) -> String {
-        self.get_task_outputs_path(hash.to_string())
+        self.get_run_output_path(hash.to_string())
     }
 
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {
