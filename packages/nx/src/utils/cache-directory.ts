@@ -529,10 +529,12 @@ export const workspaceDataDirectory =
   workspaceDataDirectoryForWorkspace(workspaceRoot);
 
 export function workspaceDataDirectoryForWorkspace(workspaceRoot: string) {
+  // An empty value is unset, as in `workspace_data_directory` of
+  // `native/utils/socket_path.rs`: Rust looks for the daemon's files there.
   const configured =
-    process.env.NX_WORKSPACE_DATA_DIRECTORY ??
+    process.env.NX_WORKSPACE_DATA_DIRECTORY ||
     process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY;
-  return configured !== undefined
+  return configured
     ? ensureTrustedConfiguredDir(
         absolutePath(workspaceRoot, configured),
         workspaceRoot,

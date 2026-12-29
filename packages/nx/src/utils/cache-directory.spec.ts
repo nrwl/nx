@@ -456,6 +456,21 @@ describe('shared data location', () => {
         join('/worktree', '.nx', 'workspace-data')
       );
     });
+
+    it('reads an empty NX_WORKSPACE_DATA_DIRECTORY as unset', () => {
+      stageCacheDirectoryConfig({ '/worktree': '.nx/other' });
+      process.env.NX_WORKSPACE_DATA_DIRECTORY = '';
+      process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY = '';
+
+      expect(sharedDataDirectory('/worktree', 'workspace-data')).toBe(
+        join('/worktree', '.nx', 'workspace-data')
+      );
+
+      process.env.NX_PROJECT_GRAPH_CACHE_DIRECTORY = '/pinned';
+      expect(sharedDataDirectory('/worktree', 'workspace-data')).toBe(
+        '/pinned'
+      );
+    });
   });
 
   describe('the shared root guards', () => {
