@@ -18,7 +18,7 @@ export class DaemonEnablement {
   private _disabledMarkerReason: string | undefined;
 
   /** `decidesInRust` needs a native build: WASM has no `daemonEnablement` */
-  constructor(private readonly decidesInRust = false) {
+  constructor(private readonly decidesInRust: boolean) {
     try {
       this.nxJson = readNxJson();
     } catch {
