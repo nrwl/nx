@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use super::envs::CandidateEnvs;
-use super::results::{UpfrontHash, UpfrontHashDetails};
+use super::handoff::{Upfront, UpfrontHashing};
+use super::results::{UpfrontHash, UpfrontHashDetails, UpfrontHashes, details_row};
 use crate::native::hasher::hash_array;
+use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::TaskHasher;
 use crate::native::tasks::types::{Task, TaskGraph};
@@ -19,17 +21,18 @@ pub(super) struct InProcess<'a> {
     pub cwd: String,
     pub collect_inputs: bool,
     pub skip_hash_details: bool,
+    pub details: Option<&'a TaskDetails>,
 }
 
 impl InProcess<'_> {
-    /// Each candidate's `Hash`, unless the planner deferred it
-    pub fn hash<'t>(
+    /// Hashes each candidate the planner does not defer, and records its details
+    pub fn hash(
         self,
-        candidates: &[&'t Task],
+        candidates: &[&Task],
         task_graph: &TaskGraph,
         envs: &CandidateEnvs,
         overrides: &HashMap<String, String>,
-    ) -> anyhow::Result<Vec<(&'t Task, UpfrontHash)>> {
+    ) -> anyhow::Result<Upfront<UpfrontHashes>> {
         let ids = candidates.iter().map(|task| task.id.as_str()).collect();
         let plans = self.planner.get_plans_internal(
             ids,
@@ -48,7 +51,7 @@ impl InProcess<'_> {
             let command = hash_task_command(task, overrides.get(&task.id));
             let hash = UpfrontHash {
                 value: hash_array(vec![Some(hash.value), Some(command.clone())]),
-                details: (!self.skip_hash_details).then(|| UpfrontHashDetails {
+                details: (!self.skip_hash_details).then_some(UpfrontHashDetails {
                     command,
                     nodes: hash.details,
                 }),
@@ -56,7 +59,24 @@ impl InProcess<'_> {
             };
             Some((*task, hash))
         });
-        Ok(hashed.collect())
+        let hashes: Vec<(&Task, UpfrontHash)> = hashed.collect();
+        if let Some(details) = self.details {
+            let rows = hashes.iter().map(|(task, hash)| details_row(task, hash));
+            details.record_task_details(rows.collect())?;
+        }
+        let value = |(task, hash): &(&Task, _)| (task.id.clone(), UpfrontHash::value(hash));
+        let handle = UpfrontHashing {
+            envs: envs.by_task(),
+            hashes: hashes.iter().map(value).collect(),
+            skip_hash_details: self.skip_hash_details,
+        };
+        let hashes = hashes
+            .into_iter()
+            .map(|(task, hash)| (task.id.clone(), hash));
+        Ok(Upfront {
+            hashes: UpfrontHashes(hashes.collect()),
+            handle,
+        })
     }
 }
 

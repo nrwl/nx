@@ -694,11 +694,6 @@ impl TaskHasher {
             .all()
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) fn workspace_root(&self) -> &str {
-        &self.workspace_root
-    }
-
     /// `hash_plans` for plans held in Rust, as the native orchestrator's are
     pub(crate) fn hash_planned(
         &self,

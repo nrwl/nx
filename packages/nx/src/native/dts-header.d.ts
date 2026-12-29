@@ -37,6 +37,12 @@ interface UpfrontHashing {
 type UpfrontHash = Omit<import('../hasher/task-hasher').Hash, 'details'> &
   Partial<Pick<import('../hasher/task-hasher').Hash, 'details'>>;
 
+/** What `hashTasksUpfront` hashed, and its handle for the native orchestrator */
+interface UpfrontHashes {
+  hashes: Record<string, UpfrontHash>;
+  handle: ExternalObject<UpfrontHashing>;
+}
+
 /**
  * @deprecated Use `expandFilesInputUsingContext` from
  * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.

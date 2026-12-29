@@ -2,124 +2,83 @@
 //! and reads their envs, and one `HASH_TASKS_UPFRONT` request hashes them
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
 
-use napi::bindgen_prelude::{ClassInstance, Either, External, Object, PromiseRaw, ToNapiValue};
+use napi::bindgen_prelude::{Either, Object, PromiseRaw, ToNapiValue};
 use napi::{Env, sys};
 use serde::Deserialize;
 
-use super::candidates::candidates;
 use super::envs::CandidateEnvs;
 use super::handoff::{Upfront, UpfrontHashing};
-use super::requested;
+use crate::native::daemon::client::DaemonClient;
 use crate::native::daemon::messages::{DaemonRequest, UltracacheConfigurationVersion};
-use crate::native::daemon::napi::{NativeDaemonClient, Payload, Reply};
+use crate::native::daemon::napi::{Payload, Reply};
 use crate::native::ipc::framing::{self, deserialize, max_message_size};
 use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::details::{HashedTask, TaskDetails};
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
-use crate::native::tasks::task_env::{ProcessEnv, TaskEnvBuilder};
-use crate::native::tasks::task_io::has_task_input_subscribers;
-use crate::native::tasks::types::{Task, TaskGraph, TaskTarget};
-use crate::native::ultracache::UltracacheConfigurations;
+use crate::native::tasks::types::{Task, TaskTarget};
 
-/// What only JS knows of the tasks the daemon hashes
-#[napi(object, object_to_js = false)]
-pub struct DaemonUpfrontHashingOptions {
-    /// The tasks to hash when not the whole graph: an agent runs a few of them
-    pub task_ids: Option<Vec<String>>,
-    /// Tasks whose executor has a custom hasher, which hash at run time
-    pub custom_hasher_task_ids: Vec<String>,
-    /// `process.env`
-    pub env: HashMap<String, String>,
-    /// `process.cwd()`
-    pub cwd: String,
-    pub workspace_root: String,
-    #[napi(ts_type = "any")]
-    pub runner_options: DaemonValue,
-    /// `pruneTaskGraph(taskGraph)`, which the request sends whole
-    #[napi(ts_type = "import('../config/task-graph').TaskGraph")]
-    pub task_graph: DaemonValue,
-    pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
-    /// Nothing reads `task.hashDetails`: no Nx Cloud runner, no `postTasksExecution`
+/// `DaemonBasedTaskHasher.hashTasksUpfront` through the native daemon client
+pub(super) struct ThroughDaemon {
+    pub client: DaemonClient,
+    pub request: HashingRequest,
     pub skip_hash_details: bool,
+    pub details: Option<TaskDetails>,
 }
 
-/// Has the daemon hash the tasks that need no other task's outputs, and
-/// records their details. A task left out of `hashes` hashes at run time.
-#[napi(
-    ts_return_type = "Promise<{ hashes: Record<string, UpfrontHash>; handle: ExternalObject<UpfrontHashing> }>"
-)]
-pub fn hash_tasks_upfront_through_daemon<'env>(
-    env: &'env Env,
-    client: &NativeDaemonClient,
-    planner: &HashPlanner,
-    #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
-    options: DaemonUpfrontHashingOptions,
-    // The run's, which decide the tasks that wait for their producers
-    deferral_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
-    task_details: Option<ClassInstance<'_, TaskDetails>>,
-) -> napi::Result<PromiseRaw<'env, Reply<Upfront<Either<Payload, HashValues>>>>> {
-    let tasks = requested(task_graph, options.task_ids.as_deref())?;
-    let candidates = candidates(
-        &tasks,
-        task_graph,
-        planner,
-        &options.custom_hasher_task_ids,
-        deferral_configurations.as_deref(),
-    );
-    let builder = TaskEnvBuilder::new(
-        PathBuf::from(options.workspace_root),
-        ProcessEnv(Arc::new(options.env)),
-    );
-    let envs = CandidateEnvs::build(&candidates, planner.project_graph(), &builder)?;
-    let collect_inputs = has_task_input_subscribers();
-    let skip_hash_details = options.skip_hash_details;
-    let request = HashingRequest {
-        runner_options: options.runner_options,
-        task_graph: options.task_graph,
-        cwd: options.cwd,
-        collect_inputs,
-        ultracache_configurations_version: options.ultracache_configurations_version,
+/// What JS gets of the daemon's answer: all of it, or each hash's `value` alone
+pub(super) type DaemonAnswer = Reply<Upfront<Either<Payload, HashValues>>>;
+
+impl ThroughDaemon {
+    /// Has the daemon hash the candidates, and records the details of those it hashed
+    pub fn hash<'env>(
+        self,
+        env: &'env Env,
+        candidates: &[&Task],
+        envs: CandidateEnvs,
+    ) -> napi::Result<PromiseRaw<'env, DaemonAnswer>> {
+        let Self {
+            client,
+            request,
+            skip_hash_details,
+            details,
+        } = self;
+        let collect_inputs = request.collect_inputs;
+        let request = request.of(candidates, &envs)?;
+        let hashable = candidates.iter().map(|&task| task.into()).collect();
+        let envs = envs.by_task();
+        // Read on the JS thread: Node may write the environment while another reads it
+        let max_message_size = max_message_size();
+        env.spawn_future(async move {
+            let response = match client.request_raw(request, None).await {
+                Ok(response) => response,
+                Err(e) => return Ok(Reply::of(Err(e))),
+            };
+            let hashes = match hash_values(&response, max_message_size) {
+                Ok(hashes) => hashes,
+                Err(e) => return Ok(Reply::of(Err(e.into()))),
+            };
+            if let Some(details) = details {
+                let rows = details_rows(&hashes, hashable);
+                tokio::task::spawn_blocking(move || details.record_task_details(rows))
+                    .await
+                    .map_err(|e| napi::Error::from_reason(e.to_string()))??;
+            }
+            // The answer's inputs are for a subscriber, which gets the answer whole
+            let for_js = if skip_hash_details && !collect_inputs {
+                Either::B(HashValues(hashes.clone()))
+            } else {
+                Either::A(Payload::from(response))
+            };
+            Ok(Reply::of(Ok(Upfront {
+                hashes: for_js,
+                handle: UpfrontHashing {
+                    envs,
+                    hashes,
+                    skip_hash_details,
+                },
+            })))
+        })
     }
-    .of(&candidates, &envs)?;
-    let hashable = candidates.iter().map(|&task| task.into()).collect();
-    let envs = envs.by_task();
-    let client = client.client();
-    let details = task_details.as_deref().map(TaskDetails::share);
-    // Read on the JS thread: Node may write the environment while another reads it
-    let max_message_size = max_message_size();
-    env.spawn_future(async move {
-        let response = match client.request_raw(request, None).await {
-            Ok(response) => response,
-            Err(e) => return Ok(Reply::of(Err(e))),
-        };
-        let hashes = match hash_values(&response, max_message_size) {
-            Ok(hashes) => hashes,
-            Err(e) => return Ok(Reply::of(Err(e.into()))),
-        };
-        if let Some(details) = details {
-            let rows = details_rows(&hashes, hashable);
-            tokio::task::spawn_blocking(move || details.record_task_details(rows))
-                .await
-                .map_err(|e| napi::Error::from_reason(e.to_string()))??;
-        }
-        // The answer's inputs are for a subscriber, which gets the answer whole
-        let for_js = if skip_hash_details && !collect_inputs {
-            Either::B(HashValues(hashes.clone()))
-        } else {
-            Either::A(Payload::from(response))
-        };
-        Ok(Reply::of(Ok(Upfront {
-            hashes: for_js,
-            handle: UpfrontHashing {
-                envs,
-                hashes,
-                skip_hash_details,
-            },
-        })))
-    })
 }
 
 /// `Record<string, Hash>` of the daemon's answer, with each hash's `value` alone
@@ -139,12 +98,13 @@ impl ToNapiValue for HashValues {
 }
 
 /// What `HASH_TASKS_UPFRONT` sends besides the tasks and their envs
-struct HashingRequest {
-    runner_options: DaemonValue,
-    task_graph: DaemonValue,
-    cwd: String,
-    collect_inputs: bool,
-    ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
+pub(super) struct HashingRequest {
+    pub runner_options: DaemonValue,
+    /// `pruneTaskGraph(taskGraph)`, which the request sends whole
+    pub task_graph: DaemonValue,
+    pub cwd: String,
+    pub collect_inputs: bool,
+    pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
 }
 
 impl HashingRequest {
@@ -219,8 +179,10 @@ fn details_rows(hashes: &HashMap<String, String>, candidates: Vec<Candidate>) ->
 mod tests {
     use super::*;
     use crate::native::ipc::message_pack;
+    use crate::native::tasks::task_env::{ProcessEnv, TaskEnvBuilder};
     use crate::native::test_utils::{graph_of_roots, task_graph};
     use serde_json::{Value, json};
+    use std::sync::Arc;
 
     fn request(collect_inputs: bool) -> HashingRequest {
         let task = |id: &str| json!({ "id": id, "overrides": { "watch": true } });

@@ -48,17 +48,10 @@ vi.mock('../native', async (importOriginal) => {
     get IS_WASM() {
       return binding.isWasm;
     },
-    hashTasksUpfrontInProcess: (
-      ...args: Parameters<typeof actual.hashTasksUpfrontInProcess>
-    ) => {
-      rustDriver['in-process']++;
-      return actual.hashTasksUpfrontInProcess(...args);
-    },
-    hashTasksUpfrontThroughDaemon: (
-      ...args: Parameters<typeof actual.hashTasksUpfrontThroughDaemon>
-    ) => {
-      rustDriver.daemon++;
-      return actual.hashTasksUpfrontThroughDaemon(...args);
+    hashTasksUpfront: (...args: Parameters<typeof actual.hashTasksUpfront>) => {
+      // Rust hashes with the in-process hasher when it is handed one
+      rustDriver[args[0] ? 'in-process' : 'daemon']++;
+      return actual.hashTasksUpfront(...args);
     },
   };
 });
@@ -339,7 +332,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
 
     const tasks = Object.values(taskGraph.tasks);
     const hashed = tasks.filter((task) => task.hash);
-    // Only a Rust driver leaves the native orchestrator what it hashed
+    // Only the Rust driver leaves the native orchestrator what it hashed
     const upfront = upfrontHashesOf(deferred);
     expect(!!upfront?.handle).toBe(driver === 'rust');
     if (upfront) {
