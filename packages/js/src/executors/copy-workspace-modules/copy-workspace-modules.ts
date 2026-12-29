@@ -240,10 +240,8 @@ function handleWorkspaceModules(
           continue;
         }
         // A non-workspace file:/link: dep must keep resolving after the module
-        // moves. pnpm reads a non-importer manifest file: spec relative to the
-        // package dir but a link: spec relative to the install root, so each
-        // rebases onto a different base. Bun reads both relative to the
-        // package dir.
+        // moves. Both rebase onto the package dir: pnpm 12.8+ rejects a frozen
+        // install whose link: spec is relative to the install root.
         if (!relocatesLocalPaths) {
           continue;
         }
@@ -251,9 +249,7 @@ function handleWorkspaceModules(
         const relocation = relocatePrunedLocalPathSpec(
           spec,
           moduleWsRelativeRoot,
-          isPnpmWorkspace && spec.startsWith('link:')
-            ? ''
-            : `workspace_modules/${pkgName}`
+          `workspace_modules/${pkgName}`
         );
         if (!relocation) {
           continue;
