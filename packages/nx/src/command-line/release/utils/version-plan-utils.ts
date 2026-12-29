@@ -110,3 +110,26 @@ export function areAllVersionPlanProjectsFiltered(
     Array.from(planProjects).every((project) => filteredProjects.has(project))
   );
 }
+
+/**
+ * Checks if any version plan affects at least one of the projects being released.
+ *
+ * @param releaseGroups - All configured release groups, with their version plans already resolved
+ * @param releaseGroupToFilteredProjects - Map of release groups to their filtered projects
+ */
+export function hasVersionPlanForFilteredProjects(
+  releaseGroups: ReleaseGroupWithName[],
+  releaseGroupToFilteredProjects: Map<ReleaseGroupWithName, Set<string>>
+): boolean {
+  return releaseGroups.some((releaseGroup) => {
+    const filteredProjects = releaseGroupToFilteredProjects.get(releaseGroup);
+    if (!filteredProjects || !releaseGroup.resolvedVersionPlans) {
+      return false;
+    }
+    return releaseGroup.resolvedVersionPlans.some((plan) =>
+      Array.from(getProjectsAffectedByVersionPlan(plan, releaseGroup)).some(
+        (project) => filteredProjects.has(project)
+      )
+    );
+  });
+}
