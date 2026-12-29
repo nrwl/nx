@@ -805,14 +805,14 @@ impl FileState {
             let queued = std::mem::take(&mut state.queued);
             outcomes.extend(apply(&mut state, workspace_root, queued));
             let batch = seal(&mut state, outcomes);
-            state.phase = Phase::Ready;
-            #[cfg(not(target_arch = "wasm32"))]
-            let events = state.events.clone();
-            drop(state);
+            // Locked, so no reader sees the files ready before these are out.
             #[cfg(not(target_arch = "wasm32"))]
             if !dotenv_outcomes.is_empty() {
-                events.publish(Ok(outcomes_to_events(dotenv_outcomes)));
+                let events = outcomes_to_events(dotenv_outcomes);
+                state.events.publish(Ok(events));
             }
+            state.phase = Phase::Ready;
+            drop(state);
             cvar.notify_all();
             return batch;
         }
@@ -1901,7 +1901,7 @@ impl WorkspaceContext {
     /// against the files this context was holding. The fresh files are
     /// adopted, so the caller only has to feed the returned changes through
     /// its normal recomputation path. `onChanges` gets them with its next
-    /// batch, unless `takeAppliedChanges` takes them first.
+    /// batch, unless `settle` or `takeAppliedChanges` takes them first.
     #[napi]
     pub fn rescan_and_diff(&self) -> ChangeBatch {
         self.files.ingest(
@@ -3768,7 +3768,10 @@ mod tests {
         *ctx.watch.lock() = None;
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let sink_seen = Arc::clone(&seen);
+        let files = ctx.files.clone();
         ctx.events.subscribe(Arc::new(move |result| {
+            let state = files.0.as_ref().unwrap().0.try_lock();
+            assert!(!state.is_some_and(|state| state.phase == Phase::Ready));
             let events = result.expect("no watcher error");
             sink_seen
                 .lock()

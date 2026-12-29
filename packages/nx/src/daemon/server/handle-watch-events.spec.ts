@@ -68,6 +68,10 @@ describe('handleWatchEvents', () => {
     });
     await handleWatchEvents(null, [...events, rescan]);
 
+    expect(dotenvChanges.classifyDotEnvChanges).toHaveBeenLastCalledWith(
+      [...events, rescan],
+      undefined
+    );
     expect(recomputation.invalidateGraphCache).toHaveBeenCalledTimes(1);
   });
 

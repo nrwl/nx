@@ -670,7 +670,7 @@ export declare class WorkspaceContext {
    * against the files this context was holding. The fresh files are
    * adopted, so the caller only has to feed the returned changes through
    * its normal recomputation path. `onChanges` gets them with its next
-   * batch, unless `takeAppliedChanges` takes them first.
+   * batch, unless `settle` or `takeAppliedChanges` takes them first.
    */
   rescanAndDiff(): ChangeBatch
   /**
