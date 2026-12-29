@@ -788,6 +788,8 @@ export class IsolatedPlugin implements LoadedNxPlugin, IsolatedNxPlugin {
           // Nothing matched, so there is nothing to start a worker for.
           nodesCache.stamp = 'no-config-files';
           trackRecording(nodesCache.storeUnmatched());
+          // A short command can end before the worker's shutdown stores the load.
+          this.flushLoadStore();
           return Promise.resolve([]);
         }
         return this.lookup(() => nodesCache.lookup(configFiles, ctx));

@@ -102,6 +102,7 @@ vi.mock('./evaluation-cache', async (importOriginal) => {
     CreateNodesCache: class extends UnstoredCounter {
       stamp = null;
       startCall() {}
+      async storeUnmatched() {}
       hasEntry() {
         return true;
       }
@@ -229,6 +230,24 @@ describe('IsolatedPlugin caches', () => {
 
     await vi.waitFor(() => expect(mocks.loadStore).toHaveBeenCalledTimes(1));
     expect(plugin.name).toBe('test-plugin');
+  });
+
+  it('stores the load result of a plugin that matched no files before its worker stops', async () => {
+    startWorker();
+    vi.spyOn(
+      IsolatedPlugin.prototype as any,
+      'sendLoadMessage'
+    ).mockResolvedValue({
+      name: 'test-plugin',
+      createNodesPattern: '**/config.js',
+      envReads: noEnv,
+    });
+    const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+
+    expect(await plugin.createNodes![1]([], {} as any)).toEqual([]);
+
+    await vi.waitFor(() => expect(mocks.loadStore).toHaveBeenCalledTimes(1));
+    expect((IsolatedPlugin.prototype as any).shutdown).not.toHaveBeenCalled();
   });
 
   it('stores the load result after the first call is sent, or on shutdown', async () => {
