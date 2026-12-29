@@ -1009,8 +1009,9 @@ fn seal(state: &mut State, outcomes: Outcomes) -> ChangeBatch {
 /// Applies changes to the list. Deletes first, so a path both deleted and
 /// rewritten in one batch ends up present. A path reported deleted that the
 /// list has no file for is taken as a directory and everything under it goes.
-/// A reported write is re-read and re-hashed; one that cannot be read (a
-/// directory, a named pipe, or a file gone again already) is skipped, and one
+/// A reported write is re-read and re-hashed; one that cannot be read (a file
+/// gone again already) is skipped, and one that is no longer a regular file
+/// (a directory or a named pipe) is a delete, as a walk leaves those out. One
 /// whose bytes did not change is not reported: restoring a cached task output
 /// rewrites a file with identical content, and treating that as a change makes
 /// the daemon recompute the project graph for nothing.
@@ -1047,27 +1048,32 @@ fn apply(state: &mut State, workspace_root: &Path, changes: Vec<Change>) -> Outc
     }
 
     let policy = state.policy.clone();
-    let hashed: Vec<(&Change, String)> = changes
+    let hashed: Vec<(&Change, Option<String>)> = changes
         .par_iter()
         .filter(|c| matches!(c.kind, ChangeKind::Created | ChangeKind::Updated))
         .filter(|c| policy.as_ref().is_none_or(|admits| admits(&c.path, false)))
         .filter_map(|change| {
             let full_path = workspace_root.join(&change.path);
             // Reading a named pipe waits for a writer.
-            if !full_path.is_file() {
-                trace!("not a regular file: {full_path:?}");
-                return None;
+            if !std::fs::metadata(&full_path).ok()?.is_file() {
+                return Some((change, None));
             }
             let Ok(content) = std::fs::read(&full_path) else {
                 trace!("could not read file: {full_path:?}");
                 return None;
             };
-            Some((change, hash(&content)))
+            Some((change, Some(hash(&content))))
         })
         .collect();
 
     for (change, new_hash) in hashed {
         let key = PathBuf::from(&change.path);
+        let Some(new_hash) = new_hash else {
+            if state.files.remove(&key).is_some() {
+                outcomes.insert(change.path.clone(), Outcome::Deleted);
+            }
+            continue;
+        };
         if state
             .files
             .get(&key)
@@ -3849,5 +3855,26 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("the update should not wait for a writer");
         assert!(unchanged);
+    }
+
+    // A walk leaves the pipe out, so the files must not keep the old hash.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_by_a_pipe_is_deleted() {
+        use nix::sys::stat::Mode;
+
+        let temp = workspace_with(&["libs/foo/.env"]);
+        let cache = TempDir::new().unwrap();
+        let ctx = context(&temp, &cache);
+        ctx.all_file_data();
+        let file = "libs/foo/.env";
+        let path = temp.child(file).path().to_path_buf();
+        std::fs::remove_file(&path).unwrap();
+        nix::unistd::mkfifo(&path, Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+
+        let batch = ctx.incremental_update(vec![file.into()], vec![]);
+
+        assert_eq!(batch.deleted_files, [file]);
+        assert!(ctx.all_file_data().iter().all(|data| data.file != file));
     }
 }

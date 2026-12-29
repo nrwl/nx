@@ -233,24 +233,63 @@ describe('classifyDotEnvChanges', () => {
   });
 
   it.skipIf(process.platform === 'win32')(
-    'ignores a named pipe under a known or unknown root',
+    'reports a named pipe once under a known or unknown root',
     () => {
       mkdirSync(join(tempDir, 'apps/app1'), { recursive: true });
       const paths = ['.env', 'apps/app1/.env'];
       execFileSync('mkfifo', paths, { cwd: tempDir });
+      const events = paths.map((path) => ({ path, type: EventType.update }));
       // Reading a pipe blocks this thread, so without a writer a regression
       // would hang the run instead of failing it.
       const writer = spawn('sh', ['-c', 'echo FOO=1 > .env'], { cwd: tempDir });
       try {
-        expect(
-          classifyDotEnvChanges(
-            paths.map((path) => ({ path, type: EventType.update })),
-            undefined
-          )
-        ).toEqual({ invalidating: [], unclassified: [] });
+        expect(classifyDotEnvChanges(events, undefined)).toEqual({
+          invalidating: ['.env'],
+          unclassified: [events[1]],
+        });
+        // Every recomputation clears the hashes, and its read of the pipe is
+        // what triggers the next event.
+        clearDotEnvFileHashes();
+        expect(classifyDotEnvChanges(events, undefined)).toEqual({
+          invalidating: [],
+          unclassified: [],
+        });
+        // The writer's line is still there, so neither call read the pipe.
+        const unread = execFileSync('cat', ['.env'], {
+          cwd: tempDir,
+          timeout: 5000,
+        });
+        expect(unread.toString()).toBe('FOO=1\n');
       } finally {
         writer.kill();
       }
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'reports a dotenv file replaced by a named pipe and restored',
+    () => {
+      const path = '.env.e2e';
+      const classify = () =>
+        classifyDotEnvChanges([{ path, type: EventType.create }], undefined)
+          .invalidating;
+      write(path, 'FOO=1\n');
+      expect(classify()).toEqual([path]);
+
+      rmSync(join(tempDir, path));
+      execFileSync('mkfifo', [path], { cwd: tempDir });
+      const writer = spawn('sh', ['-c', `echo FOO=2 > ${path}`], {
+        cwd: tempDir,
+      });
+      try {
+        expect(classify()).toEqual([path]);
+      } finally {
+        writer.kill();
+      }
+
+      rmSync(join(tempDir, path));
+      write(path, 'FOO=1\n');
+      expect(classify()).toEqual([path]);
     }
   );
 });

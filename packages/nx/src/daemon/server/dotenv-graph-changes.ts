@@ -9,6 +9,11 @@ import { workspaceRoot } from '../../utils/workspace-root';
 // save that changes nothing) does not invalidate the graph cache.
 const dotEnvFileHashes = new Map<string, string>();
 
+// Dotenv paths already reported as something other than a regular file, such as
+// a named pipe. Outlives the hashes: on macOS a recomputation that reads a pipe
+// triggers another event for it, and reporting that one would loop.
+const reportedNonRegularFiles = new Set<string>();
+
 // getEnvPathsForTask loads `.env`, `.env.local`, `.local.env` and the
 // target-scoped `.env.<id>[.local]` / `.<id>[.local].env` variants. The `<id>`
 // (a target or configuration name) may itself contain `/`, so the name is
@@ -69,11 +74,13 @@ export function classifyDotEnvChanges(
 
   for (const event of candidates) {
     const { path, type } = event;
-    // Reading a named pipe waits for a writer, and on macOS each read triggers
-    // another event. Queuing it would loop too: the replay invalidates by path.
-    if (type !== EventType.delete && isNonRegularFile(path)) {
-      dotEnvFileHashes.delete(path);
+    const nonRegular = type !== EventType.delete && isNonRegularFile(path);
+    if (!nonRegular) {
+      reportedNonRegularFiles.delete(path);
+    } else if (reportedNonRegularFiles.has(path)) {
       continue;
+    } else {
+      reportedNonRegularFiles.add(path);
     }
     if (!isDotEnvUnderRoot(path, roots)) {
       // A recorded hash stops being proof the graph observed the current
@@ -94,11 +101,12 @@ export function classifyDotEnvChanges(
       continue;
     }
 
-    const hash = hashFile(join(workspaceRoot, path));
+    // Reading a named pipe waits for a writer.
+    const hash = nonRegular ? null : hashFile(join(workspaceRoot, path));
     if (hash !== null && dotEnvFileHashes.get(path) === hash) {
       continue;
     }
-    // hashFile returns null on a vanished/unreadable file; when we cannot prove
+    // The hash is null for a vanished/unreadable file; when we cannot prove
     // the content is unchanged, report the path rather than risk a stale graph.
     if (hash !== null) {
       dotEnvFileHashes.set(path, hash);
