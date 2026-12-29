@@ -292,8 +292,9 @@ export function isWatchingWorkspaceContext(): boolean {
 
 /**
  * Listens for every event the context's watch delivers, including writes
- * under ignored directories and the `rescan` marker. Any number of listeners
- * may listen. Returns a function that stops this one.
+ * under ignored directories and the `rescan` marker. A re-walk reports the
+ * gitignored dotenv files it found changed here. Any number of listeners may
+ * listen. Returns a function that stops this one.
  */
 export function subscribeToWatchEvents(
   workspaceRoot: string,
