@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 import {
   AggregateCreateNodesError,
@@ -12,10 +12,7 @@ import {
   writeJsonFile,
 } from '@nx/devkit';
 
-import {
-  gradleConfigAndTestGlob,
-  splitConfigFiles,
-} from '../../utils/split-config-files';
+import { gradleConfigAndTestGlob } from '../../utils/split-config-files';
 import { nxVersion } from '../../utils/versions';
 import { getNxProjectGraphLines } from './get-project-graph-lines';
 import { GradlePluginOptions, normalizeOptions } from './gradle-plugin-options';
@@ -102,6 +99,13 @@ let projectGraphReportCachePath: string = join(
   workspaceDataDirectory,
   'gradle-nodes.hash'
 );
+let currentGradlewFiles: string[] = [];
+
+/** The wrappers the report was last populated from, as absolute paths. */
+export function getCurrentGradlewFiles(): string[] {
+  return currentGradlewFiles;
+}
+
 export function getCurrentProjectGraphReport(): ProjectGraphReport {
   if (!projectGraphReportCache) {
     throw new AggregateCreateNodesError(
@@ -141,17 +145,12 @@ export async function populateProjectGraph(
   options: GradlePluginOptions | undefined,
   reuseLoaded = false
 ): Promise<void> {
+  currentGradlewFiles = gradlewFiles;
   const normalizedOptions = normalizeOptions(options);
   const configFiles = await globWithWorkspaceContext(workspaceRoot, [
     gradleConfigAndTestGlob,
   ]);
-  // Every wrapper counts, because the hooks can be given different ones and must
-  // agree on the hash.
-  const machineConfig = getMachineConfigFiles(
-    splitConfigFiles(configFiles).gradlewFiles.map((file) =>
-      join(workspaceRoot, file)
-    )
-  );
+  const machineConfig = getMachineConfigFiles(gradlewFiles);
   const inputs: ReportedInputs = {
     paths: [
       ...configFiles.map((file) => join(workspaceRoot, file)),
@@ -163,6 +162,7 @@ export async function populateProjectGraph(
     await hashWithWorkspaceContext(workspaceRoot, [gradleConfigAndTestGlob]),
     hashObject(normalizedOptions),
     process.env.CI,
+    JSON.stringify(gradlewFiles.map((file) => relative(workspaceRoot, file))),
     // `hashArray` drops nulls, which would hide a file moving from one path to another.
     ...machineConfig.paths.map((path) => hashFile(path) ?? '-'),
   ]);

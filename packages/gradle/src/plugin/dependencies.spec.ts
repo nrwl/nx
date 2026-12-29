@@ -1,6 +1,5 @@
 import { join } from 'node:path';
 import { DependencyType } from '@nx/devkit';
-import { minimatch } from 'minimatch';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 
 let tempFs: TempFs;
@@ -8,7 +7,7 @@ let tempFs: TempFs;
 describe('@nx/gradle/plugin/dependencies', () => {
   let createDependencies: typeof import('./dependencies').createDependencies;
   let populateProjectGraph: ReturnType<typeof vi.fn>;
-  let globbed: string[];
+  let gradlewFiles: string[];
   let reportDependencies: Array<{
     source: string;
     target: string;
@@ -19,20 +18,16 @@ describe('@nx/gradle/plugin/dependencies', () => {
     tempFs = new TempFs('gradle-dependencies');
     reportDependencies = [];
     populateProjectGraph = vi.fn().mockResolvedValue(undefined);
-    globbed = ['gradlew'];
+    gradlewFiles = [join(tempFs.tempDir, 'gradlew')];
 
     vi.resetModules();
     vi.doMock('./utils/get-project-graph-from-gradle-plugin', () => ({
       populateProjectGraph,
+      getCurrentGradlewFiles: () => gradlewFiles,
       getCurrentProjectGraphReport: () => ({
         nodes: {},
         dependencies: reportDependencies,
       }),
-    }));
-    vi.doMock('@nx/devkit/internal', async () => ({
-      ...(await vi.importActual<any>('@nx/devkit/internal')),
-      globWithWorkspaceContext: async (_: string, globs: string[]) =>
-        globbed.filter((file) => globs.some((glob) => minimatch(file, glob))),
     }));
     vi.doMock('@nx/devkit', async () => {
       const actual = await vi.importActual<any>('@nx/devkit');
@@ -63,14 +58,29 @@ describe('@nx/gradle/plugin/dependencies', () => {
       nxJsonConfiguration: {},
     }) as any;
 
-  it('runs every wrapper createNodes does', async () => {
-    globbed = ['gradlew', 'nested/gradlew'];
+  it('runs only the wrappers createNodes was given', async () => {
+    await tempFs.createFiles({ gradlew: '', 'nested/gradlew': '' });
+    gradlewFiles = [join(tempFs.tempDir, 'nested/gradlew')];
 
     await createDependencies({}, contextWith({}));
 
-    expect(populateProjectGraph.mock.calls[0][1]).toEqual(
-      globbed.map((file) => join(tempFs.tempDir, file))
+    expect(populateProjectGraph.mock.calls[0][1]).toEqual(gradlewFiles);
+  });
+
+  it('runs nothing when the only wrapper is excluded', async () => {
+    await tempFs.createFiles({ gradlew: '', 'build.gradle': '' });
+    gradlewFiles = [];
+    reportDependencies = [
+      { source: '.', target: 'clients', sourceFile: 'build.gradle' },
+    ];
+
+    const result = await createDependencies(
+      {},
+      contextWith({ root: '.', ':clients': 'clients' })
     );
+
+    expect(result).toEqual([]);
+    expect(populateProjectGraph).not.toHaveBeenCalled();
   });
 
   it('records an edge as static when the source project owns the build file', async () => {

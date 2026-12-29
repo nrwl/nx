@@ -6,6 +6,8 @@ import {
   resetWorkspaceContext,
   runWithReportedInputs,
 } from '@nx/devkit/internal';
+import { createDependencies } from '../dependencies';
+import { createNodes } from '../nodes';
 import {
   getCurrentProjectGraphReport,
   populateProjectGraph,
@@ -114,16 +116,26 @@ describe('populateProjectGraph', () => {
     expect(getNxProjectGraphLines).toHaveBeenCalledTimes(1);
   });
 
-  it('should keep the loaded report when given fewer of the wrappers', async () => {
-    await tempFs.createFiles({
-      'nested/gradlew': '',
-      'nested/local.properties': 'sdk.dir=/sdk',
-    });
-    await populate(false, [gradlew(), join(tempFs.tempDir, 'nested/gradlew')]);
-    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
+  it('should not reuse a report made with a wrapper that is now excluded', async () => {
+    vi.stubEnv('NX_CACHE_PROJECT_GRAPH', 'true');
+    await populate();
+    expect(Object.keys(getCurrentProjectGraphReport().nodes)).toEqual(['app']);
 
-    await populate(true);
-    expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
+    await populate(false, []);
+    expect(getCurrentProjectGraphReport().nodes).toEqual({});
+  });
+
+  it('should not run a wrapper the plugin excludes from either hook', async () => {
+    const context = {
+      workspaceRoot: tempFs.tempDir,
+      nxJsonConfiguration: {},
+      projects: {},
+    } as any;
+    resetWorkspaceContext();
+    await createNodes[1](['build.gradle'], {}, context);
+
+    expect(await createDependencies({}, context)).toEqual([]);
+    expect(getNxProjectGraphLines).not.toHaveBeenCalled();
   });
 
   it('should not reuse a report once local.properties moves to another build', async () => {
@@ -131,12 +143,14 @@ describe('populateProjectGraph', () => {
       'nested/gradlew': '',
       'local.properties': 'sdk.dir=/sdk',
     });
-    await populate();
+    const wrappers = [gradlew(), join(tempFs.tempDir, 'nested/gradlew')];
+    await populate(false, wrappers);
+    (getNxProjectGraphLines as Mock).mockClear();
     renameSync(
       join(tempFs.tempDir, 'local.properties'),
       join(tempFs.tempDir, 'nested/local.properties')
     );
-    await populate(true);
+    await populate(true, wrappers);
     expect(getNxProjectGraphLines).toHaveBeenCalledTimes(2);
   });
 
