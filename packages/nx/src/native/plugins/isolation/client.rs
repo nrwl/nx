@@ -167,8 +167,9 @@ impl IsolatedPluginClient {
         };
         let lifecycle = Lifecycle::new(&offered_hooks(&result));
         let shutdown_now = lifecycle.should_shutdown_immediately();
-        *self.inner.name.write().unwrap_or_else(|e| e.into_inner()) =
-            result.name.raw().to_js_string();
+        if let Some(name) = result.name.raw().as_str() {
+            *self.inner.name.write().unwrap_or_else(|e| e.into_inner()) = name.into();
+        }
         *lock(&self.inner.lifecycle) = Some(lifecycle);
         self.inner
             .shutdown_timer
@@ -778,8 +779,10 @@ impl IsolatedPluginClient {
     fn timeout_message(&self, kind: &str, name: &str) -> String {
         match kind {
             "load" => {
-                let plugin = self.inner.options.load.plugin.raw();
-                let module = plugin.get("plugin").unwrap_or(plugin).to_js_string();
+                let load = &self.inner.options.load;
+                let plugin = load.plugin.raw();
+                let module = plugin.get("plugin").unwrap_or(plugin);
+                let module = module.as_str().unwrap_or(&load.name);
                 format!(
                     "Loading \"{module}\" timed out after {TIMEOUT_MINUTES} minutes. {TIMEOUT_HINT}"
                 )

@@ -536,7 +536,7 @@ describe('NativeIsolatedPlugin', () => {
 
     expect(native).toEqual(ts);
     expect(native).toEqual({
-      name: 5n,
+      name: '5',
       include: 'a/*',
       exclude: [1],
       createNodes: undefined,

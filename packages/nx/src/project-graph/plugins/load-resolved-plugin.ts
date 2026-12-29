@@ -32,7 +32,7 @@ export function bindPluginModule(
 ) {
   // This needs to be spread to create an extensible object.
   const plugin = { ...module };
-  plugin.name ??= name;
+  plugin.name = String(plugin.name ?? name);
   return new LoadedNxPlugin(plugin, pluginConfiguration, index);
 }
 
