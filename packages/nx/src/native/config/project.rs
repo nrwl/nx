@@ -316,7 +316,11 @@ pub enum TargetDependency {
 /// the keys of several variants reads as the first of them.
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged, rename_all_fields = "camelCase")]
+#[serde(
+    untagged,
+    rename_all_fields = "camelCase",
+    expecting = "expected a string or an object with one of these keys: input, fileset, runtime, env, externalDependencies, dependentTasksOutputFiles, workingDirectory, json"
+)]
 pub enum InputDefinition {
     Input {
         input: String,
@@ -600,6 +604,25 @@ mod tests {
             round_trip::<InputEntry>(input);
         }
         assert!(serde_json::from_value::<InputEntry>(json!({ "projects": ["app"] })).is_err());
+    }
+
+    #[test]
+    fn an_unknown_input_names_the_keys_it_can_have() {
+        let error = serde_json::from_value::<InputDefinition>(json!({ "filesets": "src" }))
+            .unwrap_err()
+            .to_string();
+        for key in [
+            "input",
+            "fileset",
+            "runtime",
+            "env",
+            "externalDependencies",
+            "dependentTasksOutputFiles",
+            "workingDirectory",
+            "json",
+        ] {
+            assert!(error.contains(key), "{key} is missing from: {error}");
+        }
     }
 
     #[test]
