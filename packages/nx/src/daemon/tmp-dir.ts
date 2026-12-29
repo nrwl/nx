@@ -15,6 +15,9 @@ import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'path';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import {
+  disableDaemonForThisProcess as disableDaemonForThisProcessInRust,
+  IS_WASM,
+  isDaemonDisabledForThisProcess as isDaemonDisabledForThisProcessInRust,
   resolveDaemonSocketPath,
   resolveForkedProcessSocketPath,
   resolveNxConsoleSocketPath,
@@ -91,8 +94,6 @@ export function markDaemonAsDisabled(reason: string) {
   writeFileSync(join(DAEMON_DIR_FOR_CURRENT_WORKSPACE, 'disabled'), reason);
 }
 
-let disabledForThisProcess: string | undefined;
-
 /**
  * Turns the daemon off for this process only, leaving no marker behind.
  *
@@ -103,11 +104,14 @@ let disabledForThisProcess: string | undefined;
  * them to do, since nothing clears it but `nx reset`.
  */
 export function disableDaemonForThisProcess(reason: string) {
-  disabledForThisProcess = reason;
+  // WASM never turns the daemon on, and its binding has no daemon module
+  if (!IS_WASM) {
+    disableDaemonForThisProcessInRust(reason);
+  }
 }
 
 export function isDaemonDisabledForThisProcess() {
-  return disabledForThisProcess !== undefined;
+  return !IS_WASM && isDaemonDisabledForThisProcessInRust();
 }
 
 /**

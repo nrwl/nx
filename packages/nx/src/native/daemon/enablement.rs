@@ -4,11 +4,27 @@
 use std::fs;
 use std::path::Path;
 
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::native::utils::ci::is_ci;
+use crate::native::utils::socket_path::workspace_data_directory;
 
-/// What only JS knows
+/// Why the daemon is off for this process, once something turned it off
+static DISABLED_FOR_THIS_PROCESS: Mutex<Option<String>> = Mutex::new(None);
+
+/// Turns the daemon off for this process only, leaving no marker behind
+#[napi]
+pub fn disable_daemon_for_this_process(reason: String) {
+    *DISABLED_FOR_THIS_PROCESS.lock() = Some(reason);
+}
+
+#[napi]
+pub fn is_daemon_disabled_for_this_process() -> bool {
+    DISABLED_FOR_THIS_PROCESS.lock().is_some()
+}
+
+/// What takes Node's module resolution to work out
 #[napi(object, object_to_js = false)]
 pub struct DaemonEnablementFacts {
     /// `isNxVersionMismatch()`
@@ -16,10 +32,6 @@ pub struct DaemonEnablementFacts {
     /// `useDaemonProcess` of `readNxJson()`, which follows `extends`
     #[napi(ts_type = "unknown")]
     pub use_daemon_process: Option<Value>,
-    /// `isDaemonDisabledForThisProcess()`
-    pub disabled_for_this_process: bool,
-    /// `DAEMON_DIR_FOR_CURRENT_WORKSPACE`, where JS writes the disabled marker
-    pub daemon_dir: String,
 }
 
 #[napi(object)]
@@ -36,16 +48,20 @@ pub fn daemon_enablement(
 ) -> DaemonEnablementResult {
     // Node decodes a value that is not UTF-8 instead of dropping it
     let nx_daemon = std::env::var_os("NX_DAEMON").map(|value| value.to_string_lossy().into_owned());
-    let nx_daemon = nx_daemon.as_deref();
-    let has_nx_json = Path::new(&workspace_root).join("nx.json").exists();
-    if ruled_out(&facts, nx_daemon, is_ci() || is_docker(), has_nx_json) {
+    let surroundings = Surroundings {
+        nx_daemon: nx_daemon.as_deref(),
+        ci_or_docker: is_ci() || is_docker(),
+        disabled_for_this_process: is_daemon_disabled_for_this_process(),
+        has_nx_json: Path::new(&workspace_root).join("nx.json").exists(),
+    };
+    if ruled_out(&facts, &surroundings) {
         return DaemonEnablementResult {
             enabled: false,
             disabled_marker_reason: None,
         };
     }
-    let disabled_marker_reason = (nx_daemon != Some("true"))
-        .then(|| disabled_marker(Path::new(&facts.daemon_dir)))
+    let disabled_marker_reason = (surroundings.nx_daemon != Some("true"))
+        .then(|| disabled_marker(&workspace_data_directory(&workspace_root, None).join("d")))
         .flatten();
     DaemonEnablementResult {
         enabled: disabled_marker_reason.is_none(),
@@ -53,17 +69,21 @@ pub fn daemon_enablement(
     }
 }
 
-/// Every rule of `enabled()` but the on-disk marker
-fn ruled_out(
-    facts: &DaemonEnablementFacts,
-    nx_daemon: Option<&str>,
+/// What Rust reads for itself
+struct Surroundings<'a> {
+    nx_daemon: Option<&'a str>,
     ci_or_docker: bool,
+    disabled_for_this_process: bool,
     has_nx_json: bool,
-) -> bool {
+}
+
+/// Every rule of `enabled()` but the on-disk marker
+fn ruled_out(facts: &DaemonEnablementFacts, surroundings: &Surroundings) -> bool {
+    let nx_daemon = surroundings.nx_daemon;
     facts.version_mismatch
-        || (ci_or_docker && nx_daemon != Some("true"))
-        || facts.disabled_for_this_process
-        || !has_nx_json
+        || (surroundings.ci_or_docker && nx_daemon != Some("true"))
+        || surroundings.disabled_for_this_process
+        || !surroundings.has_nx_json
         // A `useDaemonProcess` that is neither a boolean nor unset matches no rule
         || matches!(
             (facts.use_daemon_process.as_ref(), nx_daemon),
@@ -93,21 +113,27 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const USABLE: Surroundings = Surroundings {
+        nx_daemon: None,
+        ci_or_docker: false,
+        disabled_for_this_process: false,
+        has_nx_json: true,
+    };
+
     fn facts(use_daemon_process: Option<Value>) -> DaemonEnablementFacts {
         DaemonEnablementFacts {
             version_mismatch: false,
             use_daemon_process,
-            disabled_for_this_process: false,
-            daemon_dir: String::new(),
         }
     }
 
     fn enabled(use_daemon_process: Option<bool>, nx_daemon: Option<&str>) -> bool {
         !ruled_out(
             &facts(use_daemon_process.map(Value::Bool)),
-            nx_daemon,
-            false,
-            true,
+            &Surroundings {
+                nx_daemon,
+                ..USABLE
+            },
         )
     }
 
@@ -126,7 +152,16 @@ mod tests {
 
     #[test]
     fn ci_and_docker_need_the_env_to_ask_for_the_daemon() {
-        let enabled = |nx_daemon| !ruled_out(&facts(None), nx_daemon, true, true);
+        let enabled = |nx_daemon| {
+            !ruled_out(
+                &facts(None),
+                &Surroundings {
+                    nx_daemon,
+                    ci_or_docker: true,
+                    ..USABLE
+                },
+            )
+        };
 
         assert!(!enabled(None));
         assert!(!enabled(Some("false")));
@@ -135,27 +170,40 @@ mod tests {
 
     #[test]
     fn the_env_cannot_override_what_makes_the_daemon_unusable() {
+        let asked_for = Surroundings {
+            nx_daemon: Some("true"),
+            ..USABLE
+        };
         let mismatch = DaemonEnablementFacts {
             version_mismatch: true,
             ..facts(None)
         };
-        let disabled_here = DaemonEnablementFacts {
+        let disabled_here = Surroundings {
             disabled_for_this_process: true,
-            ..facts(None)
+            ..asked_for
+        };
+        let no_nx_json = Surroundings {
+            has_nx_json: false,
+            ..asked_for
         };
 
-        assert!(ruled_out(&mismatch, Some("true"), false, true));
-        assert!(ruled_out(&disabled_here, Some("true"), false, true));
-        assert!(ruled_out(&facts(None), Some("true"), false, false));
+        assert!(!ruled_out(&facts(None), &asked_for));
+        assert!(ruled_out(&mismatch, &asked_for));
+        assert!(ruled_out(&facts(None), &disabled_here));
+        assert!(ruled_out(&facts(None), &no_nx_json));
     }
 
     #[test]
     fn a_use_daemon_process_that_is_no_boolean_matches_no_rule() {
         for other in [json!("false"), Value::Null] {
             let other = facts(Some(other));
+            let turned_off = Surroundings {
+                nx_daemon: Some("false"),
+                ..USABLE
+            };
 
-            assert!(!ruled_out(&other, None, false, true));
-            assert!(!ruled_out(&other, Some("false"), false, true));
+            assert!(!ruled_out(&other, &USABLE));
+            assert!(!ruled_out(&other, &turned_off));
         }
     }
 

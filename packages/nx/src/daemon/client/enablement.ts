@@ -7,7 +7,6 @@ import { output } from '../../utils/output';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';
 import {
-  DAEMON_DIR_FOR_CURRENT_WORKSPACE,
   isDaemonDisabledForThisProcess,
   readDaemonDisabledMarker,
 } from '../tmp-dir';
@@ -35,8 +34,6 @@ export class DaemonEnablement {
         const decision = daemonEnablement(workspaceRoot, {
           versionMismatch: isNxVersionMismatch(),
           useDaemonProcess: useDaemonProcessOption,
-          disabledForThisProcess: isDaemonDisabledForThisProcess(),
-          daemonDir: DAEMON_DIR_FOR_CURRENT_WORKSPACE,
         });
         this._disabledMarkerReason = decision.disabledMarkerReason;
         this._enabled = decision.enabled;
