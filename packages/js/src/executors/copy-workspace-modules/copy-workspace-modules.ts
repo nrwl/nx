@@ -1,6 +1,7 @@
 import {
   detectPackageManager,
   type ExecutorContext,
+  getPackageManagerVersion,
   logger,
   parseTargetString,
   type ProjectGraph,
@@ -29,6 +30,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'path';
 import { lstatSync } from 'fs';
+import { satisfies } from 'semver';
 import { stripGlobToBaseDir } from '../../utils/strip-glob-to-base-dir';
 import {
   TRANSITIVE_INSTALL_SECTIONS,
@@ -82,6 +84,22 @@ function resolveCatalogReferences(
     }
   }
   return modified;
+}
+
+// These pnpm versions resolve a copied module's `link:` spec from the install
+// root. Later ones reject that form in a frozen install.
+const PNPM_INSTALL_ROOT_LINK_RANGE = '<11.28.7 || >=12.0.0-0 <12.8.0';
+
+function pnpmResolvesLinksFromInstallRoot(): boolean {
+  try {
+    return satisfies(
+      getPackageManagerVersion('pnpm', workspaceRoot),
+      PNPM_INSTALL_ROOT_LINK_RANGE,
+      { includePrerelease: true }
+    );
+  } catch {
+    return false;
+  }
 }
 
 export default async function copyWorkspaceModules(
@@ -142,6 +160,8 @@ function handleWorkspaceModules(
           workspaceRoot
         )
       : workspaceModules.get(name);
+  // Undefined until a `link:` spec needs it: detection can shell out to pnpm.
+  let linksFromInstallRoot: boolean | undefined;
   const processedModules = new Set<string>();
   const workspaceModulesDir = join(outputDirectory, 'workspace_modules');
 
@@ -240,8 +260,7 @@ function handleWorkspaceModules(
           continue;
         }
         // A non-workspace file:/link: dep must keep resolving after the module
-        // moves. Both rebase onto the package dir: pnpm 12.8+ rejects a frozen
-        // install whose link: spec is relative to the install root.
+        // moves.
         if (!relocatesLocalPaths) {
           continue;
         }
@@ -249,7 +268,11 @@ function handleWorkspaceModules(
         const relocation = relocatePrunedLocalPathSpec(
           spec,
           moduleWsRelativeRoot,
-          `workspace_modules/${pkgName}`
+          isPnpmWorkspace &&
+            spec.startsWith('link:') &&
+            (linksFromInstallRoot ??= pnpmResolvesLinksFromInstallRoot())
+            ? ''
+            : `workspace_modules/${pkgName}`
         );
         if (!relocation) {
           continue;

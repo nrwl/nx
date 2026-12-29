@@ -169,6 +169,29 @@ Resolution-time config such as `pnpm.overrides` is dropped from the emitted mani
 pruned lockfile already bakes it into its resolutions.
 A re-resolve inside the deploy directory, such as an install without the lockfile or adding a
 dependency there, loses those pins.
+On pnpm 11.28.7 to 11.28.12 and 12.8 to 12.22, a re-resolve also breaks any `link:` dependency of a
+copied workspace library that points outside the workspace packages, so install with the emitted
+`pnpm-lock.yaml`.
+The pnpm version decides how `copy-workspace-modules` writes those `link:` paths, so add the root
+`packageManager` field to the target's `inputs`:
+
+```json
+// apps/my-app/project.json
+{
+  "targets": {
+    "copy-workspace-modules": {
+      "inputs": [
+        "default",
+        "^default",
+        {
+          "json": "{workspaceRoot}/package.json",
+          "fields": ["packageManager"]
+        }
+      ]
+    }
+  }
+}
+```
 
 For pnpm, the complete `prune-lockfile` target declares the extra artifacts in `outputs` so a cached
 run restores them, and the workspace root settings files in `inputs` so revoking a build-script

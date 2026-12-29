@@ -2158,6 +2158,22 @@ describe('app', () => {
       ]);
     });
 
+    it('hashes the pnpm version for the copy-workspace-modules target', async () => {
+      await applicationGenerator(tree, {
+        directory: 'app1',
+        bundler: 'esbuild',
+      });
+
+      expect(
+        readProjectConfiguration(tree, 'app1').targets['copy-workspace-modules']
+          .inputs
+      ).toEqual([
+        'default',
+        '^default',
+        { json: '{workspaceRoot}/package.json', fields: ['packageManager'] },
+      ]);
+    });
+
     it('adds none of them in a non-pnpm workspace', async () => {
       (detectPackageManager as Mock).mockReturnValue('npm');
       tree.delete('pnpm-lock.yaml');

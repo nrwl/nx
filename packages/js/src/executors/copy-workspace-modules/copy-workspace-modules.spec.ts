@@ -1,5 +1,9 @@
 import type { MockedFunction } from 'vitest';
-import { type ExecutorContext, logger } from '@nx/devkit';
+import {
+  type ExecutorContext,
+  getPackageManagerVersion,
+  logger,
+} from '@nx/devkit';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
@@ -13,12 +17,16 @@ import copyWorkspaceModules from './copy-workspace-modules';
 // and not updated by TempFs. Point it at the per-test temp dir via a getter;
 // everything else stays real.
 let mockWorkspaceRoot = '';
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
-  get workspaceRoot() {
-    return mockWorkspaceRoot;
-  },
-}));
+vi.mock('@nx/devkit', async () => {
+  const actual = await vi.importActual<any>('@nx/devkit');
+  return {
+    ...actual,
+    get workspaceRoot() {
+      return mockWorkspaceRoot;
+    },
+    getPackageManagerVersion: vi.fn(actual.getPackageManagerVersion),
+  };
+});
 
 vi.mock('@nx/devkit/internal', async () => ({
   ...(await vi.importActual<any>('@nx/devkit/internal')),
@@ -374,9 +382,64 @@ describe('copyWorkspaceModules', () => {
     ).toBe(true);
   });
 
-  it('rewrites a copied module non-workspace link: dep from the module directory', async () => {
+  const FROM_INSTALL_ROOT = 'link:local_path_modules/vendor/thing';
+  const FROM_MODULE_DIR = 'link:../../../local_path_modules/vendor/thing';
+
+  it.each([
+    ['9.15.9', FROM_INSTALL_ROOT],
+    ['11.28.6', FROM_INSTALL_ROOT],
+    ['11.28.7', FROM_MODULE_DIR],
+    ['11.29.1', FROM_MODULE_DIR],
+    ['12.0.0-rc.1', FROM_INSTALL_ROOT],
+    ['12.0.0', FROM_INSTALL_ROOT],
+    ['12.7.0', FROM_INSTALL_ROOT],
+    ['12.8.0', FROM_MODULE_DIR],
+    ['12.28.0+sha512.abc', FROM_MODULE_DIR],
+  ])(
+    'rewrites a copied module non-workspace link: dep for pnpm %s',
+    async (pnpmVersion, expected) => {
+      tempFs.createFilesSync({
+        'package.json': JSON.stringify({
+          name: 'root',
+          packageManager: `pnpm@${pnpmVersion}`,
+        }),
+        // The local-path relocation is pnpm-gated on the workspace lockfile.
+        'pnpm-lock.yaml': '',
+        [`${PROJECT_ROOT}/package.json`]: JSON.stringify({
+          name: 'app',
+          version: '0.0.1',
+          dependencies: { '@scope/liba': 'workspace:*' },
+        }),
+        'libs/liba/package.json': JSON.stringify({
+          name: '@scope/liba',
+          version: '0.0.1',
+          dependencies: { 'vendored-thing': 'link:../../vendor/thing' },
+          optionalDependencies: { 'vendored-opt': 'link:../../vendor/thing' },
+        }),
+      });
+      tempFs.createDirSync('dist/app');
+
+      mockGetWorkspacePackages.mockReturnValue(
+        new Map<string, any>([
+          ['@scope/liba', { data: { root: moduleRoot('libs/liba') } }],
+        ])
+      );
+
+      await runExecutor();
+
+      const manifest = readCopiedManifest('@scope/liba');
+      expect(manifest.dependencies).toEqual({ 'vendored-thing': expected });
+      expect(manifest.optionalDependencies).toEqual({
+        'vendored-opt': expected,
+      });
+    }
+  );
+
+  it('rewrites a link: dep from the module directory when the pnpm version is unknown', async () => {
+    vi.mocked(getPackageManagerVersion).mockImplementationOnce(() => {
+      throw new Error('Cannot determine the version of pnpm.');
+    });
     tempFs.createFilesSync({
-      // The local-path relocation is pnpm-gated on the workspace lockfile.
       'pnpm-lock.yaml': '',
       [`${PROJECT_ROOT}/package.json`]: JSON.stringify({
         name: 'app',
@@ -400,7 +463,7 @@ describe('copyWorkspaceModules', () => {
     await runExecutor();
 
     expect(readCopiedManifest('@scope/liba').dependencies).toEqual({
-      'vendored-thing': 'link:../../../local_path_modules/vendor/thing',
+      'vendored-thing': FROM_MODULE_DIR,
     });
   });
 
@@ -438,6 +501,10 @@ describe('copyWorkspaceModules', () => {
 
   it('moves a copied module non-workspace link: peer into dependencies', async () => {
     tempFs.createFilesSync({
+      'package.json': JSON.stringify({
+        name: 'root',
+        packageManager: 'pnpm@12.28.0',
+      }),
       'pnpm-lock.yaml': '',
       [`${PROJECT_ROOT}/package.json`]: JSON.stringify({
         name: 'app',

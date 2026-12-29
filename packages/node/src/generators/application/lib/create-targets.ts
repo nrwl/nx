@@ -159,6 +159,19 @@ export function getPruneTargets(
     'copy-workspace-modules': {
       dependsOn: [buildTarget],
       cache: true,
+      ...(packageManager === 'pnpm'
+        ? {
+            // The pnpm version decides how a `link:` dependency is rewritten.
+            inputs: [
+              'default',
+              '^default',
+              {
+                json: '{workspaceRoot}/package.json',
+                fields: ['packageManager'],
+              },
+            ],
+          }
+        : {}),
       outputs: [
         `{workspaceRoot}/${joinPathFragments(outputPath, 'workspace_modules')}`,
       ],
