@@ -59,11 +59,15 @@ function resolveHomeTmpDir(): string | undefined {
  * `native/utils/socket_path.rs` makes only the same-path check, for sockets.
  */
 export function homeDirIsDistinctFromSharedTmp(): boolean {
-  if (!NX_HOME_TMP_DIR) {
-    return false;
-  }
-  const home = canonicalDir(dirname(NX_HOME_TMP_DIR));
-  const fromSharedTmp = relative(canonicalDir(dirname(NX_TMP_DIR)), home);
+  return !!NX_HOME_TMP_DIR && isOutsideSharedTmp(dirname(NX_HOME_TMP_DIR));
+}
+
+/** Whether `dir` lies outside the shared temp dir, for the same reason. */
+export function isOutsideSharedTmp(dir: string): boolean {
+  const fromSharedTmp = relative(
+    canonicalDir(dirname(NX_TMP_DIR)),
+    canonicalDir(dir)
+  );
   const atOrUnderSharedTmp =
     fromSharedTmp === '' ||
     (fromSharedTmp !== '..' &&

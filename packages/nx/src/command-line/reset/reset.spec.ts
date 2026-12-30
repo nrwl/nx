@@ -2,6 +2,7 @@ const invoke = vi.fn();
 const getCloudClient = vi.fn();
 const rmSync = vi.fn();
 const pruneSharedDataRoots = vi.fn();
+const sharedDataHome = vi.fn();
 
 vi.mock('node:fs', () => ({
   rmSync: (...args: unknown[]) => rmSync(...args),
@@ -41,15 +42,12 @@ vi.mock('../../utils/workspace-root', () => ({ workspaceRoot: '/ws' }));
 vi.mock('../../utils/shared-data-roots', () => ({
   pruneSharedDataRoots: (...args: unknown[]) => pruneSharedDataRoots(...args),
 }));
-vi.mock('../../utils/nx-tmp-dir', () => ({
-  NX_HOME_TMP_DIR: '/home/me/.nx',
-  homeDirIsDistinctFromSharedTmp: () => true,
-}));
 vi.mock('../../utils/cache-directory', () => ({
   cacheDir: '/cache',
   workspaceDataDirectory: '/ws/.nx/workspace-data',
   cacheDirectoryForWorkspace: () => '/cache',
   sharedDataDirectory: () => '/ws/.nx/workspace-data',
+  sharedDataHome: () => sharedDataHome(),
 }));
 
 import { output } from '../../utils/output';
@@ -68,6 +66,7 @@ describe('nx reset', () => {
     invoke.mockReset();
     rmSync.mockReset();
     pruneSharedDataRoots.mockReset();
+    sharedDataHome.mockReturnValue('/home/me/.nx');
     getCloudClient.mockReset();
     getCloudClient.mockResolvedValue({
       invoke,
@@ -157,6 +156,15 @@ describe('nx reset', () => {
     await resetHandler({});
 
     expect(pruneSharedDataRoots).toHaveBeenCalledWith('/home/me/.nx');
+  });
+
+  it('reclaims nothing when there is no usable shared data home', async () => {
+    invoke.mockResolvedValue(undefined);
+    sharedDataHome.mockReturnValue(undefined);
+
+    await resetHandler({});
+
+    expect(pruneSharedDataRoots).not.toHaveBeenCalled();
   });
 
   it('records a failed Nx Cloud cleanup, still removes the installed client and exits 1', async () => {

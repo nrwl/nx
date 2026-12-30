@@ -41,6 +41,7 @@ vi.mock('../../utils/cache-directory', () => ({
   workspaceDataDirectory: `${ABSENT}/workspace-data`,
   cacheDirectoryForWorkspace: () => `${ABSENT}/cache`,
   sharedDataDirectory: () => `${ABSENT}/workspace-data`,
+  sharedDataHome: () => undefined,
 }));
 
 describe('nx reset temporary package installs', () => {

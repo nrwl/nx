@@ -37,7 +37,7 @@ const ROOTS_DIR = 'roots';
 /** Serializes registering a checkout against reclaiming its directory. */
 const LOCK_FILE = 'shared-data.lock';
 
-/** `sharedDirName` output. Nothing else under `~/.nx` is ever reclaimed. */
+/** `sharedDirName` output. Nothing else under `~/.nx` or `NX_HOME` is ever reclaimed. */
 const SHARED_DIR_NAME = /^[0-9a-f]{16}$/;
 
 /**
