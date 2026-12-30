@@ -2269,11 +2269,11 @@ export interface SelectAffectedTasksResponse {
 }
 
 /** Makes `DaemonBasedTaskHasher` the global one, for Rust that asks the daemon without being handed it */
-export declare function setGlobalDaemonTaskHasher(hashing: DaemonHashing, planner: HashPlanner): void
+export declare function setGlobalDaemonTaskHasher(hashing: DaemonHashing, nxJson: NxJson, projectGraph: ExternalObject<HashingProjectGraph>): void
 
 /**
- * `set_global_daemon_task_hasher` over the native client's graph. The planner is made when
- * first read, so a graph still building off the JS thread is not waited on here.
+ * `set_global_daemon_task_hasher` over the native client's graph. It is read when first
+ * needed, so a graph still building off the JS thread is not waited on here.
  */
 export declare function setGlobalDaemonTaskHasherOverDaemonGraph(hashing: DaemonHashing, nxJson: NxJson, graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
 

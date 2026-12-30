@@ -1,9 +1,10 @@
 import type { ProjectGraph } from '../config/project-graph';
-import { HashPlanner, transferProjectGraph } from './index';
+import { transferProjectGraph } from './index';
 import {
   adoptDaemonProjectGraph,
   setGlobalDaemonTaskHasherOverGraph,
   toRustProjectGraph,
+  transformProjectGraphForRust,
 } from './transform-objects';
 
 const native = vi.hoisted(() => ({
@@ -36,7 +37,7 @@ describe('setGlobalDaemonTaskHasherOverGraph', () => {
     vi.clearAllMocks();
   });
 
-  it("should leave the planner over the daemon's graph for Rust to make, without waiting for the graph", () => {
+  it("should leave the daemon's graph for Rust to read, without waiting for it", () => {
     const fromDaemon = graph();
     const handle = {} as any;
     adoptDaemonProjectGraph(fromDaemon, handle);
@@ -53,12 +54,14 @@ describe('setGlobalDaemonTaskHasherOverGraph', () => {
     expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();
   });
 
-  it('should make the planner over a graph it copies from JS', () => {
-    setGlobalDaemonTaskHasherOverGraph(hashing, nxJson, graph());
+  it('should hand Rust a graph it copies from JS', () => {
+    const fromJs = graph();
 
-    expect(native.setGlobalDaemonTaskHasher.mock.calls).toEqual([
-      [hashing, expect.any(HashPlanner)],
-    ]);
+    setGlobalDaemonTaskHasherOverGraph(hashing, nxJson, fromJs);
+
+    const [call] = native.setGlobalDaemonTaskHasher.mock.calls;
+    expect(call.slice(0, 2)).toEqual([hashing, nxJson]);
+    expect(call[2]).toBe(transformProjectGraphForRust(fromJs));
     expect(
       native.setGlobalDaemonTaskHasherOverDaemonGraph
     ).not.toHaveBeenCalled();

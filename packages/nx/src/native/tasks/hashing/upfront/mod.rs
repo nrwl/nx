@@ -67,12 +67,13 @@ pub fn hash_tasks_upfront<'env>(
     task_details: Option<ClassInstance<'_, TaskDetails>>,
 ) -> napi::Result<Either<Upfront<UpfrontHashes>, PromiseRaw<'env, DaemonAnswer>>> {
     let task_hasher = global_task_hasher()?;
-    let planner = task_hasher.planner()?;
+    let (project_graph, nx_json) = task_hasher.workspace()?;
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
     let candidates = candidates(
         &tasks,
         task_graph,
-        planner,
+        project_graph,
+        nx_json,
         &options.custom_hasher_task_ids,
         deferral_configurations.as_deref(),
     );
@@ -80,7 +81,7 @@ pub fn hash_tasks_upfront<'env>(
         PathBuf::from(options.workspace_root),
         ProcessEnv(Arc::new(options.env)),
     );
-    let envs = CandidateEnvs::build(&candidates, planner.project_graph(), &builder)?;
+    let envs = CandidateEnvs::build(&candidates, project_graph, &builder)?;
     let collect_inputs = has_task_input_subscribers();
     match &task_hasher {
         GlobalTaskHasher::InProcess {

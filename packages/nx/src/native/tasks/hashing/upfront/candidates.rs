@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
+use crate::native::project_graph::hashing::HashingProjectGraph;
+use crate::native::tasks::hashing::inputs::get_inputs;
 use crate::native::tasks::hashing::ultracache_eligibility::ultracache_deferred_task_ids;
 use crate::native::tasks::types::{Task, TaskGraph};
+use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;
 
 /// The tasks the hasher is asked for: `tasks` without those that have a custom
@@ -11,7 +13,8 @@ use crate::native::ultracache::UltracacheConfigurations;
 pub(super) fn candidates<'g>(
     tasks: &[&'g Task],
     task_graph: &TaskGraph,
-    planner: &HashPlanner,
+    project_graph: &HashingProjectGraph,
+    nx_json: &NxJson,
     custom_hasher_task_ids: &[String],
     configurations: Option<&UltracacheConfigurations>,
 ) -> Vec<&'g Task> {
@@ -27,29 +30,34 @@ pub(super) fn candidates<'g>(
         .filter(|task| {
             !custom_hasher.contains(task.id.as_str())
                 && !deferred.contains(&task.id)
-                && !reads_dependency_outputs(task, task_graph, planner)
+                && !reads_dependency_outputs(task, task_graph, project_graph, nx_json)
         })
         .collect()
 }
 
-fn reads_dependency_outputs(task: &Task, task_graph: &TaskGraph, planner: &HashPlanner) -> bool {
+/// Whether the task's own inputs read the outputs of a task it depends on. One whose
+/// inputs do not expand is left to planning, which reports why.
+fn reads_dependency_outputs(
+    task: &Task,
+    task_graph: &TaskGraph,
+    project_graph: &HashingProjectGraph,
+    nx_json: &NxJson,
+) -> bool {
     task_graph
         .dependencies
         .get(&task.id)
         .is_some_and(|dependencies| !dependencies.is_empty())
-        && planner.has_deps_outputs(task)
+        && get_inputs(task, project_graph, nx_json)
+            .is_ok_and(|inputs| !inputs.deps_outputs.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::native::config::project::{InputDefinition, InputEntry};
-    use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
+    use crate::native::project_graph::hashing::{Project, Target};
     use crate::native::test_utils::{strings, task_graph};
-    use crate::native::types::NxJson;
-    use napi::bindgen_prelude::External;
     use std::collections::HashMap;
-    use std::sync::Arc;
 
     fn target(inputs: Vec<InputEntry>) -> Target {
         Target {
@@ -67,7 +75,7 @@ mod tests {
 
     /// `app`'s `typecheck` and `lint` read their dependencies' outputs, and
     /// `broken` names an input nothing defines
-    fn planner() -> HashPlanner {
+    fn project_graph() -> HashingProjectGraph {
         let app = Project {
             root: "apps/app".into(),
             targets: HashMap::from([
@@ -82,16 +90,11 @@ mod tests {
             ]),
             ..Default::default()
         };
-        let graph = HashingProjectGraph {
+        HashingProjectGraph {
             nodes: HashMap::from([("app".into(), app)]),
             dependencies: HashMap::new(),
             external_nodes: HashMap::new(),
-        };
-        let nx_json = NxJson {
-            named_inputs: None,
-            max_cache_size: None,
-        };
-        HashPlanner::new(nx_json, &External::new(Arc::new(graph)))
+        }
     }
 
     fn candidate_ids(custom_hasher: &[&str]) -> Vec<String> {
@@ -109,10 +112,22 @@ mod tests {
             ],
         );
         let tasks: Vec<&Task> = graph.tasks.values().collect();
-        candidates(&tasks, &graph, &planner(), &strings(custom_hasher), None)
-            .iter()
-            .map(|task| task.id.clone())
-            .collect()
+        let nx_json = NxJson {
+            named_inputs: None,
+            max_cache_size: None,
+        };
+        let custom_hasher = strings(custom_hasher);
+        candidates(
+            &tasks,
+            &graph,
+            &project_graph(),
+            &nx_json,
+            &custom_hasher,
+            None,
+        )
+        .iter()
+        .map(|task| task.id.clone())
+        .collect()
     }
 
     #[test]
