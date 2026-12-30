@@ -105,6 +105,55 @@ describe('git log parsing', () => {
     ]);
   });
 
+  it('should read changed files with non-ASCII names', async () => {
+    // Git quotes the paths below when this is on, which is the default
+    git('config', 'core.quotepath', 'true');
+    await tempFs.createFile('packages/größe/docs/日本 語.md', '# docs\n');
+    git('add', '-A');
+    commitWithMessage(
+      'Maintainer',
+      'maintainer@example.com',
+      'feat: add a package'
+    );
+    git('mv', 'packages/größe/docs/日本 語.md', 'packages/größe/emoji🎉.md');
+    commitWithMessage(
+      'Maintainer',
+      'maintainer@example.com',
+      'fix: move the docs'
+    );
+
+    const commits = parseCommits(await getGitDiff('v1.0.0'));
+
+    expect(commits.map((c) => c.affectedFiles)).toEqual([
+      ['packages/größe/docs/日本 語.md', 'packages/größe/emoji🎉.md'],
+      ['packages/größe/docs/日本 語.md'],
+    ]);
+  });
+
+  // Not every file system allows these names, so they come from git's output
+  it.each([
+    [String.raw`"say \"hi\".md"`, 'say "hi".md'],
+    [String.raw`"back\\slash.md"`, 'back\\slash.md'],
+    [String.raw`"back\\303\303\274.md"`, 'back\\303ü.md'],
+    [String.raw`"tab\there.md"`, 'tab\there.md'],
+    [String.raw`"new\nline.md"`, 'new\nline.md'],
+    [String.raw`"\001\a.md"`, '\x01\x07.md'],
+    // core.quotepath=false keeps non-ASCII characters in a quoted path
+    [String.raw`"größe \"x\".md"`, 'größe "x".md'],
+  ])('should read the quoted path %s', (quoted, path) => {
+    const [commit] = parseCommits([
+      {
+        message: 'fix: a file',
+        body: '',
+        shortHash: 'abc123',
+        author: { name: 'Maintainer', email: 'maintainer@example.com' },
+        nameStatus: `\n\nA\t${quoted}\nM\tplain.md\n`,
+      },
+    ]);
+
+    expect(commit.affectedFiles).toEqual([path, 'plain.md']);
+  });
+
   it('should read version plan commit fields that contain "|"', async () => {
     await tempFs.createFile(
       '.nx/version-plans/plan.md',

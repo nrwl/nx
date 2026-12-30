@@ -742,7 +742,9 @@ export function parseGitCommit(commit: RawGitCommit): GitCommit | null {
   ).reduce(
     (prev, [, , file1, file2]: RegExpExecArray) =>
       // file2 only exists for some change types, such as renames
-      file2 ? [...prev, file1, file2] : [...prev, file1],
+      file2
+        ? [...prev, unquoteGitPath(file1), unquoteGitPath(file2)]
+        : [...prev, unquoteGitPath(file1)],
     [] as string[]
   );
 
@@ -757,6 +759,36 @@ export function parseGitCommit(commit: RawGitCommit): GitCommit | null {
     revertedHashes,
     affectedFiles,
   };
+}
+
+const GitPathEscapes: Record<string, string> = {
+  a: '\x07',
+  b: '\b',
+  t: '\t',
+  n: '\n',
+  v: '\v',
+  f: '\f',
+  r: '\r',
+};
+
+/**
+ * Git quotes a path that contains non-ASCII bytes, quotes, backslashes or
+ * control characters like a C string, with other bytes in octal:
+ * `"libs/gr\303\266\303\237e/index.ts"` is `libs/größe/index.ts`.
+ */
+function unquoteGitPath(path: string): string {
+  if (!path.startsWith('"')) {
+    return path;
+  }
+  // An octal escape is one byte of a UTF-8 character, so work on bytes
+  const bytes = Buffer.from(path.slice(1, -1))
+    .toString('latin1')
+    .replace(/\\([0-7]{3}|.)/g, (_, escape: string) =>
+      escape.length === 3
+        ? String.fromCharCode(parseInt(escape, 8))
+        : (GitPathEscapes[escape] ?? escape)
+    );
+  return Buffer.from(bytes, 'latin1').toString();
 }
 
 export async function getCommitHash(ref: string) {
