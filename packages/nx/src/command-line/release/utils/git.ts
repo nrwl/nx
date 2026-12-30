@@ -177,7 +177,7 @@ export async function getLatestGitTagForPattern(
     const tagRegexp = `^${escapeRegExp(interpolatedTagPattern)
       .replace('%v%', '(.+)')
       .replace('%p%', '(.+)')
-      .replace('%rg%', '(.+)')}`;
+      .replace('%rg%', '(.+)')}$`;
 
     const matchingTags = tags.filter((tag) => {
       if (requireSemver) {
