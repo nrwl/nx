@@ -111,8 +111,8 @@ pub(crate) enum ProcessHashing {
         hasher: TaskHasher,
         ultracache_configurations: Option<Arc<UltracacheConfigurations>>,
     },
-    /// What `DaemonBasedTaskHasher`'s requests send, and a planner over the run's project
-    /// graph: the daemon plans, and this process picks the tasks to send it
+    /// What `DaemonBasedTaskHasher`'s requests send, and a planner over the run's project graph.
+    /// The daemon plans. This process picks the tasks to send it and builds their envs.
     ThroughDaemon {
         request: DaemonHashing,
         planner: Arc<LazyLock<MadePlanner, MakePlanner>>,
