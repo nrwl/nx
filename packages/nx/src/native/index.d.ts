@@ -1312,7 +1312,7 @@ export declare function flushTerminal(): Promise<void>
  */
 export declare function flushTerminalAtExit(): void
 
-/** Forgets the decision with JS's copy, so Rust acts on no stale one */
+/** Forgets the decision when JS drops its copy, so Rust acts on no stale one */
 export declare function forgetDaemonEnablement(): void
 
 /**
