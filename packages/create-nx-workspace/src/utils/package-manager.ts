@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse, stringify } from 'yaml';
 import { CnwError } from './error-utils';
 
 /*
@@ -104,7 +105,7 @@ export function generatePackageManagerFiles(
   switch (packageManager) {
     case 'pnpm':
       // pnpm doesn't support "workspaces" in package.json
-      convertToWorkspaceYaml(root);
+      convertToWorkspaceYaml(root, +pmMajor);
       convertStarToWorkspaceProtocol(root);
       break;
     case 'yarn':
@@ -132,7 +133,7 @@ export function workspacesToPnpmYaml(workspaces: string[]): string {
   return `packages:\n${workspaces.map((p) => `  - '${p}'`).join('\n')}\n`;
 }
 
-function convertToWorkspaceYaml(root: string): void {
+function convertToWorkspaceYaml(root: string, pnpmMajor: number): void {
   const packageJsonPath = join(root, 'package.json');
   if (!existsSync(packageJsonPath)) {
     return;
@@ -141,15 +142,29 @@ function convertToWorkspaceYaml(root: string): void {
   const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf-8'));
   const workspaces: string[] | undefined = packageJson.workspaces;
 
-  if (!workspaces || workspaces.length === 0) {
-    return;
+  const yamlPath = join(root, 'pnpm-workspace.yaml');
+  if (pnpmMajor >= 11 && (workspaces?.length || existsSync(yamlPath))) {
+    // Templates can have additional build scripts. Let pnpm warn about
+    // unapproved scripts without failing the first install in CI.
+    const settings = existsSync(yamlPath)
+      ? parse(readFileSync(yamlPath, 'utf-8'))
+      : {};
+    writeFileSync(
+      yamlPath,
+      stringify({
+        packages: workspaces,
+        allowBuilds: { nx: true },
+        strictDepBuilds: false,
+        ...settings,
+      })
+    );
+  } else if (workspaces?.length) {
+    writeFileSync(yamlPath, workspacesToPnpmYaml(workspaces));
   }
 
-  writeFileSync(
-    join(root, 'pnpm-workspace.yaml'),
-    workspacesToPnpmYaml(workspaces)
-  );
-
+  if (!workspaces?.length) {
+    return;
+  }
   delete packageJson.workspaces;
   writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2) + '\n');
 }

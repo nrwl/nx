@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import {
   mkdtempSync,
   mkdirSync,
@@ -7,6 +8,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 import {
   workspacesToPnpmYaml,
   findWorkspacePackages,
@@ -54,6 +56,75 @@ describe('detectInvokedPackageManager', () => {
     process.env.npm_execpath = '/custom/launcher.js';
     process.env.npm_config_user_agent = 'yarn/4.0.2 npm/? node/v22.0.0';
     expect(detectInvokedPackageManager()).toBe('yarn');
+  });
+});
+
+describe('generatePackageManagerFiles for pnpm', () => {
+  let root: string;
+  let yamlPath: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'cnw-test-'));
+    yamlPath = join(root, 'pnpm-workspace.yaml');
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ workspaces: ['apps/*'] })
+    );
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  async function generate(version: string) {
+    // The package manager version is cached for the lifetime of the module.
+    vi.resetModules();
+    vi.mocked(execSync).mockReturnValueOnce(version);
+    const { generatePackageManagerFiles } =
+      await import('./package-manager.js');
+    generatePackageManagerFiles(root, 'pnpm');
+    return parse(readFileSync(yamlPath, 'utf-8'));
+  }
+
+  it.each(['11.29.1', '12.30.1'])(
+    'sets build defaults for pnpm %s',
+    async (version) => {
+      expect(await generate(version)).toEqual({
+        packages: ['apps/*'],
+        allowBuilds: { nx: true },
+        strictDepBuilds: false,
+      });
+    }
+  );
+
+  it('preserves template settings and package globs', async () => {
+    writeFileSync(
+      yamlPath,
+      'packages: [libs/*]\nminimumReleaseAgeExclude: [nx]\nallowBuilds: { nx: false }\nstrictDepBuilds: true\n'
+    );
+    expect(await generate('11.0.0')).toEqual({
+      packages: ['libs/*'],
+      minimumReleaseAgeExclude: ['nx'],
+      allowBuilds: { nx: false },
+      strictDepBuilds: true,
+    });
+  });
+
+  it('fills missing settings when the template only has YAML workspaces', async () => {
+    writeFileSync(join(root, 'package.json'), '{}');
+    writeFileSync(
+      yamlPath,
+      'packages: [libs/*]\nallowBuilds: { esbuild: true }\n'
+    );
+    expect(await generate('11.0.0')).toEqual({
+      packages: ['libs/*'],
+      allowBuilds: { esbuild: true },
+      strictDepBuilds: false,
+    });
+  });
+
+  it('keeps pnpm 10 workspaces unchanged', async () => {
+    expect(await generate('10.30.0')).toEqual({ packages: ['apps/*'] });
   });
 });
 
