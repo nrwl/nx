@@ -4,6 +4,7 @@ import dev.nx.maven.adapter.AdapterInvoker
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 
 /**
  * Resident Maven Executor - keeps Maven instance alive across invocations.
@@ -22,6 +23,8 @@ class ResidentMavenExecutor(
 ) : MavenExecutor {
     private val log = LoggerFactory.getLogger(ResidentMavenExecutor::class.java)
 
+    // Read System.out now: during a Maven 3 invocation it points at the running task's output.
+    private val stdout: OutputStream = System.out
     private val mavenRealm: MavenClassRealm
     private val invoker: AdapterInvoker
 
@@ -77,7 +80,7 @@ class ResidentMavenExecutor(
         outputStream: ByteArrayOutputStream
     ): Int {
         val allArguments = goals + arguments
-        val exitCode = invoker.invoke(allArguments, workingDir, TeeOutputStream(outputStream), TeeOutputStream(outputStream))
+        val exitCode = invoker.invoke(allArguments, workingDir, TeeOutputStream(outputStream, stdout), TeeOutputStream(outputStream, stdout))
         return exitCode
     }
 

@@ -1,6 +1,5 @@
 package dev.nx.maven.runner
 
-import com.google.gson.Gson
 import dev.nx.maven.data.MavenBatchOptions
 import dev.nx.maven.data.MavenBatchTask
 import dev.nx.maven.data.TaskResult
@@ -24,7 +23,8 @@ enum class TaskState {
 /** Executes Maven tasks in parallel using a work-stealing scheduler. */
 class MavenInvokerRunner(private val workspaceRoot: File, private val options: MavenBatchOptions) {
   private val log = LoggerFactory.getLogger(MavenInvokerRunner::class.java)
-  private val gson = Gson()
+  // Read System.err now: during a Maven 3 invocation it points at the running task's output.
+  private val resultEmitter = TaskResultEmitter(System.err)
 
   // Detect Maven home and version once - used for argument building and executor selection
   private val mavenDiscovery = MavenHomeDiscovery(workspaceRoot).discoverMavenHomeWithVersion()
@@ -285,24 +285,8 @@ class MavenInvokerRunner(private val workspaceRoot: File, private val options: M
     }
   }
 
-  /**
-   * Emit a task result to stderr as JSON for streaming to Nx.
-   * Format: NX_RESULT:{"task":"taskId","result":{...}}
-   */
   private fun emitResult(taskId: String, result: TaskResult) {
-    val resultData = mapOf(
-      "task" to taskId,
-      "result" to mapOf(
-        "success" to result.success,
-        "status" to result.status,
-        "terminalOutput" to result.terminalOutput,
-        "startTime" to result.startTime,
-        "endTime" to result.endTime
-      )
-    )
-    val json = gson.toJson(resultData)
-    System.err.println("NX_RESULT:$json")
-    System.err.flush()
+    resultEmitter.emit(taskId, result)
   }
 
   private fun buildArguments(mavenBatchTask: MavenBatchTask): List<String> {
