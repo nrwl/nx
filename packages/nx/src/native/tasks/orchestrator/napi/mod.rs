@@ -30,6 +30,7 @@ use crate::native::tasks::task_io::{
 };
 use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge};
 use crate::native::ultracache::UltracacheConfigurations;
+use crate::native::utils::daemon_enablement::daemon_decided_enabled;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -176,9 +177,7 @@ impl TaskOrchestrator {
         planner: Option<&HashPlanner>,
         // The run's, which the in-process hasher plans from
         ultracache_configurations: Option<&UltracacheConfigurations>,
-        // Where the daemon is on, it checks and records outputs, and hashes
-        // where `daemon_hashing` says how
-        daemon_enabled: bool,
+        // How the daemon hashes, where it is on. It checks and records outputs there too.
         daemon_hashing: Option<DaemonHashing>,
         // What `hashTasksThatDoNotDependOnOutputsOfOtherTasks` left, where Rust drove it
         #[napi(ts_arg_type = "ExternalObject<UpfrontHashing> | undefined | null")] upfront: Option<
@@ -443,7 +442,9 @@ impl TaskOrchestrator {
         );
         let details = TaskDetails::new(&External::new(Arc::clone(&history_db)))?;
         let task_history = NxTaskHistory::new(&External::new(history_db))?;
-        let daemon = daemon_enabled.then(process_daemon_client).transpose()?;
+        let daemon = daemon_decided_enabled()
+            .then(process_daemon_client)
+            .transpose()?;
         let hashing = match (hasher, planner, &daemon, daemon_hashing) {
             (Some(hasher), Some(planner), ..) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),

@@ -553,7 +553,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemonEnabled: boolean, daemonHashing: DaemonHashing | undefined | null, upfront: ExternalObject<UpfrontHashing> | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemonHashing: DaemonHashing | undefined | null, upfront: ExternalObject<UpfrontHashing> | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
   /** Nx Cloud's latest message, for the TUI to show */
   setCloudMessage(message: string): void
   /** Starts and ends the TUI's command, for a run that failed before it started one */
@@ -1351,6 +1351,9 @@ export declare function flushTerminal(): Promise<void>
  * reader stalls
  */
 export declare function flushTerminalAtExit(): void
+
+/** Forgets the decision with JS's copy, so Rust acts on no stale one */
+export declare function forgetDaemonEnablement(): void
 
 /**
  * The single duration formatter — used by the task list, terminal report, and TUI

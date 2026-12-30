@@ -14,6 +14,9 @@ use crate::native::utils::socket_path::workspace_data_directory;
 /// Why the daemon is off for this process, once something turned it off
 static DISABLED_FOR_THIS_PROCESS: Mutex<Option<String>> = Mutex::new(None);
 
+/// What `daemon_enablement` last told JS, which keeps its own copy until `reset()`
+static DECIDED: Mutex<Option<bool>> = Mutex::new(None);
+
 /// Turns the daemon off for this process only, leaving no marker behind.
 /// For a cause in the environment, not the workspace: a sandbox refusing the
 /// socket says nothing about the next run, which the marker would turn off too.
@@ -58,18 +61,35 @@ pub fn daemon_enablement(
         has_nx_json: Path::new(&workspace_root).join("nx.json").exists(),
     };
     if ruled_out(&facts, &surroundings) {
-        return DaemonEnablementResult {
+        return remember(DaemonEnablementResult {
             enabled: false,
             disabled_marker_reason: None,
-        };
+        });
     }
     let disabled_marker_reason = (surroundings.nx_daemon != Some("true"))
         .then(|| disabled_marker(&workspace_data_directory(&workspace_root, None).join("d")))
         .flatten();
-    DaemonEnablementResult {
+    remember(DaemonEnablementResult {
         enabled: disabled_marker_reason.is_none(),
         disabled_marker_reason,
-    }
+    })
+}
+
+fn remember(decision: DaemonEnablementResult) -> DaemonEnablementResult {
+    *DECIDED.lock() = Some(decision.enabled);
+    decision
+}
+
+/// Forgets the decision with JS's copy, so Rust acts on no stale one
+#[napi]
+pub fn forget_daemon_enablement() {
+    *DECIDED.lock() = None;
+}
+
+/// Whether the daemon is on, as JS was last told
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn daemon_decided_enabled() -> bool {
+    *DECIDED.lock() == Some(true)
 }
 
 /// What Rust reads for itself
@@ -138,6 +158,24 @@ mod tests {
                 ..USABLE
             },
         )
+    }
+
+    // The only test that writes the decision: a second one would race this over it
+    #[test]
+    fn rust_keeps_the_last_decision_until_js_forgets_it() {
+        let decided = |enabled| {
+            remember(DaemonEnablementResult {
+                enabled,
+                disabled_marker_reason: None,
+            });
+            daemon_decided_enabled()
+        };
+
+        assert!(decided(true));
+        assert!(!decided(false));
+        assert!(decided(true));
+        forget_daemon_enablement();
+        assert!(!daemon_decided_enabled());
     }
 
     #[test]

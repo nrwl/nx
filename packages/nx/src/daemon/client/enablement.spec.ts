@@ -35,6 +35,11 @@ vi.mock('../../utils/workspace-root', async (importOriginal) => ({
 vi.mock('../is-nx-version-mismatch', () => ({
   isNxVersionMismatch: () => workspace.versionMismatch,
 }));
+const forgetDaemonEnablement = vi.hoisted(() => vi.fn());
+vi.mock('../../native', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../native')>()),
+  forgetDaemonEnablement,
+}));
 
 import { output } from '../../utils/output';
 import { disableDaemonForThisProcess } from '../../native';
@@ -207,6 +212,16 @@ describe('the daemon enabled check in Rust', () => {
       expect(warnings[0].bodyLines[0]).toBe('Reason: daemon blew up');
     }
   );
+
+  it('should have Rust forget its decision when the native client resets', () => {
+    forgetDaemonEnablement.mockClear();
+
+    new DaemonEnablement(false).reset();
+    expect(forgetDaemonEnablement).not.toHaveBeenCalled();
+
+    new DaemonEnablement(true).reset();
+    expect(forgetDaemonEnablement).toHaveBeenCalledTimes(1);
+  });
 
   // Last: nothing turns the daemon back on for this process
   it('should keep the daemon off once it is disabled for this process', () => {
