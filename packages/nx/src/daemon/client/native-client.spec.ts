@@ -33,17 +33,12 @@ vi.mock('../../project-graph/prevent-recursion', () => ({
 // Stands in for the decision Rust keeps: deciding fills it, forgetting empties it
 const rust = vi.hoisted(() => ({
   decided: null as boolean | null,
-  decide: vi.fn(() => ({ enabled: false })),
+  decide: vi.fn(() => false),
 }));
 vi.mock('../../native', async () => ({
   ...(await vi.importActual('../../native')),
   nativeExperimentEnabled: () => true,
-  daemonEnablement: () => {
-    const decision = rust.decide();
-    rust.decided = decision.enabled;
-    return decision;
-  },
-  daemonDecided: () => rust.decided,
+  daemonEnabled: () => (rust.decided ??= rust.decide()),
   forgetDaemonEnablement: () => {
     rust.decided = null;
   },
@@ -73,15 +68,13 @@ describe('NativeDaemonClient', () => {
     }
   });
 
-  it('reads the daemon decision from Rust, which decides once per reset', () => {
+  it('asks Rust for the daemon decision, which a reset has it make again', () => {
     const client = new NativeDaemonClient();
     client.reset();
-    rust.decide.mockClear();
-    rust.decide.mockReturnValueOnce({ enabled: true });
+    rust.decide.mockReturnValueOnce(true);
 
     expect(client.enabled()).toBe(true);
     expect(client.enabled()).toBe(true);
-    expect(rust.decide).toHaveBeenCalledTimes(1);
 
     client.reset();
     expect(client.enabled()).toBe(false);

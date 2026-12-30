@@ -10,7 +10,7 @@ import { expandTaskEnvs } from '../daemon/message-types/task-envs';
 import { serializeWithFallback } from '../daemon/socket-utils';
 import { TempFs } from '../internal-testing-utils/temp-fs';
 import {
-  daemonEnablement,
+  daemonEnabled,
   forgetDaemonEnablement,
   type NxWorkspaceFilesExternals,
   NxTaskHistory,
@@ -306,10 +306,11 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     const runnerOptions = hashing === 'daemon' ? { parallel: 3 } : {};
     if (driver === 'rust') {
       // With NX_DAEMON on, only a version mismatch turns the daemon off
-      daemonEnablement(tempFs.tempDir, {
+      forgetDaemonEnablement();
+      daemonEnabled(tempFs.tempDir, () => ({
         versionMismatch: hashing !== 'daemon',
         useDaemonProcess: undefined,
-      });
+      }));
       return createGlobalTaskHasher(
         daemonClient,
         projectGraph,

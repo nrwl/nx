@@ -995,13 +995,14 @@ export interface CreateNodesPayload {
 /** The renderer a run's output style needs */
 export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
-/** Whether the daemon is on, or nothing before the first decision and after it is forgotten */
-export declare function daemonDecided(): boolean | null
-
 /** The on-disk marker's reason, when the marker is what turned the daemon off in that decision */
 export declare function daemonDisabledMarkerReason(): string | null
 
-export declare function daemonEnablement(workspaceRoot: string, facts: DaemonEnablementFacts): DaemonEnablementResult
+/**
+ * Whether this process uses the daemon. `facts` is called only to decide, which happens
+ * when no decision is kept.
+ */
+export declare function daemonEnabled(workspaceRoot: string, facts: () => DaemonEnablementFacts): boolean
 
 /** What takes Node's module resolution to work out */
 export interface DaemonEnablementFacts {
@@ -1009,12 +1010,6 @@ export interface DaemonEnablementFacts {
   versionMismatch: boolean
   /** `useDaemonProcess` of `readNxJson()`, which follows `extends` */
   useDaemonProcess?: unknown
-}
-
-export interface DaemonEnablementResult {
-  enabled: boolean
-  /** The on-disk marker's reason, when the marker is what turned the daemon off */
-  disabledMarkerReason?: string
 }
 
 /** `daemon_env` over `process.env`. */

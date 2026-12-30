@@ -26,6 +26,7 @@ const workspace = await vi.hoisted(async () => {
     root: mkdtempSync(join(tmpdir(), 'nx-enablement-')),
     dataDirectoryEnv,
     versionMismatch: false,
+    mismatchChecks: 0,
   };
 });
 vi.mock('../../utils/workspace-root', async (importOriginal) => ({
@@ -33,7 +34,10 @@ vi.mock('../../utils/workspace-root', async (importOriginal) => ({
   workspaceRoot: workspace.root,
 }));
 vi.mock('../is-nx-version-mismatch', () => ({
-  isNxVersionMismatch: () => workspace.versionMismatch,
+  isNxVersionMismatch: () => {
+    workspace.mismatchChecks++;
+    return workspace.versionMismatch;
+  },
 }));
 const forgetDaemonEnablement = vi.hoisted(() => vi.fn());
 vi.mock('../../native', async (importOriginal) => {
@@ -235,6 +239,21 @@ describe('the daemon enabled check in Rust', () => {
 
     second.reset();
     expect(first.enabled()).toBe(false);
+  });
+
+  it('should gather the facts only for Rust to decide with', () => {
+    const enablement = withNxJson(true, undefined);
+    enablement.reset();
+    stage(usable);
+    workspace.mismatchChecks = 0;
+
+    enablement.enabled();
+    enablement.enabled();
+    expect(workspace.mismatchChecks).toBe(1);
+
+    enablement.reset();
+    enablement.enabled();
+    expect(workspace.mismatchChecks).toBe(2);
   });
 
   it('should have Rust forget its decision when the native client resets', () => {

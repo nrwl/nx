@@ -2,9 +2,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { readNxJson } from '../../config/configuration';
 import { hasNxJson, type NxJsonConfiguration } from '../../config/nx-json';
 import {
-  daemonDecided,
   daemonDisabledMarkerReason,
-  daemonEnablement,
+  daemonEnabled,
   forgetDaemonEnablement,
   IS_WASM,
   isDaemonDisabledForThisProcess,
@@ -32,14 +31,11 @@ export class DaemonEnablement {
 
   enabled() {
     if (this.decidesInRust) {
-      // No copy here: Rust keeps the decision, and its own readers see the same one
-      return (
-        daemonDecided() ??
-        daemonEnablement(workspaceRoot, {
-          versionMismatch: isNxVersionMismatch(),
-          useDaemonProcess: this.nxJson?.useDaemonProcess,
-        }).enabled
-      );
+      // No copy here: Rust keeps the decision, and asks for the facts only to make one
+      return daemonEnabled(workspaceRoot, () => ({
+        versionMismatch: isNxVersionMismatch(),
+        useDaemonProcess: this.nxJson?.useDaemonProcess,
+      }));
     }
     if (this._enabled === undefined) {
       this._disabledMarkerReason = undefined;

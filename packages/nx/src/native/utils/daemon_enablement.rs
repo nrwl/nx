@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::Path;
 
+use napi::bindgen_prelude::Function;
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -14,7 +15,7 @@ use crate::native::utils::socket_path::workspace_data_directory;
 /// Why the daemon is off for this process, once something turned it off
 static DISABLED_FOR_THIS_PROCESS: Mutex<Option<String>> = Mutex::new(None);
 
-/// What `daemon_enablement` decided last. The native client keeps no copy and reads this one.
+/// What `daemon_enabled` decided last. The native client keeps no copy and reads this one.
 static DECIDED: Mutex<Option<DaemonEnablementResult>> = Mutex::new(None);
 
 /// Turns the daemon off for this process only, leaving no marker behind.
@@ -41,18 +42,26 @@ pub struct DaemonEnablementFacts {
 }
 
 #[derive(Clone)]
-#[napi(object)]
-pub struct DaemonEnablementResult {
-    pub enabled: bool,
+struct DaemonEnablementResult {
+    enabled: bool,
     /// The on-disk marker's reason, when the marker is what turned the daemon off
-    pub disabled_marker_reason: Option<String>,
+    disabled_marker_reason: Option<String>,
 }
 
+/// Whether this process uses the daemon. `facts` is called only to decide, which happens
+/// when no decision is kept.
 #[napi]
-pub fn daemon_enablement(
+pub fn daemon_enabled(
     workspace_root: String,
-    facts: DaemonEnablementFacts,
-) -> DaemonEnablementResult {
+    facts: Function<(), DaemonEnablementFacts>,
+) -> napi::Result<bool> {
+    if let Some(enabled) = daemon_decided() {
+        return Ok(enabled);
+    }
+    Ok(decide(workspace_root, facts.call(())?).enabled)
+}
+
+fn decide(workspace_root: String, facts: DaemonEnablementFacts) -> DaemonEnablementResult {
     // Node decodes a value that is not UTF-8 instead of dropping it
     let nx_daemon = std::env::var_os("NX_DAEMON").map(|value| value.to_string_lossy().into_owned());
     let surroundings = Surroundings {
@@ -88,8 +97,7 @@ pub fn forget_daemon_enablement() {
 }
 
 /// Whether the daemon is on, or nothing before the first decision and after it is forgotten
-#[napi]
-pub fn daemon_decided() -> Option<bool> {
+pub(crate) fn daemon_decided() -> Option<bool> {
     DECIDED.lock().as_ref().map(|decision| decision.enabled)
 }
 
