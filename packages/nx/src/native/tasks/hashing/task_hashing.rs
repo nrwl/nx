@@ -103,7 +103,8 @@ pub struct DaemonHashing {
     pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
 }
 
-/// The task hasher of this process's run: the one `createTaskHasher` made last
+/// The task hasher of this process's run: the one `createTaskHasher` made last.
+/// Its variant is the daemon decision, which `createTaskHasher` takes from `daemonClient.enabled()`.
 #[derive(Clone)]
 pub(crate) enum GlobalTaskHasher {
     /// `InProcessTaskHasher`'s hasher, and the configurations its planner plans from
