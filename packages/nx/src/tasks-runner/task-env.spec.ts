@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectGraph } from '../config/project-graph';
@@ -326,6 +326,16 @@ describe(getTaskSpecificEnv.name, () => {
     expect(getTaskSpecificEnv(task('p:build:c'), graph).OTHER_ROOT).toBe(
       'second'
     );
+  });
+
+  it('re-reads the env files of a task once a dependency has written them', () => {
+    process.env.NX_LOAD_DOT_ENV_FILES = 'true';
+    const build = task('p:build');
+    expect(getTaskSpecificEnv(build, graph).FROM_DEP).toBeUndefined();
+
+    mkdirSync(join(tempDir, 'p'));
+    writeFileSync(join(tempDir, 'p/.env.build'), 'FROM_DEP=1\n');
+    expect(getTaskSpecificEnv(build, graph).FROM_DEP).toBe('1');
   });
 
   it('hands every task its own copy of the base env', () => {
