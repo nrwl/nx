@@ -54,7 +54,6 @@ impl From<&TargetMergingError> for MergeCause {
             TargetMergingError::ExecutorAndCommand(_)
             | TargetMergingError::MisplacedWorkspaceRoot(_) => ("Error", true),
             TargetMergingError::TypeError(_) => ("TypeError", false),
-            TargetMergingError::InvalidReadyWhen(_) => ("Error", false),
         };
         Self {
             name: name.into(),
@@ -452,6 +451,49 @@ mod tests {
             cause.message,
             "Project at libs/a should not have executor and command both configured."
         );
+    }
+
+    #[test]
+    fn keeps_the_project_and_targets_around_an_off_type_value() {
+        let (configurations, errors) = merge(
+            vec![],
+            vec![vec![entry(
+                "nx/core/project-json",
+                "libs/a/project.json",
+                r#"{"projects":{"libs/a":{"name":"a","projectType":"lib","targets":{"build":{"command":"x","outputs":"dist"},"serve":{"command":"y","continuous":true}}}}}"#,
+            )]],
+            r#"{"targetDefaults":{"build":{"cache":"true"},"serve":{"readyWhen":{"...":true,"timeout":5}}}}"#,
+        );
+
+        assert!(errors.is_empty(), "{errors:?}");
+        let a = serde_json::to_value(&configurations.projects["libs/a"]).unwrap();
+        assert_eq!(a["projectType"], "lib");
+        assert_eq!(a["targets"]["build"]["cache"], "true");
+        assert_eq!(a["targets"]["build"]["outputs"], "dist");
+        assert_eq!(
+            a["targets"]["serve"]["readyWhen"],
+            serde_json::json!({ "timeout": 5 })
+        );
+    }
+
+    #[test]
+    fn a_later_layer_replaces_an_off_type_project_value() {
+        for (lower, upper) in [(r#""lib""#, r#""library""#), (r#""library""#, r#""lib""#)] {
+            let layer = |plugin: &str, project_type: &str| {
+                vec![entry(
+                    plugin,
+                    "libs/a/x.json",
+                    &format!(
+                        r#"{{"projects":{{"libs/a":{{"name":"a","projectType":{project_type}}}}}}}"#
+                    ),
+                )]
+            };
+            let (configurations, _) =
+                merge(vec![layer("one", lower)], vec![layer("two", upper)], "{}");
+            let a = serde_json::to_string(&configurations.projects["libs/a"]).unwrap();
+            assert_eq!(a.matches("projectType").count(), 1, "{a}");
+            assert!(a.contains(&format!(r#""projectType":{upper}"#)), "{a}");
+        }
     }
 
     #[test]

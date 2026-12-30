@@ -4,4 +4,5 @@ pub mod nx_json;
 pub mod project;
 #[cfg(test)]
 mod tests;
+pub mod tolerant;
 pub mod ts_types;

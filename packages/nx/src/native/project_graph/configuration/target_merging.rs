@@ -18,11 +18,12 @@ use super::utils::{
 };
 use super::value::{Object, Value, is_typeof_object, js_insert};
 use crate::native::config::project::{
-    InputEntry, ProjectConfiguration, ProjectMetadata, ProjectMetadataJs, ReadyWhen, Spread,
+    InputEntry, ProjectConfiguration, ProjectMetadata, ProjectMetadataJs, Spread,
     TargetConfiguration, TargetDependency, TargetMetadata, TargetMetadataHelp,
     TargetUltracacheSettings,
 };
-use crate::native::ipc::serde_value::{from_value, to_value};
+use crate::native::config::tolerant::TolerantObject;
+use crate::native::ipc::serde_value::to_value;
 
 /// The TS messages of `ExecutorAndCommand` and `MisplacedWorkspaceRoot`
 /// start with `NX_PREFIX` and a space; the caller adds the prefix, since its
@@ -38,8 +39,6 @@ pub enum TargetMergingError {
     /// A JS `TypeError` the TS would throw, with V8's message.
     #[error("{0}")]
     TypeError(String),
-    #[error("A readyWhen that spreads over its inherited check merged into an invalid check: {0}")]
-    InvalidReadyWhen(String),
 }
 
 type Result<T> = std::result::Result<T, TargetMergingError>;
@@ -107,7 +106,7 @@ impl MetadataRecorder<'_> {
 
 /// `ProjectMetadata` or `TargetMetadata`, merged key by key as `mergeMetadata`
 /// does.
-pub trait MergeableMetadata: Clone + Default {
+pub trait MergeableMetadata: Clone + Default + Serialize + TolerantObject {
     /// Merges `self` over `base`, writing into `base` where the TS does.
     fn merge_onto(
         &self,
@@ -130,7 +129,22 @@ pub fn merge_metadata<M: MergeableMetadata>(
 ) -> Result<M> {
     let mut empty = M::default();
     let base = matching_metadata.unwrap_or(&mut empty);
-    metadata.merge_onto(base, base_source_map_path, source_map, source_information)
+    if !metadata.holds_off_type() && !base.holds_off_type() {
+        return metadata.merge_onto(base, base_source_map_path, source_map, source_information);
+    }
+
+    let mut base_object = into_object(js_object(base));
+    let merged = merge_metadata_rest(
+        &mut base_object,
+        &into_object(js_object(metadata)),
+        base_source_map_path,
+        &mut MetadataRecorder {
+            source_map,
+            source_information,
+        },
+    )?;
+    *base = M::from_object(base_object);
+    Ok(M::from_object(merged))
 }
 
 impl MergeableMetadata for ProjectMetadata {
@@ -815,6 +829,69 @@ fn merge_ultracache(
     Ok(Some(resolved))
 }
 
+fn has_off_type_ultracache(target: &TargetConfiguration) -> bool {
+    target.rest.contains_key("ultracache")
+        || target
+            .ultracache
+            .as_ref()
+            .is_some_and(|ultracache| ultracache.holds_off_type())
+}
+
+/// [`merge_ultracache`] for a side whose settings the model cannot hold.
+fn merge_untyped_ultracache(
+    new: Option<Value>,
+    base: Option<Value>,
+    mut source_map: Option<&mut SourceMap>,
+    source_information: Option<&SourceInformation>,
+    target_identifier: Option<&str>,
+    defer_spreads_without_base: bool,
+) -> Result<Option<Value>> {
+    let Some(new) = new else {
+        return Ok(base);
+    };
+    let ident = display_identifier(target_identifier);
+    let merged = get_merge_value_result(
+        base.as_ref(),
+        Some(&new),
+        context(
+            source_map.as_deref_mut(),
+            source_information,
+            &format!("{ident}.ultracache"),
+        ),
+        defer_spreads_without_base,
+    )?;
+    let (Some(Value::Object(mut resolved)), Value::Object(authored)) = (merged.clone(), &new)
+    else {
+        return Ok(merged);
+    };
+
+    let spread_position = authored.get_index_of(NX_SPREAD_TOKEN).unwrap_or(0);
+    for (position, (key, value)) in authored.iter().enumerate() {
+        if !matches!(value, Value::Array(_)) || !resolved.contains_key(key) {
+            continue;
+        }
+        let inherited = base.as_ref().and_then(|base| base.get(key));
+        // Keys authored before `'...'` let the base win.
+        if position < spread_position && inherited.is_some() {
+            continue;
+        }
+        let value = get_merge_value_result(
+            inherited,
+            Some(value),
+            context(
+                source_map.as_deref_mut(),
+                source_information,
+                &format!("{ident}.ultracache.{key}"),
+            ),
+            defer_spreads_without_base,
+        )?;
+        if let Some(value) = value {
+            js_insert(&mut resolved, key.clone(), value);
+        }
+    }
+    Ok(Some(Value::Object(resolved)))
+}
+
 fn merge_configurations(
     new_configurations: Option<&Object>,
     base_configurations: Option<&Object>,
@@ -975,33 +1052,10 @@ const SKIP_FOR_OWN_MERGE: [&str; 4] = ["options", "configurations", "ultracache"
 
 /// `Object.keys` of a target.
 fn target_keys(target: &TargetConfiguration) -> Vec<String> {
-    let declared = [
-        ("executor", target.executor.is_some()),
-        ("command", target.command.is_some()),
-        ("outputs", target.outputs.is_some()),
-        ("dependsOn", target.depends_on.is_some()),
-        ("inputs", target.inputs.is_some()),
-        ("options", target.options.is_some()),
-        ("configurations", target.configurations.is_some()),
-        (
-            "defaultConfiguration",
-            target.default_configuration.is_some(),
-        ),
-        ("cache", target.cache.is_some()),
-        ("ultracache", target.ultracache.is_some()),
-        ("metadata", target.metadata.is_some()),
-        ("parallelism", target.parallelism.is_some()),
-        ("continuous", target.continuous.is_some()),
-        ("readyWhen", target.ready_when.is_some()),
-        ("syncGenerators", target.sync_generators.is_some()),
-    ];
-    let present = declared
-        .iter()
-        .filter(|(_, present)| *present)
-        .map(|(name, _)| name.to_string())
-        .chain(target.rest.keys().cloned())
-        .collect();
-    keys_around_spread(present, target.spread.as_ref())
+    keys_around_spread(
+        target.present_keys().map(str::to_string).collect(),
+        target.spread.as_ref(),
+    )
 }
 
 /// The present keys of an object with `'...'` in its authored position.
@@ -1089,42 +1143,6 @@ impl<T: SpreadToken> TargetValue for Vec<T> {
     }
 }
 
-/// `readyWhen`, where `None` is an explicit `null`.
-impl TargetValue for Option<ReadyWhen> {
-    fn merge(
-        base: Option<&Self>,
-        new: &Self,
-        mut ctx: Option<SourceMapContext<'_>>,
-        defer_spreads_without_base: bool,
-    ) -> Result<Self> {
-        match new {
-            None => record_replaced_primitive(ctx, base == Some(&None)),
-            Some(ReadyWhen::Spread(_)) => {
-                let merged = get_merge_value_result(
-                    base.map(js_object).as_ref(),
-                    Some(&js_object(new)),
-                    ctx,
-                    defer_spreads_without_base,
-                )?;
-                return from_value(&merged.unwrap_or(Value::Null))
-                    .map_err(|e| TargetMergingError::InvalidReadyWhen(e.to_string()));
-            }
-            Some(_) => write_top_level_source_map(ctx.as_mut()),
-        }
-        Ok(new.clone())
-    }
-
-    fn assert_no_integer_like_spread_key(&self, error_context: &str) -> Result<()> {
-        if !matches!(self, Some(ReadyWhen::Spread(_))) {
-            return Ok(());
-        }
-        Ok(assert_no_integer_like_spread_key(
-            Some(&js_object(self)),
-            error_context,
-        )?)
-    }
-}
-
 /// The merged value is discarded: `metadata` is merged again by
 /// [`merge_metadata`] once the other keys are done, so only the source map
 /// entries and errors of this pass matter.
@@ -1192,6 +1210,13 @@ fn js_object<T: Serialize>(value: &T) -> Value {
     }
 }
 
+fn into_object(value: Value) -> Object {
+    match value {
+        Value::Object(object) => object,
+        _ => Object::new(),
+    }
+}
+
 struct TopLevelMerge<'a> {
     target: &'a TargetConfiguration,
     merge_base: &'a TargetConfiguration,
@@ -1213,6 +1238,10 @@ impl TopLevelMerge<'_> {
         }
         let (target, base) = (self.target, self.merge_base);
         let written = match key {
+            // An off-type value on either side merges as TS merges any value.
+            key if target.rest.contains_key(key) || base.rest.contains_key(key) => {
+                self.process_untyped(key)?
+            }
             "executor" => {
                 self.result.executor =
                     self.process(key, target.executor.as_ref(), base.executor.as_ref())?;
@@ -1266,11 +1295,6 @@ impl TopLevelMerge<'_> {
                     self.process(key, target.continuous.as_ref(), base.continuous.as_ref())?;
                 self.result.continuous.is_some()
             }
-            "readyWhen" => {
-                self.result.ready_when =
-                    self.process(key, target.ready_when.as_ref(), base.ready_when.as_ref())?;
-                self.result.ready_when.is_some()
-            }
             "syncGenerators" => {
                 self.result.sync_generators = self.process(
                     key,
@@ -1279,19 +1303,22 @@ impl TopLevelMerge<'_> {
                 )?;
                 self.result.sync_generators.is_some()
             }
-            key => {
-                let value = self.process(key, target.rest.get(key), base.rest.get(key))?;
-                let written = value.is_some();
-                if let Some(value) = value {
-                    js_insert(&mut self.result.rest, key.to_string(), value);
-                }
-                written
-            }
+            key => self.process_untyped(key)?,
         };
         if written {
             self.written.push(key.to_string());
         }
         Ok(())
+    }
+
+    fn process_untyped(&mut self, key: &str) -> Result<bool> {
+        let (target, base) = (self.target.get(key), self.merge_base.get(key));
+        let merged = self.process(key, target.as_ref(), base.as_ref())?;
+        let written = merged.is_some();
+        if let Some(merged) = merged {
+            self.result.set(key, merged);
+        }
+        Ok(written)
     }
 
     fn process<T: TargetValue>(
@@ -1513,7 +1540,24 @@ pub fn merge_target_configurations(
     // `ultracache` skips the key-by-key pass; this overwrites whatever it
     // would have produced.
     let base_ultracache = base_ref.and_then(|b| b.ultracache.as_deref());
-    if target.ultracache.is_some() || (is_compatible && base_ultracache.is_some()) {
+    if has_off_type_ultracache(target)
+        || (is_compatible && base_ref.is_some_and(has_off_type_ultracache))
+    {
+        let merged = merge_untyped_ultracache(
+            target.get("ultracache"),
+            base_ref
+                .filter(|_| is_compatible)
+                .and_then(|base| base.get("ultracache")),
+            source_map.as_deref_mut(),
+            source_information,
+            target_identifier,
+            defer_spreads_without_base,
+        )?;
+        if let Some(merged) = merged {
+            result.set("ultracache", merged);
+            appended.push("ultracache");
+        }
+    } else if target.ultracache.is_some() || (is_compatible && base_ultracache.is_some()) {
         let merged = merge_ultracache(
             target.ultracache.as_deref(),
             base_ultracache.filter(|_| is_compatible),
@@ -2248,15 +2292,12 @@ mod tests {
 
     #[test]
     fn keeps_falsy_and_array_ultracache_values() {
-        // The typed model has no room for them; the TS keeps them for
-        // validation to reject.
         for ultracache in ["false", "[]"] {
-            assert!(
-                serde_json::from_str::<TargetConfiguration>(&format!(
-                    r#"{{"executor":"nx:run-commands","ultracache":{ultracache}}}"#
-                ))
-                .is_err()
-            );
+            let target = format!(r#"{{"executor":"nx:run-commands","ultracache":{ultracache}}}"#);
+            let base = r#"{"executor":"nx:run-commands","ultracache":{"mode":"off"}}"#;
+            for base in [None, Some(base)] {
+                assert_eq!(merge(&target, base).get("ultracache"), Some(v(ultracache)));
+            }
         }
     }
 
@@ -2952,7 +2993,7 @@ mod tests {
     }
 
     fn ready_when(target: &TargetConfiguration) -> Value {
-        to_value(&target.ready_when).unwrap()
+        target.get("readyWhen").unwrap_or(Value::Null)
     }
 
     #[test]
@@ -2998,18 +3039,82 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_ready_when_spread_that_merges_into_no_check() {
-        let mut base = t(r#"{"executor":"e","readyWhen":null}"#);
-        let error = merge_target_configurations(
-            &t(r#"{"executor":"e","readyWhen":{"...":true,"timeout":5000}}"#),
-            Some(&mut base),
-            None,
-            None,
-            None,
-            false,
-        )
-        .unwrap_err();
-        assert!(matches!(error, TargetMergingError::InvalidReadyWhen(_)));
+    fn keeps_a_ready_when_spread_that_finds_no_check() {
+        let spread = r#"{"executor":"e","readyWhen":{"...":true,"timeout":5000}}"#;
+        for base in [
+            r#"{"executor":"e"}"#,
+            r#"{"executor":"e","readyWhen":null}"#,
+        ] {
+            let merge_last = |target: &str, base: &mut TargetConfiguration| {
+                merge_target_configurations(&t(target), Some(base), None, None, None, false)
+                    .unwrap()
+            };
+            let mut merged = merge_last(spread, &mut t(base));
+            assert_eq!(ready_when(&merged), v(r#"{"timeout":5000}"#), "{base}");
+            // The layer above still extends or replaces it.
+            let extended = merge_last(
+                r#"{"executor":"e","readyWhen":{"...":true,"port":4200}}"#,
+                &mut merged,
+            );
+            assert_eq!(
+                ready_when(&extended),
+                v(r#"{"timeout":5000,"port":4200}"#),
+                "{base}"
+            );
+        }
+    }
+
+    #[test]
+    fn merges_values_their_types_cannot_hold_as_any_js_value() {
+        for (base, target, key, expected) in [
+            (
+                r#"{"cache":false}"#,
+                r#"{"cache":"true"}"#,
+                "cache",
+                r#""true""#,
+            ),
+            (
+                r#"{"cache":"true"}"#,
+                r#"{"cache":false}"#,
+                "cache",
+                "false",
+            ),
+            (r#"{"cache":true}"#, r#"{"cache":null}"#, "cache", "null"),
+            (
+                r#"{"inputs":["a"]}"#,
+                r#"{"inputs":["...",{"foo":1}]}"#,
+                "inputs",
+                r#"["a",{"foo":1}]"#,
+            ),
+            (
+                r#"{"inputs":[{"foo":1}]}"#,
+                r#"{"inputs":["b","..."]}"#,
+                "inputs",
+                r#"["b",{"foo":1}]"#,
+            ),
+            (
+                r#"{"ultracache":{"mode":"disabled","ignoreReads":["a"]}}"#,
+                r#"{"ultracache":{"...":true,"ignoreReads":["...","b"]}}"#,
+                "ultracache",
+                r#"{"mode":"disabled","ignoreReads":["a","b"]}"#,
+            ),
+            (
+                r#"{"ultracache":{"mode":"on"}}"#,
+                r#"{"ultracache":false}"#,
+                "ultracache",
+                "false",
+            ),
+            (
+                r#"{"metadata":{"description":5,"technologies":["a"]}}"#,
+                r#"{"metadata":{"description":"d","technologies":["b"]}}"#,
+                "metadata",
+                r#"{"description":"d","technologies":["a","b"]}"#,
+            ),
+        ] {
+            let merged = merge(target, Some(base));
+            assert_eq!(merged.get(key), Some(v(expected)), "{target} over {base}");
+            assert_eq!(merged.present_keys().filter(|k| *k == key).count(), 1);
+        }
     }
 
     #[test]

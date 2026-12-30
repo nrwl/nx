@@ -92,7 +92,7 @@ pub fn normalize_project_nodes(
         )?);
         project.targets.get_or_insert_with(IndexMap::new);
 
-        let kind = project_type(name, project.project_type, workspace_root, &project.root);
+        let kind = project_type(name, project, workspace_root);
         let mut data = project.clone();
         data.tags.get_or_insert_with(Vec::new);
         to_add.push((kind, name.clone(), data));
@@ -155,25 +155,20 @@ fn normalize_implicit_dependencies(
 }
 
 /// `getProjectType` in normalize-project-nodes.ts.
-fn project_type(
-    name: &str,
-    project_type: Option<ProjectType>,
-    workspace_root: &str,
-    root: &str,
-) -> NodeType {
-    match project_type {
-        Some(ProjectType::Library) => return NodeType::Lib,
-        Some(ProjectType::Application) => {
-            return if name.ends_with("-e2e") || name == "e2e" {
-                NodeType::E2e
-            } else {
-                NodeType::App
-            };
-        }
-        None => {}
+fn project_type(name: &str, project: &ProjectConfiguration, workspace_root: &str) -> NodeType {
+    if project.project_type == Some(ProjectType::Library) {
+        return NodeType::Lib;
+    }
+    // Any other type is an application, known or not.
+    if project.project_type.is_some() || project.rest.get("projectType").is_some_and(is_truthy) {
+        return if name.ends_with("-e2e") || name == "e2e" {
+            NodeType::E2e
+        } else {
+            NodeType::App
+        };
     }
 
-    let project_root = Path::new(workspace_root).join(root);
+    let project_root = Path::new(workspace_root).join(&project.root);
     if project_root.join("tsconfig.lib.json").exists() {
         return NodeType::Lib;
     }

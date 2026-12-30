@@ -237,14 +237,24 @@ pub fn merge_project_configuration_into_root_map(
     }
     if let Some(source_root) = project.source_root {
         matching.source_root = Some(source_root);
+        matching.rest.shift_remove("sourceRoot");
     }
     if let Some(project_type) = project.project_type {
         matching.project_type = Some(project_type);
+        matching.rest.shift_remove("projectType");
     }
     if let Some(release) = project.release {
         matching.release = Some(release);
+        matching.rest.shift_remove("release");
     }
     for (key, value) in project.rest {
+        // An off-type value replaces a typed one too.
+        match key.as_str() {
+            "sourceRoot" => matching.source_root = None,
+            "projectType" => matching.project_type = None,
+            "release" => matching.release = None,
+            _ => {}
+        }
         js_insert(&mut matching.rest, key, value);
     }
     if tags.is_some() {

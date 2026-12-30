@@ -12,11 +12,12 @@ use super::source_maps::ConfigurationSourceMaps;
 use super::target_merging::{
     TargetMergingError, resolve_command_syntactic_sugar, resolve_nx_tokens_in_options,
 };
-use super::utils::{is_truthy, js_to_string};
-use super::value::{Object, Value, js_insert};
+use super::utils::{NX_SPREAD_TOKEN, is_truthy};
+use super::value::{Object, Value, is_typeof_object, js_insert};
 use crate::native::config::project::{
-    ProjectConfiguration, TargetConfiguration, TargetUltracacheSettings,
+    ProjectConfiguration, TargetConfiguration, TargetUltracacheSettings, project_name,
 };
+use crate::native::config::tolerant::TolerantObject;
 
 pub use git_worktrees::{WorktreeConflictAdvice, analyze_worktree_conflicts};
 
@@ -160,16 +161,6 @@ fn truthy_name(project: &ProjectConfiguration) -> Option<&str> {
     project.name.as_deref().filter(|name| !name.is_empty())
 }
 
-/// A JSON `name` as the typed model holds it. A falsy name reads as absent,
-/// which the TS treats the same way; a truthy non-string becomes its `String()`.
-fn json_name(name: Value) -> Option<String> {
-    match name {
-        Value::String(name) => Some(name),
-        name if is_truthy(&name) => Some(js_to_string(Some(&name))),
-        _ => None,
-    }
-}
-
 /// `known_projects` maps each known name to its root.
 pub fn validate_project(
     project: &mut ProjectConfiguration,
@@ -178,7 +169,7 @@ pub fn validate_project(
 ) -> Result<(), ValidateProjectError> {
     if truthy_name(project).is_none() {
         let package_json = path_join(&[workspace_root, &project.root, "package.json"]);
-        match read_json_name(Path::new(&package_json)).and_then(json_name) {
+        match read_json_name(Path::new(&package_json)).and_then(project_name) {
             Some(name) if !name.is_empty() => project.name = Some(name),
             _ => {
                 return Err(ProjectWithNoNameError {
@@ -226,10 +217,16 @@ pub fn normalize_target(
         }
     }
 
-    target.parallelism.get_or_insert(true);
+    // `??=`, which keeps an off-type value but not `null`.
+    if target
+        .get("parallelism")
+        .is_none_or(|value| value.is_null())
+    {
+        target.set("parallelism", Value::Bool(true));
+    }
 
     if let Some(executor) = target.executor.as_deref().filter(|e| !e.is_empty())
-        && target.continuous.is_none()
+        && target.get("continuous").is_none()
         && executor_continuous(executor) == Some(true)
     {
         target.continuous = Some(true);
@@ -238,38 +235,235 @@ pub fn normalize_target(
     Ok(target)
 }
 
-/// The check of the TS `validateTargetUltracache` that a deserialized
-/// ultracache can still fail. The model rejects a wrongly typed option, so
-/// only the keys in `rest` remain to check.
+/// Where a target's messages say its config is and which source set it.
+struct TargetPlace<'a> {
+    project_name: &'a str,
+    project_root: &'a str,
+    target_name: &'a str,
+    source_maps: &'a ConfigurationSourceMaps,
+}
+
+impl TargetPlace<'_> {
+    /// `"<target>" in project "<project>"` and `describeOrigin` for `property`.
+    fn describe(&self, property: &str) -> String {
+        let key = format!("targets.{}", self.target_name);
+        let source = self.source_maps.get(self.project_root).and_then(|map| {
+            map.get(&format!("{key}.{property}"))
+                .or_else(|| map.get(&key))
+        });
+        let origin = match source {
+            Some((Some(file), _)) if !file.is_empty() => format!(" (defined in {file})"),
+            Some((_, plugin)) if !plugin.is_empty() => format!(" (defined by {plugin})"),
+            _ => String::new(),
+        };
+        format!(
+            "\"{}\" in project \"{}\"{origin}",
+            self.target_name, self.project_name
+        )
+    }
+}
+
+/// `describeUltracacheValue`.
+fn describe_value(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "a object",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::BigInt { .. } => "a bigint",
+        Value::String(_) => "a string",
+    }
+}
+
+const ULTRACACHE_MODES: [&str; 4] = ["on", "warn", "error", "off"];
+
 fn validate_target_ultracache(
-    ultracache: Option<&TargetUltracacheSettings>,
-    project_name: &str,
-    project_root: &str,
-    target_name: &str,
-    source_maps: &ConfigurationSourceMaps,
+    target: &TargetConfiguration,
+    place: &TargetPlace<'_>,
 ) -> Vec<String> {
-    let Some(ultracache) = ultracache else {
+    let Some(ultracache) = target.get("ultracache") else {
         return Vec::new();
     };
-
-    let source = source_maps.get(project_root).and_then(|map| {
-        map.get(&format!("targets.{target_name}.ultracache"))
-            .or_else(|| map.get(&format!("targets.{target_name}")))
-    });
-    let origin = match source {
-        Some((Some(file), _)) if !file.is_empty() => format!(" (defined in {file})"),
-        Some((_, plugin)) if !plugin.is_empty() => format!(" (defined by {plugin})"),
-        _ => String::new(),
+    let place = place.describe("ultracache");
+    let Value::Object(ultracache) = &ultracache else {
+        return vec![format!(
+            "The \"ultracache\" configuration for target {place} must be an object, but it is {}.",
+            describe_value(&ultracache)
+        )];
     };
-    let place = format!("\"{target_name}\" in project \"{project_name}\"{origin}");
 
-    ultracache
-        .rest
+    let is_known =
+        |key: &str| key == NX_SPREAD_TOKEN || TargetUltracacheSettings::DECLARED.contains(&key);
+    let mut errors: Vec<String> = ultracache
         .keys()
+        .filter(|key| !is_known(key))
         .map(|key| format!(
             "\"ultracache.{key}\" for target {place} is not an ultracache option. Supported options are \"mode\", \"collectStats\", \"ignoreReads\", \"ignoreWrites\", \"includeUnstableFiles\" and \"excludeFolderStateHash\"."
         ))
+        .collect();
+
+    if let Some(mode) = ultracache.get("mode")
+        && !mode.as_str().is_some_and(|m| ULTRACACHE_MODES.contains(&m))
+    {
+        let supported = ULTRACACHE_MODES
+            .map(|mode| format!("\"{mode}\""))
+            .join(", ");
+        let found = match mode {
+            Value::String(mode) => format!("\"{mode}\""),
+            mode => describe_value(mode).to_string(),
+        };
+        errors.push(format!(
+            "\"ultracache.mode\" for target {place} must be one of {supported}, but it is {found}."
+        ));
+    }
+
+    for key in [
+        "collectStats",
+        "includeUnstableFiles",
+        "excludeFolderStateHash",
+    ] {
+        if let Some(value) = ultracache.get(key)
+            && !matches!(value, Value::Bool(_))
+        {
+            errors.push(format!(
+                "\"ultracache.{key}\" for target {place} must be a boolean, but it is {}.",
+                describe_value(value)
+            ));
+        }
+    }
+
+    for key in ["ignoreReads", "ignoreWrites"] {
+        match ultracache.get(key) {
+            None => {}
+            Some(Value::Array(globs)) => {
+                if let Some((index, glob)) = globs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, glob)| glob.as_str().is_none())
+                {
+                    errors.push(format!(
+                        "\"ultracache.{key}[{index}]\" for target {place} must be a glob pattern string, but it is {}.",
+                        describe_value(glob)
+                    ));
+                }
+            }
+            Some(value) => errors.push(format!(
+                "\"ultracache.{key}\" for target {place} must be an array of glob patterns, but it is {}.",
+                describe_value(value)
+            )),
+        }
+    }
+    errors
+}
+
+fn validate_target_ready_when(
+    target: &TargetConfiguration,
+    place: &TargetPlace<'_>,
+) -> Vec<String> {
+    // Tasks of other targets never read it.
+    if target.continuous != Some(true) {
+        return Vec::new();
+    }
+    let Some(ready_when) = target.get("readyWhen").filter(|check| !check.is_null()) else {
+        return Vec::new();
+    };
+    let reasons = ready_when_shape_errors(&ready_when);
+    if reasons.is_empty() {
+        return Vec::new();
+    }
+    let place = place.describe("readyWhen");
+    reasons
+        .into_iter()
+        .map(|reason| format!("Target {place} has an invalid \"readyWhen\": {reason}."))
         .collect()
+}
+
+const PROBE_KEYS: [&str; 5] = ["url", "port", "command", "logMatches", "signal"];
+
+/// `MAX_DURATION` in tasks-runner/readiness/ready-when-shape.ts.
+const MAX_DURATION: f64 = 2_147_483_647.0;
+
+/// `getReadyWhenShapeErrors` in tasks-runner/readiness/ready-when-shape.ts,
+/// apart from an object with no probe, which `validateTargetReadyWhen` accepts:
+/// it is a spread that found no check to extend.
+fn ready_when_shape_errors(ready_when: &Value) -> Vec<String> {
+    if !is_typeof_object(ready_when) {
+        return vec!["expected an object".into()];
+    }
+    let get = |key: &str| ready_when.get(key).filter(|value| !value.is_null());
+    let present: Vec<&str> = PROBE_KEYS
+        .into_iter()
+        .filter(|key| get(key).is_some())
+        .collect();
+    if present.is_empty() {
+        return Vec::new();
+    }
+
+    let mut errors = Vec::new();
+    if present.len() > 1 {
+        errors.push(format!(
+            "expected exactly one of {}",
+            PROBE_KEYS.map(|key| format!("\"{key}\"")).join(", ")
+        ));
+    }
+    for key in ["timeout", "interval"] {
+        if get(key).is_some_and(|value| !is_integer_within(value, 1.0, MAX_DURATION)) {
+            errors.push(format!(
+                "\"{key}\" must be an integer from 1 to {MAX_DURATION}"
+            ));
+        }
+    }
+    let [probe] = present[..] else {
+        return errors;
+    };
+
+    let value = get(probe).expect("the probe is present");
+    match probe {
+        "url" if !is_non_empty_string(value) => {
+            errors.push("\"url\" must be an http or https URL".into());
+        }
+        "port" => {
+            if value.as_str().is_none() && !is_integer_within(value, 0.0, 65535.0) {
+                errors.push("\"port\" must be an integer from 0 to 65535, or \"auto\"".into());
+            }
+            if get("host").is_some_and(|host| !is_non_empty_string(host)) {
+                errors.push("\"host\" must be a non-empty string".into());
+            }
+        }
+        "command" if !is_non_empty_string(value) => {
+            errors.push("\"command\" must be a non-empty string".into());
+        }
+        "logMatches" => {
+            let valid = match value {
+                Value::Array(matches) => {
+                    !matches.is_empty() && matches.iter().all(is_non_empty_string)
+                }
+                value => is_non_empty_string(value),
+            };
+            if !valid {
+                errors.push("\"logMatches\" must be a non-empty string or an array of them".into());
+            }
+        }
+        "signal" => {
+            if value != &Value::Bool(true) {
+                errors.push("\"signal\" must be true".into());
+            }
+            if get("interval").is_some() {
+                errors.push("\"interval\" is not used by \"signal\"".into());
+            }
+        }
+        _ => {}
+    }
+    errors
+}
+
+fn is_integer_within(value: &Value, min: f64, max: f64) -> bool {
+    matches!(value, Value::Number(n) if n.fract() == 0.0 && (min..=max).contains(n))
+}
+
+fn is_non_empty_string(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| !text.is_empty())
 }
 
 enum NormalizeTargetsError {
@@ -306,26 +500,39 @@ fn normalize_targets(
             }
         };
 
+        let place = TargetPlace {
+            project_name: &display_name,
+            project_root: &project.root,
+            target_name,
+            source_maps,
+        };
         messages.extend(
-            validate_target_ultracache(
-                target.ultracache.as_deref(),
-                &display_name,
-                &project.root,
-                target_name,
-                source_maps,
-            )
-            .into_iter()
-            .map(|message| format!("- {message}")),
+            validate_target_ultracache(&target, &place)
+                .into_iter()
+                .chain(validate_target_ready_when(&target, &place))
+                .map(|message| format!("- {message}")),
         );
 
-        let does_nothing = target.executor.as_deref().is_none_or(str::is_empty)
-            && target.command.as_deref().is_none_or(str::is_empty);
-        let keep = !does_nothing || target.depends_on.as_ref().is_some_and(|d| !d.is_empty());
+        let holds = |key: &str| target.get(key).as_ref().is_some_and(is_truthy);
+        let names = |name: &Option<String>, key: &str| match name {
+            Some(name) => !name.is_empty(),
+            None => target.rest.get(key).is_some_and(is_truthy),
+        };
+        let does_nothing =
+            !names(&target.executor, "executor") && !names(&target.command, "command");
+        let has_dependencies = match (&target.depends_on, target.rest.get("dependsOn")) {
+            (Some(dependencies), _) => !dependencies.is_empty(),
+            (None, Some(Value::Array(dependencies))) => !dependencies.is_empty(),
+            (None, Some(Value::String(dependency))) => !dependency.is_empty(),
+            _ => false,
+        };
+        let caches_continuously = holds("cache") && holds("continuous");
+        let keep = !does_nothing || has_dependencies;
         if does_nothing && keep {
-            target.executor = Some("nx:noop".into());
+            target.set("executor", Value::String("nx:noop".into()));
         }
 
-        if target.cache == Some(true) && target.continuous == Some(true) {
+        if caches_continuously {
             messages.push(format!(
                 "- \"{target_name}\" has both \"cache\" and \"continuous\" set to true. Continuous targets cannot be cached. Please remove the \"cache\" property."
             ));
@@ -382,7 +589,7 @@ pub fn validate_and_normalize_project_root_map(
             if Path::new(&project_json).exists() {
                 project.name =
                     match read_json_name(Path::new(&project_json)).filter(|name| !name.is_null()) {
-                        Some(name) => json_name(name),
+                        Some(name) => project_name(name),
                         None => Some(to_project_name(&path_join(&[root, "project.json"]))),
                     };
             }
@@ -1178,35 +1385,16 @@ mod tests {
         }
     }
 
-    /// A shape the TS reports from `validateTargetUltracache` that the typed
-    /// model rejects when the target deserializes.
-    fn assert_rejected_by_the_model(ultracache: &str) {
-        assert!(
-            serde_json::from_str::<TargetConfiguration>(&ultracache_target(Some(ultracache)))
-                .is_err(),
-            "{ultracache} deserialized"
-        );
-    }
-
     #[test]
-    fn rejects_a_non_object_ultracache() {
-        assert_rejected_by_the_model("false");
-    }
-
-    #[test]
-    fn reports_the_full_ultracache_message_shape() {
-        // A non-object ultracache never deserializes, so an unknown key carries the shape.
-        assert_eq!(
-            ultracache_errors(Some(r#"{"bogus":true}"#)),
-            [
-                "[Configuration Error]:\nErrors detected in targets of project \"a-ui\":\n- \"ultracache.bogus\" for target \"build\" in project \"a-ui\" is not an ultracache option. Supported options are \"mode\", \"collectStats\", \"ignoreReads\", \"ignoreWrites\", \"includeUnstableFiles\" and \"excludeFolderStateHash\"."
-            ]
-        );
-    }
-
-    #[test]
-    fn names_the_source_of_a_bad_ultracache() {
-        assert_rejected_by_the_model("[]");
+    fn names_the_target_and_source_of_an_ultracache_that_is_not_an_object() {
+        for (ultracache, kind) in [("false", "a boolean"), ("[]", "an array"), ("null", "null")] {
+            assert_one_error_containing(
+                ultracache,
+                &[&format!(
+                    "The \"ultracache\" configuration for target \"build\" in project \"a-ui\" must be an object, but it is {kind}."
+                )],
+            );
+        }
 
         let mut source_maps = ConfigurationSourceMaps::new();
         source_maps.entry("libs/a".into()).or_default().insert(
@@ -1216,40 +1404,140 @@ mod tests {
                 "nx/core/project-json".into(),
             ),
         );
-        let target = target(r#"{"executor":"nx:run-commands","ultracache":{"bogus":[]}}"#);
         let messages = validate_target_ultracache(
-            target.ultracache.as_deref(),
-            "a",
-            "libs/a",
-            "build",
-            &source_maps,
+            &target(&ultracache_target(Some("[]"))),
+            &TargetPlace {
+                project_name: "a",
+                project_root: "libs/a",
+                target_name: "build",
+                source_maps: &source_maps,
+            },
         );
         assert_eq!(
             messages,
             [
-                "\"ultracache.bogus\" for target \"build\" in project \"a\" (defined in libs/a/project.json) is not an ultracache option. Supported options are \"mode\", \"collectStats\", \"ignoreReads\", \"ignoreWrites\", \"includeUnstableFiles\" and \"excludeFolderStateHash\"."
+                "The \"ultracache\" configuration for target \"build\" in project \"a\" (defined in libs/a/project.json) must be an object, but it is an array."
             ]
         );
     }
 
     #[test]
-    fn rejects_a_string_where_a_glob_array_is_required() {
-        assert_rejected_by_the_model(r#"{"ignoreReads":"tmp/**"}"#);
+    fn reports_a_glob_list_that_is_not_all_strings() {
+        assert_one_error_containing(
+            r#"{"ignoreReads":"tmp/**"}"#,
+            &[
+                "\"ultracache.ignoreReads\"",
+                "must be an array of glob patterns, but it is a string",
+            ],
+        );
+        assert_one_error_containing(
+            r#"{"ignoreWrites":["ok/**",7]}"#,
+            &[
+                "\"ultracache.ignoreWrites[1]\"",
+                "must be a glob pattern string, but it is a number",
+            ],
+        );
     }
 
     #[test]
-    fn rejects_a_non_string_element_inside_a_glob_array() {
-        assert_rejected_by_the_model(r#"{"ignoreWrites":["ok/**",7]}"#);
+    fn reports_a_mode_that_is_not_one_of_the_four() {
+        for (mode, found) in [
+            (r#""enabled""#, "\"enabled\""),
+            ("false", "a boolean"),
+            ("null", "null"),
+        ] {
+            assert_one_error_containing(
+                &format!(r#"{{"mode":{mode}}}"#),
+                &[&format!(
+                    "\"ultracache.mode\" for target \"build\" in project \"a-ui\" must be one of \"on\", \"warn\", \"error\", \"off\", but it is {found}."
+                )],
+            );
+        }
+    }
+
+    fn ready_when_errors(target: &str) -> Vec<String> {
+        validate_target_ready_when(
+            &self::target(target),
+            &TargetPlace {
+                project_name: "a-ui",
+                project_root: "libs/a/ui",
+                target_name: "serve",
+                source_maps: &ConfigurationSourceMaps::new(),
+            },
+        )
     }
 
     #[test]
-    fn rejects_a_mode_that_is_not_one_of_the_four() {
-        assert_rejected_by_the_model(r#"{"mode":"enabled"}"#);
+    fn reports_every_invalid_ready_when() {
+        for (check, reasons) in [
+            (
+                r#"{"url":"http://localhost:4200","port":4200}"#,
+                vec![
+                    "expected exactly one of \"url\", \"port\", \"command\", \"logMatches\", \"signal\"",
+                ],
+            ),
+            (
+                r#"{"port":70000,"host":""}"#,
+                vec![
+                    "\"port\" must be an integer from 0 to 65535, or \"auto\"",
+                    "\"host\" must be a non-empty string",
+                ],
+            ),
+            (
+                r#"{"port":1,"timeout":"5","interval":0}"#,
+                vec![
+                    "\"timeout\" must be an integer from 1 to 2147483647",
+                    "\"interval\" must be an integer from 1 to 2147483647",
+                ],
+            ),
+            (
+                r#"{"signal":false,"interval":5}"#,
+                vec![
+                    "\"signal\" must be true",
+                    "\"interval\" is not used by \"signal\"",
+                ],
+            ),
+            (
+                r#"{"command":["x"]}"#,
+                vec!["\"command\" must be a non-empty string"],
+            ),
+            (
+                r#"{"url":""}"#,
+                vec!["\"url\" must be an http or https URL"],
+            ),
+            (
+                r#"{"logMatches":[]}"#,
+                vec!["\"logMatches\" must be a non-empty string or an array of them"],
+            ),
+            (r#""port""#, vec!["expected an object"]),
+        ] {
+            let expected: Vec<String> = reasons
+                .iter()
+                .map(|reason| {
+                    format!(
+                        "Target \"serve\" in project \"a-ui\" has an invalid \"readyWhen\": {reason}."
+                    )
+                })
+                .collect();
+            let target = format!(r#"{{"command":"x","continuous":true,"readyWhen":{check}}}"#);
+            assert_eq!(ready_when_errors(&target), expected, "{check}");
+        }
     }
 
     #[test]
-    fn rejects_a_mode_that_is_not_a_string() {
-        assert_rejected_by_the_model(r#"{"mode":false}"#);
+    fn accepts_a_ready_when_nothing_would_misread() {
+        for target in [
+            r#"{"continuous":true}"#,
+            r#"{"continuous":true,"readyWhen":null}"#,
+            r#"{"continuous":true,"readyWhen":{"port":0}}"#,
+            r#"{"continuous":true,"readyWhen":{"port":"{options.port}","url":null}}"#,
+            r#"{"continuous":true,"readyWhen":{"logMatches":["a","b"],"timeout":5}}"#,
+            r#"{"continuous":true,"readyWhen":{"timeout":1200000}}"#,
+            // Not continuous, so no task reads it.
+            r#"{"readyWhen":{"url":"u","port":70000}}"#,
+        ] {
+            assert!(ready_when_errors(target).is_empty(), "{target}");
+        }
     }
 
     #[test]
@@ -1276,12 +1564,7 @@ mod tests {
             assert!(ultracache_errors(Some("{}")).is_empty());
             for bad in rejected {
                 let ultracache = format!(r#"{{"{key}":{bad}}}"#);
-                if *bad == "null" {
-                    // The model reads a declared option set to `null` as absent.
-                    assert!(ultracache_errors(Some(&ultracache)).is_empty());
-                } else {
-                    assert_rejected_by_the_model(&ultracache);
-                }
+                assert_one_error_containing(&ultracache, &[key, "must be a boolean"]);
             }
         }
     }
@@ -1303,8 +1586,15 @@ mod tests {
 
     #[test]
     fn reports_every_malformed_key_in_one_error() {
-        assert_rejected_by_the_model(
+        assert_one_error_containing(
             r#"{"mode":"enabled","ignoredReads":["tmp/**"],"ignoreReads":"tmp/**","ignoreWrites":["ok/**",7],"excludeFolderStateHash":"yes"}"#,
+            &[
+                "ultracache.mode",
+                "ultracache.ignoredReads",
+                "ultracache.ignoreReads",
+                "ultracache.ignoreWrites[1]",
+                "ultracache.excludeFolderStateHash",
+            ],
         );
         assert_one_error_containing(
             r#"{"ignoredReads":["tmp/**"],"bogus":1}"#,

@@ -316,4 +316,109 @@ describe('project graph construction parity', () => {
       'AggregateCreateNodesError',
     ]);
   });
+
+  const appWith = (targets: Record<string, unknown>, app = {}) => ({
+    ...nodes,
+    'apps/app/project.json': {
+      projects: { 'apps/app': { name: 'app', targets, ...app } },
+    },
+  });
+
+  it('merges a readyWhen spread over the check of each layer', async () => {
+    const nxJson = {
+      fakeDependencies: [],
+      fakeNodes: appWith({
+        serve: {
+          command: 'serve',
+          continuous: true,
+          readyWhen: { '...': true, port: 4200 },
+        },
+        preview: { command: 'preview', continuous: true },
+        build: { command: 'build' },
+      }),
+      targetDefaults: {
+        serve: { readyWhen: { '...': true, timeout: 5000 } },
+        preview: { readyWhen: { '...': true, timeout: 5000 } },
+        build: { readyWhen: { '...': true, timeout: 5000 } },
+      },
+    };
+    await setup(nxJson);
+
+    const ts = await viaTs(nxJson);
+    const rust = await viaEngine(nxJson);
+
+    expect(rust).toEqual(ts);
+    expect(ts.errors).toEqual([]);
+    const { targets } = ts.projectGraph.nodes.app.data;
+    expect(targets.serve.readyWhen).toEqual({ port: 4200, timeout: 5000 });
+    expect(targets.build.readyWhen).toEqual({ timeout: 5000 });
+  });
+
+  it('keeps what surrounds a value of the wrong type', async () => {
+    const nxJson = {
+      defaultBase: 1,
+      fakeDependencies: [],
+      fakeNodes: appWith(
+        {
+          build: {
+            command: 'build',
+            cache: 'true',
+            inputs: ['default', { foo: 1 }],
+            outputs: null,
+            metadata: { description: 5, technologies: ['ts'] },
+          },
+          test: { command: 'test', dependsOn: ['build'] },
+        },
+        { projectType: 'lib', sourceRoot: null, tags: ['scope:app'] }
+      ),
+      targetDefaults: {
+        build: { cache: true, metadata: { technologies: ['js'] } },
+        test: { parallelism: null, inputs: 'default' },
+      },
+    };
+    await setup(nxJson);
+
+    const ts = await viaTs(nxJson);
+    const rust = await viaEngine(nxJson);
+
+    expect(rust).toEqual(ts);
+    expect(ts.errors).toEqual([]);
+    expect(ts.projectGraph.nodes.app.data).toMatchObject({
+      projectType: 'lib',
+      tags: ['scope:app'],
+      targets: { test: { dependsOn: ['build'] } },
+    });
+  });
+
+  it('reports the same configuration errors for invalid settings', async () => {
+    const nxJson = {
+      fakeDependencies: [],
+      fakeNodes: appWith({
+        serve: {
+          command: 'serve',
+          continuous: true,
+          readyWhen: { url: 'http://localhost', port: 70000, timeout: 0 },
+        },
+        start: {
+          command: 'start',
+          continuous: true,
+          readyWhen: { signal: false, interval: 5 },
+        },
+        build: {
+          command: 'build',
+          ultracache: { mode: 'disabled', ignoreReads: ['a', 7] },
+        },
+        test: { command: 'test', ultracache: false },
+      }),
+    };
+    await setup(nxJson);
+
+    const ts = await viaTs(nxJson);
+    const rust = await viaEngine(nxJson);
+
+    expect(rust).toEqual(ts);
+    const messages = ts.errors.map(([, message]) => message).join('\n');
+    expect(messages).toContain('has an invalid "readyWhen"');
+    expect(messages).toContain('"ultracache.mode"');
+  });
 });

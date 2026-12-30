@@ -1558,10 +1558,13 @@ mod tests {
         assert_eq!(name("a\\b"), "b");
     }
 
-    /// TS throws a `TypeError` reading `filter` of a `null` entry; the typed
-    /// model rejects the entry instead.
+    /// TS throws a `TypeError` that names neither the key nor nx.json.
     #[test]
-    fn a_null_entry_is_rejected() {
-        assert!(serde_json::from_str::<TargetDefaults>(r#"{"test": [null]}"#).is_err());
+    fn a_null_entry_is_an_empty_one() {
+        let defaults: TargetDefaults = serde_json::from_str(r#"{"test": [null]}"#).unwrap();
+        let TargetDefaultValue::Entries(entries) = &defaults["test"] else {
+            panic!("expected entries");
+        };
+        assert_eq!(entries[..], [TargetDefaultArrayEntry::default()]);
     }
 }

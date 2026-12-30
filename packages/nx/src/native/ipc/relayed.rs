@@ -161,7 +161,7 @@ mod tests {
     #[test]
     fn refuses_an_off_type_value_as_message_pack_would() {
         let off_type: Relayed<NxJsonConfiguration> =
-            serde_json::from_value(json!({ "defaultBase": 1 })).unwrap();
+            serde_json::from_value(json!({ "plugins": 1 })).unwrap();
         assert!(decoded::<NxJsonConfiguration>(off_type.raw()).is_err());
         assert!(off_type.read().is_err());
     }
@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(Relayed::of(&typed).unwrap().read().unwrap(), typed);
 
         let off_type: Relayed<NxJsonConfiguration> =
-            serde_json::from_str(r#"{"defaultBase":1}"#).unwrap();
+            serde_json::from_str(r#"{"plugins":1}"#).unwrap();
         assert!(off_type.read().is_err());
     }
 }

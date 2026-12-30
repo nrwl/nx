@@ -1690,16 +1690,4 @@ mod tests {
             "Cannot read properties of undefined (reading 'length')"
         );
     }
-
-    #[test]
-    fn string_configurations_are_rejected_by_the_typed_model() {
-        // TS throws "Cannot use 'in' operator to search for 'x' in prod" while
-        // registering; the typed model rejects string `configurations` first.
-        assert!(
-            serde_json::from_str::<Vec<ProjectConfiguration>>(
-                r#"[{"name":"b","root":"libs/b","targets":{"build":{"configurations":"prod"}}}]"#,
-            )
-            .is_err()
-        );
-    }
 }

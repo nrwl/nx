@@ -1,11 +1,6 @@
-use std::fmt;
-use std::marker::PhantomData;
-
 use indexmap::IndexMap;
 use napi::bindgen_prelude::{Array, FromNapiValue, Result, TypeName, ValidateNapiValue, ValueType};
 use napi::{check_status, sys};
-use serde::de::value::{MapAccessDeserializer, StrDeserializer};
-use serde::de::{DeserializeSeed, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_with::skip_serializing_none;
 use std::ops::Deref;
@@ -15,19 +10,18 @@ use super::nx_json::{
     CurrentVersionResolver, FallbackCurrentVersionResolver, ManifestRootToUpdate,
     NxReleaseDockerConfiguration, VersionPrefix,
 };
+use super::tolerant::{
+    FromAuthored, Object, TolerantObject, authored_by_serde, from_authored_by_serde,
+    list_from_authored, place, tolerant_deserialize, tolerant_object,
+};
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
 use crate::native::ipc::js;
 use crate::native::ipc::serde_value::to_value;
 use crate::native::ipc::value::{DaemonValue, JsReader, type_of};
+use crate::native::project_graph::configuration::utils::{is_truthy, js_to_string};
+use crate::native::project_graph::configuration::value::js_insert;
 
-/// Keeps `null` apart from a missing key in `T | null` fields.
-fn nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> std::result::Result<Option<Option<T>>, D::Error> {
-    Option::<T>::deserialize(deserializer).map(Some)
-}
-
-/// A `"..."` key set to `true`, with the keys authored before and after it.
+/// A `"..."` key, with the keys authored before and after it.
 /// A key's position relative to the spread decides which side of a merge
 /// wins it, so the position survives deserialization.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -44,21 +38,6 @@ impl Serialize for Spread {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         serializer.serialize_bool(true)
     }
-}
-
-impl<'de> Deserialize<'de> for Spread {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        True::deserialize(deserializer).map(|_| Spread::default())
-    }
-}
-
-/// An object type with a `"..."` field, deserialized by its derived
-/// `remote = "Self"` impl.
-trait SpreadObject: Sized {
-    fn deserialize_fields<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> std::result::Result<Self, D::Error>;
-    fn spread_mut(&mut self) -> Option<&mut Spread>;
 }
 
 /// Writes the keys a spread recorded on its sides first, so the `"..."`
@@ -91,85 +70,17 @@ fn serialize_around_spread<S: Serializer, F: Serialize>(
     ordered.serialize(serializer)
 }
 
-fn deserialize_spread_object<'de, D: Deserializer<'de>, T: SpreadObject>(
-    deserializer: D,
-) -> std::result::Result<T, D::Error> {
-    deserializer.deserialize_map(SpreadObjectVisitor(PhantomData))
+/// Takes the `"..."` out of an object, with the keys around it.
+fn take_spread(object: &mut Object) -> Option<Spread> {
+    let position = object.get_index_of(Spread::KEY)?;
+    object.shift_remove(Spread::KEY);
+    let mut before: Vec<String> = object.keys().cloned().collect();
+    let after = before.split_off(position);
+    Some(Spread { before, after })
 }
 
-struct SpreadObjectVisitor<T>(PhantomData<T>);
-
-impl<'de, T: SpreadObject> Visitor<'de> for SpreadObjectVisitor<T> {
-    type Value = T;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("an object")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<T, A::Error> {
-        let mut keys = Vec::new();
-        let mut value = T::deserialize_fields(MapAccessDeserializer::new(KeyRecorder {
-            inner: map,
-            keys: &mut keys,
-        }))?;
-        if let Some(spread) = value.spread_mut()
-            && let Some(position) = keys.iter().position(|k| k == Spread::KEY)
-        {
-            spread.after = keys.split_off(position + 1);
-            keys.pop();
-            spread.before = keys;
-        }
-        Ok(value)
-    }
-}
-
-/// Passes a map through and keeps its keys in order.
-struct KeyRecorder<'k, A> {
-    inner: A,
-    keys: &'k mut Vec<String>,
-}
-
-impl<'de, A: MapAccess<'de>> MapAccess<'de> for KeyRecorder<'_, A> {
-    type Error = A::Error;
-
-    fn next_key_seed<K: DeserializeSeed<'de>>(
-        &mut self,
-        seed: K,
-    ) -> std::result::Result<Option<K::Value>, A::Error> {
-        let Some(key) = self.inner.next_key::<String>()? else {
-            return Ok(None);
-        };
-        let value = seed.deserialize(StrDeserializer::<A::Error>::new(&key))?;
-        self.keys.push(key);
-        Ok(Some(value))
-    }
-
-    fn next_value_seed<V: DeserializeSeed<'de>>(
-        &mut self,
-        seed: V,
-    ) -> std::result::Result<V::Value, A::Error> {
-        self.inner.next_value_seed(seed)
-    }
-
-    fn size_hint(&self) -> Option<usize> {
-        self.inner.size_hint()
-    }
-}
-
-macro_rules! spread_object_serde {
+macro_rules! serialize_spread_object {
     ($type:ty) => {
-        impl SpreadObject for $type {
-            fn deserialize_fields<'de, D: Deserializer<'de>>(
-                deserializer: D,
-            ) -> std::result::Result<Self, D::Error> {
-                <$type>::deserialize(deserializer)
-            }
-
-            fn spread_mut(&mut self) -> Option<&mut Spread> {
-                self.spread.as_mut()
-            }
-        }
-
         impl Serialize for $type {
             fn serialize<S: Serializer>(
                 &self,
@@ -187,19 +98,43 @@ macro_rules! spread_object_serde {
                 serialize_around_spread(Fields(self), self.spread.as_ref(), serializer)
             }
         }
-
-        impl<'de> Deserialize<'de> for $type {
-            fn deserialize<D: Deserializer<'de>>(
-                deserializer: D,
-            ) -> std::result::Result<Self, D::Error> {
-                deserialize_spread_object(deserializer)
-            }
-        }
     };
 }
 
-spread_object_serde!(TargetUltracacheSettings);
-spread_object_serde!(TargetConfiguration);
+serialize_spread_object!(TargetUltracacheSettings);
+serialize_spread_object!(TargetConfiguration);
+
+tolerant_deserialize!(ProjectMetadata);
+tolerant_deserialize!(TargetMetadata);
+tolerant_deserialize!(TargetUltracacheSettings);
+tolerant_deserialize!(TargetConfiguration);
+
+authored_by_serde!(
+    IndexMap<String, Vec<String>>,
+    ProjectType,
+    ProjectReleaseConfiguration,
+    ProjectMetadataJs,
+    TargetMetadataHelp,
+    UltracacheMode,
+);
+
+impl FromAuthored for Vec<String> {
+    fn from_authored(value: DaemonValue) -> std::result::Result<Self, DaemonValue> {
+        list_from_authored(value, |text| text)
+    }
+}
+
+impl FromAuthored for Vec<TargetDependency> {
+    fn from_authored(value: DaemonValue) -> std::result::Result<Self, DaemonValue> {
+        list_from_authored(value, TargetDependency::Target)
+    }
+}
+
+impl FromAuthored for Vec<InputEntry> {
+    fn from_authored(value: DaemonValue) -> std::result::Result<Self, DaemonValue> {
+        list_from_authored(value, InputEntry::Named)
+    }
+}
 
 /// `ProjectsConfigurations` in config/workspace-json-project-json.ts.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -250,13 +185,10 @@ pub struct ProjectReleaseConfiguration {
 
 /// `ProjectConfiguration` in config/workspace-json-project-json.ts.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(
     rename_all = "camelCase",
-    bound(
-        serialize = "R: Serialize + MaybeAbsent",
-        deserialize = "R: Deserialize<'de>"
-    )
+    bound(serialize = "R: Serialize + MaybeAbsent")
 )]
 pub struct ProjectConfiguration<R = String> {
     pub name: Option<String>,
@@ -268,7 +200,8 @@ pub struct ProjectConfiguration<R = String> {
     /// Typed per collection in TS but never checked, so any value passes.
     pub generators: Option<IndexMap<String, DaemonValue>>,
     pub implicit_dependencies: Option<Vec<String>>,
-    pub named_inputs: Option<IndexMap<String, Vec<InputEntry>>>,
+    /// Lists of inputs in TS but never checked, so any value passes.
+    pub named_inputs: Option<IndexMap<String, DaemonValue>>,
     pub tags: Option<Vec<String>>,
     pub release: Option<Box<ProjectReleaseConfiguration>>,
     pub metadata: Option<Box<ProjectMetadata>>,
@@ -280,6 +213,135 @@ pub struct ProjectConfiguration<R = String> {
 
 /// `Optional<ProjectConfiguration, 'root'>`, as plugins return it.
 pub type OptionalRootProjectConfiguration = ProjectConfiguration<Option<String>>;
+
+/// `ProjectConfiguration['root']`, required or not.
+pub trait ProjectRoot: Sized {
+    fn from_root(root: Option<String>) -> std::result::Result<Self, String>;
+}
+
+impl ProjectRoot for String {
+    fn from_root(root: Option<String>) -> std::result::Result<Self, String> {
+        root.ok_or_else(|| "missing field `root`".into())
+    }
+}
+
+impl ProjectRoot for Option<String> {
+    fn from_root(root: Option<String>) -> std::result::Result<Self, String> {
+        Ok(root)
+    }
+}
+
+impl<'de, R: ProjectRoot> Deserialize<'de> for ProjectConfiguration<R> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        Self::from_object(Object::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+impl<R: ProjectRoot> ProjectConfiguration<R> {
+    /// Reads a project as the TS merge does. Falsy values it skips read as
+    /// absent, and one it would throw on is an error.
+    fn from_object(object: Object) -> std::result::Result<Self, String> {
+        let mut name = None;
+        let mut targets = None;
+        let mut root = None;
+        let mut source_root = None;
+        let mut project_type = None;
+        let mut generators = None;
+        let mut implicit_dependencies = None;
+        let mut named_inputs = None;
+        let mut tags = None;
+        let mut release = None;
+        let mut metadata = None;
+        let mut rest = Object::new();
+        for (key, value) in object {
+            match key.as_str() {
+                "name" => name = project_name(value),
+                "root" => {
+                    root = match value {
+                        DaemonValue::Null => None,
+                        DaemonValue::String(root) => Some(root),
+                        _ => return Err("\"root\" must be a string".into()),
+                    }
+                }
+                "sourceRoot" => place(&mut source_root, "sourceRoot", value, &mut rest),
+                "projectType" => place(&mut project_type, "projectType", value, &mut rest),
+                "release" => place(&mut release, "release", value, &mut rest),
+                "targets"
+                | "generators"
+                | "implicitDependencies"
+                | "namedInputs"
+                | "tags"
+                | "metadata"
+                    if !is_truthy(&value) => {}
+                "targets" => targets = Some(read_targets(value)?),
+                "generators" => generators = Object::from_authored(value).ok(),
+                "implicitDependencies" => implicit_dependencies = Some(string_list(&key, value)?),
+                "namedInputs" => named_inputs = Object::from_authored(value).ok(),
+                "tags" => tags = Some(string_list(&key, value)?),
+                "metadata" => {
+                    metadata = Object::from_authored(value)
+                        .ok()
+                        .map(|object| Box::new(ProjectMetadata::from_object(object)))
+                }
+                _ => {
+                    rest.insert(key, value);
+                }
+            }
+        }
+        Ok(Self {
+            name,
+            targets,
+            root: R::from_root(root)?,
+            source_root,
+            project_type,
+            generators,
+            implicit_dependencies,
+            named_inputs,
+            tags,
+            release,
+            metadata,
+            rest,
+        })
+    }
+}
+
+/// An authored `name`. A falsy one reads as absent, which the TS treats the
+/// same way; a truthy non-string becomes its `String()`.
+pub fn project_name(name: DaemonValue) -> Option<String> {
+    match name {
+        DaemonValue::String(name) => Some(name),
+        name if is_truthy(&name) => Some(js_to_string(Some(&name))),
+        _ => None,
+    }
+}
+
+fn read_targets(
+    targets: DaemonValue,
+) -> std::result::Result<IndexMap<String, TargetConfiguration>, String> {
+    Object::from_authored(targets)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, target)| match target {
+            DaemonValue::Object(target) => Ok((name, TargetConfiguration::from_object(target))),
+            _ => Err(format!("The \"{name}\" target must be an object")),
+        })
+        .collect()
+}
+
+/// `tags` or `implicitDependencies`. TS concatenates any array, and its
+/// readers compare the items as strings.
+fn string_list(key: &str, value: DaemonValue) -> std::result::Result<Vec<String>, String> {
+    match value {
+        DaemonValue::Array(items) => Ok(items
+            .into_iter()
+            .map(|item| match item {
+                DaemonValue::String(item) => item,
+                item => js_to_string(Some(&item)),
+            })
+            .collect()),
+        _ => Err(format!("project.{key}.forEach is not a function")),
+    }
+}
 
 /// `ProjectMetadata['js']` in config/workspace-json-project-json.ts.
 #[skip_serializing_none]
@@ -298,7 +360,7 @@ pub struct ProjectMetadataJs {
 
 /// `ProjectMetadata` in config/workspace-json-project-json.ts.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectMetadata {
     pub description: Option<String>,
@@ -333,7 +395,7 @@ pub struct TargetMetadataHelp {
 
 /// `TargetMetadata` in config/workspace-json-project-json.ts.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetMetadata {
     pub description: Option<String>,
@@ -343,6 +405,20 @@ pub struct TargetMetadata {
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
 }
+
+tolerant_object!(ProjectMetadata, place, {
+    description: "description",
+    technologies: "technologies",
+    target_groups: "targetGroups",
+    js: "js",
+});
+
+tolerant_object!(TargetMetadata, place, {
+    description: "description",
+    technologies: "technologies",
+    non_atomized_target: "nonAtomizedTarget",
+    help: "help",
+});
 
 /// How a target's tasks participate in Ultracache. Nx Cloud only: nothing in
 /// the OSS runner records or applies IO, so every mode behaves as `Off` without
@@ -400,7 +476,7 @@ pub struct TaskUltracacheSettings {
 
 /// `TargetUltracacheSettings` in config/workspace-json-project-json.ts.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct TargetUltracacheSettings {
     #[serde(flatten)]
@@ -409,6 +485,55 @@ pub struct TargetUltracacheSettings {
     pub spread: Option<Spread>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
+}
+
+impl TolerantObject for TargetUltracacheSettings {
+    const DECLARED: &'static [&'static str] = &[
+        "mode",
+        "collectStats",
+        "ignoreReads",
+        "ignoreWrites",
+        "includeUnstableFiles",
+        "excludeFolderStateHash",
+    ];
+
+    fn from_object(mut object: Object) -> Self {
+        let spreads = object.get(Spread::KEY) == Some(&DaemonValue::Bool(true));
+        let spread = spreads.then(|| take_spread(&mut object)).flatten();
+        let mut settings = TaskUltracacheSettings::default();
+        let TaskUltracacheSettings {
+            mode,
+            collect_stats,
+            ignore_reads,
+            ignore_writes,
+            include_unstable_files,
+            exclude_folder_state_hash,
+        } = &mut settings;
+        let mut rest = Object::new();
+        for (key, value) in object {
+            let rest = &mut rest;
+            match key.as_str() {
+                "mode" => place(mode, &key, value, rest),
+                "collectStats" => place(collect_stats, &key, value, rest),
+                "ignoreReads" => place(ignore_reads, &key, value, rest),
+                "ignoreWrites" => place(ignore_writes, &key, value, rest),
+                "includeUnstableFiles" => place(include_unstable_files, &key, value, rest),
+                "excludeFolderStateHash" => place(exclude_folder_state_hash, &key, value, rest),
+                _ => {
+                    rest.insert(key, value);
+                }
+            }
+        }
+        Self {
+            settings,
+            spread,
+            rest,
+        }
+    }
+
+    fn rest(&self) -> &Object {
+        &self.rest
+    }
 }
 
 /// A `readyWhen` object with `"...": true`, in authored key order. A key's
@@ -430,7 +555,7 @@ impl<'de> Deserialize<'de> for ReadyWhenSpread {
 /// `ReadyWhen` in config/workspace-json-project-json.ts, with `ReadyWhenOptions` inlined.
 #[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged, rename_all_fields = "camelCase")]
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ReadyWhen {
     /// Merges with the inherited check, so what it sets can be any part of one.
     Spread(ReadyWhenSpread),
@@ -459,6 +584,20 @@ pub enum ReadyWhen {
         signal: True,
         timeout: Option<f64>,
     },
+}
+
+/// `readyWhen`, where `None` is an explicit `null`.
+impl FromAuthored for Option<ReadyWhen> {
+    fn from_authored(value: DaemonValue) -> std::result::Result<Self, DaemonValue> {
+        // A check cannot hold a `null` key, which the merge has to keep.
+        let has_null = value
+            .as_object()
+            .is_some_and(|check| check.values().any(DaemonValue::is_null));
+        if has_null && value.get(Spread::KEY).is_none() {
+            return Err(value);
+        }
+        from_authored_by_serde(value)
+    }
 }
 
 /// `TargetDependencyConfig['params' | 'options']` in config/workspace-json-project-json.ts.
@@ -651,7 +790,7 @@ impl FromNapiValue for InputEntries {
 
 /// `TargetConfiguration` in config/workspace-json-project-json.ts.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct TargetConfiguration {
     pub executor: Option<String>,
@@ -668,13 +807,99 @@ pub struct TargetConfiguration {
     pub parallelism: Option<bool>,
     pub continuous: Option<bool>,
     /// `Some(None)` is an explicit `null`, which turns off an inherited check.
-    #[serde(default, deserialize_with = "nullable")]
     pub ready_when: Option<Option<ReadyWhen>>,
     pub sync_generators: Option<Vec<String>>,
     #[serde(rename = "...")]
     pub spread: Option<Spread>,
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
+}
+
+/// Lists a target's keys once, for reading, writing and enumerating them.
+/// The struct literal is exhaustive, so a new field has to be listed.
+macro_rules! target_object {
+    ($($field:ident: $key:literal),+ $(,)?) => {
+        impl TolerantObject for TargetConfiguration {
+            const DECLARED: &'static [&'static str] = &[$($key),+];
+
+            fn from_object(mut object: Object) -> Self {
+                // The merge skips these when they are null.
+                for key in ["options", "configurations"] {
+                    if object.get(key).is_some_and(DaemonValue::is_null) {
+                        object.shift_remove(key);
+                    }
+                }
+                let spread = take_spread(&mut object);
+                $(let mut $field = None;)+
+                let mut rest = Object::new();
+                for (key, value) in object {
+                    match key.as_str() {
+                        $($key => place(&mut $field, $key, value, &mut rest),)+
+                        _ => {
+                            rest.insert(key, value);
+                        }
+                    }
+                }
+                Self { $($field,)+ spread, rest }
+            }
+
+            fn rest(&self) -> &Object {
+                &self.rest
+            }
+        }
+
+        impl TargetConfiguration {
+            /// The keys that have a value, apart from `"..."`.
+            pub fn present_keys(&self) -> impl Iterator<Item = &str> {
+                [$(self.$field.is_some().then_some($key)),+]
+                    .into_iter()
+                    .flatten()
+                    .chain(self.rest.keys().map(String::as_str))
+            }
+
+            /// `target[key]`, typed or not.
+            pub fn get(&self, key: &str) -> Option<DaemonValue> {
+                let typed = match key {
+                    $($key => self.$field.as_ref().map(to_value),)+
+                    _ => None,
+                };
+                match typed {
+                    Some(value) => Some(value.expect("a target's value is a JS value")),
+                    None => self.rest.get(key).cloned(),
+                }
+            }
+
+            /// `target[key] = value`, typed when it can be.
+            pub fn set(&mut self, key: &str, value: DaemonValue) {
+                match key {
+                    $($key => {
+                        self.$field = None;
+                        self.rest.shift_remove($key);
+                        place(&mut self.$field, $key, value, &mut self.rest);
+                    })+
+                    _ => js_insert(&mut self.rest, key.to_string(), value),
+                }
+            }
+        }
+    };
+}
+
+target_object! {
+    executor: "executor",
+    command: "command",
+    outputs: "outputs",
+    depends_on: "dependsOn",
+    inputs: "inputs",
+    options: "options",
+    configurations: "configurations",
+    default_configuration: "defaultConfiguration",
+    cache: "cache",
+    ultracache: "ultracache",
+    metadata: "metadata",
+    parallelism: "parallelism",
+    continuous: "continuous",
+    ready_when: "readyWhen",
+    sync_generators: "syncGenerators",
 }
 
 #[cfg(test)]
@@ -891,7 +1116,6 @@ mod tests {
             serde_json::to_value(&target).unwrap(),
             json!({ "dependsOn": ["lint"], "cache": true, "ultracache": { "mode": "off", "...": true }, "...": true })
         );
-        assert!(serde_json::from_str::<TargetConfiguration>(r#"{"...":false}"#).is_err());
     }
 
     #[test]
@@ -922,5 +1146,62 @@ mod tests {
         assert!(
             serde_json::from_value::<ReadyWhen>(json!({ "...": false, "timeout": 5 })).is_err()
         );
+    }
+
+    #[test]
+    fn keeps_a_value_its_type_cannot_hold() {
+        let project: ProjectConfiguration = round_trip(json!({
+            "root": "a",
+            "projectType": "lib",
+            "sourceRoot": null,
+            "namedInputs": { "default": "{projectRoot}/**/*" },
+            "metadata": { "description": 5, "technologies": ["ts"] },
+            "targets": {
+                "build": {
+                    "cache": "true",
+                    "outputs": "{projectRoot}/dist",
+                    "dependsOn": null,
+                    "inputs": [{ "foo": 1 }],
+                    "ultracache": { "mode": "disabled", "collectStats": true },
+                    "readyWhen": { "timeout": 5 }
+                },
+                "serve": { "ultracache": false, "readyWhen": { "url": "u", "port": 1 } }
+            }
+        }));
+        let targets = project.targets.unwrap();
+        assert_eq!(targets["build"].cache, None);
+        let ultracache = targets["build"].ultracache.as_ref().unwrap();
+        assert_eq!(ultracache.settings.collect_stats, Some(true));
+        assert_eq!(ultracache.rest["mode"].as_str(), Some("disabled"));
+    }
+
+    #[test]
+    fn names_what_the_merge_cannot_use() {
+        for (json, message) in [
+            (
+                json!({ "root": "a", "targets": { "build": "x" } }),
+                "\"build\" target",
+            ),
+            (
+                json!({ "root": "a", "tags": "x" }),
+                "project.tags.forEach is not a function",
+            ),
+            (json!({ "root": 7 }), "\"root\" must be a string"),
+        ] {
+            let error = serde_json::from_value::<ProjectConfiguration>(json).unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_target_is_read_and_written_by_key() {
+        let mut target: TargetConfiguration = round_trip(json!({ "cache": "true", "x": 1 }));
+        assert_eq!(target.present_keys().collect::<Vec<_>>(), ["cache", "x"]);
+        target.set("cache", DaemonValue::Bool(true));
+        assert_eq!(target.cache, Some(true));
+        assert!(!target.rest.contains_key("cache"));
+        target.set("cache", DaemonValue::Null);
+        assert_eq!(target.cache, None);
+        assert_eq!(target.get("cache"), Some(DaemonValue::Null));
     }
 }

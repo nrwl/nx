@@ -1795,23 +1795,22 @@ mod ultracache_validation_through_the_real_merge_pipeline {
         ))
     }
 
-    /// The TS collects `ultracache: false` as a configuration error. The typed
-    /// model cannot read that project, so the merge reports it for its file
-    /// and keeps going.
     #[test]
     fn collects_ultracache_false_authored_on_a_project_instead_of_throwing() {
+        let root = tempfile::tempdir().unwrap();
         let (merged, errors) = run(
             &results_for("false"),
             &[],
             &NxJsonConfiguration::default(),
-            "/root",
+            root.path().to_str().unwrap(),
         );
         assert!(merged.is_ok());
-        assert!(matches!(
-            errors.as_slice(),
-            [ConfigurationError::MergeNodes { file, cause, .. }]
-                if file == "libs/a/ui/project.json" && cause.name == "TypeError"
-        ));
+        let messages: Vec<_> = errors.iter().map(|error| format!("{error:?}")).collect();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(
+            messages[0].contains("must be an object, but it is a boolean"),
+            "{messages:?}"
+        );
     }
 
     #[test]
