@@ -33,7 +33,7 @@ import { isPermissionDenied } from '../../../utils/permission-errors';
 import { SOCKET_REFUSED_EXIT_CODE } from '../../../utils/socket-refused-exit-code';
 import { isSandbox } from '../../../utils/is-sandbox';
 import { ANALYTICS_INPUTS_ENV } from '../../../analytics/analytics-inputs';
-import { recordFieldReads } from './field-reads';
+import { recordContextReads } from './field-reads';
 import { flushTrace, traced } from './traced-call';
 import { REPO_KEY_ENV } from '../../../utils/workspace-id';
 import { PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
@@ -313,7 +313,7 @@ const server = createServer((socket) => {
                   requireHook(
                     plugin,
                     'createDependencies'
-                  )(traceId ? recordFieldReads(context, fields) : context)
+                  )(traceId ? recordContextReads(context, fields) : context)
               );
               return {
                 dependencies: result,

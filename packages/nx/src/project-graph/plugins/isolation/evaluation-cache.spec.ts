@@ -2604,6 +2604,138 @@ describe('CreateDependenciesCache', () => {
     ).toEqual(dependencies);
   });
 
+  describe('parts of the context', () => {
+    const index = file('a/index.ts');
+    const config = file('a/project.json');
+    const base = () => contextWith([index, config], [index, config]);
+    const store = (contextReads: string[], context = base()) =>
+      cache.store(
+        context,
+        dependencies,
+        reads([input]),
+        later(),
+        true,
+        contextReads
+      );
+    const edited = (
+      files = [index, file('a/project.json', '2')],
+      toProcess = [file('a/project.json', '2')]
+    ) => contextWith(files, toProcess);
+
+    it('should key on only the project fields it read', async () => {
+      await store(['projects.', 'projects.root']);
+      const withProjects = (projects: object) => ({ ...base(), projects });
+      const b = { root: 'b' };
+
+      const tagged = { a: { root: 'a', tags: ['1'] }, b };
+      expect(await cache.lookup(withProjects(tagged))).toBeNull();
+      await store(['projects.', 'projects.root'], withProjects(tagged));
+      expect(
+        await cache.lookup(withProjects({ b, a: { root: 'a', tags: ['2'] } }))
+      ).toEqual(dependencies);
+
+      expect(
+        await cache.lookup(
+          withProjects({ a: { root: 'other', tags: ['1'] }, b })
+        )
+      ).toBeNull();
+      expect(await cache.lookup(withProjects({ a: tagged.a }))).toBeNull();
+      expect(
+        await cache.lookup(withProjects({ a: tagged.a, c: b }))
+      ).toBeNull();
+    });
+
+    it('should ignore new hashes when it read only file names', async () => {
+      await store(['fileMap.']);
+      expect(await cache.lookup(edited())).toEqual(dependencies);
+      expect(await cache.lookup(contextWith([config, index]))).toEqual(
+        dependencies
+      );
+
+      expect(await cache.lookup(contextWith([index]))).toBeNull();
+      expect(
+        await cache.lookup(contextWith([index, config, file('a/new.ts')]))
+      ).toBeNull();
+      expect(
+        await cache.lookup({
+          ...base(),
+          fileMap: {
+            projectFileMap: { a: [index], b: [config] },
+            nonProjectFiles: [],
+          },
+        })
+      ).toBeNull();
+    });
+
+    it('should miss on new hashes when it read any', async () => {
+      await store(['fileMap', 'fileMap.']);
+      expect(await cache.lookup(edited())).toBeNull();
+    });
+
+    it('should reuse a call over every file for any of them', async () => {
+      await store(['filesToProcess.']);
+      expect(await cache.lookup(edited())).toEqual(dependencies);
+      expect(await cache.lookup(contextWith([index, config]))).toEqual(
+        dependencies
+      );
+      expect(
+        await cache.lookup(
+          edited([index, config, file('a/new.ts')], [file('a/new.ts')])
+        )
+      ).toBeNull();
+    });
+
+    it('should reuse a call over some files only for the same ones', async () => {
+      await store(['filesToProcess.'], edited());
+      expect(
+        await cache.lookup(
+          edited(
+            [index, file('a/project.json', '3')],
+            [file('a/project.json', '3')]
+          )
+        )
+      ).toEqual(dependencies);
+      expect(await cache.lookup(edited(undefined, [index]))).toBeNull();
+      expect(await cache.lookup(base())).toBeNull();
+    });
+
+    it('should let a call over every file follow one over some', async () => {
+      await store(['filesToProcess.'], edited());
+      await cache.store(base(), dependencies, reads([input]), later(), false, [
+        'filesToProcess.',
+      ]);
+      expect(await cache.lookup(edited(undefined, [index]))).toEqual(
+        dependencies
+      );
+    });
+
+    it('should miss when a file it opened to process changes', async () => {
+      const path = join(dir, 'a/index.ts');
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'import "b";');
+      const opened = file('a/index.ts', hashFile(path)!);
+      const inDir = (files: (typeof opened)[], toProcess = files) => ({
+        ...contextWith(files, toProcess),
+        workspaceRoot: dir,
+      });
+      await cache.store(
+        inDir([opened, config]),
+        dependencies,
+        reads([input, path]),
+        later(),
+        true,
+        ['filesToProcess.']
+      );
+      const changed = file('a/index.ts', 'changed');
+      expect(
+        await cache.lookup(inDir([opened, file('a/project.json', '2')], []))
+      ).toEqual(dependencies);
+      expect(
+        await cache.lookup(inDir([changed, config], [changed]))
+      ).toBeNull();
+    });
+  });
+
   describe('files it was asked to process', () => {
     const write = (name: string, content: string) => {
       const path = join(dir, name);

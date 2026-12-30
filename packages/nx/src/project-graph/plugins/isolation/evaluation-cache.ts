@@ -73,10 +73,10 @@ import { hostPackageManager, READ_LOG_DIR } from './read-tracing';
  * - the hook's arguments: for `createNodes` the exact config files its pattern
  *   matched, and which files git does not ignore under each config file's
  *   directory and each project root it produced (names only); for
- *   `createDependencies` whichever of the projects, the external nodes, the
- *   file map and the files it was asked to process it read,
- *   and, for a plugin that replays createNodes state, the createNodes entry it
- *   replays; for `createMetadata` the graph;
+ *   `createDependencies` whichever of the project fields, the external nodes,
+ *   the file names and the file hashes it read, and, for a plugin that replays
+ *   createNodes state, the createNodes entry it replays; for `createMetadata`
+ *   the graph;
  * - every file the worker and its children opened for reading while loading
  *   the plugin and during the call, by fingerprint, except that a
  *   `createDependencies` call that read which files to process records each
@@ -1343,6 +1343,72 @@ const dependenciesContextFields: Record<
     sharedHash(externalNodesHashes, context.externalNodes ?? {}, hashObject),
 };
 
+/** The project of every file, without what is in the files. */
+function fileNames({ projectFileMap, nonProjectFiles }: FileMap): string {
+  const names = (files: FileData[]) => files.map(({ file }) => file).sort();
+  return hashArray([
+    JSON.stringify([
+      names(nonProjectFiles),
+      Object.keys(projectFileMap)
+        .sort()
+        .map((project) => [project, names(projectFileMap[project])]),
+    ]),
+  ]);
+}
+const fileNamesHashes = new WeakMap<FileMap, string>();
+const projectFieldHashes = new WeakMap<object, Map<string, string>>();
+
+function projectFieldHash(
+  projects: CreateDependenciesContext['projects'],
+  field: string
+): string {
+  let hashes = projectFieldHashes.get(projects);
+  if (!hashes) {
+    hashes = new Map();
+    projectFieldHashes.set(projects, hashes);
+  }
+  let result = hashes.get(field);
+  if (result === undefined) {
+    result = hashObject(
+      Object.fromEntries(
+        Object.entries(projects).map(([name, project]) => [
+          name,
+          field === ''
+            ? Object.keys(project).sort()
+            : project[field as keyof typeof project],
+        ])
+      )
+    );
+    hashes.set(field, result);
+  }
+  return result;
+}
+
+/** Added to a call's reads when it was not asked to process every file. */
+const SOME_FILES = 'filesToProcess.some';
+
+/** Hashes a read recorded by `recordContextReads`, or undefined for no key part. */
+function hashContextRead(
+  context: CreateDependenciesContext,
+  read: string
+): string | undefined {
+  if (Object.hasOwn(dependenciesContextFields, read)) {
+    return dependenciesContextFields[read as DependenciesContextField](context);
+  }
+  if (read.startsWith('projects.')) {
+    return projectFieldHash(context.projects, read.slice('projects.'.length));
+  }
+  switch (read) {
+    case 'fileMap.':
+    // What was processed covers any of the same files, so which are to be
+    // processed now is no part of the key.
+    case 'filesToProcess.':
+      return sharedHash(fileNamesHashes, context.fileMap, fileNames);
+    case SOME_FILES:
+      return sharedHash(fileNamesHashes, context.filesToProcess, fileNames);
+  }
+}
+
 type ProcessedFile = [file: string, hash: string];
 
 /**
@@ -1357,6 +1423,13 @@ function beforeProcessStarted(callStartedNs: bigint): bigint {
 function filesToProcess(context: CreateDependenciesContext): FileData[] {
   const { projectFileMap, nonProjectFiles } = context.filesToProcess;
   return [...nonProjectFiles, ...Object.values(projectFileMap).flat()];
+}
+
+function countFiles({ projectFileMap, nonProjectFiles }: FileMap): number {
+  return Object.values(projectFileMap).reduce(
+    (count, files) => count + files.length,
+    nonProjectFiles.length
+  );
 }
 
 /** Each workspace file's hash, built once per build's file map. */
@@ -1399,10 +1472,10 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
   }
 
   /**
-   * Keys on the context fields the plugin read, so an edit only misses the
-   * plugins that looked at the files. `createNodesStamp` names the createNodes
-   * entry whose in-memory state the plugin replays from, for a plugin whose
-   * dependencies come from createNodes.
+   * Keys on what the plugin read of the context, so an edit only misses the
+   * plugins that looked at what it changed. `createNodesStamp` names the
+   * createNodes entry whose in-memory state the plugin replays from, for a
+   * plugin whose dependencies come from createNodes.
    */
   private scope(
     context: CreateDependenciesContext,
@@ -1410,13 +1483,9 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
     createNodesStamp: string | undefined
   ): string[] {
     const scope = [createNodesStamp ?? '', ...contextScope(context)];
-    for (const field of Object.keys(dependenciesContextFields).sort()) {
-      if (fields.includes(field)) {
-        scope.push(
-          field,
-          dependenciesContextFields[field as DependenciesContextField](context)
-        );
-      }
+    for (const read of [...fields].sort()) {
+      const hash = hashContextRead(context, read);
+      if (hash !== undefined) scope.push(read, hash);
     }
     return scope;
   }
@@ -1447,7 +1516,7 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
   async store(
     context: CreateDependenciesContext,
     dependencies: RawProjectGraphDependency[],
-    reads: PendingReads,
+    pendingReads: PendingReads,
     callStartedNs: bigint,
     bypassedPluginCaches: boolean,
     contextFields: readonly string[],
@@ -1464,12 +1533,22 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
       );
       return false;
     }
-    const fields = [
-      ...new Set([...(previous?.contextFields ?? []), ...contextFields]),
-    ];
-    const files = fields.includes('filesToProcess')
-      ? filesToProcess(context)
-      : [];
+    const reads = new Set([
+      ...(previous?.contextFields ?? []),
+      ...contextFields,
+    ]);
+    // About one call, so not carried forward.
+    reads.delete(SOME_FILES);
+    const readFiles =
+      reads.has('filesToProcess') || reads.has('filesToProcess.');
+    if (
+      readFiles &&
+      countFiles(context.filesToProcess) !== countFiles(context.fileMap)
+    ) {
+      reads.add(SOME_FILES);
+    }
+    const fields = [...reads];
+    const files = readFiles ? filesToProcess(context) : [];
     // A pair for a file missing from the file map fails every lookup while the
     // file stays missing, so it is dropped.
     const processed = (carried?.processed ?? []).filter(
@@ -1477,7 +1556,7 @@ export class CreateDependenciesCache extends HookCache<StoredDependencies> {
     );
     const serialized = JSON.stringify({ result: { dependencies } });
     const scope = this.scope(context, fields, createNodesStamp);
-    const call = await reads;
+    const call = await pendingReads;
     if (!call) return false;
     const stamp = await this.storeEntry(
       scope,

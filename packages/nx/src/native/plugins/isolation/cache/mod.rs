@@ -9,7 +9,7 @@ use futures::future::BoxFuture;
 use napi::bindgen_prelude::BigInt;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::{MAIN_SEPARATOR, Path};
@@ -496,12 +496,20 @@ impl EvaluationCache {
                 let read = answered
                     .context_fields
                     .unwrap_or_else(|| CONTEXT_FIELDS.map(String::from).to_vec());
-                let fields: BTreeSet<String> = previous
+                let mut fields: BTreeSet<String> = previous
                     .and_then(|previous| previous.header.context_fields.clone())
                     .unwrap_or_default()
                     .into_iter()
                     .chain(read)
                     .collect();
+                // About one call, so not carried forward.
+                fields.remove(SOME_FILES);
+                let read_files =
+                    fields.contains("filesToProcess") || fields.contains("filesToProcess.");
+                let count = |map| all_files(map).count();
+                if read_files && count(&context.files_to_process) != count(&context.file_map) {
+                    fields.insert(SOME_FILES.to_string());
+                }
                 let hashes = hashes_by_file(&context.file_map);
                 // A pair for a file missing from the file map fails every lookup while
                 // the file stays missing, so it is dropped.
@@ -509,7 +517,7 @@ impl EvaluationCache {
                     .into_iter()
                     .filter(|(file, _)| hashes.contains_key(file.as_str()))
                     .collect();
-                let files: Vec<&FileData> = if fields.contains("filesToProcess") {
+                let files: Vec<&FileData> = if read_files {
                     all_files(&context.files_to_process).collect()
                 } else {
                     vec![]
@@ -889,11 +897,17 @@ impl NewEntry {
 
 const CONTEXT_FIELDS: [&str; 4] = ["externalNodes", "fileMap", "filesToProcess", "projects"];
 
+/// Added to a call's reads when it was not asked to process every file.
+const SOME_FILES: &str = "filesToProcess.some";
+
 /// The part of a key that comes from a hook's arguments, each hashed once.
 struct Scope<'a> {
     args: &'a HookArgs,
     context: String,
-    fields: [OnceCell<String>; CONTEXT_FIELDS.len()],
+    graph: OnceCell<String>,
+    /// By what `recordContextReads` in field-reads.ts calls each read.
+    reads: RefCell<HashMap<String, Option<String>>>,
+    projects: OnceCell<BTreeMap<&'a str, serde_json::Value>>,
 }
 
 impl<'a> Scope<'a> {
@@ -906,18 +920,20 @@ impl<'a> Scope<'a> {
         Self {
             context: hash_json(nx_json),
             args,
-            fields: Default::default(),
+            graph: OnceCell::new(),
+            reads: RefCell::default(),
+            projects: OnceCell::new(),
         }
     }
 
-    /// Only the context fields the plugin read count, so an edit misses only the
-    /// plugins that looked at it.
-    fn parts(&self, read: &[String]) -> Vec<String> {
+    /// Only what the plugin read of the context counts, so an edit misses only the
+    /// plugins that looked at what it changed.
+    fn parts(&self, reads: &[String]) -> Vec<String> {
         let mut parts = vec![self.context.clone()];
         match self.args {
             HookArgs::CreateNodes { .. } => {}
             HookArgs::CreateMetadata { graph, .. } => {
-                let hash = self.fields[0].get_or_init(|| hash_json(&**graph));
+                let hash = self.graph.get_or_init(|| hash_json(&**graph));
                 parts.push(hash.clone());
             }
             HookArgs::CreateDependencies {
@@ -925,16 +941,84 @@ impl<'a> Scope<'a> {
                 nodes_stamp,
             } => {
                 parts.push(nodes_stamp.clone().unwrap_or_default());
-                for (name, hash) in CONTEXT_FIELDS.iter().zip(&self.fields) {
-                    if read.iter().any(|field| field == name) {
-                        parts.push(name.to_string());
-                        parts.push(hash.get_or_init(|| hash_field(context, name)).clone());
+                for read in reads.iter().collect::<BTreeSet<_>>() {
+                    let mut hashes = self.reads.borrow_mut();
+                    let hash = hashes
+                        .entry(read.clone())
+                        .or_insert_with(|| self.hash_read(context, read));
+                    if let Some(hash) = hash {
+                        parts.push(read.clone());
+                        parts.push(hash.clone());
                     }
                 }
             }
         }
         parts
     }
+
+    /// `None` for a read that is no part of the key.
+    fn hash_read(&self, context: &'a CreateDependenciesContext, read: &str) -> Option<String> {
+        if CONTEXT_FIELDS.contains(&read) {
+            return Some(hash_field(context, read));
+        }
+        if let Some(field) = read.strip_prefix("projects.") {
+            return Some(self.hash_project_field(context, field));
+        }
+        match read {
+            // What was processed covers any of the same files, so which are to be
+            // processed now is no part of the key.
+            "fileMap." | "filesToProcess." => Some(hash_file_names(&context.file_map)),
+            SOME_FILES => Some(hash_file_names(&context.files_to_process)),
+            _ => None,
+        }
+    }
+
+    /// Hashes one field of every project, or which fields each has when it is empty.
+    fn hash_project_field(&self, context: &'a CreateDependenciesContext, field: &str) -> String {
+        let projects = self.projects.get_or_init(|| {
+            let json = |project| serde_json::to_value(project).expect("the project serializes");
+            context
+                .projects
+                .iter()
+                .map(|(name, project)| (name.as_str(), json(project)))
+                .collect()
+        });
+        if field.is_empty() {
+            let fields_of = |project: &serde_json::Value| -> BTreeSet<String> {
+                project
+                    .as_object()
+                    .map(|fields| fields.keys().cloned().collect())
+                    .unwrap_or_default()
+            };
+            return hash_json(
+                &projects
+                    .iter()
+                    .map(|(name, project)| (name, fields_of(project)))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        hash_json(
+            &projects
+                .iter()
+                .map(|(name, project)| (name, project.get(field)))
+                .collect::<Vec<_>>(),
+        )
+    }
+}
+
+/// The project of every file, without what is in the files.
+fn hash_file_names(map: &FileMap) -> String {
+    let names = |files: &'_ [FileData]| {
+        let mut names: Vec<String> = files.iter().map(|data| data.file.clone()).collect();
+        names.sort_unstable();
+        names
+    };
+    let projects: BTreeMap<_, _> = map
+        .project_file_map
+        .iter()
+        .map(|(project, files)| (project, names(files)))
+        .collect();
+    hash_json(&(names(&map.non_project_files), projects))
 }
 
 fn hash_field(context: &CreateDependenciesContext, field: &str) -> String {

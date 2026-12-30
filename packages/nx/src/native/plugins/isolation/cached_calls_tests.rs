@@ -164,7 +164,8 @@ impl Workspace {
                 payload["envReads"] = env_reads("HOOK_VAR");
             }
             if kind == "createDependencies" {
-                payload["contextReads"] = json!(["projects"]);
+                let reads = hooks.get("contextReads").cloned();
+                payload["contextReads"] = reads.unwrap_or(json!(["projects"]));
             }
             let payload = reply.payload.unwrap_or(payload);
             vec![Out::Message(
@@ -285,12 +286,21 @@ async fn dependencies(client: &IsolatedPluginClient) {
 }
 
 async fn dependencies_of(client: &IsolatedPluginClient, projects: Value) -> Result<(), Failure> {
+    dependencies_for(client, projects, json!([]), json!([])).await
+}
+
+async fn dependencies_for(
+    client: &IsolatedPluginClient,
+    projects: Value,
+    files: Value,
+    to_process: Value,
+) -> Result<(), Failure> {
     let context: CreateDependenciesContext = serde_json::from_value(json!({
         "projects": projects,
         "externalNodes": {},
         "nxJsonConfiguration": {},
-        "fileMap": { "nonProjectFiles": [], "projectFileMap": {} },
-        "filesToProcess": { "nonProjectFiles": [], "projectFileMap": {} },
+        "fileMap": { "nonProjectFiles": [], "projectFileMap": { "a": files } },
+        "filesToProcess": { "nonProjectFiles": [], "projectFileMap": { "a": to_process } },
         "workspaceRoot": "/repo",
     }))
     .unwrap();
@@ -641,4 +651,77 @@ async fn sets_up_a_declared_plugin_without_a_worker_and_reports_other_hooks() {
     nodes(client.clone()).await;
     assert!(logs.lock().unwrap()[0].contains("than its plugin manifest"));
     client.shutdown();
+}
+
+/// Whether a call with the second context is answered from one with the first, each
+/// given as the projects, the files and the files to process.
+async fn reuses(context_reads: Value, first: [Value; 3], second: [Value; 3]) -> bool {
+    let workspace = Workspace::new(json!({
+        "hasCreateDependencies": true,
+        "standaloneDependencies": true,
+        "contextReads": context_reads,
+    }))
+    .await;
+    for [projects, files, to_process] in [first, second] {
+        workspace.ran();
+        workspace
+            .session(env(&[]), |client| async move {
+                dependencies_for(&client, projects, files, to_process)
+                    .await
+                    .unwrap();
+            })
+            .await;
+    }
+    workspace.ran().is_empty()
+}
+
+fn file(name: &str, hash: &str) -> Value {
+    json!({ "file": name, "hash": hash })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_on_only_the_project_fields_read() {
+    let reads = || json!(["projects.", "projects.root"]);
+    let given = |projects| [projects, json!([]), json!([])];
+    let first = || given(json!({ "a": { "root": "a", "tags": ["1"] } }));
+
+    let retagged = given(json!({ "a": { "root": "a", "tags": ["2"] } }));
+    assert!(reuses(reads(), first(), retagged).await);
+    for changed in [
+        json!({ "a": { "root": "other", "tags": ["1"] } }),
+        json!({ "a": { "root": "a" } }),
+        json!({ "b": { "root": "a", "tags": ["1"] } }),
+    ] {
+        assert!(!reuses(reads(), first(), given(changed)).await);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ignores_new_hashes_when_only_file_names_were_read() {
+    let given = |files| [json!({}), files, json!([])];
+    let first = || given(json!([file("a/x", "1"), file("a/y", "1")]));
+    let edited = || given(json!([file("a/y", "2"), file("a/x", "1")]));
+    let names = || json!(["fileMap."]);
+
+    assert!(reuses(names(), first(), edited()).await);
+    assert!(!reuses(json!(["fileMap", "fileMap."]), first(), edited()).await);
+    assert!(!reuses(names(), first(), given(json!([file("a/x", "1")]))).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reuses_a_call_over_every_file_for_any_of_them() {
+    let (x, y) = (|| file("a/x", "1"), || file("a/y", "1"));
+    let given = |to_process| [json!({}), json!([x(), y()]), to_process];
+    let names = || json!(["filesToProcess."]);
+    let (every, only_x, only_y) = (
+        || given(json!([x(), y()])),
+        || given(json!([x()])),
+        || given(json!([y()])),
+    );
+
+    assert!(reuses(names(), every(), only_x()).await);
+    assert!(reuses(names(), only_x(), only_x()).await);
+    assert!(!reuses(names(), only_x(), only_y()).await);
+    assert!(!reuses(names(), only_x(), every()).await);
+    assert!(!reuses(json!(["filesToProcess"]), every(), only_x()).await);
 }
