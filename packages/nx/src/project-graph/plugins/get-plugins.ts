@@ -117,7 +117,10 @@ export function resetIsolationFallbackForTesting() {
 
 let daemonHostsPlugins = false;
 
-/** Whether this daemon has loaded a plugin into its own process. */
+/**
+ * Whether this daemon runs a plugin that may need a client's Yarn Berry bin
+ * folders on its PATH. The default config plugins never set this.
+ */
 export function daemonHostsPluginsInProcess(): boolean {
   return daemonHostsPlugins;
 }
@@ -430,24 +433,15 @@ function pluginLabel(plugin: PluginConfiguration): string {
 }
 
 async function loadPlugins(
-  loader: string,
   pluginConfigurations: PluginConfiguration[],
-  root: string,
-  assignIndexes: boolean
+  load: (plugin: PluginConfiguration, index: number) => Promise<LoadedNxPlugin>
 ): Promise<PromiseSettledResult<LoadedNxPlugin>[]> {
-  const loads = pluginConfigurations.map((plugin, index) => ({
-    plugin,
-    index: assignIndexes ? index : undefined,
-  }));
-
-  wantPlugins(loader, loads, root);
-
   return Promise.allSettled(
-    loads.map(async ({ plugin, index }) => {
+    pluginConfigurations.map(async (plugin, index) => {
       const label = pluginLabel(plugin);
       performance.mark(`Load Nx Plugin: ${label} - start`);
 
-      const res = await loadingMethod(plugin, root, index);
+      const res = await load(plugin, index);
       performance.mark(`Load Nx Plugin: ${label} - end`);
       performance.measure(
         `Load Nx Plugin: ${label}`,
@@ -482,7 +476,16 @@ async function loadDefaultNxPlugins(
 ): Promise<LoadedNxPlugin[]> {
   performance.mark('loadDefaultNxPlugins:start');
 
-  const results = await loadPlugins('default', plugins, root, false);
+  wantPlugins(
+    'default',
+    plugins.filter(isIsolatedDefaultPlugin).map((plugin) => ({ plugin })),
+    root
+  );
+  const results = await loadPlugins(plugins, (plugin) =>
+    isIsolatedDefaultPlugin(plugin)
+      ? loadingMethod(plugin, root)
+      : loadNxPlugin(plugin, root)
+  );
 
   const defaultPluginResults: LoadedNxPlugin[] = [];
   const errors: Array<{ pluginName: string; error: Error }> = [];
@@ -533,11 +536,13 @@ async function loadSpecifiedNxPlugins(
   // resolve it to the workspace root. Runs only when the plugin set changed.
   resetResolvePluginCache();
 
-  const results = await loadPlugins(
+  wantPlugins(
     'specified',
-    pluginsConfigurations,
-    root,
-    true
+    pluginsConfigurations.map((plugin, index) => ({ plugin, index })),
+    root
+  );
+  const results = await loadPlugins(pluginsConfigurations, (plugin, index) =>
+    loadingMethod(plugin, root, index)
   );
   performance.mark('loadSpecifiedNxPlugins:end');
   performance.measure(
@@ -592,9 +597,21 @@ export function reasonToError(reason: unknown): Error {
   return new Error(String(reason));
 }
 
+const JS_PLUGIN = join(__dirname, '../../plugins/js');
+
+/**
+ * The js plugin blocks its process while it resolves imports, and keeps caches
+ * that only its worker's exit clears. The daemon runs the others in its own
+ * process, where its PATH can lack a client's Yarn Berry bin folders, so they
+ * must not depend on those folders or change process-wide state.
+ */
+function isIsolatedDefaultPlugin(plugin: PluginConfiguration): boolean {
+  return plugin === JS_PLUGIN;
+}
+
 function getDefaultPlugins(root: string) {
   return [
-    join(__dirname, '../../plugins/js'),
+    JS_PLUGIN,
     ...(shouldMergeAngularProjects(root, false)
       ? [join(__dirname, '../../adapter/angular-json')]
       : []),
