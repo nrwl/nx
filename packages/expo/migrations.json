@@ -97,6 +97,15 @@
       "description": "Adds an `eas-build-pre-install` script to Expo apps with an `eas.json`, which copies the root dependencies and lock file into the app on EAS Build as the removed `@nx/expo:build` executor did locally.",
       "implementation": "./dist/src/migrations/update-24-0-0/add-eas-build-pre-install",
       "documentation": "./dist/src/migrations/update-24-0-0/add-eas-build-pre-install.md"
+    },
+    "update-24-2-0-create-ai-instructions-for-expo-58": {
+      "version": "24.2.0-beta.4",
+      "requires": {
+        "expo": ">=58.0.0"
+      },
+      "description": "AI-assisted migration: walks an agent through the Expo SDK 57 and 58 changes (React Native 0.88 removed APIs and TypeScript deep imports, the Node.js floor, and `expo prebuild` recreating native folders). These need judgment about each call site, so they are driven by an AI prompt rather than a deterministic generator.",
+      "prompt": "./dist/src/migrations/update-24-2-0/ai-instructions-for-expo-58.md",
+      "documentation": "./dist/src/migrations/update-24-2-0/upgrade-to-expo-58.md"
     }
   },
   "packageJsonUpdates": {
@@ -432,6 +441,190 @@
         },
         "jest-expo": {
           "version": "~56.0.4",
+          "alwaysAddToPackageJson": false
+        },
+        "@babel/runtime": {
+          "version": "~7.27.6",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "24.2.0-expo-56": {
+      "version": "24.2.0-beta.4",
+      "requires": {
+        "expo": ">=56.0.0 <57.0.0"
+      },
+      "packages": {
+        "expo": {
+          "version": "~58.1.1",
+          "alwaysAddToPackageJson": false
+        },
+        "expo-splash-screen": {
+          "version": "~58.0.15",
+          "alwaysAddToPackageJson": false
+        },
+        "expo-status-bar": {
+          "version": "~58.0.5",
+          "alwaysAddToPackageJson": false
+        },
+        "expo-system-ui": {
+          "version": "~58.0.7",
+          "alwaysAddToPackageJson": false
+        },
+        "@expo/cli": {
+          "version": "~58.1.23",
+          "alwaysAddToPackageJson": false
+        },
+        "babel-preset-expo": {
+          "version": "~58.0.28",
+          "alwaysAddToPackageJson": false
+        },
+        "react": {
+          "version": "19.3.0",
+          "alwaysAddToPackageJson": false
+        },
+        "react-dom": {
+          "version": "19.3.0",
+          "alwaysAddToPackageJson": false
+        },
+        "react-test-renderer": {
+          "version": "19.3.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@types/react": {
+          "version": "~19.3.0",
+          "alwaysAddToPackageJson": false
+        },
+        "react-native": {
+          "version": "0.88.1",
+          "alwaysAddToPackageJson": false
+        },
+        "react-native-web": {
+          "version": "~0.21.4",
+          "alwaysAddToPackageJson": false
+        },
+        "@expo/metro": {
+          "version": "~58.1.0",
+          "alwaysAddToPackageJson": "dependencies"
+        },
+        "@expo/metro-config": {
+          "version": "~58.0.25",
+          "alwaysAddToPackageJson": false
+        },
+        "@expo/metro-runtime": {
+          "version": "~58.0.18",
+          "alwaysAddToPackageJson": false
+        },
+        "@expo/vector-icons": {
+          "version": "~15.1.0",
+          "alwaysAddToPackageJson": false
+        },
+        "react-native-svg-transformer": {
+          "version": "~1.5.1",
+          "alwaysAddToPackageJson": false
+        },
+        "react-native-svg": {
+          "version": "15.16.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@testing-library/react-native": {
+          "version": "~13.2.0",
+          "alwaysAddToPackageJson": false
+        },
+        "jest-expo": {
+          "version": "~58.0.16",
+          "alwaysAddToPackageJson": false
+        },
+        "@babel/runtime": {
+          "version": "~7.27.6",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "24.2.0-expo-57": {
+      "version": "24.2.0-beta.4",
+      "requires": {
+        "expo": ">=57.0.0 <58.0.0"
+      },
+      "packages": {
+        "expo": {
+          "version": "~58.1.1",
+          "alwaysAddToPackageJson": false
+        },
+        "expo-splash-screen": {
+          "version": "~58.0.15",
+          "alwaysAddToPackageJson": false
+        },
+        "expo-status-bar": {
+          "version": "~58.0.5",
+          "alwaysAddToPackageJson": false
+        },
+        "expo-system-ui": {
+          "version": "~58.0.7",
+          "alwaysAddToPackageJson": false
+        },
+        "@expo/cli": {
+          "version": "~58.1.23",
+          "alwaysAddToPackageJson": false
+        },
+        "babel-preset-expo": {
+          "version": "~58.0.28",
+          "alwaysAddToPackageJson": false
+        },
+        "react": {
+          "version": "19.3.0",
+          "alwaysAddToPackageJson": false
+        },
+        "react-dom": {
+          "version": "19.3.0",
+          "alwaysAddToPackageJson": false
+        },
+        "react-test-renderer": {
+          "version": "19.3.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@types/react": {
+          "version": "~19.3.0",
+          "alwaysAddToPackageJson": false
+        },
+        "react-native": {
+          "version": "0.88.1",
+          "alwaysAddToPackageJson": false
+        },
+        "react-native-web": {
+          "version": "~0.21.4",
+          "alwaysAddToPackageJson": false
+        },
+        "@expo/metro": {
+          "version": "~58.1.0",
+          "alwaysAddToPackageJson": "dependencies"
+        },
+        "@expo/metro-config": {
+          "version": "~58.0.25",
+          "alwaysAddToPackageJson": false
+        },
+        "@expo/metro-runtime": {
+          "version": "~58.0.18",
+          "alwaysAddToPackageJson": false
+        },
+        "@expo/vector-icons": {
+          "version": "~15.1.0",
+          "alwaysAddToPackageJson": false
+        },
+        "react-native-svg-transformer": {
+          "version": "~1.5.1",
+          "alwaysAddToPackageJson": false
+        },
+        "react-native-svg": {
+          "version": "15.16.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@testing-library/react-native": {
+          "version": "~13.2.0",
+          "alwaysAddToPackageJson": false
+        },
+        "jest-expo": {
+          "version": "~58.0.16",
           "alwaysAddToPackageJson": false
         },
         "@babel/runtime": {

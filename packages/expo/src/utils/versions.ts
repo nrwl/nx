@@ -6,14 +6,54 @@ export const nxVersion = require(join('@nx/expo', 'package.json')).version;
 
 // Lowest supported Expo SDK. Below this, generators throw via
 // assertSupportedExpoVersion. Expo Go only supports the latest SDK, but the
-// plugin keeps install lanes for the recent SDKs it has constants for (53–56).
+// plugin keeps install lanes for the recent SDKs it has constants for (53 to 58).
 export const minSupportedExpoVersion = '53.0.0';
 
 export function assertSupportedExpoVersion(tree: Tree): void {
   assertSupportedPackageVersion(tree, 'expo', minSupportedExpoVersion);
 }
 
-// Expo v56 versions (default for new projects) — RN 0.85, React 19.2
+// Expo v58 versions, default for new projects (RN 0.88, React 19.3)
+export const expoV58Version = '~58.1.1';
+export const expoV58SplashScreenVersion = '~58.0.15';
+export const expoV58StatusBarVersion = '~58.0.5';
+export const expoV58SystemUiVersion = '~58.0.7';
+export const expoV58CliVersion = '~58.1.23'; // @expo/cli
+export const babelPresetExpoV58Version = '~58.0.28';
+export const expoV58MetroVersion = '~58.1.0'; // @expo/metro (SDK 55+ Metro)
+export const expoV58MetroConfigVersion = '~58.0.25'; // @expo/metro-config
+export const expoV58MetroRuntimeVersion = '~58.0.18';
+export const jestExpoV58Version = '~58.0.16';
+export const reactV58Version = '19.3.0';
+export const reactDomV58Version = '19.3.0';
+export const typesReactV58Version = '~19.3.0';
+export const reactNativeV58Version = '0.88.1';
+export const metroV58Version = '~0.88.1';
+export const reactNativeWebV58Version = '~0.21.4';
+export const reactTestRendererV58Version = '19.3.0';
+export const reactNativeSvgV58Version = '15.16.0';
+
+// Expo v57 versions for existing workspaces (RN 0.86, React 19.2)
+export const expoV57Version = '~57.0.34';
+export const expoV57SplashScreenVersion = '~57.0.12';
+export const expoV57StatusBarVersion = '~57.0.1';
+export const expoV57SystemUiVersion = '~57.0.4';
+export const expoV57CliVersion = '~57.0.35'; // @expo/cli
+export const babelPresetExpoV57Version = '~57.0.17';
+export const expoV57MetroVersion = '~56.0.2'; // SDK 57 still ships @expo/metro 56.x
+export const expoV57MetroConfigVersion = '~57.0.14'; // @expo/metro-config
+export const expoV57MetroRuntimeVersion = '~57.0.19';
+export const jestExpoV57Version = '~57.0.6';
+export const reactV57Version = '19.2.3';
+export const reactDomV57Version = '19.2.3';
+export const typesReactV57Version = '~19.2.0';
+export const reactNativeV57Version = '0.86.3';
+export const metroV57Version = '~0.84.5';
+export const reactNativeWebV57Version = '~0.21.0';
+export const reactTestRendererV57Version = '19.2.3';
+export const reactNativeSvgV57Version = '15.15.4';
+
+// Expo v56 versions for existing workspaces (RN 0.85, React 19.2)
 export const expoV56Version = '~56.0.0';
 export const expoV56SplashScreenVersion = '~56.0.10';
 export const expoV56StatusBarVersion = '~56.0.4';
@@ -87,22 +127,22 @@ export const metroV53Version = '~0.82.4';
 export const reactNativeWebV53Version = '~0.20.0';
 export const reactTestRendererV53Version = '^19.0.0';
 
-// Default exports point to v56 (latest)
-export const expoVersion = expoV56Version;
-export const expoSplashScreenVersion = expoV56SplashScreenVersion;
-export const expoStatusBarVersion = expoV56StatusBarVersion;
-export const expoSystemUiVersion = expoV56SystemUiVersion;
-export const expoCliVersion = expoV56CliVersion;
-export const babelPresetExpoVersion = babelPresetExpoV56Version;
-export const expoMetroConfigVersion = expoV56MetroConfigVersion;
-export const expoMetroRuntimeVersion = expoV56MetroRuntimeVersion;
-export const jestExpoVersion = jestExpoV56Version;
-export const reactVersion = reactV56Version;
-export const reactDomVersion = reactDomV56Version;
-export const typesReactVersion = typesReactV56Version;
-export const reactNativeVersion = reactNativeV56Version;
-export const metroVersion = metroV56Version;
-export const reactNativeWebVersion = reactNativeWebV56Version;
+// Default exports point to v58 (latest)
+export const expoVersion = expoV58Version;
+export const expoSplashScreenVersion = expoV58SplashScreenVersion;
+export const expoStatusBarVersion = expoV58StatusBarVersion;
+export const expoSystemUiVersion = expoV58SystemUiVersion;
+export const expoCliVersion = expoV58CliVersion;
+export const babelPresetExpoVersion = babelPresetExpoV58Version;
+export const expoMetroConfigVersion = expoV58MetroConfigVersion;
+export const expoMetroRuntimeVersion = expoV58MetroRuntimeVersion;
+export const jestExpoVersion = jestExpoV58Version;
+export const reactVersion = reactV58Version;
+export const reactDomVersion = reactDomV58Version;
+export const typesReactVersion = typesReactV58Version;
+export const reactNativeVersion = reactNativeV58Version;
+export const metroVersion = metroV58Version;
+export const reactNativeWebVersion = reactNativeWebV58Version;
 
 // Shared versions (version-independent)
 export const reactNativeSvgTransformerVersion = '~1.5.1';
