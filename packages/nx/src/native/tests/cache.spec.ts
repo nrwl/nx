@@ -1,7 +1,7 @@
 import { TaskDetails, NxCache, getFilesForOutputsBatch } from '../index';
 import { join } from 'path';
 import { TempFs } from '../../internal-testing-utils/temp-fs';
-import { rmSync, statSync, symlinkSync } from 'fs';
+import { readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { getDbConnection } from '../../utils/db-connection';
 import { randomBytes } from 'crypto';
 
@@ -26,15 +26,14 @@ describe('Cache', () => {
       dbConnection
     );
 
-    taskDetails.recordTaskDetails([
-      {
-        hash: '123',
-        project: 'proj',
-        target: 'test',
-        configuration: 'production',
-      },
-    ]);
+    recordTask('123');
   });
+
+  function recordTask(hash: string) {
+    taskDetails.recordTaskDetails([
+      { hash, project: 'proj', target: 'test', configuration: 'production' },
+    ]);
+  }
 
   afterAll(() => {
     rmSync(join(__dirname, dbOutputFolder), {
@@ -105,7 +104,7 @@ describe('Cache', () => {
       join(tempFs.tempDir, 'dist/app/linked-nested')
     );
 
-    for (const outputs of [
+    for (const [i, outputs] of [
       ['dist/app'],
       ['dist/app', '!dist/app/cache'],
       ['dist/app', '!dist/app/cache/**'],
@@ -113,9 +112,11 @@ describe('Cache', () => {
       ['dist/app', '!**/*.map'],
       ['dist/app/**/*.js'],
       ['dist/app/a.js', 'dist/app/linked-a.js', 'dist/app/linked-nested'],
-    ]) {
+    ].entries()) {
+      const hash = `case-${i}`;
+      recordTask(hash);
       const copied = cache
-        .put('123', 'output 123', outputs, 0)
+        .put(hash, 'output', outputs, 0)
         .files.map((file) => file.path);
       const [defined] = getFilesForOutputsBatch(tempFs.tempDir, [outputs]);
       expect([...new Set(copied)].sort()).toEqual(defined);
@@ -125,12 +126,14 @@ describe('Cache', () => {
   it('should define the output files of an absolute output as the cache copies them', () => {
     tempFs.createFileSync('dist/app/a.js', 'a');
     tempFs.createFileSync('dist/main.js', 'main');
-    for (const outputs of [
+    for (const [i, outputs] of [
       [join(tempFs.tempDir, 'dist/app')],
       [join(tempFs.tempDir, 'dist/main.js')],
-    ]) {
+    ].entries()) {
+      const hash = `case-${i}`;
+      recordTask(hash);
       const copied = cache
-        .put('123', 'output 123', outputs, 0)
+        .put(hash, 'output', outputs, 0)
         .files.map((file) => file.path);
       const [defined] = getFilesForOutputsBatch(tempFs.tempDir, [outputs]);
       expect(defined).toEqual(copied);
@@ -231,6 +234,20 @@ describe('Cache', () => {
       cache.recordTerminalOutputs([{ hash: '123', size: 1 }]);
 
       expect(cache.getCacheSize()).toEqual(sizeWithArtifacts);
+    });
+
+    it('should replay the stored output after a later run of the hash fails', () => {
+      tempFs.createFileSync('dist/output.txt', 'output contents 123');
+      cache.put('123', 'output 123', ['dist'], 0);
+
+      writeFileSync(cache.getRunOutputPath('123'), 'failed');
+      cache.recordTerminalOutputs([{ hash: '123', size: 6 }]);
+
+      const latest = () =>
+        readFileSync(cache.getTaskOutputsPath('123'), 'utf-8');
+      expect(latest()).toEqual('failed');
+      expect(cache.get('123').terminalOutput).toEqual('output 123');
+      expect(latest()).toEqual('output 123');
     });
 
     it('should ignore an empty batch', () => {

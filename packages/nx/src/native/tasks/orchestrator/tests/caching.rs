@@ -83,7 +83,7 @@ fn rust_finishes_each_cache_write_and_uploads_what_has_no_link() {
         Arc::default(),
         true,
         false,
-        &[("b", NONE), ("symlinked", NONE)],
+        &[("b", NONE), ("symlinked", NONE), ("stored", NONE)],
         2,
         false,
     );

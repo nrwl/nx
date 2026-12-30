@@ -11,6 +11,7 @@ use itertools::Either;
 use rayon::prelude::*;
 use tracing::{debug, trace};
 
+use crate::native::cache::cache::RESULT_FILE;
 use crate::native::glob::glob_transform::partition_glob;
 
 /// Pool for copying the entries of a directory tree in parallel, kept apart
@@ -170,7 +171,7 @@ fn create_dir_all_within(boundary: &Path, dir: &Path) -> io::Result<()> {
 
 /// Remove the entry at `path` without following a final symlink (the link is
 /// unlinked, not its target); directories recurse, a missing path is a no-op.
-fn remove_path(path: &Path) -> io::Result<()> {
+pub(super) fn remove_path(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_dir() => fs::remove_dir_all(path),
         Ok(_) => fs::remove_file(path),
@@ -444,7 +445,11 @@ fn copy_dir_all(
     }
 
     trace!("Reading source directory: {:?}", src);
-    let entries = fs::read_dir(src)?.collect::<io::Result<Vec<_>>>()?;
+    let mut entries = fs::read_dir(src)?.collect::<io::Result<Vec<_>>>()?;
+    // A restore of a whole cache entry.
+    if boundary == Some(dst) {
+        entries.retain(|entry| entry.file_name() != RESULT_FILE);
+    }
 
     let files_copied = AtomicUsize::new(0);
     let dirs_copied = AtomicUsize::new(0);

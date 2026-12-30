@@ -138,6 +138,9 @@ function populate(dir: string) {
   mkdirSync(join(dir, 'fe335a9bedb86773'));
   mkdirSync(join(dir, 'batchOutputs'), { recursive: true });
   writeFileSync(join(dir, 'batchOutputs', 'batch.log'), 'log');
+  mkdirSync(join(dir, 'runOutputs'), { recursive: true });
+  writeFileSync(join(dir, 'runOutputs', '1-run'), 'log');
+  mkdirSync(join(dir, 'stagedResults', '1-run', 'new'), { recursive: true });
   writeFileSync(join(dir, 'run.json'), '{}');
   writeFileSync(join(dir, `${hashDir}.commit`), 'true');
   writeFileSync(join(dir, 'fe335a9bedb86773.tar.zst'), 'archive');

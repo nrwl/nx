@@ -7,7 +7,7 @@ use super::*;
 /// off this thread.
 pub trait LocalCache: Send + Sync {
     fn cache_directory(&self) -> String;
-    /// `temporaryOutputPath`: where a task's terminal output is kept
+    /// `temporaryOutputPath`: where a run writes a task's terminal output
     fn task_outputs_path(&self, hash: &str) -> String;
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>>;
     /// Indexes an entry the remote cache extracted and restores its outputs; `None`
@@ -46,7 +46,8 @@ pub trait LocalCache: Send + Sync {
             .to_string_lossy()
             .into_owned()
     }
-    /// Rows for terminal output files written without a cache entry, by size
+    /// Moves terminal output files written without a cache entry to where they
+    /// are read, and records them by size
     fn record_terminal_outputs(&self, records: Vec<(String, u64)>) -> anyhow::Result<()>;
     fn write_terminal_output(&self, hash: &str, output: &str) -> std::io::Result<()> {
         std::fs::write(self.task_outputs_path(hash), output)
@@ -70,7 +71,7 @@ impl LocalCache for NxCache {
     }
 
     fn task_outputs_path(&self, hash: &str) -> String {
-        self.get_task_outputs_path(hash.to_string())
+        self.get_run_output_path(hash.to_string())
     }
 
     fn get_batch(&self, hashes: Vec<String>) -> anyhow::Result<Vec<Option<CachedResult>>> {

@@ -505,11 +505,11 @@ impl Orchestrator {
                     move || cache.put(hash.clone(), terminal_output.clone(), outputs.clone(), code)
                 })
                 .await?;
-                if self.daemon.is_some() {
+                if self.daemon.is_some() && !written.already_stored {
                     self.cache_state.add_output_files(t, written.files);
                 }
                 let links = !written.outputs_below_a_link.is_empty();
-                let upload = (!links).then_some((hash, terminal_output));
+                let upload = (!links && !written.already_stored).then_some((hash, terminal_output));
                 let cached = CachedTask {
                     task_id: r.task_id.clone(),
                     code: r.code,

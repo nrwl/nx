@@ -251,6 +251,8 @@ function isNxOwnedCacheEntry(
   if (
     name === 'terminalOutputs' ||
     name === 'batchOutputs' ||
+    name === 'runOutputs' ||
+    name === 'stagedResults' ||
     name === 'run.json' ||
     name.startsWith('.nx-write-probe-')
   ) {

@@ -295,6 +295,11 @@ export declare class NxCache {
    * SQL query and reads terminal output files in parallel via Rayon.
    */
   getBatch(hashes: Array<string>): Array<CachedResult | undefined | null>
+  /**
+   * Stores a result. One already stored for `hash` is kept, unless this one
+   * is a success and that one is a failure or has no row in this database.
+   * Either way this run's terminal output becomes `terminalOutputs/<hash>`.
+   */
   put(hash: string, terminalOutput: string, outputs: Array<string>, code: number): CachedOutputs
   /**
    * Restores and records a result fetched from a remote cache, returning
@@ -305,6 +310,9 @@ export declare class NxCache {
   /**
    * Register terminal outputs that were written without a cache entry —
    * uncacheable tasks, and cacheable ones run with `--skip-nx-cache`.
+   *
+   * Each run's own file moves to `terminalOutputs/<hash>`. A stored result
+   * replays the output in its `RESULT_FILE`, so this never changes it.
    *
    * Without a row the file is invisible to `remove_old_cache_records`,
    * which only ever walks hashes it finds in the database, so these files
@@ -322,6 +330,11 @@ export declare class NxCache {
    */
   recordTerminalOutputs(records: Array<TerminalOutputRecord>): void
   getTaskOutputsPath(hash: string): string
+  /**
+   * Where a run writes its terminal output until `put` or
+   * `record_terminal_outputs` moves it to `terminalOutputs/<hash>`.
+   */
+  getRunOutputPath(hash: string): string
   /**
    * Keeps `hashes` out of size eviction by every cache on this db until
    * `holder` unpins them or the pin is a day old, so a remote cache upload
@@ -887,6 +900,8 @@ export interface CachedOutputs {
    * any, nothing is stored and the task is not cached.
    */
   outputsBelowALink: Array<string>
+  /** The hash already had a stored result, which was kept over this one. */
+  alreadyStored: boolean
 }
 
 export interface CachedPluginCapabilities {
@@ -2315,7 +2330,7 @@ export declare const enum SupportedEditor {
 }
 
 /**
- * Deletes batch logs by age, then oldest-first while the directory is over
+ * Deletes logs by age, then oldest-first while the directory is over
  * budget.
  *
  * No database rows: nothing looks a batch log up by key, so a row would be
@@ -2328,8 +2343,8 @@ export declare const enum SupportedEditor {
  * artifacts, and sharing a budget would let one evict a replayable cache
  * entry — trading a rebuild for a text file.
  *
- * The age sweep deletes at `BATCH_OUTPUT_MAX_AGE`; the eviction skips
- * anything written within `BATCH_OUTPUT_MIN_EVICTION_AGE`. That is
+ * The age sweep deletes at `LOG_MAX_AGE`; the eviction skips
+ * anything written within `LOG_MIN_EVICTION_AGE`. That is
  * last-write, not creation, so a batch silent through a long quiet phase is
  * not protected.
  */

@@ -292,12 +292,19 @@ export class DbCache {
     // evict this entry for size while its upload is still reading it.
     this.cache.pin([hash], PIN_HOLDER);
     try {
-      const { expandedOutputs, files, outputsBelowALink } = await tryAndRetry(
-        async () => this.cache.put(hash, terminalOutput, outputs, code)
-      );
+      const { expandedOutputs, files, outputsBelowALink, alreadyStored } =
+        await tryAndRetry(async () =>
+          this.cache.put(hash, terminalOutput, outputs, code)
+        );
 
       // Notify task IO subscribers of actual output files
       notifyTaskOutputs(task.id, expandedOutputs);
+
+      // The stored artifacts are another run's, so they are not this one's to
+      // upload or to stamp.
+      if (alreadyStored) {
+        return undefined;
+      }
 
       if (outputsBelowALink.length > 0) {
         output.warn({
@@ -340,10 +347,10 @@ export class DbCache {
   }
 
   /**
-   * Register terminal outputs that were written outside of `put` — uncacheable
-   * tasks, and cacheable ones run with `--skip-nx-cache`. `removeOldCacheRecords`
-   * only collects hashes it finds in the database, so without this the files
-   * would never be cleaned up.
+   * Settle terminal outputs that were written outside of `put` — uncacheable
+   * tasks, and cacheable ones run with `--skip-nx-cache`. Each run's file moves
+   * to `terminalOutputs/<hash>` and gets a row, since `removeOldCacheRecords`
+   * only collects hashes it finds in the database.
    */
   recordTerminalOutputs(records: { hash: string; size: number }[]) {
     this.cache.recordTerminalOutputs(records);
@@ -360,7 +367,7 @@ export class DbCache {
   }
 
   temporaryOutputPath(task: Task) {
-    return this.cache.getTaskOutputsPath(getTaskHash(task));
+    return this.cache.getRunOutputPath(getTaskHash(task));
   }
 
   private async getRemoteCache(): Promise<RemoteCacheV2 | null> {

@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    cache::CachedResult,
+    cache::{CachedResult, RESULT_FILE},
     errors::{
         HttpRemoteCacheErrors, convert_request_error, convert_response_to_error,
         report_request_error,
@@ -201,7 +201,7 @@ impl HttpRemoteCache {
         let outputs_path = cache_directory.join(&hash);
 
         trace!("Adding cache artifacts to tarball");
-        archive.append_dir_all("", &outputs_path)?;
+        append_artifacts(&mut archive, &outputs_path)?;
         trace!("Added cache directory to tarball");
 
         trace!("Adding terminal output to tarball");
@@ -508,6 +508,23 @@ fn resolves_outside(root: &Path, path: &Path) -> bool {
     dunce::canonicalize(existing).map_or(true, |resolved| !resolved.starts_with(&root))
 }
 
+/// `RESULT_FILE` stays behind: the output and code have entries of their own.
+fn append_artifacts<W: io::Write>(archive: &mut Builder<W>, entry: &Path) -> io::Result<()> {
+    for artifact in fs::read_dir(entry)? {
+        let artifact = artifact?;
+        let name = artifact.file_name();
+        if name == RESULT_FILE {
+            continue;
+        }
+        if artifact.file_type()?.is_dir() {
+            archive.append_dir_all(name, artifact.path())?;
+        } else {
+            archive.append_path_with_name(artifact.path(), name)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -554,6 +571,75 @@ mod test {
             builder.append(header, data.as_slice()).unwrap();
         }
         builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    /// Answers one request with 200 and returns its body.
+    fn accept_upload(listener: std::net::TcpListener) -> Vec<u8> {
+        use std::io::{BufRead, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+            if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+        body
+    }
+
+    #[tokio::test]
+    async fn an_upload_holds_the_artifacts_without_the_result_file() {
+        let cache_dir = TempDir::new().unwrap();
+        let entry = cache_dir.path().join("123");
+        fs::create_dir_all(entry.join("dist/nested")).unwrap();
+        fs::write(entry.join("dist/nested/main.js"), "built").unwrap();
+        fs::write(entry.join(".dotfile"), "").unwrap();
+        fs::write(entry.join(RESULT_FILE), "0\nlog").unwrap();
+        // A dangling link has to be archived as a link, not read.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("missing", entry.join("link")).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let cache = HttpRemoteCache::with_read_timeouts(
+            format!("http://{}", listener.local_addr().unwrap()),
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        );
+        let server = std::thread::spawn(move || accept_upload(listener));
+
+        let stored = cache
+            .store("123".into(), cache_dir.to_path_buf(), "log".into(), 0)
+            .await
+            .unwrap();
+
+        assert!(stored);
+        let body = server.join().unwrap();
+        let mut files: Vec<_> = Archive::new(flate2::read::GzDecoder::new(&body[..]))
+            .entries()
+            .unwrap()
+            .map(|file| file.unwrap())
+            .filter(|file| !file.header().entry_type().is_dir())
+            .map(|file| file.path().unwrap().into_owned())
+            .collect();
+        files.sort();
+        let mut expected = vec![".dotfile", "code", "dist/nested/main.js"];
+        if cfg!(unix) {
+            expected.push("link");
+        }
+        expected.push("terminalOutput");
+        assert_eq!(
+            files,
+            expected.iter().map(PathBuf::from).collect::<Vec<_>>()
+        );
     }
 
     #[test]

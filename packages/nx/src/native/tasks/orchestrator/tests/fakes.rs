@@ -7,7 +7,7 @@ impl LocalCache for FakeCache {
         self.directory.clone().unwrap_or_else(|| "cache".into())
     }
 
-    /// As `getTaskOutputsPath` joins it
+    /// One file per hash; the real cache keeps one per run
     fn task_outputs_path(&self, hash: &str) -> String {
         let directory = self.cache_directory();
         let path = std::path::Path::new(&directory).join("terminalOutputs");
@@ -103,6 +103,8 @@ impl LocalCache for FakeCache {
         }
         // A `symlinked*` task's outputs sit below a link
         let below_a_link = hash.starts_with("h-symlinked");
+        // Another run stored a `stored*` task's result first
+        let already_stored = hash.starts_with("h-stored");
         self.puts.lock().unwrap().push(hash);
         Ok(CachedOutputs {
             expanded_outputs: if below_a_link {
@@ -116,6 +118,7 @@ impl LocalCache for FakeCache {
             } else {
                 vec![]
             },
+            already_stored,
         })
     }
 
