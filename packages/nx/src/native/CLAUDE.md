@@ -11,8 +11,10 @@ The native module uses [napi-rs](https://napi.rs/) to create Node.js bindings fo
 After making changes to any Rust code in this directory, you must rebuild the nx package:
 
 ```bash
-nx build nx
+nx build nx -c local
 ```
+
+`-c local` makes the native module a dev build. Without it, `build-native` compiles in release mode.
 
 This command:
 
@@ -39,8 +41,11 @@ This command:
 Run Rust tests with:
 
 ```bash
-cargo test
+nx test-native nx
 ```
+
+Nx caches the result, so unchanged Rust code is not tested again. To check the whole package, Rust and TypeScript, run
+`pnpm verify:local -p nx` from the workspace root.
 
 Integration tests that verify the TypeScript/Rust boundary should be written in the TypeScript test files.
 

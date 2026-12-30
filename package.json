@@ -25,6 +25,7 @@
     "bench": "nx run benchmarks",
     "test": "nx run-many -t test",
     "e2e": "nx run-many -t e2e --projects ./e2e/*",
+    "verify:local": "nx run-many -t test,build,lint,lint-native,check-native-wasm -c local",
     "build:wasm": "CMAKE_BUILD_PARALLEL_LEVEL=2 ./scripts/with-wasi-sdk.sh pnpm exec nx run-many -t build-native-wasm",
     "migrate-to-pnpm-version": "node ./scripts/migrate-to-pnpm-version.js",
     "analyze-docs": "node tools/scripts/analyze-docs.mjs",
