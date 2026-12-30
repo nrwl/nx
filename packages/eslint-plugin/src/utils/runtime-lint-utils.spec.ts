@@ -860,6 +860,34 @@ describe('parseExports', () => {
       { file: '/root/src/secondary.js', path: '/root/secondary' },
     ]);
   });
+  it('should not treat custom conditions as secondary entry points', () => {
+    const conditions = {
+      development: './src/index.ts',
+      types: './dist/index.d.ts',
+    };
+    for (const exports of [conditions, { '.': conditions }]) {
+      const result = [];
+      parseExports(exports, '/root', result);
+      expect(result).toEqual([]);
+    }
+  });
+  it('should return every target of a secondary entry point with only custom conditions', () => {
+    const result = [];
+    parseExports(
+      {
+        './secondary': {
+          development: './src/secondary.ts',
+          types: './dist/secondary.d.ts',
+        },
+      },
+      '/root',
+      result
+    );
+    expect(result).toEqual([
+      { file: '/root/src/secondary.ts', path: '/root/secondary' },
+      { file: '/root/dist/secondary.d.ts', path: '/root/secondary' },
+    ]);
+  });
   it('should ignore root and null exports', () => {
     const result = [];
     parseExports(
