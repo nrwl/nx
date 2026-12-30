@@ -24,16 +24,20 @@ let exitWaits = false;
 let handedOver = 0;
 let onHandOver = () => {};
 
+/** Has a process that exits wait for the results that no longer need this thread. */
+export function finishRecordingsOnExit(): void {
+  if (exitWaits) return;
+  exitWaits = true;
+  // First, because another listener closes the database.
+  process.prependOnceListener('exit', () => finishRecordings());
+}
+
 /**
  * Notes that `stored` finishes without this thread. A process that exits first
  * waits for it.
  */
 export async function handOver<T>(stored: Promise<T>): Promise<T> {
-  if (!exitWaits) {
-    exitWaits = true;
-    // First, because another listener closes the database.
-    process.prependOnceListener('exit', () => finishRecordings());
-  }
+  finishRecordingsOnExit();
   handedOver++;
   onHandOver();
   try {

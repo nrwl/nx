@@ -201,7 +201,7 @@ export function isReadTracingEnabled(): boolean {
  * native file cache's bar. One directory per kernel release, so an OS update
  * starts clean.
  */
-function ensureSipCopyDir(): string | null {
+export function ensureSipCopyDir(): string | null {
   const root = join(NX_USER_TMP_DIR, 'sip-copies');
   const userRoot = dirname(root);
   if (ensureSafeSharedRoot(dirname(userRoot)).status !== 'ok') {
@@ -315,7 +315,7 @@ let staleLogsRemoved = false;
  * Logs are named after the host's pid, as worker socket ids are, so a log
  * whose host is gone belongs to a worker that was never shut down cleanly.
  */
-function removeStaleReadLogs(): void {
+export function removeStaleReadLogs(): void {
   if (staleLogsRemoved) {
     return;
   }

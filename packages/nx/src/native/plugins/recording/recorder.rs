@@ -200,7 +200,8 @@ pub fn finish_recordings() -> napi::Result<()> {
     Ok(())
 }
 
-/// Whether something waits for a recording, so none should wait for more calls.
+/// Notes that something started or stopped waiting for a recording. While anything
+/// does, none waits for more calls.
 #[napi]
 pub fn hurry_recordings(hurry: bool) -> napi::Result<()> {
     Ok(send(Message::Hurry(hurry))?)
@@ -228,19 +229,20 @@ fn record_all(messages: &Receiver<Message>) {
         return;
     };
     let mut next = None;
-    let mut hurried = false;
+    // How many waits are under way.
+    let mut waits = 0usize;
     while let Some(message) = next.take().or_else(|| messages.recv().ok()) {
         let (call, dirs, answer) = match message {
             Message::Record { call, dirs, answer } => (call, dirs, answer),
             Message::Hurry(hurry) => {
-                hurried = hurry;
+                waits = count_wait(waits, hurry);
                 continue;
             }
         };
         let (mut calls, mut answers) = (vec![*call], vec![answer]);
         let give_up = Instant::now() + MAX_WAIT;
         loop {
-            let wait = if hurried { Duration::ZERO } else { LULL };
+            let wait = if waits > 0 { Duration::ZERO } else { LULL };
             match messages.recv_deadline(give_up.min(Instant::now() + wait)) {
                 Ok(Message::Record {
                     call,
@@ -250,7 +252,7 @@ fn record_all(messages: &Receiver<Message>) {
                     calls.push(*call);
                     answers.push(answer);
                 }
-                Ok(Message::Hurry(hurry)) => hurried = hurry,
+                Ok(Message::Hurry(hurry)) => waits = count_wait(waits, hurry),
                 Ok(other) => {
                     next = Some(other);
                     break;
@@ -259,7 +261,7 @@ fn record_all(messages: &Receiver<Message>) {
             }
         }
         let record = || record(&calls, &dirs, |_| {});
-        let recorded = if hurried {
+        let recorded = if waits > 0 {
             record()
         } else {
             pool.install(record)
@@ -268,6 +270,14 @@ fn record_all(messages: &Receiver<Message>) {
             // A caller that stopped waiting needs no answer.
             let _ = answer.send(recorded);
         }
+    }
+}
+
+fn count_wait(waits: usize, started: bool) -> usize {
+    if started {
+        waits + 1
+    } else {
+        waits.saturating_sub(1)
     }
 }
 
@@ -581,7 +591,7 @@ fn to_json(value: &impl Serialize) -> String {
 
 /// How a path is stored: relative to the workspace, or to the home directory as
 /// `~/...`, so an entry restored on another machine names the same files.
-fn stored(path: &str, dirs: &RecordingDirs) -> String {
+pub(crate) fn stored(path: &str, dirs: &RecordingDirs) -> String {
     match below(path, &dirs.workspace_root) {
         Some("") => ".".to_string(),
         Some(below) => below.replace(MAIN_SEPARATOR_STR, "/"),
@@ -591,7 +601,7 @@ fn stored(path: &str, dirs: &RecordingDirs) -> String {
     }
 }
 
-fn from_stored(stored: &str, dirs: &RecordingDirs) -> String {
+pub(crate) fn from_stored(stored: &str, dirs: &RecordingDirs) -> String {
     let (dir, below) = match stored.strip_prefix("~/") {
         Some(below) => (&dirs.home, below),
         None if Path::new(stored).is_absolute() => return stored.to_string(),

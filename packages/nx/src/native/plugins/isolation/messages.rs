@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use super::cache::EnvReads;
 use crate::native::config::nx_json::PluginConfiguration;
 use crate::native::ipc::relayed::Relayed;
 use crate::native::ipc::value::DaemonValue;
@@ -68,9 +69,27 @@ pub struct PluginWorkerLoadPayload {
 #[napi(object, object_to_js = false, object_from_js = false)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateNodesPayload {
-    pub config_files: Vec<String>,
+    #[napi(ts_type = "Array<string>")]
+    #[serde(serialize_with = "shared")]
+    pub config_files: Arc<Vec<String>>,
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateNodesContext")]
-    pub context: CreateNodesContext,
+    #[serde(serialize_with = "shared")]
+    pub context: Arc<CreateNodesContext>,
+    #[napi(skip)]
+    #[serde(flatten)]
+    pub trace: TracePayload,
+}
+
+/// How a graph hook call is recorded for the plugin cache.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TracePayload {
+    /// Names the call in the worker's read log. Without it, the call is not traced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
+    /// Run with the plugin's own result caches off, so it reads every input.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bypass_plugin_caches: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,6 +98,9 @@ pub struct CreateDependenciesPayload {
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateDependenciesContext")]
     #[serde(serialize_with = "shared")]
     pub context: Arc<CreateDependenciesContext>,
+    #[napi(skip)]
+    #[serde(flatten)]
+    pub trace: TracePayload,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,7 +110,11 @@ pub struct CreateMetadataPayload {
     #[serde(serialize_with = "shared")]
     pub graph: Arc<Relayed<ProjectGraph>>,
     #[napi(ts_type = "import('../project-graph/plugins/public-api').CreateMetadataContext")]
-    pub context: CreateMetadataContext,
+    #[serde(serialize_with = "shared")]
+    pub context: Arc<CreateMetadataContext>,
+    #[napi(skip)]
+    #[serde(flatten)]
+    pub trace: TracePayload,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,6 +176,12 @@ pub struct HookOutcome {
     pub metadata: Option<Relayed<ProjectsMetadata>>,
     #[serde(default)]
     pub mutations: Option<EnvMutations>,
+    /// What a traced call read, or nothing when its trace may be incomplete.
+    #[serde(default, rename = "envReads")]
+    pub env_reads: Option<EnvReads>,
+    /// The context fields a traced `createDependencies` read.
+    #[serde(default, rename = "contextReads")]
+    pub context_reads: Option<Vec<String>>,
 }
 
 /// A hook result frame, read as far as its payload.
@@ -196,6 +228,16 @@ pub struct PluginWorkerLoadResult {
     pub has_pre_tasks_execution: bool,
     #[serde(default)]
     pub has_post_tasks_execution: bool,
+    /// Whether the plugin's manifest says the hook reads nothing that its earlier
+    /// hooks left in the worker.
+    #[serde(default)]
+    pub standalone_dependencies: bool,
+    #[serde(default)]
+    pub standalone_metadata: bool,
+    /// What a traced worker read of the environment as it loaded the plugin.
+    #[napi(skip)]
+    #[serde(default, skip_serializing)]
+    pub env_reads: Option<EnvReads>,
 }
 
 /// Any result frame, read only as far as its payload.
@@ -229,11 +271,12 @@ mod tests {
     fn writes_requests_as_the_worker_reads_them() {
         let request = PluginWorkerRequest::CreateNodes {
             payload: CreateNodesPayload {
-                config_files: vec!["a/project.json".into()],
-                context: CreateNodesContext {
+                config_files: Arc::new(vec!["a/project.json".into()]),
+                context: Arc::new(CreateNodesContext {
                     workspace_root: "/repo".into(),
                     ..Default::default()
-                },
+                }),
+                trace: TracePayload::default(),
             },
         };
         let envelope = Envelope {

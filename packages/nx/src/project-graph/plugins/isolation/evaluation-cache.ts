@@ -27,6 +27,7 @@ import {
   pluginEntryStamp,
   ReadLog,
   type ReadTrace,
+  type RecordingDirs,
   type RecordingOptions,
   startStamp as nativeStartStamp,
   type TouchedPaths,
@@ -172,6 +173,17 @@ const home = homedir();
 /** Directories other programs, or Nx itself, write to while a plugin runs. */
 function busyDirs(): string[] {
   return [home, cargoHome, workspaceRoot, workspaceDataDirectory];
+}
+
+/** The directories that decide how a path is stored and checked. */
+export function recordingDirs(): RecordingDirs {
+  return {
+    workspaceRoot,
+    home,
+    dataDir: workspaceDataDirectory,
+    stampDir: READ_LOG_DIR,
+    busyDirs: busyDirs(),
+  };
 }
 
 /** Whether a call that started at `startedNs` wrote `path` where nothing was. */
@@ -362,7 +374,7 @@ const cargoStores = [
 const mavenStatus = join(home, '.m2', 'repository', '.meta');
 
 /** Directories that change for reasons unrelated to what a plugin computes. */
-const ignoredDirs = [
+export const ignoredDirs = [
   ...cargoStores,
   mavenStatus,
   ...derivedDirs,
@@ -411,7 +423,7 @@ export function readLoadTrace(
  * the entry Nx resolved for it, which the worker imports without resolving it
  * again, and the runtime that starts the worker.
  */
-function identityOf(
+export function identityOf(
   name: string,
   index: number | undefined,
   plugin: PluginConfiguration,
@@ -781,13 +793,7 @@ class EntryStore<T, Extra extends object = object> {
           },
           call.trace,
           { ...options, loadStartedNs: call.loadStartedNs },
-          {
-            workspaceRoot,
-            home,
-            dataDir: workspaceDataDirectory,
-            stampDir: READ_LOG_DIR,
-            busyDirs: busyDirs(),
-          }
+          recordingDirs()
         ),
       null
     );

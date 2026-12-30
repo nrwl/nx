@@ -6,6 +6,7 @@ use crate::native::plugins::recording::{
 use napi::Env;
 use napi::bindgen_prelude::{External, PromiseRaw};
 use rusqlite::{Row, params};
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -114,6 +115,7 @@ pub fn plugin_entry_stamp(key: String, record: String) -> String {
 }
 
 #[napi]
+#[derive(Clone)]
 pub struct PluginCache {
     db: Arc<Mutex<NxDbConnection>>,
 }
@@ -231,30 +233,8 @@ impl PluginCache {
         options: RecordingOptions,
         dirs: RecordingDirs,
     ) -> napi::Result<PromiseRaw<'env, StoredPluginEntry>> {
-        let db = Arc::clone(&self.db);
-        let (in_flight, recorded) = record_call(trace, options, dirs)?;
-        env.spawn_future(async move {
-            let _in_flight = in_flight;
-            let recorded = recorded.await;
-            tokio::task::spawn_blocking(move || {
-                let attempt = entry
-                    .first_attempt
-                    .then(|| (entry.slot.clone(), entry.workspace_root.clone()));
-                let stored = recorded
-                    .map_err(|_| anyhow::anyhow!("the plugin recorder stopped"))
-                    .and_then(|recorded| store_recorded(&db, &recorded, entry));
-                // Here, because a process that exits may never see the answer.
-                if !matches!(&stored, Ok(stored) if stored.stamp.is_some())
-                    && let Some((slot, workspace_root)) = attempt
-                {
-                    record_failure_at(&db, &slot, &workspace_root, false, now())?;
-                }
-                stored
-            })
-            .await
-            .map_err(anyhow::Error::from)?
-            .map_err(|e: anyhow::Error| e.into())
-        })
+        let stored = self.record_and_store(entry, trace, options, dirs)?;
+        env.spawn_future(async move { stored.await.map_err(|e| e.into()) })
     }
 
     /// Whether this checkout's last attempts could not be stored, too recently to
@@ -288,6 +268,40 @@ impl PluginCache {
 }
 
 impl PluginCache {
+    /// `store`, for Rust. The recording is under way once this returns, and
+    /// `finishRecordings` waits for it while the future runs.
+    pub(crate) fn record_and_store(
+        &self,
+        entry: NewPluginCacheEntry,
+        trace: &CallTrace,
+        options: RecordingOptions,
+        dirs: RecordingDirs,
+    ) -> anyhow::Result<impl Future<Output = anyhow::Result<StoredPluginEntry>> + Send + use<>>
+    {
+        let db = Arc::clone(&self.db);
+        let (in_flight, recorded) = record_call(trace, options, dirs)?;
+        Ok(async move {
+            let _in_flight = in_flight;
+            let recorded = recorded.await;
+            tokio::task::spawn_blocking(move || {
+                let attempt = entry
+                    .first_attempt
+                    .then(|| (entry.slot.clone(), entry.workspace_root.clone()));
+                let stored = recorded
+                    .map_err(|_| anyhow::anyhow!("the plugin recorder stopped"))
+                    .and_then(|recorded| store_recorded(&db, &recorded, entry));
+                // Here, because a process that exits may never see the answer.
+                if !matches!(&stored, Ok(stored) if stored.stamp.is_some())
+                    && let Some((slot, workspace_root)) = attempt
+                {
+                    record_failure_at(&db, &slot, &workspace_root, false, now())?;
+                }
+                stored
+            })
+            .await?
+        })
+    }
+
     fn holds_off_at(&self, slot: &str, workspace_root: &str, now: i64) -> anyhow::Result<bool> {
         let last = self.db.lock().unwrap().query_row(
             "SELECT failures, failed_at FROM plugin_cache_failures
@@ -454,11 +468,17 @@ mod tests {
     use super::*;
     use rusqlite::Connection;
 
+    impl PluginCache {
+        pub(crate) fn for_tests() -> Self {
+            let db = External::new(Arc::new(Mutex::new(NxDbConnection::new(
+                Connection::open_in_memory().unwrap(),
+            ))));
+            Self::new(&db).unwrap()
+        }
+    }
+
     fn cache() -> PluginCache {
-        let db = External::new(Arc::new(Mutex::new(NxDbConnection::new(
-            Connection::open_in_memory().unwrap(),
-        ))));
-        PluginCache::new(&db).unwrap()
+        PluginCache::for_tests()
     }
 
     /// An entry's id and the rest of it.

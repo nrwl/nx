@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How far a file's timestamps can trail its write: coarse clocks and 1-2s
 /// filesystems.
-const RACY_NS: i64 = 2_000_000_000;
+pub(crate) const RACY_NS: i64 = 2_000_000_000;
 
 const MAX_HASHED_FILES: usize = 50_000;
 
@@ -31,7 +31,7 @@ pub(super) struct Touched<'a> {
     pub probes: Vec<&'a str>,
 }
 
-pub(super) struct File {
+pub(crate) struct File {
     pub seen: Seen,
     /// The stat to record beside the contents.
     pub stat: String,
@@ -171,7 +171,7 @@ pub(super) fn changed_since(seen: &Seen, started: i64) -> bool {
 }
 
 impl File {
-    fn of(path: &str, seen: Seen) -> Self {
+    pub fn of(path: &str, seen: Seen) -> Self {
         let stat = seen.describe();
         // A same-size edit in the same tick as the last one leaves the stat as it
         // was. A stat that matches nothing makes lookups compare the content until
@@ -219,7 +219,7 @@ pub fn listing_fingerprints(dirs: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn listing_fingerprint(dir: &str) -> String {
+pub(crate) fn listing_fingerprint(dir: &str) -> String {
     let named = |entry: std::io::Result<std::fs::DirEntry>| {
         let entry = entry?;
         let kind = match entry.file_type()? {

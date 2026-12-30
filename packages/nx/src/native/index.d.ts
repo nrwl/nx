@@ -285,7 +285,17 @@ export declare class NativeIsolatedPluginClient {
   /** Whether a worker is up. A hook call on a client that is not up starts one. */
   get alive(): boolean
   get pid(): number | null
-  load(): Promise<PluginWorkerLoadResult>
+  /**
+   * Reuses the plugin's results while the environment `setCacheEnv` gives says
+   * to. Only the first call counts.
+   */
+  useCache(db: PluginCache, options: IsolatedPluginCacheOptions, globFiles: (patterns: string[]) => Promise<string[]>, packageManager: () => Promise<string | null>, workerEnv: () => Promise<Record<string, string>>): void
+  /** The environment the next calls' results depend on, and whether to cache them. */
+  setCacheEnv(env: Record<string, string>, enabled: boolean): void
+  /** Resolves once no result being stored needs this thread. */
+  recordingsHandedOver(): Promise<void>
+  /** `declared` is what the plugin's manifest says it offers. */
+  load(declared?: PluginWorkerLoadResult | undefined | null): Promise<PluginWorkerLoadResult>
   createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, options?: PluginHookCallOptions | undefined | null): Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>
   createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext): Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>
   createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext): Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>
@@ -781,6 +791,12 @@ export declare class WorkspaceContext {
 
 /** Whether `name` appeared in the busy directory `dir` after `started_ns`. */
 export declare function addedSince(stampDir: string, busyDirs: Array<string>, dir: string, name: string, startedNs: bigint): boolean
+
+/**
+ * Notes that a client's environment was applied and changed something, and returns
+ * how often that has happened. A plugin result computed across it is not cached.
+ */
+export declare function advanceClientEnvGeneration(): number
 
 export interface AffectedOptions {
   /**
@@ -1517,7 +1533,10 @@ export interface HostCall {
   payload: any
 }
 
-/** Whether something waits for a recording, so none should wait for more calls. */
+/**
+ * Notes that something started or stopped waiting for a recording. While anything
+ * does, none waits for more calls.
+ */
 export declare function hurryRecordings(hurry: boolean): void
 
 /**
@@ -1562,6 +1581,21 @@ export declare const IS_WASM: boolean
 export declare function isAiAgent(): boolean
 
 export declare function isEditorInstalled(editor: SupportedEditor): Promise<boolean>
+
+/** How to reuse a plugin's results. See `isolation/evaluation-cache.ts`. */
+export interface IsolatedPluginCacheOptions {
+  /** What decides which plugin code runs and on what. */
+  identity: Array<string>
+  /** Names the plugin in logs. */
+  plugin: string
+  dirs: RecordingDirs
+  /** Directories that change for reasons unrelated to what a plugin computes. */
+  ignoredDirs: Array<string>
+  onDaemon: boolean
+  /** How long this process has run, in seconds. */
+  processUptime: number
+  tracer: PluginTracerOptions
+}
 
 /**
  * Lets `isolation/native-isolated-plugin.ts` tell failures apart, and mark
@@ -2048,6 +2082,16 @@ export interface PluginHookCallOptions {
   standalone?: boolean
 }
 
+export interface PluginTracerOptions {
+  /** The library injected into workers, or on Windows the program that does it. */
+  library: string
+  /** The first line of a read log. */
+  logHeader: string
+  sipDir?: string
+  /** The worker's entry script. */
+  workerScript: string
+}
+
 export interface PluginWorkerLoadPayload {
   plugin: import('../config/nx-json').PluginConfiguration
   root: string
@@ -2070,6 +2114,12 @@ export interface PluginWorkerLoadResult {
   hasCreateMetadata: boolean
   hasPreTasksExecution: boolean
   hasPostTasksExecution: boolean
+  /**
+   * Whether the plugin's manifest says the hook reads nothing that its earlier
+   * hooks left in the worker.
+   */
+  standaloneDependencies: boolean
+  standaloneMetadata: boolean
 }
 
 export interface PluginWorkerOutput {

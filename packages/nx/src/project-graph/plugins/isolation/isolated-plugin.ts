@@ -1481,7 +1481,7 @@ export function pluginWorkerSpawn(
   };
 }
 
-function pluginWorkerPath(): string {
+export function pluginWorkerPath(): string {
   return path.join(
     __dirname,
     isWorkerTypescript() ? 'plugin-worker.ts' : 'plugin-worker.js'
@@ -1557,7 +1557,7 @@ export function pluginWorkerTemplate(
   };
 }
 
-function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+export function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const defined: Record<string, string> = {};
   for (const key in env) {
     const value = env[key];

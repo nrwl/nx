@@ -81,10 +81,7 @@ impl CallTrace {
     #[napi]
     pub fn with_earlier(&self, call: &CallTrace, started_ns: BigInt) -> CallTrace {
         let mut trace = self.clone();
-        trace
-            .earlier
-            .push((Arc::clone(&call.own), started_ns.get_i64().0));
-        trace.spawned |= call.spawned;
+        trace.add_earlier(call, started_ns.get_i64().0);
         trace
     }
 
@@ -147,6 +144,11 @@ impl CallTrace {
 }
 
 impl CallTrace {
+    pub(crate) fn add_earlier(&mut self, call: &CallTrace, started_ns: i64) {
+        self.earlier.push((Arc::clone(&call.own), started_ns));
+        self.spawned |= call.spawned;
+    }
+
     pub(super) fn parts(&self) -> impl Iterator<Item = &TouchedPaths> {
         std::iter::once(&*self.load)
             .chain(self.earlier.iter().map(|(paths, _)| &**paths))
@@ -273,8 +275,8 @@ impl ReadLog {
 
 #[napi]
 pub struct ReadTrace {
-    trace: Option<CallTrace>,
-    distrusted: Vec<String>,
+    pub(crate) trace: Option<CallTrace>,
+    pub(crate) distrusted: Vec<String>,
 }
 
 #[napi]

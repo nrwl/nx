@@ -7,8 +7,15 @@ mod read_log;
 mod recorder;
 mod snapshot;
 
-pub use read_log::CallTrace;
-pub use recorder::{RecordedPaths, RecordingDirs, RecordingOptions, record_call};
+pub(crate) use busy_dirs::{added_since_ns, stamp};
+pub use read_log::{CallTrace, ReadLog, TouchedPaths};
+#[cfg(test)]
+pub(crate) use recorder::finish_recordings;
+pub use recorder::{
+    HashedFiles, RecordedPaths, RecordingDirs, RecordingOptions, hurry_recordings, record_call,
+};
+pub(crate) use recorder::{from_stored, stored};
+pub(crate) use snapshot::{File, RACY_NS, listing_fingerprint};
 use std::path::{MAIN_SEPARATOR, Path};
 
 /// What `path` is below `dir`, empty for `dir` itself, or `None` elsewhere. Both

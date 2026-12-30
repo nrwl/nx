@@ -41,21 +41,30 @@ pub fn added_since(
     name: String,
     started_ns: BigInt,
 ) -> bool {
-    let started_ns = started_ns.get_i64().0;
-    if stamp(&stamp_dir, &busy_dirs).is_none() {
+    added_since_ns(&stamp_dir, &busy_dirs, &dir, &name, started_ns.get_i64().0)
+}
+
+pub(crate) fn added_since_ns(
+    stamp_dir: &str,
+    busy_dirs: &[String],
+    dir: &str,
+    name: &str,
+    started_ns: i64,
+) -> bool {
+    if stamp(stamp_dir, busy_dirs).is_none() {
         return false;
     }
-    WATCHES.lock().get(&dir).is_some_and(|watch| {
+    WATCHES.lock().get(dir).is_some_and(|watch| {
         // The listing made as the call started finds what was there before it.
         watch.first_ns <= started_ns
             && watch
                 .added
-                .get(&OsString::from(name))
+                .get(OsStr::new(name))
                 .is_some_and(|ns| *ns > started_ns)
     })
 }
 
-pub(super) fn stamp(stamp_dir: &str, busy_dirs: &[String]) -> Option<i64> {
+pub(crate) fn stamp(stamp_dir: &str, busy_dirs: &[String]) -> Option<i64> {
     let count = STAMPS.fetch_add(1, Ordering::Relaxed);
     let path = Path::new(stamp_dir).join(format!("{}-{count}.stamp", std::process::id()));
     std::fs::create_dir_all(stamp_dir).ok()?;

@@ -3,6 +3,7 @@ import { basename, delimiter } from 'node:path';
 import { hashObject } from '../../hasher/file-hasher';
 import { isOwnedRealDirectory } from '../../utils/owned-private-dir';
 import {
+  advanceClientEnvGeneration,
   daemonEnv,
   daemonSpawnEnv,
   isReflectedDaemonEnvVar,
@@ -145,7 +146,7 @@ export function applyDaemonEnvFromClient(newEnv: NodeJS.ProcessEnv): string[] {
     }
   }
   if (changedKeys.size > 0) {
-    clientEnvGeneration++;
+    clientEnvGeneration = advanceClientEnvGeneration();
   }
   clientEnvApplySequence++;
   appliedClientEnv = { ...newEnv };

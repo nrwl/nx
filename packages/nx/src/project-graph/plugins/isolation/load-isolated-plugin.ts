@@ -69,7 +69,7 @@ function loadPlugin(
 ): Promise<IsolatedNxPlugin> {
   // The WASM build has no Rust plugin host.
   return !IS_WASM && nativeExperimentEnabled()
-    ? NativeIsolatedPlugin.load(plugin, root, index)
+    ? NativeIsolatedPlugin.load(plugin, root, index, fallBack)
     : IsolatedPlugin.load(plugin, root, index, fallBack);
 }
 
