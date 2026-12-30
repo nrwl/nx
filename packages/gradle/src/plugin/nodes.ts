@@ -27,6 +27,31 @@ import {
 type GradleTargets = Record<string, Partial<ProjectConfiguration>>;
 
 /**
+ * The Gradle plugin writes `\` in inferred inputs and outputs on Windows, but Nx only
+ * understands `/` there, so they would silently match no file. Windows only: elsewhere `\`
+ * is a glob escape, and the Gradle plugin never writes escapes, so none is lost here.
+ */
+function normalizeTargetPaths(targets: Record<string, any>): void {
+  if (process.platform !== 'win32') {
+    return;
+  }
+  for (const target of Object.values(targets)) {
+    if (target.inputs) {
+      target.inputs = target.inputs.map((input: any) =>
+        typeof input === 'string'
+          ? normalizePath(input)
+          : typeof input?.fileset === 'string'
+            ? { ...input, fileset: normalizePath(input.fileset) }
+            : input
+      );
+    }
+    if (target.outputs) {
+      target.outputs = target.outputs.map(normalizePath);
+    }
+  }
+}
+
+/**
  * Strips nxConfig from project and all targets, returning only Gradle-detected configuration.
  */
 function stripNxConfig(
@@ -44,6 +69,8 @@ function stripNxConfig(
       cleanedTargets[targetName] = targetRest;
     }
   }
+
+  normalizeTargetPaths(cleanedTargets);
 
   return {
     ...rest,
