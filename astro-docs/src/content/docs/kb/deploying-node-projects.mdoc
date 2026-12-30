@@ -175,9 +175,10 @@ The install succeeds, but the app fails at runtime with `Cannot find module`, or
 in an ESM build.
 Install with the emitted `pnpm-lock.yaml` to avoid it.
 
-{% aside type="note" title="Changed in Nx 24.3" %}
-Before Nx 24.3, installing with the emitted `pnpm-lock.yaml` fails with `ERR_PNPM_OUTDATED_LOCKFILE`
-for these dependencies on pnpm 11.28.7 and later 11.x versions, and on pnpm 12.8 and later.
+{% aside type="caution" title="Changed in Nx 24.3" %}
+Before Nx 24.3, a frozen install (`--frozen-lockfile`, the pnpm default in CI) fails with
+`ERR_PNPM_OUTDATED_LOCKFILE` for these dependencies.
+This affects pnpm 11.28.7 and later 11.x versions, and pnpm 12.8 and later.
 Upgrade Nx before you move to one of those pnpm versions.
 {% /aside %}
 
