@@ -41,7 +41,7 @@ public class TargetBuilderOutputPathsTests
             fileName: $"{projectName}.csproj",
             isTest: isTest,
             isExe: isExe,
-            packageRefs: new List<PackageReference>(),
+            externalDependencies: new List<string>(),
             properties: properties,
             projectDirectory: projectDirectory,
             workspaceRoot: WorkspaceRoot,

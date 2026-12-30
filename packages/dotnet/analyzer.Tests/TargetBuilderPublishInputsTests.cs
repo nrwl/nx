@@ -18,7 +18,7 @@ public class TargetBuilderPublishInputsTests
             fileName: "foo.csproj",
             isTest: false,
             isExe: true,
-            packageRefs: new List<PackageReference>(),
+            externalDependencies: new List<string>(),
             properties: properties,
             projectDirectory: projectDirectory,
             workspaceRoot: WorkspaceRoot,

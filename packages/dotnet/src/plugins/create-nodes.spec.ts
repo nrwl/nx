@@ -200,6 +200,37 @@ describe('@nx/dotnet - createNodes', () => {
       warn.mockRestore();
     });
 
+    it('should return the external nodes even when the first file has no project', async () => {
+      const externalNodes = {
+        'nuget:Serilog': {
+          type: 'nuget',
+          name: 'nuget:Serilog',
+          data: { version: '4.0.0', packageName: 'nuget:Serilog' },
+        },
+      };
+      vi.mocked(analyzerClient.analyzeProjects).mockResolvedValue({
+        nodesByFile: {
+          'app/App.csproj': { root: 'app', name: 'app', targets: {} },
+        },
+        referencesByRoot: {},
+        externalNodes,
+      });
+
+      const results = await createNodes[1](
+        ['Directory.Packages.props', 'app/App.csproj'],
+        undefined,
+        { workspaceRoot: '/workspace', nxJsonConfiguration: {} }
+      );
+
+      expect(results[0]).toEqual([
+        'Directory.Packages.props',
+        { externalNodes },
+      ]);
+      expect(results[1][1]).toEqual({
+        projects: { app: { root: 'app', name: 'app', targets: {} } },
+      });
+    });
+
     it('keeps the single command an aggregate carries out of the project graph', async () => {
       const metadata = { description: 'Publish every target framework' };
       vi.mocked(analyzerClient.analyzeProjects).mockResolvedValue({

@@ -15,7 +15,7 @@ public static partial class TargetBuilder
         string fileName,
         bool isTest,
         bool isExe,
-        List<PackageReference> packageRefs,
+        List<string> externalDependencies,
         EvaluatedProperties properties,
         string projectDirectory,
         string workspaceRoot,
@@ -31,12 +31,12 @@ public static partial class TargetBuilder
         // Determine the appropriate input for production builds
         var productionInput = GetProductionInput(nxJson);
 
-        AddBuildTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
-        AddBuildReleaseTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
+        AddBuildTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, externalDependencies, directoryBuildInputs);
+        AddBuildReleaseTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, externalDependencies, directoryBuildInputs);
 
         if (isTest)
         {
-            AddTestTarget(targets, projectName, fileName, packageRefs, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
+            AddTestTarget(targets, projectName, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, externalDependencies, directoryBuildInputs);
         }
 
         // restore/clean/watch/run intentionally omit Directory.* inputs — they don't declare an
@@ -48,13 +48,13 @@ public static partial class TargetBuilder
 
         if (isExe && !isTest)
         {
-            AddPublishTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
+            AddPublishTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, externalDependencies, directoryBuildInputs);
             AddRunTarget(targets, fileName, options);
         }
 
         if (!isExe && !isTest)
         {
-            AddPackTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, directoryBuildInputs);
+            AddPackTarget(targets, fileName, properties, projectDirectory, workspaceRoot, options, productionInput, externalDependencies, directoryBuildInputs);
         }
 
         // A project with one framework gets build variants only when another project's variants

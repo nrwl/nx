@@ -32,7 +32,7 @@ export const createDependencies: CreateDependencies<
   const { referencesByRoot } = cachedResult;
 
   // Map references to dependencies
-  // The analyzer returns: { [projectRoot]: [referencedProjectRoot1, referencedProjectRoot2, ...] }
+  // The analyzer returns: { [projectRoot]: { refs: [projectRoot, ...], packages: [externalNodeName, ...] } }
   // We need to convert this to Nx dependencies
   for (const [sourceRoot, referencedRoots] of Object.entries(
     referencesByRoot
@@ -52,6 +52,15 @@ export const createDependencies: CreateDependencies<
           sourceFile: referencedRoots.sourceConfigFile,
         });
       }
+    }
+
+    for (const packageNode of referencedRoots.packages ?? []) {
+      dependencies.push({
+        source: sourceName,
+        target: packageNode,
+        type: DependencyType.static,
+        sourceFile: referencedRoots.sourceConfigFile,
+      });
     }
   }
 

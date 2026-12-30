@@ -106,7 +106,7 @@ public static partial class Analyzer
         var nodesByFile = new Dictionary<string, NxProjectGraphNode>();
         var referencesByRoot = new Dictionary<string, ReferencesInfo>();
         var evaluationInputs = new SortedSet<string>(StringComparer.Ordinal);
-        var restoreMarkers = new SortedDictionary<string, bool>(StringComparer.Ordinal);
+        var restoreMarkers = new SortedDictionary<string, RestoreMarker>(StringComparer.Ordinal);
 
         // Group nodes by project file path to handle multi-targeting projects.
         // Multi-targeting projects (using TargetFrameworks plural) create multiple nodes:
@@ -137,6 +137,13 @@ public static partial class Analyzer
             nodes.Add(node);
         }
 
+        Dictionary<string, ProjectPackages> packagesByPath;
+        SortedDictionary<string, ExternalNode> externalNodes;
+        using (PerfLogger.Start("analyze workspace > collect packages"))
+        {
+            (packagesByPath, externalNodes) = CollectPackages(nodesByPath);
+        }
+
         using (var analyzeProjectsPerf = PerfLogger.Start($"analyze workspace > transform {nodesByPath.Count} projects"))
         {
             using var variantEvaluator = new VariantEvaluator();
@@ -152,6 +159,7 @@ public static partial class Analyzer
             {
                 var projectPath = kvp.Key;
                 var nodes = OrderNodes(kvp.Value);
+                var packages = packagesByPath[projectPath];
 
                 try
                 {
@@ -205,8 +213,7 @@ public static partial class Analyzer
                     // extensions directory and MSBuild imports them when present. They
                     // embed the absolute packages folder and change on every restore, so
                     // they are neither a task input nor part of the evaluation key.
-                    var extensionsDirectory = Path.GetFullPath(
-                        Path.Combine(projectDirectory, properties.ProjectExtensionsPath));
+                    var extensionsDirectory = packages.ExtensionsDirectory;
                     var importPaths = instances
                         .SelectMany(instance => instance.ImportPaths)
                         .Where(path => !ProjectUtilities.IsUnderDirectory(path, extensionsDirectory))
@@ -225,9 +232,14 @@ public static partial class Analyzer
 
                     evaluationInputs.Add(relativeProjectFile);
                     evaluationInputs.UnionWith(ProjectUtilities.GetWorkspaceRelativePaths(workspaceRoot, importPaths));
-                    restoreMarkers[Path.Combine(extensionsDirectory, "project.assets.json")] = instances
-                        .SelectMany(instance => instance.ImportPaths)
-                        .Any(path => ProjectUtilities.IsUnderDirectory(path, extensionsDirectory));
+                    restoreMarkers[packages.AssetsFile] = new RestoreMarker
+                    {
+                        Path = packages.AssetsFile,
+                        Restored = instances
+                            .SelectMany(instance => instance.ImportPaths)
+                            .Any(path => ProjectUtilities.IsUnderDirectory(path, extensionsDirectory)),
+                        Modified = packages.AssetsModified
+                    };
 
                     var ridVariants = !isTest && pluginOptions.RidVariants;
                     // Variants are optional. A framework, configuration or runtime that fails to
@@ -238,7 +250,7 @@ public static partial class Analyzer
                         try
                         {
                             frameworkVariants = CollectFrameworkVariants(nodes, projectPath, workspaceRoot, nxJson,
-                                directoryFilesByDir, evaluationInputs, variantPlan, variantEvaluator);
+                                directoryFilesByDir, evaluationInputs, packages.All, variantPlan, variantEvaluator);
                         }
                         catch (Exception ex)
                         {
@@ -251,7 +263,7 @@ public static partial class Analyzer
                         try
                         {
                             frameworkVariants = CollectRidVariants(nodes, frameworkVariants, projectPath, workspaceRoot,
-                                nxJson, directoryFilesByDir, evaluationInputs, variantEvaluator, nodesByPath, variantPlan!);
+                                nxJson, directoryFilesByDir, evaluationInputs, packages.All, variantEvaluator, nodesByPath, variantPlan!);
                         }
                         catch (Exception ex)
                         {
@@ -272,7 +284,7 @@ public static partial class Analyzer
                         Path.GetFileName(projectPath),
                         isTest,
                         isExe,
-                        packageRefs,
+                        packages.All,
                         properties,
                         projectDirectory,
                         workspaceRoot,
@@ -306,11 +318,12 @@ public static partial class Analyzer
                         }
                     };
 
-                    if (projectRefs.Count > 0)
+                    if (projectRefs.Count > 0 || packages.Direct.Count > 0)
                     {
                         referencesByRoot[projectRoot] = new ReferencesInfo
                         {
                             Refs = projectRefs,
+                            Packages = packages.Direct,
                             SourceConfigFile = relativeProjectFile
                         };
                     }
@@ -327,9 +340,8 @@ public static partial class Analyzer
             NodesByFile = nodesByFile,
             ReferencesByRoot = referencesByRoot,
             EvaluationInputs = evaluationInputs.ToList(),
-            RestoreMarkers = restoreMarkers
-                .Select(marker => new RestoreMarker { Path = marker.Key, Restored = marker.Value })
-                .ToList()
+            RestoreMarkers = restoreMarkers.Values.ToList(),
+            ExternalNodes = externalNodes
         };
     }
 
@@ -373,22 +385,6 @@ public static partial class Analyzer
     /// Evaluated item types whose includes feed the build.
     /// </summary>
     private static readonly string[] LinkedItemTypes = { "Compile", "AdditionalFiles", "EmbeddedResource", "Content" };
-
-    private static List<PackageReference> CollectPackageReferences(ProjectInstance project)
-    {
-        var packageRefs = new List<PackageReference>();
-
-        foreach (var item in project.GetItems("PackageReference"))
-        {
-            packageRefs.Add(new PackageReference
-            {
-                Include = item.EvaluatedInclude,
-                Version = item.Metadata.FirstOrDefault(m => m.Name == "Version")?.EvaluatedValue
-            });
-        }
-
-        return packageRefs;
-    }
 
     /// <summary>
     /// Collects direct project references from the ProjectInstance.

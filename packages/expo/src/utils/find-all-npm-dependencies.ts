@@ -26,7 +26,7 @@ export function findAllNpmDependencies(
   // Base/Termination Case: when it finds a package in externalNodes
   const node = graph.externalNodes?.[projectName];
   if (node) {
-    return EXCLUDED_PACKAGES.has(node.data.packageName)
+    return node.type !== 'npm' || EXCLUDED_PACKAGES.has(node.data.packageName)
       ? []
       : [node.data.packageName];
   }

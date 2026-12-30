@@ -1,10 +1,11 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   logger,
   parseJson,
   workspaceRoot,
   ProjectConfiguration,
+  ProjectGraphExternalNode,
 } from '@nx/devkit';
 import {
   hashWithWorkspaceContext,
@@ -70,23 +71,27 @@ export function getAnalysisTimeoutMs(): number {
 export interface AnalysisSuccessResult {
   // Maps project file path -> node configuration
   nodesByFile: Record<string, ProjectConfiguration>;
-  // Maps project root -> referenced project roots
+  // Maps project root -> referenced project roots and NuGet external node names
   referencesByRoot: Record<
     string,
-    { refs: string[]; sourceConfigFile: string }
+    { refs: string[]; packages?: string[]; sourceConfigFile: string }
   >;
+  // Maps external node name -> NuGet package
+  externalNodes?: Record<string, ProjectGraphExternalNode>;
   // Every workspace file MSBuild read during evaluation, workspace-relative.
   // Arbitrary imports are only known after evaluating, so the cache key is
   // completed from the previous result rather than from the glob.
   evaluationInputs?: string[];
   // Each project's absolute project.assets.json, and whether its evaluation imported
   // restore output. Restore output is gitignored, so the workspace context cannot hash
-  // it, yet restoring changes what evaluation reports.
+  // it, yet restoring changes what evaluation and package resolution report.
   restoreMarkers?: RestoreMarker[];
 }
 export interface RestoreMarker {
   path: string;
   restored: boolean;
+  /** When the file was last written, in Unix milliseconds. Unset when it is missing. */
+  modified?: number;
 }
 export interface AnalysisErrorResult {
   error: Error;
@@ -156,26 +161,29 @@ async function calculateProjectFilesHash(files: string[]): Promise<string> {
 
 /**
  * Hash of the files a previous evaluation reported reading, plus each project's
- * restore state as given by `isRestored`. Empty when the result carries neither,
+ * restore state as given by `restoreState`. Empty when the result carries neither,
  * so a result from an older analyzer never matches and is re-run once.
  */
 async function calculateEvaluationInputsHash(
   result: AnalysisSuccessResult,
-  isRestored: (marker: RestoreMarker) => boolean
+  restoreState: (marker: RestoreMarker) => string
 ): Promise<string> {
   const inputs = result.evaluationInputs ?? [];
   const inputsHash =
     inputs.length === 0
       ? ''
       : await hashWithWorkspaceContext(workspaceRoot, inputs);
-  const restored = (result.restoreMarkers ?? [])
-    .map((marker) => (isRestored(marker) ? '1' : '0'))
-    .join('');
+  const restored = (result.restoreMarkers ?? []).map(restoreState).join(',');
   return restored ? `${inputsHash}|restored:${restored}` : inputsHash;
 }
 
-const restoredWhenEvaluated = (marker: RestoreMarker) => marker.restored;
-const restoredNow = (marker: RestoreMarker) => existsSync(marker.path);
+const restoredWhenEvaluated = (marker: RestoreMarker) =>
+  marker.restored ? `${marker.modified}` : 'unrestored';
+// BigInt stats floor to the millisecond as the analyzer does; `mtimeMs` as a double can round up.
+const restoredNow = (marker: RestoreMarker) => {
+  const stats = statSync(marker.path, { bigint: true, throwIfNoEntry: false });
+  return stats ? `${stats.mtimeMs}` : 'unrestored';
+};
 
 async function isStillValid(
   entry: { result: AnalysisSuccessResult; inputsHash: string } | undefined
