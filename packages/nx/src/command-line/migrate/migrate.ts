@@ -59,6 +59,7 @@ import {
   packageRegistryPack,
   packageRegistryView,
   parseRegistryViewJson,
+  TEMP_INSTALL_YARN_ENV,
 } from '../../utils/package-manager';
 import { MinReleaseAgeViolationError } from '../../utils/min-release-age/errors';
 import {
@@ -2350,8 +2351,7 @@ async function getPackageMigrationsUsingInstallImpl(
         env: {
           ...process.env,
           npm_config_legacy_peer_deps: 'true',
-          // Yarn Berry has no flag to skip lifecycle scripts.
-          YARN_ENABLE_SCRIPTS: 'false',
+          ...TEMP_INSTALL_YARN_ENV,
         },
       });
     } catch (e) {
@@ -4388,7 +4388,12 @@ export async function nxCliPath(nxWorkspaceRoot?: string) {
       cwd: tmpDir,
       stdio,
       windowsHide: true,
-      env: { ...process.env, YARN_ENABLE_SCRIPTS: 'false' },
+      env: {
+        ...process.env,
+        YARN_ENABLE_SCRIPTS: 'false',
+        // Berry refuses to create the missing lockfile on CI.
+        YARN_ENABLE_IMMUTABLE_INSTALLS: 'false',
+      },
     });
 
     // Set NODE_PATH so that these modules can be used for module resolution

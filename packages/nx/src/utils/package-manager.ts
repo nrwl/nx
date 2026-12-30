@@ -6,6 +6,7 @@ import {
   type ExecSyncOptionsWithStringEncoding,
 } from 'child_process';
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -607,34 +608,82 @@ export function findFileInPackageJsonDirectory(
   return existsSync(path) ? path : null;
 }
 
+// Berry rejects settings it does not know, so a setting defined by a workspace
+// plugin fails the install once that plugin is left behind.
+const YARN_RC_YML_SETTINGS_TO_COPY = new Set([
+  'cacheFolder',
+  'caFilePath',
+  'enableGlobalCache',
+  'enableMirror',
+  'enableNetwork',
+  'enableOfflineMode',
+  'enableProgressBars',
+  'enableStrictSsl',
+  'enableTelemetry',
+  'globalFolder',
+  'httpProxy',
+  'httpRetry',
+  'httpsCaFilePath',
+  'httpsCertFilePath',
+  'httpsKeyFilePath',
+  'httpsProxy',
+  'httpTimeout',
+  'networkConcurrency',
+  'networkSettings',
+  'nodeLinker',
+  'npmAlwaysAuth',
+  'npmAuthIdent',
+  'npmAuthToken',
+  'npmMinimalAgeGate',
+  'npmPreapprovedPackages',
+  'npmRegistries',
+  'npmRegistryServer',
+  'npmScopes',
+  'unsafeHttpWhitelist',
+]);
+
+const YARN_RC_YML_CERTIFICATE_PATHS = [
+  'caFilePath',
+  'httpsCaFilePath',
+  'httpsCertFilePath',
+  'httpsKeyFilePath',
+];
+
 /**
- * We copy yarnrc.yml to the temporary directory to ensure things like the specified
- * package registry are still used. However, there are a few relative paths that can
- * cause issues, so we modify them to fit the new directory.
+ * We copy .yarnrc.yml to the temporary directory to ensure things like the specified
+ * package registry are still used. Only the settings an install needs are kept, and
+ * relative certificate paths are resolved from the original directory.
  *
  * Exported for testing - not meant to be used outside of this file.
  *
- * @param contents The string contents of the yarnrc.yml file
- * @returns Updated string contents of the yarnrc.yml file
+ * @param contents The string contents of the .yarnrc.yml file
+ * @param sourceDirectory The directory that contains the original file
+ * @returns Updated string contents of the .yarnrc.yml file
  */
-export function modifyYarnRcYmlToFitNewDirectory(contents: string): string {
+export function modifyYarnRcYmlToFitNewDirectory(
+  contents: string,
+  sourceDirectory: string
+): string {
   const { parseSyml, stringifySyml } = require('./yarn-syml');
-  const parsed: {
-    yarnPath?: string;
-    plugins?: (string | { path: string; spec: string })[];
-  } = parseSyml(contents);
+  const settings: Record<string, any> = Object.fromEntries(
+    Object.entries(parseSyml(contents)).filter(([name]) =>
+      YARN_RC_YML_SETTINGS_TO_COPY.has(name)
+    )
+  );
 
-  if (parsed.yarnPath) {
-    // yarnPath is relative to the workspace root, so we need to make it relative
-    // to the new directory s.t. it still points to the same yarn binary.
-    delete parsed.yarnPath;
+  for (const scope of [
+    settings,
+    ...Object.values<any>(settings.networkSettings ?? {}),
+  ]) {
+    for (const name of YARN_RC_YML_CERTIFICATE_PATHS) {
+      const path = scope?.[name];
+      // Yarn expands `${VAR}` itself, and the result may be absolute.
+      if (typeof path === 'string' && !path.startsWith('${')) {
+        scope[name] = resolve(sourceDirectory, path);
+      }
+    }
   }
-  if (parsed.plugins) {
-    // Plugins specified by a string are relative paths from workspace root.
-    // ex: https://yarnpkg.com/advanced/plugin-tutorial#writing-our-first-plugin
-    delete parsed.plugins;
-  }
-  return stringifySyml(parsed);
+  return stringifySyml(settings);
 }
 
 /**
@@ -727,7 +776,8 @@ export function copyPackageManagerConfigurationFiles(
         }
         case '.yarnrc.yml': {
           const updated = modifyYarnRcYmlToFitNewDirectory(
-            readFileIfExisting(f)
+            readFileIfExisting(f),
+            dirname(f)
           );
           writeFileSync(destinationPath, updated);
           break;
@@ -971,6 +1021,29 @@ class PrivateInstallRootError extends Error {
   }
 }
 
+/** Yarn settings for temp installs. Other package managers ignore these. */
+export const TEMP_INSTALL_YARN_ENV = {
+  YARN_ENABLE_SCRIPTS: 'false',
+  // Callers read the installed package out of node_modules.
+  YARN_NODE_LINKER: 'node-modules',
+  // Without Corepack, classic refuses to run beside a Berry `packageManager`.
+  SKIP_YARN_COREPACK_CHECK: 'true',
+};
+
+/**
+ * The root's `packageManager` field, if it names the package manager in use.
+ */
+function readMatchingPackageManagerField(root: string): string | undefined {
+  const packageJsonPath = join(root, 'package.json');
+  if (!existsSync(packageJsonPath)) {
+    return undefined;
+  }
+  const { packageManager } = readJsonFile<PackageJson>(packageJsonPath);
+  return packageManager?.startsWith(`${detectPackageManager()}@`)
+    ? packageManager
+    : undefined;
+}
+
 /**
  * Creates a temporary directory where you can run package manager commands safely.
  *
@@ -978,18 +1051,34 @@ class PrivateInstallRootError extends Error {
  * this function looks up for the nearest `.npmrc` (if exists) and copies it over to the
  * temp directory.
  *
- * @param skipCopy - If true, skips copying package manager configuration files to the temporary directory.
+ * @param skipCopy - If true, skips copying package manager configuration files and the `packageManager` field to the temporary directory.
  *                   This is useful when creating a workspace from scratch (e.g., in create-nx-workspace)
  *                   where no existing configuration files are available to copy.
  */
 export function createTempNpmDirectory(skipCopy = false) {
   const dir = createTempInstallDirectory();
 
+  const configRoot = skipCopy ? undefined : getPackageManagerConfigRoot();
+  // Corepack picks the version from the nearest package.json, so without the
+  // field it runs its own default instead of the workspace's version.
+  const packageManager =
+    configRoot && readMatchingPackageManagerField(configRoot);
+
   // A package.json is needed for pnpm pack and for .npmrc to resolve
-  writeJsonFile(`${dir}/package.json`, {});
-  if (!skipCopy) {
-    copyPackageManagerConfigurationFiles(getPackageManagerConfigRoot(), dir);
+  writeJsonFile(
+    `${dir}/package.json`,
+    packageManager ? { packageManager } : {}
+  );
+  if (packageManager?.startsWith('yarn@')) {
+    // Berry otherwise takes a package.json in a parent directory as the project.
+    writeFileSync(join(dir, 'yarn.lock'), '');
   }
+  if (configRoot) {
+    copyPackageManagerConfigurationFiles(configRoot, dir);
+  }
+  // Classic ignores YARN_ENABLE_SCRIPTS, and it can still run here when the
+  // workspace is on Berry. Berry does not read this file.
+  appendFileSync(join(dir, '.yarnrc'), '\nignore-scripts true\n');
 
   const cleanup = async () => {
     try {
@@ -1124,8 +1213,7 @@ export async function resolvePackageVersionUsingInstallation(
     await execAsync(addCommand, {
       cwd: dir,
       windowsHide: true,
-      // Yarn Berry has no flag to skip lifecycle scripts.
-      env: { ...process.env, YARN_ENABLE_SCRIPTS: 'false' },
+      env: { ...process.env, ...TEMP_INSTALL_YARN_ENV },
     });
 
     const { readModulePackageJson } =

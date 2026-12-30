@@ -441,6 +441,21 @@ describe('runMigration() version-skew-guard wiring (temp-CLI install)', () => {
     return tmpDir;
   }
 
+  it('lets yarn create a lockfile for the temp CLI on CI', async () => {
+    const tmpDir = stubTempCliInstall({ nx: './bin/nx.js' });
+
+    await runMigration();
+
+    const installs = mockExecSync.mock.calls.filter(
+      ([, options]) => options?.cwd === tmpDir && options.env
+    );
+    expect(installs).toHaveLength(1);
+    expect(installs[0][1].env).toMatchObject({
+      YARN_ENABLE_SCRIPTS: 'false',
+      YARN_ENABLE_IMMUTABLE_INSTALLS: 'false',
+    });
+  });
+
   it('runs the router with the raw argv before installing the temp CLI', async () => {
     // The first step of the temp-CLI install (nxCliPath), so rejecting it
     // aborts before any real install runs.

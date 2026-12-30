@@ -26,6 +26,7 @@ import {
   getPackageManagerVersion,
   PackageManager,
   PackageManagerCommands,
+  TEMP_INSTALL_YARN_ENV,
 } from './package-manager';
 import { workspaceRoot } from './workspace-root';
 
@@ -539,10 +540,8 @@ function preparePackageInstallation(
     bun: '--omit=peer',
     pnpm: '--config.auto-install-peers=false',
   };
-  // Yarn Berry requires an environment variable (not a CLI flag) to disable lifecycle scripts.
-  // Apply this defensively for all package managers when pulling nx@latest to tmp.
   const installEnv: NodeJS.ProcessEnv = {
-    YARN_ENABLE_SCRIPTS: 'false',
+    ...TEMP_INSTALL_YARN_ENV,
     ...(packageManager === 'pnpm'
       ? { PNPM_CONFIG_AUTO_INSTALL_PEERS: 'false' }
       : {}),
