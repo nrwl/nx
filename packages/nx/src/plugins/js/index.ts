@@ -31,8 +31,11 @@ import {
   type LockFileContents,
 } from './lock-file/lock-file-snapshot';
 import { foldLocalPathHashes } from './lock-file/utils/local-path-hashes';
+import { narrowDependencies } from './project-graph/narrow-dependencies';
 import { getExternalNodes } from './lock-file/project-graph-pruning';
 import { buildExplicitDependencies } from './project-graph/build-dependencies/build-dependencies';
+import { getJsPluginDependencyNarrowingOptions } from './project-graph/narrowing-options';
+import type { RawDependency } from './project-graph/types';
 import { jsPluginConfig } from './utils/config';
 
 export const name = 'nx/js/dependencies-and-lockfile';
@@ -127,6 +130,9 @@ export const createDependencies: CreateDependencies = async (
   ctx: CreateDependenciesContext
 ) => {
   const pluginConfig = jsPluginConfig(ctx.nxJsonConfiguration);
+  const dependencyNarrowingOptions = getJsPluginDependencyNarrowingOptions(
+    ctx.nxJsonConfiguration
+  );
 
   let lockfileDependencies: RawProjectGraphDependency[] = [];
   // lockfile may not exist yet
@@ -177,7 +183,16 @@ export const createDependencies: CreateDependencies = async (
     'build typescript dependencies - start',
     'build typescript dependencies - end'
   );
-  return lockfileDependencies.concat(explicitProjectDependencies);
+
+  const narrowedProjectDependencies = dependencyNarrowingOptions
+    ? await narrowDependencies(
+        explicitProjectDependencies,
+        ctx,
+        dependencyNarrowingOptions
+      )
+    : explicitProjectDependencies;
+
+  return lockfileDependencies.concat(narrowedProjectDependencies);
 };
 
 // Serialize keyMap to JSON-friendly format
