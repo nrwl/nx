@@ -1,0 +1,33 @@
+{
+  "name": "nx_cli",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "targets": {
+    "build-native": {
+      "inputs": [
+        "...",
+        "{workspaceRoot}/packages/nx/**/*.rs",
+        "{workspaceRoot}/packages/nx/**/Cargo.toml",
+        "{workspaceRoot}/packages/nx/src/executors/run-commands/schema.json",
+        "{workspaceRoot}/scripts/build-native-cli.ts"
+      ],
+      "outputs": [
+        "{workspaceRoot}/packages/nx/src/native/nx",
+        "{workspaceRoot}/packages/nx/src/native/nx.exe"
+      ],
+      "command": "tsx scripts/build-native-cli.ts",
+      "configurations": {
+        "local": {
+          "args": ["--debug"]
+        }
+      }
+    },
+    "test-native": {
+      "inputs": [
+        "...",
+        "{workspaceRoot}/packages/nx/**/*.rs",
+        "{workspaceRoot}/packages/nx/**/Cargo.toml",
+        "{workspaceRoot}/packages/nx/src/executors/run-commands/schema.json"
+      ]
+    }
+  }
+}

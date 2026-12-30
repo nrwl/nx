@@ -53,8 +53,8 @@ const VALID_AUTHORS_FOR_LATEST = [
       }
     );
 
-    // The binary is built for the host only and ships in no package until
-    // it has a platform package of its own.
+    // This binary is built for the host only. The artifacts step puts each
+    // platform's binary in its native package.
     execSync(
       'rm -f ./packages/nx/dist/src/native/nx ./packages/nx/dist/src/native/nx.exe',
       {

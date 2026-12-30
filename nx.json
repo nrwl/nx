@@ -311,10 +311,7 @@
     "./tools/workspace-plugin/src/plugins/examples-plugin.ts",
     {
       "plugin": "@monodon/rust",
-      "exclude": [
-        "packages/nx/src/native/Cargo.toml",
-        "packages/nx/cli/Cargo.toml"
-      ]
+      "exclude": ["packages/nx/src/native/Cargo.toml"]
     },
     {
       "plugin": "@nx/vite/plugin",
@@ -602,6 +599,7 @@
             "NX_CONSOLE",
             "NX_DEBUG_TELEMETRY",
             "NX_NATIVE_EXPERIMENT",
+            "NX_NODE_BIN",
             "NX_TUI_INLINE_MODE",
             "NX_TUI_SKIP_CAPABILITY_CHECK",
             "NX_SKIP_CHECK_REMOTE",

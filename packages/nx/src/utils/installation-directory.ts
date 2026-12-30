@@ -1,3 +1,4 @@
+// `packages/nx/cli/src/local_nx.rs` follows the same rules.
 import { createRequire } from 'module';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'path';
 import { isTrustedNxInstall, workspaceRoot } from './workspace-root';

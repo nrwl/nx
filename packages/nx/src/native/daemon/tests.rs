@@ -455,6 +455,7 @@ async fn a_framing_failure_fails_the_request_and_the_next_one_redials() {
 fn launcher(fake: &Fake, script: &str) -> DaemonLauncher {
     DaemonLauncher {
         program: "/bin/sh".into(),
+        copy_to: None,
         args: vec!["-c".into(), script.into()],
         cwd: fake.root.clone(),
         log_file: fake.daemon_dir.join("daemon.log"),

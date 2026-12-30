@@ -480,6 +480,8 @@ jobs:
           name: bindings-${{ matrix.settings.target }}
           path: |
             packages/nx/src/native/*.node
+            packages/nx/src/native/nx
+            packages/nx/src/native/nx.exe
             packages/nx/src/native/*.wasm
             packages/nx/src/native/fstrace.darwin.dylib
             packages/nx/src/native/fstrace.linux.so
@@ -639,6 +641,7 @@ jobs:
           name: bindings-freebsd
           path: |
             packages/nx/src/native/*.node
+            packages/nx/src/native/nx
           if-no-files-found: error
 
   publish:

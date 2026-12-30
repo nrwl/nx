@@ -30,9 +30,17 @@ vi.mock('../../project-graph/prevent-recursion', () => ({
     }
   },
 }));
+const nxBinary = vi.hoisted(() => ({ path: undefined as string | undefined }));
+vi.mock('../../native/native-file-cache-location', async (original) => ({
+  ...(await original<object>()),
+  ensureSecureNativeFileCacheLocation: () => '/native-cache',
+}));
 vi.mock('../../native', async () => ({
   ...(await vi.importActual('../../native')),
   nativeExperimentEnabled: () => true,
+  get nxBinaryPath() {
+    return nxBinary.path;
+  },
   NativeDaemonClient: class {
     constructor(...args: unknown[]) {
       bindingArgs = args;
@@ -51,12 +59,50 @@ function nativeError({
 describe('NativeDaemonClient', () => {
   afterEach(() => {
     recursion.error = null;
+    nxBinary.path = undefined;
   });
 
   beforeEach(() => {
     for (const fn of Object.values(binding)) {
       fn.mockReset();
     }
+  });
+
+  it.each(['/platform-package/nx', undefined])(
+    'starts the Rust daemon only with an nx binary (%s)',
+    async (path) => {
+      nxBinary.path = path;
+      await new NativeDaemonClient().isServerAvailable();
+      const [options] = bindingArgs as [{ nativeDaemon?: { binary: string } }];
+      expect(options.nativeDaemon?.binary).toBe(path);
+    }
+  );
+
+  describe('the directory to copy the nx binary to', () => {
+    const { platform } = process;
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      ['win32', undefined, '/native-cache'],
+      ['win32', 'true', undefined],
+      ['linux', undefined, undefined],
+    ])(
+      'on %s with NX_SKIP_NATIVE_FILE_CACHE=%s',
+      async (on, skip, expected) => {
+        Object.defineProperty(process, 'platform', { value: on });
+        vi.stubEnv('NX_SKIP_NATIVE_FILE_CACHE', skip);
+        nxBinary.path = '/platform-package/nx';
+        await new NativeDaemonClient().isServerAvailable();
+        const [options] = bindingArgs as [
+          { nativeDaemon: { copyBinaryTo?: string } },
+        ];
+        expect(options.nativeDaemon.copyBinaryTo).toBe(expected);
+      }
+    );
   });
 
   it('prints the logs the daemon pushes through the console', async () => {

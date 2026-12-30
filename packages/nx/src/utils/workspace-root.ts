@@ -1,3 +1,4 @@
+// `src/native/utils/workspace_root.rs` follows the same rules.
 import * as path from 'path';
 import { fileExists } from './fileutils';
 import { isTrustedAncestorEntry } from './owned-private-dir';

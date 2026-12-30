@@ -209,6 +209,7 @@ fn relaunch(options: &ServerOptions) {
     };
     let launcher = crate::daemon::launcher::DaemonLauncher {
         program: PathBuf::from(program),
+        copy_to: None,
         args: args.to_vec(),
         cwd: PathBuf::from(&options.args.workspace_root),
         log_file: options.daemon_dir.join("daemon.log"),

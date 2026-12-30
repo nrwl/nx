@@ -16,9 +16,13 @@
   "main": "nx.darwin-x64.node",
   "files": [
     "nx.darwin-x64.node",
-    "fstrace.darwin.dylib"
+    "fstrace.darwin.dylib",
+    "nx"
   ],
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "executableFiles": [
+      "./nx"
+    ]
   }
 }

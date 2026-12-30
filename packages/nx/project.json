@@ -3,7 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/nx",
   "projectType": "library",
-  "implicitDependencies": ["graph-client"],
+  "implicitDependencies": ["graph-client", "nx_cli"],
   "release": {
     "version": {
       "generator": "@nx/js:release-version"
@@ -114,7 +114,7 @@
     },
     "artifacts": {
       "dependsOn": ["copy-native-package-directories"],
-      "command": "cp packages/nx/src/native/nx.wasm32-wasi.wasm artifacts/ && pnpm napi artifacts --package-json-path packages/nx/package.json -d ./artifacts --npm-dir dist/packages --build-output-dir packages/nx/src/native && node scripts/copy-native-extras.mjs ./artifacts dist/packages"
+      "command": "cp packages/nx/src/native/nx.wasm32-wasi.wasm artifacts/ && pnpm napi artifacts --package-json-path packages/nx/package.json -d ./artifacts --npm-dir dist/packages --build-output-dir packages/nx/src/native && tsx scripts/copy-native-extras.ts ./artifacts dist/packages"
     },
     "echo": {
       "command": "echo hi"
@@ -139,22 +139,8 @@
         "mode": "off"
       }
     },
-    "build-native-cli": {
-      "cache": true,
-      "inputs": ["native", "{workspaceRoot}/scripts/build-native-cli.js"],
-      "outputs": [
-        "{projectRoot}/src/native/nx",
-        "{projectRoot}/src/native/nx.exe"
-      ],
-      "command": "node scripts/build-native-cli.js",
-      "configurations": {
-        "local": {
-          "args": ["--debug"]
-        }
-      }
-    },
     "copy-assets": {
-      "dependsOn": ["build-native", "build-native-cli", "^build-client"]
+      "dependsOn": ["build-native", "^build-native", "^build-client"]
     },
     "build": {
       "dependsOn": ["build-base"],
@@ -187,7 +173,7 @@
     },
     "test-native": {
       "options": {
-        "package": ["nx", "nx_core", "nx_cli"]
+        "package": ["nx", "nx_core"]
       }
     },
     "format-native": {
