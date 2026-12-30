@@ -58,8 +58,8 @@ vi.mock('../../utils/analytics-prompt', () => ({
 
 vi.mock('../../utils/output', () => ({ output: { log: vi.fn() } }));
 
-vi.mock('../../native', async () => ({
-  ...(await vi.importActual('../../native')),
+vi.mock('../../native-bindings', async () => ({
+  ...(await vi.importActual('../../native-bindings')),
   isAiAgent: () => false,
 }));
 

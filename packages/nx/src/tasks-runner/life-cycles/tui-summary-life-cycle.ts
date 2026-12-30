@@ -1,5 +1,5 @@
 import { EOL } from 'node:os';
-import { TaskStatus as NativeTaskStatus } from '../../native';
+import { TaskStatus as NativeTaskStatus } from '../../native-bindings';
 import { Task, TaskGraph } from '../../config/task-graph';
 import { output } from '../../utils/output';
 import type { LifeCycle } from '../life-cycle';

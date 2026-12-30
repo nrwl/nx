@@ -19,7 +19,10 @@ import {
   writeJsonFile,
 } from '../utils/fileutils';
 import { logger } from '../utils/logger';
-import { writeNativeFileMapCache, writeNativeGraphCache } from '../native';
+import {
+  writeNativeFileMapCache,
+  writeNativeGraphCache,
+} from '../native-bindings';
 import type { NativeGraphOutput } from './build-project-graph-native';
 import { createSerializableError } from '../utils/serializable-error';
 import { nxVersion } from '../utils/versions';

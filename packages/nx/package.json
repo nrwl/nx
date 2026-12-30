@@ -176,13 +176,13 @@
   "publishConfig": {
     "access": "public",
     "executableFiles": [
-      "./dist/src/native/nx"
+      "./dist/src/native-bindings/nx"
     ]
   },
   "napi": {
     "binaryName": "nx",
     "packageName": "@nx/nx",
-    "dtsHeaderFile": "packages/nx/src/native/dts-header.d.ts",
+    "dtsHeaderFile": "packages/nx/src/native-bindings/dts-header.d.ts",
     "wasm": {
       "initialMemory": 1024,
       "maximumMemory": 32768
@@ -219,7 +219,7 @@
         "dist/plugins/*.d.ts"
       ],
       "src/native": [
-        "dist/src/native/index.d.ts"
+        "dist/src/native-bindings/index.d.ts"
       ],
       "src/analytics": [
         "dist/src/analytics/index.d.ts"
@@ -240,10 +240,10 @@
         "dist/src/project-graph/plugins/isolation/index.d.ts"
       ],
       "src/native/index": [
-        "dist/src/native/index.d.ts"
+        "dist/src/native-bindings/index.d.ts"
       ],
       "src/native/index.js": [
-        "dist/src/native/index.d.ts"
+        "dist/src/native-bindings/index.d.ts"
       ],
       "src/plugins/js": [
         "dist/src/plugins/js/index.d.ts"
@@ -256,6 +256,12 @@
       ],
       "src/utils/catalog": [
         "dist/src/utils/catalog/index.d.ts"
+      ],
+      "src/native/*.js": [
+        "dist/src/native-bindings/*.d.ts"
+      ],
+      "src/native/*": [
+        "dist/src/native-bindings/*.d.ts"
       ],
       "src/internal-testing-utils/*": [
         "src/internal-testing-utils/*.ts"
@@ -356,23 +362,24 @@
       "default": "./dist/src/command-line/release/index.js"
     },
     "./src/native": {
-      "@nx/nx-source": "./src/native/index.js",
-      "types": "./dist/src/native/index.d.ts",
-      "default": "./dist/src/native/index.js"
+      "@nx/nx-source": "./src/native-bindings/index.js",
+      "types": "./dist/src/native-bindings/index.d.ts",
+      "default": "./dist/src/native-bindings/index.js"
     },
     "./src/native/index": {
-      "@nx/nx-source": "./src/native/index.js",
-      "types": "./dist/src/native/index.d.ts",
-      "default": "./dist/src/native/index.js"
+      "@nx/nx-source": "./src/native-bindings/index.js",
+      "types": "./dist/src/native-bindings/index.d.ts",
+      "default": "./dist/src/native-bindings/index.js"
     },
     "./src/native/index.js": {
-      "@nx/nx-source": "./src/native/index.js",
-      "types": "./dist/src/native/index.d.ts",
-      "default": "./dist/src/native/index.js"
+      "@nx/nx-source": "./src/native-bindings/index.js",
+      "types": "./dist/src/native-bindings/index.d.ts",
+      "default": "./dist/src/native-bindings/index.js"
     },
     "./src/native/*.js": {
-      "@nx/nx-source": "./src/native/*.js",
-      "default": "./dist/src/native/*.js"
+      "@nx/nx-source": "./src/native-bindings/*.js",
+      "types": "./dist/src/native-bindings/*.d.ts",
+      "default": "./dist/src/native-bindings/*.js"
     },
     "./src/plugins/js": {
       "@nx/nx-source": "./src/plugins/js/index.ts",
@@ -421,12 +428,17 @@
       "default": "./dist/src/*/schema.json"
     },
     "./src/native/*.cjs": {
-      "@nx/nx-source": "./src/native/*.cjs",
-      "default": "./dist/src/native/*.cjs"
+      "@nx/nx-source": "./src/native-bindings/*.cjs",
+      "default": "./dist/src/native-bindings/*.cjs"
     },
     "./src/native/*.mjs": {
-      "@nx/nx-source": "./src/native/*.mjs",
-      "default": "./dist/src/native/*.mjs"
+      "@nx/nx-source": "./src/native-bindings/*.mjs",
+      "default": "./dist/src/native-bindings/*.mjs"
+    },
+    "./src/native/*": {
+      "@nx/nx-source": "./src/native-bindings/*.ts",
+      "types": "./dist/src/native-bindings/*.d.ts",
+      "default": "./dist/src/native-bindings/*.js"
     },
     "./src/internal-testing-utils/*": {
       "types": "./src/internal-testing-utils/*.ts",

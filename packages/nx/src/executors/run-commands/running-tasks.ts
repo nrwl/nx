@@ -4,7 +4,11 @@ import type { Readable } from 'stream';
 import { env as appendLocalEnv } from 'npm-run-path';
 import { isAbsolute, join } from 'path';
 import { ExecutorContext } from '../../config/misc-interfaces';
-import { IS_WASM, LogMatcher, registerTaskProcessStart } from '../../native';
+import {
+  IS_WASM,
+  LogMatcher,
+  registerTaskProcessStart,
+} from '../../native-bindings';
 import {
   createPseudoTerminal,
   PseudoTerminal,

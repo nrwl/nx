@@ -52,7 +52,8 @@ describe('spawnWithoutTerminal', () => {
   it.skipIf(process.platform === 'win32')(
     'forwards signals to the Windows tree killer until the shell exits, when its pid can be reused',
     async () => {
-      const native = require('../native') as typeof import('../native');
+      const native =
+        require('../native-bindings') as typeof import('../native-bindings');
       const killProcessTree = vi
         .spyOn(native, 'killProcessTree')
         .mockImplementation(() => {});

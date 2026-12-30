@@ -13,7 +13,7 @@ import {
   resolveNxConsoleSocketPath,
   resolvePluginSocketPath,
   type SocketDirDetails,
-} from '../native';
+} from '../native-bindings';
 import { logger } from '../utils/logger';
 import { isSandbox } from '../utils/is-sandbox';
 import { workspaceRoot } from '../utils/workspace-root';
@@ -24,8 +24,8 @@ import { NX_HOME_TMP_DIR, NX_TMP_DIR } from '../utils/nx-tmp-dir';
 // sentence a resolution produces, which of them fire once per process, and what
 // the length error `assertWithinBudget` composes. So the resolvers are stubbed
 // and the tests stage their return value.
-vi.mock('../native', async () => ({
-  ...(await vi.importActual('../native')),
+vi.mock('../native-bindings', async () => ({
+  ...(await vi.importActual('../native-bindings')),
   resolveDaemonSocketPath: vi.fn(),
   resolveForkedProcessSocketPath: vi.fn(),
   resolvePluginSocketPath: vi.fn(),

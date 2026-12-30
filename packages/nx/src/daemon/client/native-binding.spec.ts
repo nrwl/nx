@@ -9,13 +9,13 @@ import {
   TaskHasher,
   testOnlyTransferFileMap,
   transferProjectGraph,
-} from '../../native';
+} from '../../native-bindings';
 import {
   adoptDaemonProjectGraph,
   prepareProjectGraphForRust,
   toRustProjectGraph,
   transformProjectGraphForRust,
-} from '../../native/transform-objects';
+} from '../../native-bindings/transform-objects';
 import { ProjectGraphBuilder } from '../../project-graph/project-graph-builder';
 import { createTaskGraph } from '../../tasks-runner/create-task-graph';
 import {

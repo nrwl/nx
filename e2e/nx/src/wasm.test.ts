@@ -245,7 +245,7 @@ setInterval(() => {}, 1000);`
 function installWasmBinding() {
   const nativeDir = join(
     realpathSync(tmpProjPath('node_modules/nx')),
-    'dist/src/native'
+    'dist/src/native-bindings'
   );
   // The loader prefers a debug binding, and files may be hard-linked into the
   // package manager's store, so unlink before copying.

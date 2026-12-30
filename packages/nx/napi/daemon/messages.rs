@@ -1,4 +1,4 @@
-//! The daemon protocol as `native/index.d.ts` declares it; the TS helpers
+//! The daemon protocol as `native-bindings/index.d.ts` declares it; the TS helpers
 //! over it are in `daemon/message-types/messages.ts`. Most types only render
 //! TS; the few that cross the binding as values convert to or from their
 //! `nx_core` counterparts.

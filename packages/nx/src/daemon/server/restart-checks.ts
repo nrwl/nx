@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'net';
 import { relative } from 'path';
-import type { ChangeBatch, FileData, WatchEvent } from '../../native';
+import type { ChangeBatch, FileData, WatchEvent } from '../../native-bindings';
 import { normalizePath } from '../../utils/path';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { getDaemonProcessIdSync, serverProcessJsonPath } from '../cache';

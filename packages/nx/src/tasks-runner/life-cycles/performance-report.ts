@@ -1,5 +1,5 @@
-import type { Link, PerformanceSummaryPayload } from '../../native';
-import { formatDuration } from '../../native';
+import type { Link, PerformanceSummaryPayload } from '../../native-bindings';
+import { formatDuration } from '../../native-bindings';
 import type { NxJsonConfiguration } from '../../config/nx-json';
 import { supportsHyperlinks, terminalLink } from '../../utils/terminal-link';
 import { isNxCloudDisabled, isNxCloudUsed } from '../../utils/nx-cloud-utils';

@@ -2,8 +2,8 @@ import { withEnvironmentVariables } from '../internal-testing-utils/with-environ
 import { shouldUseTui } from './is-tui-enabled';
 import { logger } from '../utils/logger';
 
-vi.mock('../native', async () => ({
-  ...(await vi.importActual('../native')),
+vi.mock('../native-bindings', async () => ({
+  ...(await vi.importActual('../native-bindings')),
   isAiAgent: vi.fn(() => false),
   IS_WASM: false,
 }));

@@ -2,7 +2,7 @@ import { inspect } from 'node:util';
 import * as pc from 'picocolors';
 import { selectPrompt } from '../../../../utils/prompt-helpers';
 import { execFileSync, execSync } from 'node:child_process';
-import { openUrl } from '../../../../native';
+import { openUrl } from '../../../../native-bindings';
 import { existsSync, promises as fsp } from 'node:fs';
 import { homedir } from 'node:os';
 import { orange, output } from '../../../../utils/output';

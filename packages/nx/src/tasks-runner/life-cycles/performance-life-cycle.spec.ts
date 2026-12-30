@@ -22,7 +22,7 @@ import {
   preDispatchHashTime,
   TimedTask,
 } from './performance-analysis';
-import { formatDuration, TaskReadiness } from '../../native';
+import { formatDuration, TaskReadiness } from '../../native-bindings';
 import {
   buildExitSummaryPayload,
   buildRecommendations,

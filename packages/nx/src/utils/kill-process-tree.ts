@@ -2,7 +2,7 @@ import {
   IS_WASM,
   killProcessTree as nativeKillProcessTree,
   killProcessTreeGraceful as nativeKillProcessTreeGraceful,
-} from '../native';
+} from '../native-bindings';
 
 // WASI can neither list nor signal processes, so the WASM binding has no
 // process killer. Node can signal the root, but cannot find its descendants.

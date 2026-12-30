@@ -21,7 +21,7 @@ const mockGetStored = vi.fn((commit: string, fetchedAt: number) => ({
   resolution: { fetchedAt },
 }));
 // Lazy so the hoisted mock factory does not touch the const before it exists.
-vi.mock('../../native', () => ({
+vi.mock('../../native-bindings', () => ({
   UltracacheConfigurationStore: vi.fn(function () {
     return {
       getVersion: (commit: string, fetchedAt: number) =>

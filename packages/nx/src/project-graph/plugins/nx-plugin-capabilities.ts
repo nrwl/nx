@@ -2,7 +2,7 @@ import {
   type CachedPluginCapabilities,
   NxPluginCapabilities as NxPluginCapabilitiesStore,
   IS_WASM,
-} from '../../native';
+} from '../../native-bindings';
 import { getLocalDbConnection } from '../../utils/db-connection';
 
 export type NxPluginCapabilities = CachedPluginCapabilities;

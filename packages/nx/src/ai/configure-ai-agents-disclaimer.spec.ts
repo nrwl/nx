@@ -5,12 +5,12 @@ vi.mock('./detect-ai-agent', () => ({
   detectAiAgent: vi.fn(() => null),
 }));
 
-vi.mock('../native', () => ({
+vi.mock('../native-bindings', () => ({
   isAiAgent: vi.fn(() => false),
 }));
 
 import { detectAiAgent } from './detect-ai-agent';
-import { isAiAgent } from '../native';
+import { isAiAgent } from '../native-bindings';
 
 describe('shouldPrintConfigureAiAgentsDisclaimer', () => {
   const outdated = [{ name: 'claude' as const, displayName: 'Claude Code' }];

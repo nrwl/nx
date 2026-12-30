@@ -1,4 +1,7 @@
-import type { UltracacheDiagnostic, UltracacheReport } from '../native';
+import type {
+  UltracacheDiagnostic,
+  UltracacheReport,
+} from '../native-bindings';
 
 export interface UltracacheSummary {
   /** The heading, e.g. "Ultracache: 12 tasks hashed from their configuration, 3 fell back". */

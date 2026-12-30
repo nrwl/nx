@@ -1,4 +1,4 @@
-const { FileLock } = require('../../native-bindings.js');
+const { FileLock } = require('../../native-bindings/native-bindings.js');
 const tmp = require('os').tmpdir();
 
 (async () => {

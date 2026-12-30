@@ -2,7 +2,7 @@ import { readNxJson } from '../config/nx-json';
 import { isAnalyticsEnabled } from '../utils/analytics-enabled';
 import { workspaceRoot } from '../utils/workspace-root';
 import { nxVersion } from '../utils/versions';
-import { IS_WASM } from '../native';
+import { IS_WASM } from '../native-bindings';
 import type {
   initializeTelemetry as InitializeTelemetryType,
   initializeTelemetryWithSessionId as InitializeTelemetryWithSessionIdType,
@@ -11,7 +11,7 @@ import type {
   trackPageView as TrackPageViewType,
   getEventDimensions as GetEventDimensionsType,
   EventDimensions,
-} from '../native';
+} from '../native-bindings';
 import parse = require('semver/functions/parse');
 import * as os from 'os';
 import { createHash } from 'crypto';
@@ -30,7 +30,7 @@ let trackPageViewNative: typeof TrackPageViewType;
 let getEventDimensions: typeof GetEventDimensionsType | undefined;
 
 if (!IS_WASM) {
-  const nativeModule = require('../native');
+  const nativeModule = require('../native-bindings');
   initializeTelemetry = nativeModule.initializeTelemetry;
   initializeTelemetryWithSessionId =
     nativeModule.initializeTelemetryWithSessionId;

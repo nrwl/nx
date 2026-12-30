@@ -41,7 +41,7 @@ describe('WorkspaceContext graph engine', () => {
         'apps/app/main.ts': 'main',
         'libs/lib/project.json': JSON.stringify({ name: 'lib' }),
       });
-    const { WorkspaceContext } = await import('../native');
+    const { WorkspaceContext } = await import('../native-bindings');
     const context = new WorkspaceContext(
       fs.tempDir,
       join(fs.tempDir, '.nx/workspace-data')
@@ -241,7 +241,7 @@ describe('WorkspaceContext graph engine', () => {
       'app',
       'lib',
     ]);
-    const { readWorkspaceFileMap } = await import('../native');
+    const { readWorkspaceFileMap } = await import('../native-bindings');
     const files = (build: typeof updated) =>
       readWorkspaceFileMap(
         build.fileReferences.projectFiles,
@@ -275,7 +275,7 @@ describe('WorkspaceContext graph engine', () => {
     const known = await context.projectGraph(forced.revision);
     expect(known.revision).toBe(forced.revision);
     expect(known.build).toBeUndefined();
-    const { readWorkspaceFileMap } = await import('../native');
+    const { readWorkspaceFileMap } = await import('../native-bindings');
     const { projectFiles, globalFiles } = changed.build!.fileReferences;
     expect(
       readWorkspaceFileMap(projectFiles, globalFiles).projectFileMap.app.map(
@@ -338,7 +338,7 @@ describe('WorkspaceContext graph engine', () => {
 
   it('rejects with the error reading its inputs threw', async () => {
     fs.createFilesSync({ 'nx.json': '{}' });
-    const { WorkspaceContext } = await import('../native');
+    const { WorkspaceContext } = await import('../native-bindings');
     const context = new WorkspaceContext(
       fs.tempDir,
       join(fs.tempDir, '.nx/workspace-data')
@@ -386,7 +386,7 @@ describe('WorkspaceContext graph engine', () => {
     });
     const build = await context.buildProjectGraph(null);
     const { serializeNativeGraph, writeNativeGraphCache } =
-      await import('../native');
+      await import('../native-bindings');
     const paths = {
       projectGraph: join(fs.tempDir, 'out/project-graph.json'),
       sourceMaps: join(fs.tempDir, 'out/source-maps.json'),
@@ -401,7 +401,7 @@ describe('WorkspaceContext graph engine', () => {
       errors: [],
       computedAt: 1234,
     });
-    const { readNativeSourceMaps } = await import('../native');
+    const { readNativeSourceMaps } = await import('../native-bindings');
     expect(read(paths.sourceMaps)).toEqual(readNativeSourceMaps(build.output));
     expect(read(paths.fileMap).fileMap.projectFileMap.app).toEqual([
       { file: 'apps/app/main.ts', hash: expect.any(String), deps: ['lib'] },
@@ -446,7 +446,8 @@ describe('WorkspaceContext graph engine', () => {
     }
 
     it("rejects with the plugin host's code and exit", async () => {
-      const { IsolatedPluginClientErrorCode } = await import('../native');
+      const { IsolatedPluginClientErrorCode } =
+        await import('../native-bindings');
 
       expect(await failedBuild(SOCKET_REFUSED_EXIT_CODE)).toMatchObject({
         code: IsolatedPluginClientErrorCode.PluginWorkerExitedBeforeConnect,

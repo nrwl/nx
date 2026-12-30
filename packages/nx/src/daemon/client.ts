@@ -1,4 +1,4 @@
-import { IS_WASM, nativeExperimentEnabled } from '../native';
+import { IS_WASM, nativeExperimentEnabled } from '../native-bindings';
 import { TsDaemonClient } from './client/ts-client';
 import type { DaemonClient } from './client/daemon-client';
 import { NativeDaemonClient } from './client/native-client';

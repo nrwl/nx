@@ -10,7 +10,7 @@ import {
 import { validateAndNormalizeProjectRootMap } from './project-configuration/target-normalization';
 
 import { performance } from 'perf_hooks';
-import { matchPluginFiles } from '../../native';
+import { matchPluginFiles } from '../../native-bindings';
 
 import type { DelayedSpinner } from '../../utils/delayed-spinner';
 import { formatPluginProgressText } from '../../utils/plugin-progress-text';

@@ -1,15 +1,15 @@
-import { TempFs } from '../../internal-testing-utils/temp-fs';
-import { ProjectGraphBuilder } from '../../project-graph/project-graph-builder';
-import { createTaskGraph } from '../../tasks-runner/create-task-graph';
-import { nativeTaskGraph } from '../../hasher/native-task-hasher-impl';
-import { toRustProjectGraph } from '../transform-objects';
+import { TempFs } from '../internal-testing-utils/temp-fs';
+import { ProjectGraphBuilder } from '../project-graph/project-graph-builder';
+import { createTaskGraph } from '../tasks-runner/create-task-graph';
+import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
+import { toRustProjectGraph } from '../native-bindings/transform-objects';
 import {
   HashPlanner,
   TaskHasher,
   hashArray,
   testOnlyTransferFileMap,
   transferProjectGraph,
-} from '../index';
+} from '../native-bindings/index';
 
 describe('task hash result conversion and assembly', () => {
   let tempFs: TempFs;

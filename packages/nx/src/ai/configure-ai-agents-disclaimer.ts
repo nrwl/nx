@@ -1,4 +1,4 @@
-import { isAiAgent } from '../native';
+import { isAiAgent } from '../native-bindings';
 import { detectAiAgent } from './detect-ai-agent';
 import type { AgentStatusInfo } from '../daemon/message-types/messages';
 

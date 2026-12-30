@@ -7,7 +7,7 @@ import {
   TaskDetails,
   hasTaskInputSubscribers,
   notifyTaskInputs,
-} from '../native';
+} from '../native-bindings';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 // TODO(v25): remove custom hasher support (NXC-5052).

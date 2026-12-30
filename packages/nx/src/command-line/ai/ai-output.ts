@@ -8,7 +8,7 @@
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { mkdtempSync, writeFileSync } from 'fs';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 
 // Base progress stages shared by all commands
 export type BaseProgressStage =

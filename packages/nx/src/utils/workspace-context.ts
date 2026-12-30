@@ -5,7 +5,7 @@ import type {
   TaskOutputs,
   WorkspaceContext,
   WorkspaceContextOptions,
-} from '../native';
+} from '../native-bindings';
 import { realpathSync } from 'fs';
 import { performance } from 'perf_hooks';
 import {
@@ -40,7 +40,7 @@ function createWorkspaceContext(
   options?: WorkspaceContextOptions
 ): WorkspaceContext {
   const { WorkspaceContext } =
-    require('../native') as typeof import('../native');
+    require('../native-bindings') as typeof import('../native-bindings');
   const workspaceDataDirectory =
     workspaceDataDirectoryForWorkspace(workspaceRoot);
   // Not the process-wide `cacheDir`, so a rebuilt context follows a moved cache.

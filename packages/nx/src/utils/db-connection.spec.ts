@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDbConnection, connectToNxDb } from '../native';
+import { closeDbConnection, connectToNxDb } from '../native-bindings';
 
 describe('where databases live', () => {
   let dir: string;

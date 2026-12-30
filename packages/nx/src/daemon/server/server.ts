@@ -10,7 +10,7 @@ import {
   hashFile,
   nativeExperimentEnabled,
   startDaemonLogRotation,
-} from '../../native';
+} from '../../native-bindings';
 import { fileSignature } from '../../utils/file-signature';
 import {
   consumeMessagesFromSocket,

@@ -8,7 +8,7 @@ import type {
   TaskOutputs,
   TaskRun,
   TaskTarget,
-} from '../../native';
+} from '../../native-bindings';
 import type { AffectedTasksRequest } from '../../project-graph/affected/affected-tasks';
 import type { NxPluginCapabilities } from '../../project-graph/plugins/nx-plugin-capabilities';
 import type { PreTasksExecutionContext } from '../../project-graph/plugins/public-api';

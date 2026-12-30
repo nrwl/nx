@@ -1,5 +1,5 @@
 import { readNxJson } from '../../config/nx-json';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 import { shouldUseTui } from '../../tasks-runner/is-tui-enabled';
 import { NxArgs } from '../../utils/command-line-utils';
 import type { Argv, ParserConfigurationOptions } from 'yargs';

@@ -16,7 +16,7 @@ import {
   closeDbConnection,
   connectToNxDb,
   UltracacheConfigurationStore,
-} from '../native';
+} from '../native-bindings';
 import { buildUltracacheOverrides } from './overrides';
 
 function node(name: string, root: string, targets: Record<string, any>) {

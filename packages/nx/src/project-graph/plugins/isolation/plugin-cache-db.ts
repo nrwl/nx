@@ -1,4 +1,4 @@
-import { PluginCache } from '../../../native';
+import { PluginCache } from '../../../native-bindings';
 import {
   getDbConnection,
   getLocalDbConnection,

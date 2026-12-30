@@ -23,7 +23,7 @@ import {
   RunningTasksService,
   TaskDetails,
   TaskReadiness,
-} from '../native';
+} from '../native-bindings';
 import { NxArgs } from '../utils/command-line-utils';
 import { getLocalDbConnection } from '../utils/db-connection';
 import {

@@ -7,7 +7,7 @@ import {
   TaskReadiness,
   TaskResult,
   TaskStatus as NativeTaskStatus,
-} from '../native';
+} from '../native-bindings';
 import { TaskStatus } from './tasks-runner';
 
 /**

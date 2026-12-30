@@ -2,13 +2,13 @@
 
 import { spawn } from 'child_process';
 import { accessSync, constants } from 'fs';
-import { assertSupportedPlatform } from '../src/native/assert-supported-platform';
+import { assertSupportedPlatform } from '../src/native-bindings/assert-supported-platform';
 import { output } from '../src/utils/output';
 
 /** Runs the native `nx` binary with the native experiments on. */
 async function main() {
   assertSupportedPlatform();
-  const { nxBinaryPath } = await import('../src/native/index.js');
+  const { nxBinaryPath } = await import('../src/native-bindings/index.js');
   if (!nxBinaryPath) {
     output.error({
       title: 'This installation of Nx has no native CLI',

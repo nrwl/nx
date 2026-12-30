@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'fs';
 import { join } from 'path';
-import { FileLock, IS_WASM } from '../native';
+import { FileLock, IS_WASM } from '../native-bindings';
 import {
   ensureOwnedPrivateDir,
   isOwnedRealDirectory,

@@ -242,8 +242,8 @@ export {
   matchPluginFiles,
   readShebangHeaders,
   unmatchedProjectPatterns,
-} from './native';
-export { transformProjectGraphForProjectMatching } from './native/transform-objects';
+} from './native-bindings';
+export { transformProjectGraphForProjectMatching } from './native-bindings/transform-objects';
 export { killChildOnHostExit } from './utils/kill-child-on-host-exit';
 export { killProcessTreeGraceful } from './utils/kill-process-tree';
 export { connectToNxCloud } from './nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud';

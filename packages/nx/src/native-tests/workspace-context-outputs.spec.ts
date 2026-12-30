@@ -1,6 +1,6 @@
-import { WorkspaceContext } from '../index';
-import { TempFs } from '../../internal-testing-utils/temp-fs';
-import { cacheDirectoryForWorkspace } from '../../utils/cache-directory';
+import { WorkspaceContext } from '../native-bindings/index';
+import { TempFs } from '../internal-testing-utils/temp-fs';
+import { cacheDirectoryForWorkspace } from '../utils/cache-directory';
 
 describe('WorkspaceContext outputs tracking', () => {
   let fs: TempFs;

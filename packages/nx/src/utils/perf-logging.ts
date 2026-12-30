@@ -35,7 +35,7 @@ let eldMonitor: IntervalHistogram | null = null;
 // Takes the spans out of the native store, which holds them until asked.
 function drainNativeSpans(): NativeSpan[] {
   try {
-    const native = require('../native') as {
+    const native = require('../native-bindings') as {
       getNativeTimings?: () => string | null;
     };
     const json = native.getNativeTimings?.();

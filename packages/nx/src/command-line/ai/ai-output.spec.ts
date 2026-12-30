@@ -12,12 +12,12 @@ import { dirname, join } from 'path';
 import { writeAiOutput, logProgress, writeErrorLog } from './ai-output';
 
 // Mock isAiAgent
-vi.mock('../../native', async (importOriginal) => ({
+vi.mock('../../native-bindings', async (importOriginal) => ({
   ...(await importOriginal<any>()),
   isAiAgent: vi.fn(),
 }));
 
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 const mockIsAiAgent = isAiAgent as MockedFunction<typeof isAiAgent>;
 
 describe('shared ai-output', () => {

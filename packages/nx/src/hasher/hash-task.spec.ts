@@ -13,8 +13,8 @@ vi.mock('../tasks-runner/task-env', () => ({
   getTaskSpecificEnv: () => ({}),
 }));
 const deferredByConfiguration = vi.hoisted(() => ({ ids: [] as string[] }));
-vi.mock('../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native')>()),
+vi.mock('../native-bindings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../native-bindings')>()),
   getUltracacheDeferredTaskIds: () => deferredByConfiguration.ids,
 }));
 

@@ -31,7 +31,7 @@ import {
 } from './isolation/isolated-plugin';
 import { sandboxSocketHint } from '../../daemon/sandbox-socket-hint';
 import { isSandbox } from '../../utils/is-sandbox';
-import { isAiAgent } from '../../native';
+import { isAiAgent } from '../../native-bindings';
 import { output } from '../../utils/output';
 import type { LoadedNxPlugin } from './loaded-nx-plugin';
 import type { CreateNodesHandoff } from './create-nodes-handoff';

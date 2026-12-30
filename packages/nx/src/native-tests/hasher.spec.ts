@@ -1,5 +1,5 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
-import { hashArray, hashFile } from '../index';
+import { hashArray, hashFile } from '../native-bindings/index';
 
 import { tmpdir } from 'os';
 import { join } from 'path';

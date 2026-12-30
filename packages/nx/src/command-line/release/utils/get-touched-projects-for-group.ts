@@ -1,6 +1,6 @@
 import { FileData, ProjectGraph } from '../../../config/project-graph';
-import { directlyTouchedProjects } from '../../../native';
-import { transformProjectGraphForLocators } from '../../../native/transform-objects';
+import { directlyTouchedProjects } from '../../../native-bindings';
+import { transformProjectGraphForLocators } from '../../../native-bindings/transform-objects';
 import { calculateFileChanges } from '../../../project-graph/file-utils';
 import { NxArgs } from '../../../utils/command-line-utils';
 import { getIgnoreObject } from '../../../utils/ignore';

@@ -56,7 +56,7 @@ const VALID_AUTHORS_FOR_LATEST = [
     // This binary is built for the host only. The artifacts step puts each
     // platform's binary in its native package.
     execSync(
-      'rm -f ./packages/nx/dist/src/native/nx ./packages/nx/dist/src/native/nx.exe',
+      'rm -f ./packages/nx/dist/src/native-bindings/nx ./packages/nx/dist/src/native-bindings/nx.exe',
       {
         stdio: [0, 1, 2],
         maxBuffer: LARGE_BUFFER,

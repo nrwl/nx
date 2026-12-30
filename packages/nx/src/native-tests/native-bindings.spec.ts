@@ -1,19 +1,19 @@
 import { join } from 'path';
 import * as ts from 'typescript';
-import * as viaImport from '..';
+import * as viaImport from '../native-bindings';
 
 describe('native bindings loader', () => {
   it('serves vite imports and runtime requires from one binding', () => {
     // Two copies of the binding are two jemalloc heaps; a value allocated by
     // one and freed by the other kills the worker (see vitest.config.mts).
-    const viaRequire: typeof viaImport = require('..');
+    const viaRequire: typeof viaImport = require('../native-bindings');
     expect(viaRequire.TaskHasher).toBe(viaImport.TaskHasher);
   });
 });
 
 describe('native bindings type definitions', () => {
   it('index.d.ts should pass TypeScript type-checking', () => {
-    const indexDts = join(__dirname, '..', 'index.d.ts');
+    const indexDts = join(__dirname, '../native-bindings', 'index.d.ts');
 
     const program = ts.createProgram([indexDts], {
       noEmit: true,

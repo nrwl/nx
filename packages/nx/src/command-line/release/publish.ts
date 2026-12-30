@@ -8,7 +8,7 @@ import {
   ProjectGraphProjectNode,
 } from '../../config/project-graph';
 import { FsTree } from '../../generators/tree';
-import { hashArray } from '../../native';
+import { hashArray } from '../../native-bindings';
 import { createProjectFileMapUsingProjectGraph } from '../../project-graph/file-map-utils';
 import {
   runPostTasksExecution,

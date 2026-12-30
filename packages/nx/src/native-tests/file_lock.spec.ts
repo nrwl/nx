@@ -1,7 +1,7 @@
 import { join } from 'path';
 
-import { TempFs } from '../../internal-testing-utils/temp-fs';
-import { FileLock } from '../index';
+import { TempFs } from '../internal-testing-utils/temp-fs';
+import { FileLock } from '../native-bindings/index';
 
 describe('FileLock', () => {
   let tempFs: TempFs;
