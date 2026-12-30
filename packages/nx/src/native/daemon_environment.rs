@@ -27,6 +27,8 @@ const EXCLUSIONS: &[&str] = &[
     "NX_TASK_TARGET_PROJECT",
     "NX_TASK_TARGET_TARGET",
     "NX_TASK_HASH",
+    "NX_WORKSPACE_ROOT",
+    "NX_INVOCATION_ANCESTOR_PIDS",
     "NX_TERMINAL_OUTPUT_PATH",
     "NX_TERMINAL_CAPTURE_STDERR",
     "NX_STREAM_OUTPUT",
@@ -433,6 +435,24 @@ mod tests {
         assert_eq!(spawned["BERRY_BIN_FOLDER"], "/tmp/xfs-0a1b2c3d");
         // The reflected env keeps them: the client's command is still alive.
         assert_eq!(daemon_env(&env(&[("PATH", &path)]))["PATH"], path);
+    }
+
+    #[test]
+    fn an_nx_command_inside_a_task_reflects_the_env_of_the_one_that_started_it() {
+        let outer = env(&[("JAVA_HOME", "/opt/java")]);
+        let inner = env(&[
+            ("JAVA_HOME", "/opt/java"),
+            ("NX_WORKSPACE_ROOT", "/ws"),
+            ("NX_INVOCATION_ANCESTOR_PIDS", "1,2"),
+        ]);
+
+        assert_eq!(daemon_env(&inner), daemon_env(&outer));
+        assert_eq!(daemon_spawn_env(&inner), daemon_spawn_env(&outer));
+        // A var the graph can depend on still tells two clients apart.
+        assert_ne!(
+            daemon_env(&env(&[("JAVA_HOME", "/opt/other")])),
+            daemon_env(&outer)
+        );
     }
 
     #[test]
