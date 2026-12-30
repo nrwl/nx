@@ -26,6 +26,8 @@ my-lib-2v4.0.0-beta.1
 my-lib-34.0.0-beta.1
 4.0.0-beta.0-my-lib-1
 3.0.0-beta.0-alpha
+2.0.0-ui-kit
+1.0.0-ui
 1.0.0
 hotfix/api/2506.30.abcdef
 release/api/2506.30.abcdef
@@ -475,6 +477,14 @@ Co-authored-by: Jim <Jimbo> Doe <jim@example.com>`)
           projectName: 'alpha',
           expectedTag: '3.0.0-beta.0-alpha',
           expectedVersion: '3.0.0-beta.0',
+          requireSemver: true,
+        },
+        {
+          // the newer 2.0.0-ui-kit belongs to another project
+          pattern: '{version}-{projectName}',
+          projectName: 'ui',
+          expectedTag: '1.0.0-ui',
+          expectedVersion: '1.0.0',
           requireSemver: true,
         },
         {
