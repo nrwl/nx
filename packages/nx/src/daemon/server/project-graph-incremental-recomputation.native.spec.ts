@@ -69,6 +69,7 @@ describe('daemon recomputation through the workspace context engine', () => {
       usesNativeProjectGraphEngine: () => true,
       disposeNativeProjectGraphEngine: () => {},
       invalidateNativeProjectGraph: invalidate,
+      retryNativeProjectGraph: () => {},
       watchProjectGraphWithEngine: async (
         _path: string,
         status: (status: unknown) => void
@@ -155,6 +156,7 @@ describe('daemon recomputation through the workspace context engine', () => {
         leavesEngineForTs,
         disposeNativeProjectGraphEngine: () => {},
         invalidateNativeProjectGraph: () => {},
+        retryNativeProjectGraph: () => {},
         watchProjectGraphWithEngine: async () => ({
           projectGraphGeneration: () => 1,
         }),
@@ -203,6 +205,10 @@ describe('daemon recomputation through the workspace context engine', () => {
     const invalidate = vi.fn(() => {
       generation++;
     });
+    const retry = vi.fn();
+    const changeFiles = () => {
+      generation++;
+    };
     const dispose = vi.fn();
     const graphFile: { path?: string } = {};
     vi.doMock('../../native', async () => ({
@@ -227,6 +233,7 @@ describe('daemon recomputation through the workspace context engine', () => {
       leavesEngineForTs: () => false,
       disposeNativeProjectGraphEngine: dispose,
       invalidateNativeProjectGraph: invalidate,
+      retryNativeProjectGraph: retry,
       watchProjectGraphWithEngine: async () => ({
         projectGraphGeneration: () => generation,
       }),
@@ -237,39 +244,25 @@ describe('daemon recomputation through the workspace context engine', () => {
     return {
       request: getCachedSerializedProjectGraphPromise,
       invalidate,
+      retry,
+      changeFiles,
       dispose,
       graphFile,
     };
   }
 
-  it.each([
-    {
-      failure: 'a build with errors',
-      fail: async () => ({
-        revision: 1,
-        build: nativeBuild('a', [new Error('module missing')]),
-      }),
-    },
-    {
-      failure: 'a rejection',
-      fail: async () => {
-        throw new Error('module missing');
-      },
-    },
-  ])('rebuilds for the request after $failure', async ({ fail }) => {
-    let nextGraph: () => Promise<{ revision: number; build: unknown }> = fail;
-    const { request, invalidate } = await daemonWithEngine(() => nextGraph());
+  it('has the engine retry a failed graph once per request', async () => {
+    const { request, retry, invalidate } = await daemonWithEngine(async () => {
+      throw new Error('module missing');
+    });
 
     const failed = await request();
-    // The failure itself starts no rebuild, which could repeat for ever.
-    expect(invalidate).not.toHaveBeenCalled();
-    nextGraph = async () => ({ revision: 2, build: nativeBuild('a') });
-    const served = await request();
     await request();
 
     expect(failed.error).toBeTruthy();
-    expect(served.error).toBeNull();
-    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(retry).toHaveBeenCalledTimes(2);
+    // The failure itself starts no rebuild, which could repeat for ever.
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it('serves from the new engine when a reset disposes the one a request waits on', async () => {
@@ -327,6 +320,34 @@ describe('daemon recomputation through the workspace context engine', () => {
     expect(hasPendingDotEnvEvidence(0)).toBe(false);
   });
 
+  it('serves no request a revision found to predate a dotenv edit', async () => {
+    let release: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const answers = [
+      () => gate.then(() => ({ revision: 1, build: nativeBuild('libs/new') })),
+      () => gate.then(() => ({ revision: 1, build: nativeBuild('libs/new') })),
+    ];
+    const { request, invalidate, changeFiles } = await daemonWithEngine(
+      () =>
+        answers.shift()?.() ??
+        Promise.resolve({ revision: 2, build: nativeBuild('libs/fresh') })
+    );
+    const { queuePendingDotEnvEvents } = await import('./dotenv-graph-changes');
+
+    const first = request();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    changeFiles();
+    const second = request();
+    await vi.waitFor(() => expect(answers).toHaveLength(0));
+    queuePendingDotEnvEvents(['libs/new/.env.local'], 0);
+    release!();
+
+    for (const served of await Promise.all([first, second])) {
+      expect(Object.keys(served.projectGraph!.nodes)).toEqual(['libs/fresh']);
+    }
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a graph whose roots own no queued dotenv edit', async () => {
     const { request, invalidate } = await daemonWithEngine(async () => ({
       revision: 1,
@@ -335,8 +356,9 @@ describe('daemon recomputation through the workspace context engine', () => {
     const { queuePendingDotEnvEvents } = await import('./dotenv-graph-changes');
     queuePendingDotEnvEvents(['tmp/other/.env.local'], 0);
 
-    await request();
+    const served = await request();
 
+    expect(served.error).toBeNull();
     expect(invalidate).not.toHaveBeenCalled();
   });
 });

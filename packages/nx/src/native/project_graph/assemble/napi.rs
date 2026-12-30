@@ -211,6 +211,12 @@ pub(crate) struct BuiltGraph {
     errors: Arc<Vec<ErrorOutput>>,
 }
 
+impl BuiltGraph {
+    pub(crate) fn has_errors(&self) -> bool {
+        !self.configuration_errors.is_empty() || !self.errors.is_empty()
+    }
+}
+
 impl From<PipelineOutcome> for BuiltGraph {
     fn from(outcome: PipelineOutcome) -> Self {
         let graph = Arc::new(outcome.graph);

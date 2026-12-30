@@ -565,6 +565,23 @@ impl WorkspaceContext {
         }
     }
 
+    /// Rebuilds the watched graph when it failed for the files as of now,
+    /// since the cause may be outside them. A rebuild already due is left be.
+    #[napi]
+    pub fn retry_project_graph(&self) {
+        let failed = self.graph_engine().is_some_and(|engine| {
+            let generation = engine.watch.generation.load(Ordering::SeqCst);
+            let finished = engine.watch.finished.lock().unwrap();
+            finished.as_ref().is_some_and(|f| {
+                f.generation == generation
+                    && f.result.as_ref().map_or(true, |built| built.has_errors())
+            })
+        });
+        if failed {
+            self.invalidate_project_graph();
+        }
+    }
+
     /// Sends `env` to the engine's running plugin workers, and has later ones
     /// start with `spawnEnv`. Resolves with the plugins that did not take it.
     #[napi(ts_return_type = "Promise<PluginEnvFailure[]>")]

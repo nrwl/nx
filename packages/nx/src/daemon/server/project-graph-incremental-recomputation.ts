@@ -20,6 +20,7 @@ import {
   disposeNativeProjectGraphEngine,
   invalidateNativeProjectGraph,
   leavesEngineForTs,
+  retryNativeProjectGraph,
   usesNativeProjectGraphEngine,
   watchProjectGraphWithEngine,
 } from '../../project-graph/native-project-graph-engine';
@@ -278,7 +279,8 @@ export async function getCachedSerializedProjectGraphPromise(
     if (usesNativeProjectGraphEngine()) {
       await flushPendingWorkspaceChanges();
       await resetInternalStateIfNxDepsMissing();
-      retryFailedEngineBuild();
+      // Per request: a retry on failure would never end.
+      retryNativeProjectGraph();
       const served = await serveEngineGraph();
       if (!served.error || !leaveEngine(served.error)) {
         return served;
@@ -865,18 +867,11 @@ let engineServed:
   | { revision: number; result: SerializedProjectGraph }
   | undefined;
 
-/** Whether the last graph the engine served was an error. */
-let engineFailed = false;
-
 /**
- * Rebuilds for a request that follows a failure, whose cause may have gone
- * without a file changing. Per request: a retry on failure would never end.
+ * The latest revision found to predate a dotenv edit. Its queue is drained
+ * once, so other serves of the revision learn of the edit from here.
  */
-function retryFailedEngineBuild() {
-  if (!engineFailed) return;
-  engineFailed = false;
-  invalidateNativeProjectGraph();
-}
+let staleEngineRevision = 0;
 
 function onEngineStatus({ status, generation, error }: ProjectGraphStatus) {
   serverLogger.watcherLog(
@@ -933,7 +928,7 @@ function leaveEngine(error: Error): boolean {
   }
   engineServed = undefined;
   engineServing = undefined;
-  engineFailed = false;
+  staleEngineRevision = 0;
   fileMapWithFiles = undefined;
   currentProjectFileMapCache = undefined;
   currentProjectGraph = undefined;
@@ -971,12 +966,13 @@ async function serveEngineRevision(
         : serializeEngineBuild(build);
     }
     const result = serializeEngineBuild(build);
-    if (!result.error && hasUnreadDotEnvEdit(build.projectGraph)) {
+    if (revision <= staleEngineRevision) return serveAgain();
+    if (!result.error && takeUnreadDotEnvEdit(build.projectGraph)) {
+      staleEngineRevision = revision;
       invalidateNativeProjectGraph();
       return serveAgain();
     }
     engineServed = { revision, result };
-    engineFailed = !!result.error;
     fileMapWithFiles = {
       fileMap: undefined,
       rustReferences: build.rustReferences,
@@ -996,18 +992,17 @@ async function serveEngineRevision(
   } catch (e) {
     // A reset disposes the engine under the callers waiting on it.
     if (generation !== resetGeneration) return serveAgain();
-    engineFailed = true;
     return errorResult(coerceToError(e));
   }
 }
 
 /**
- * Whether a dotenv edit was queued that `projectGraph` may have been built
- * without: one no earlier graph had a project root for, or one to a tracked
- * file. The engine takes no recomputation generation, so any queued edit
- * counts, at the cost of one more build when the graph did read it.
+ * Drains the queued dotenv edits, and returns whether `projectGraph` may have
+ * been built without one: an edit no earlier graph had a project root for, or
+ * one to a tracked file. The engine takes no recomputation generation, so any
+ * queued edit counts, at the cost of one more build when the graph did read it.
  */
-function hasUnreadDotEnvEdit(projectGraph: ProjectGraph): boolean {
+function takeUnreadDotEnvEdit(projectGraph: ProjectGraph): boolean {
   const { invalidating, overflowed } = drainPendingDotEnvEvents(
     projectGraph,
     0
@@ -1221,7 +1216,7 @@ async function resetInternalState() {
   resetGeneration++;
   engineServed = undefined;
   engineServing = undefined;
-  engineFailed = false;
+  staleEngineRevision = 0;
   servedGraphState = null;
   servedGraphCandidate = null;
   fileMapWithFiles = undefined;

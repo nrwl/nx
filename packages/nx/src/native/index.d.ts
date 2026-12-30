@@ -637,6 +637,11 @@ export declare class WorkspaceContext {
    */
   invalidateProjectGraph(): void
   /**
+   * Rebuilds the watched graph when it failed for the files as of now,
+   * since the cause may be outside them. A rebuild already due is left be.
+   */
+  retryProjectGraph(): void
+  /**
    * Sends `env` to the engine's running plugin workers, and has later ones
    * start with `spawnEnv`. Resolves with the plugins that did not take it.
    */

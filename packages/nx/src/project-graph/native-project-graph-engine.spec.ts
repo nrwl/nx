@@ -286,6 +286,38 @@ describe('WorkspaceContext graph engine', () => {
     expect(statuses).toContain('updated');
   });
 
+  it('retries a watched graph only when its latest build failed', async () => {
+    const nxJson: any = {
+      fakeNodes: {},
+      fakeDependencies: [],
+      fakeFail: 'boom',
+      fakeFailHooks: ['createDependencies'],
+    };
+    const { context } = await engine(nxJson);
+    context.watchProjectGraph(null, () => {});
+    const failed = await context.projectGraph();
+    expect(failed.build!.errors).not.toEqual([]);
+
+    // A rebuild for the fix is due, so the retry adds none.
+    delete nxJson.fakeFail;
+    context.invalidateProjectGraph();
+    const due = context.projectGraphGeneration();
+    context.retryProjectGraph();
+    expect(context.projectGraphGeneration()).toBe(due);
+    const fixed = await context.projectGraph();
+    expect(fixed.build!.errors).toEqual([]);
+
+    context.retryProjectGraph();
+    expect(context.projectGraphGeneration()).toBe(due);
+
+    nxJson.fakeFail = 'boom';
+    context.invalidateProjectGraph();
+    const failedAgain = await context.projectGraph();
+    context.retryProjectGraph();
+    const retried = await context.projectGraph();
+    expect(retried.revision).toBeGreaterThan(failedAgain.revision);
+  });
+
   it('fails the build when a plugin does not load', async () => {
     const { context } = await engine(
       { fakeDependencies: [] },

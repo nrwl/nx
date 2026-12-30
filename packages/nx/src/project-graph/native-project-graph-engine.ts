@@ -127,6 +127,14 @@ export function invalidateNativeProjectGraph(): void {
 }
 
 /**
+ * Rebuilds the watched graph if it failed, for a request that would otherwise
+ * get the same failure again.
+ */
+export function retryNativeProjectGraph(): void {
+  configured?.retryProjectGraph();
+}
+
+/**
  * Sends a client's `env` to the engine's plugin workers, resolving with the
  * plugins that did not take it. Workers it starts later get this process's.
  */
