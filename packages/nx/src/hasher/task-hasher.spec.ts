@@ -6,7 +6,7 @@ import {
   forwardsTo,
   InProcessTaskHasher,
   setGlobalTaskHasher,
-  asGlobalTaskHasher,
+  globalTaskHasherKind,
   splitInputsIntoSelfAndDependencies,
   type TaskHasher,
 } from './task-hasher';
@@ -32,7 +32,7 @@ vi.mock('./native-task-hasher-impl', () => ({
 }));
 
 describe('TaskHasher', () => {
-  describe('asGlobalTaskHasher', () => {
+  describe('globalTaskHasherKind', () => {
     const version = { commit: 'c', fetchedAt: 1 };
     const inProcess = (ultracacheConfigurations?: object) =>
       new InProcessTaskHasher(
@@ -69,11 +69,13 @@ describe('TaskHasher', () => {
     it("should hand Rust the in-process hasher's hasher and configurations", () => {
       const configurations = { commit: 'c' };
 
-      expect(asGlobalTaskHasher(setGlobal(inProcess()))).toEqual({
+      expect(globalTaskHasherKind(setGlobal(inProcess()))).toEqual({
         through: 'process',
         plansFromUltracache: false,
       });
-      expect(asGlobalTaskHasher(setGlobal(inProcess(configurations)))).toEqual({
+      expect(
+        globalTaskHasherKind(setGlobal(inProcess(configurations)))
+      ).toEqual({
         through: 'process',
         plansFromUltracache: true,
       });
@@ -84,7 +86,9 @@ describe('TaskHasher', () => {
     });
 
     it("should hand Rust what the daemon hasher's requests send, and a planner over the run's graph", () => {
-      expect(asGlobalTaskHasher(setGlobal(throughDaemon(() => ({}))))).toEqual({
+      expect(
+        globalTaskHasherKind(setGlobal(throughDaemon(() => ({}))))
+      ).toEqual({
         through: 'daemon',
       });
       expect(native.setGlobalDaemonTaskHasher.mock.calls).toEqual([
@@ -101,10 +105,10 @@ describe('TaskHasher', () => {
 
     it('should see through a wrapper that only forwards', () => {
       expect(
-        asGlobalTaskHasher(forwardsTo(forwarder(), setGlobal(inProcess())))
+        globalTaskHasherKind(forwardsTo(forwarder(), setGlobal(inProcess())))
       ).toEqual({ through: 'process', plansFromUltracache: false });
       expect(
-        asGlobalTaskHasher(
+        globalTaskHasherKind(
           forwardsTo(forwarder(), setGlobal(throughDaemon(() => ({}))))
         )
       ).toEqual({ through: 'daemon' });
@@ -114,36 +118,36 @@ describe('TaskHasher', () => {
       const earlier = setGlobal(inProcess());
       const later = setGlobal(throughDaemon(() => ({})));
 
-      expect(asGlobalTaskHasher(earlier)).toBeNull();
-      expect(asGlobalTaskHasher(forwardsTo(forwarder(), earlier))).toBeNull();
-      expect(asGlobalTaskHasher(later)).toEqual({ through: 'daemon' });
+      expect(globalTaskHasherKind(earlier)).toBeNull();
+      expect(globalTaskHasherKind(forwardsTo(forwarder(), earlier))).toBeNull();
+      expect(globalTaskHasherKind(later)).toEqual({ through: 'daemon' });
     });
 
     it('should not let a hasher Rust was never handed replace the global one', () => {
       const global = setGlobal(inProcess());
       native.setGlobalInProcessTaskHasher.mockClear();
 
-      expect(asGlobalTaskHasher(inProcess())).toBeNull();
-      expect(asGlobalTaskHasher(throughDaemon(() => ({})))).toBeNull();
-      expect(asGlobalTaskHasher(forwarder())).toBeNull();
+      expect(globalTaskHasherKind(inProcess())).toBeNull();
+      expect(globalTaskHasherKind(throughDaemon(() => ({})))).toBeNull();
+      expect(globalTaskHasherKind(forwarder())).toBeNull();
       expect(native.setGlobalInProcessTaskHasher).not.toHaveBeenCalled();
       expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();
-      expect(asGlobalTaskHasher(global)).toEqual({
+      expect(globalTaskHasherKind(global)).toEqual({
         through: 'process',
         plansFromUltracache: false,
       });
     });
 
     it('should leave a daemon client that is not native to JS', () => {
-      expect(asGlobalTaskHasher(setGlobal(throughDaemon()))).toBeNull();
+      expect(globalTaskHasherKind(setGlobal(throughDaemon()))).toBeNull();
     });
 
     it('should set no global task hasher where Rust does not hash', () => {
       native.experiment = false;
 
-      expect(asGlobalTaskHasher(setGlobal(inProcess()))).toBeNull();
+      expect(globalTaskHasherKind(setGlobal(inProcess()))).toBeNull();
       expect(
-        asGlobalTaskHasher(setGlobal(throughDaemon(() => ({}))))
+        globalTaskHasherKind(setGlobal(throughDaemon(() => ({}))))
       ).toBeNull();
       expect(native.setGlobalInProcessTaskHasher).not.toHaveBeenCalled();
       expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();

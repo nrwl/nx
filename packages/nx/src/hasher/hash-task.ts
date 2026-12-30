@@ -28,8 +28,8 @@ import {
 import {
   getInputs,
   type Hash,
-  type GlobalTaskHasher,
-  asGlobalTaskHasher,
+  type GlobalTaskHasherKind,
+  globalTaskHasherKind,
   sortedOverridesJson,
   TaskHasher,
 } from './task-hasher';
@@ -60,10 +60,10 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   // The Rust driver hands over to the native orchestrator, which WASM lacks. The JS orchestrator
   // would also need its envs in the `getTaskSpecificEnv` cache, or tasks run with a `.env` changed after hashing.
   const inRust = nativeExperimentEnabled() && !IS_WASM;
-  const globalHasher = inRust ? asGlobalTaskHasher(hasher) : null;
-  const deferred = globalHasher
+  const hasherKind = inRust ? globalTaskHasherKind(hasher) : null;
+  const deferred = hasherKind
     ? await hashTasksUpfrontInRust(
-        globalHasher,
+        hasherKind,
         projectGraph,
         taskGraph,
         tasksDetails,
@@ -97,7 +97,7 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
  * await before the Rust call, or another hasher could replace it.
  */
 async function hashTasksUpfrontInRust(
-  globalHasher: GlobalTaskHasher,
+  hasherKind: GlobalTaskHasherKind,
   projectGraph: ProjectGraph,
   taskGraph: TaskGraph,
   tasksDetails: TaskDetails | null,
@@ -105,7 +105,7 @@ async function hashTasksUpfrontInRust(
   subset: Task[] | undefined,
   skipHashDetails: boolean
 ): Promise<Set<string>> {
-  const inProcess = globalHasher.through === 'process';
+  const inProcess = hasherKind.through === 'process';
   const tasks = subset ?? Object.values(taskGraph.tasks);
   const projects =
     readProjectsConfigurationFromProjectGraph(projectGraph).projects;
@@ -137,7 +137,7 @@ async function hashTasksUpfrontInRust(
         taskIds: subset?.map((task) => task.id),
         customHasherTaskIds,
         planCustomHasherTaskIds:
-          inProcess && globalHasher.plansFromUltracache
+          inProcess && hasherKind.plansFromUltracache
             ? ultracacheEligibilityOptions(projectGraph, taskGraph)
                 .customHasherTaskIds
             : undefined,

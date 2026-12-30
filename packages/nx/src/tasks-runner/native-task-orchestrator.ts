@@ -20,7 +20,7 @@ import {
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import {
   hashTaskCommand,
-  asGlobalTaskHasher,
+  globalTaskHasherKind,
   type TaskHasher,
 } from '../hasher/task-hasher';
 import {
@@ -270,12 +270,12 @@ export class NativeTaskOrchestrator {
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
     // Rust hashes with its global task hasher; nothing below awaits before it reads it
-    const globalHasher = asGlobalTaskHasher(hasher);
+    const hasherKind = globalTaskHasherKind(hasher);
     const upfront = upfrontHashesOf(hashingDeferredTaskIds);
     // Rust reads `enabled()`'s answer itself, and calls the daemon through the client `nativeBinding` makes
     const daemonEnabled = !!(daemon?.enabled() && daemon.nativeBinding?.());
-    const inProcess = globalHasher?.through === 'process';
-    const throughDaemon = daemonEnabled && globalHasher?.through === 'daemon';
+    const inProcess = hasherKind?.through === 'process';
+    const throughDaemon = daemonEnabled && hasherKind?.through === 'daemon';
     const tasks = Object.values(taskGraph.tasks);
     const statics = tasks.map((task) =>
       this.readTaskStatic(task, inProcess || throughDaemon)
@@ -337,7 +337,7 @@ export class NativeTaskOrchestrator {
         tui: tui?.options,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         customHasherTaskIds:
-          inProcess && globalHasher.plansFromUltracache
+          inProcess && hasherKind.plansFromUltracache
             ? ultracacheEligibilityOptions(projectGraph, fullTaskGraph)
                 .customHasherTaskIds
             : undefined,
