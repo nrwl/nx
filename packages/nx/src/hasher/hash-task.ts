@@ -28,10 +28,10 @@ import {
   nativeTaskGraphWithoutOverrides,
 } from './native-task-hasher-impl';
 import {
-  daemonHashingOf,
   getInputs,
   type Hash,
-  nativeHashingOf,
+  type RustHashing,
+  rustHashingOf,
   sortedOverridesJson,
   TaskHasher,
 } from './task-hasher';
@@ -59,33 +59,30 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
 ): Promise<Set<string>> {
   performance.mark('hashMultipleTasks:start');
 
-  // The Rust driver hands over to the native orchestrator, which WASM lacks
+  // The Rust driver hands over to the native orchestrator, which WASM lacks. The JS orchestrator
+  // would also need its envs in the `getTaskSpecificEnv` cache, or tasks run with a `.env` changed after hashing.
   const inRust = nativeExperimentEnabled() && !IS_WASM;
-  const nativeHashing = inRust ? nativeHashingOf(hasher) : null;
-  const daemonHashing =
-    inRust && !nativeHashing ? daemonHashingOf(hasher) : null;
-  const deferred =
-    nativeHashing || daemonHashing
-      ? await hashTasksUpfrontInRust(
-          nativeHashing,
-          daemonHashing,
-          projectGraph,
-          taskGraph,
-          nxJson,
-          tasksDetails,
-          ultracacheConfigurations,
-          tasks,
-          skipHashDetails
-        )
-      : await hashTasksUpfrontInJs(
-          hasher,
-          projectGraph,
-          taskGraph,
-          nxJson,
-          tasksDetails,
-          ultracacheConfigurations,
-          tasks
-        );
+  const rustHashing = inRust ? rustHashingOf(hasher) : null;
+  const deferred = rustHashing
+    ? await hashTasksUpfrontInRust(
+        rustHashing,
+        projectGraph,
+        taskGraph,
+        nxJson,
+        tasksDetails,
+        ultracacheConfigurations,
+        tasks,
+        skipHashDetails
+      )
+    : await hashTasksUpfrontInJs(
+        hasher,
+        projectGraph,
+        taskGraph,
+        nxJson,
+        tasksDetails,
+        ultracacheConfigurations,
+        tasks
+      );
 
   performance.mark('hashMultipleTasks:end');
   performance.measure(
@@ -99,11 +96,11 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
 
 /**
  * The driver in Rust: JS hands over only what Rust cannot read itself. Rust
- * hashes here with `nativeHashing`, or else sends the daemon `daemonHashing`.
+ * hashes with the hashing it keeps, here or through the daemon. Nothing may
+ * await before the Rust call, or another hasher's could replace it.
  */
 async function hashTasksUpfrontInRust(
-  nativeHashing: ReturnType<typeof nativeHashingOf>,
-  daemonHashing: ReturnType<typeof daemonHashingOf>,
+  rustHashing: RustHashing,
   projectGraph: ProjectGraph,
   taskGraph: TaskGraph,
   nxJson: NxJsonConfiguration,
@@ -112,6 +109,7 @@ async function hashTasksUpfrontInRust(
   subset: Task[] | undefined,
   skipHashDetails: boolean
 ): Promise<Set<string>> {
+  const inProcess = rustHashing.through === 'process';
   const tasks = subset ?? Object.values(taskGraph.tasks);
   const projects =
     readProjectsConfigurationFromProjectGraph(projectGraph).projects;
@@ -124,48 +122,42 @@ async function hashTasksUpfrontInRust(
       continue;
     }
     // The daemon reads them off the task graph it is sent
-    if (nativeHashing) {
+    if (inProcess) {
       const json = sortedOverridesJson(task);
       if (json !== '{}') {
         overrides[task.id] = json;
       }
     }
   }
-  const nativeGraph = nativeHashing
+  const nativeGraph = inProcess
     ? nativeTaskGraph(taskGraph)
     : nativeTaskGraphWithoutOverrides(taskGraph);
-  const daemonRequest = daemonHashing && {
-    runnerOptions: daemonHashing.runnerOptions ?? null,
-    taskGraph: pruneTaskGraph(taskGraph),
-    ultracacheConfigurationsVersion:
-      daemonHashing.ultracacheConfigurationsVersion,
-  };
+  const daemonTaskGraph = inProcess ? undefined : pruneTaskGraph(taskGraph);
   // Last, for `prepareProjectGraphForRust` to finish while the rest is made
-  const planner =
-    nativeHashing?.planner ??
-    new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph));
+  const daemonPlanner = inProcess
+    ? undefined
+    : new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph));
   let upfront: UpfrontHashes;
   try {
     upfront = await hashTasksUpfront(
-      nativeHashing?.hasher,
-      planner,
+      daemonPlanner,
       nativeGraph,
       {
         taskIds: subset?.map((task) => task.id),
         customHasherTaskIds,
-        planCustomHasherTaskIds: nativeHashing?.ultracacheConfigurations
-          ? ultracacheEligibilityOptions(projectGraph, taskGraph)
-              .customHasherTaskIds
-          : undefined,
+        planCustomHasherTaskIds:
+          inProcess && rustHashing.plansFromUltracache
+            ? ultracacheEligibilityOptions(projectGraph, taskGraph)
+                .customHasherTaskIds
+            : undefined,
         overrides,
         env: process.env as Record<string, string>,
         cwd: process.cwd(),
         workspaceRoot,
         skipHashDetails,
+        daemonTaskGraph,
       },
       ultracacheConfigurations,
-      nativeHashing?.ultracacheConfigurations,
-      daemonRequest,
       tasksDetails ?? undefined
     );
   } catch (e) {

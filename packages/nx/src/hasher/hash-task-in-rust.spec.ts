@@ -49,8 +49,8 @@ vi.mock('../native', async (importOriginal) => {
       return binding.isWasm;
     },
     hashTasksUpfront: (...args: Parameters<typeof actual.hashTasksUpfront>) => {
-      // Rust hashes with the in-process hasher when it is handed one
-      rustDriver[args[0] ? 'in-process' : 'daemon']++;
+      // JS hands over a planner only for the daemon's hasher
+      rustDriver[args[0] ? 'daemon' : 'in-process']++;
       return actual.hashTasksUpfront(...args);
     },
   };
@@ -570,6 +570,35 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       nxJson,
       null
     ).finally(() => (binding.isWasm = false));
+
+    expect(rustDriver).toEqual(callsBefore);
+    expect(upfrontHashesOf(deferred)).toBeUndefined();
+    expect(Object.values(taskGraph.tasks).some((task) => task.hash)).toBe(true);
+  });
+
+  it('should hash with the JS driver for a hasher Rust no longer keeps', async () => {
+    const taskGraph = createTaskGraph(
+      projectGraph,
+      {},
+      ['app'],
+      ['build'],
+      undefined,
+      {}
+    );
+    process.env.NX_NATIVE_EXPERIMENT = 'true';
+    const hasher = () =>
+      new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {});
+    const earlier = hasher();
+    hasher();
+    const callsBefore = { ...rustDriver };
+
+    const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
+      earlier,
+      projectGraph,
+      taskGraph,
+      nxJson,
+      null
+    );
 
     expect(rustDriver).toEqual(callsBefore);
     expect(upfrontHashesOf(deferred)).toBeUndefined();

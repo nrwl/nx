@@ -1,106 +1,143 @@
-import { NativeTaskHasherImpl } from './native-task-hasher-impl';
 import {
   DaemonBasedTaskHasher,
-  daemonHashingOf,
   expandNamedInput,
   expandSingleProjectInputs,
   filterUsingGlobPatterns,
   forwardsTo,
   InProcessTaskHasher,
-  nativeHashingOf,
+  rustHashingOf,
   splitInputsIntoSelfAndDependencies,
   type TaskHasher,
 } from './task-hasher';
 
+const native = vi.hoisted(() => ({
+  experiment: true,
+  keepInProcessHashing: vi.fn(),
+  keepDaemonHashing: vi.fn(),
+}));
+vi.mock('../native', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../native')>()),
+  nativeExperimentEnabled: () => native.experiment,
+  keepInProcessHashing: native.keepInProcessHashing,
+  keepDaemonHashing: native.keepDaemonHashing,
+}));
+vi.mock('./native-task-hasher-impl', () => ({
+  NativeTaskHasherImpl: class {
+    hasher = 'hasher';
+    planner = 'planner';
+  },
+}));
+
 describe('TaskHasher', () => {
-  describe('nativeHashingOf', () => {
-    const native = { hasher: 'hasher', planner: 'planner' };
-    function inProcess(
-      prototype: object = InProcessTaskHasher.prototype,
-      fields: object = {}
-    ): TaskHasher {
-      return Object.assign(Object.create(prototype), {
-        taskHasher: Object.assign(
-          Object.create(NativeTaskHasherImpl.prototype),
-          native
-        ),
-        ...fields,
-      });
-    }
+  describe('rustHashingOf', () => {
+    const version = { commit: 'c', fetchedAt: 1 };
+    const inProcess = (ultracacheConfigurations?: object) =>
+      new InProcessTaskHasher(
+        {} as any,
+        {},
+        {} as any,
+        {},
+        undefined,
+        ultracacheConfigurations as any
+      );
+    const throughDaemon = (nativeBinding?: () => unknown) =>
+      new DaemonBasedTaskHasher(
+        { nativeBinding } as any,
+        { runner: 'options' },
+        version
+      );
     const forwarder = (): TaskHasher => ({
       hashTask: vi.fn(),
       hashTasks: vi.fn(),
       hashTasksUpfront: vi.fn(),
     });
 
-    it("should give the in-process hasher's native hasher and planner", () => {
-      expect(nativeHashingOf(inProcess())).toEqual(native);
+    beforeEach(() => {
+      native.experiment = true;
+      native.keepInProcessHashing.mockClear();
+      native.keepDaemonHashing.mockClear();
+    });
+
+    it("should hand Rust the in-process hasher's hasher, planner and configurations", () => {
+      const configurations = { commit: 'c' };
+
+      expect(rustHashingOf(inProcess())).toEqual({
+        through: 'process',
+        plansFromUltracache: false,
+      });
+      expect(rustHashingOf(inProcess(configurations))).toEqual({
+        through: 'process',
+        plansFromUltracache: true,
+      });
+      expect(native.keepInProcessHashing.mock.calls).toEqual([
+        ['hasher', 'planner', undefined],
+        ['hasher', 'planner', configurations],
+      ]);
+    });
+
+    it("should hand Rust what the daemon hasher's requests send", () => {
+      expect(rustHashingOf(throughDaemon(() => ({})))).toEqual({
+        through: 'daemon',
+      });
+      expect(native.keepDaemonHashing.mock.calls).toEqual([
+        [
+          {
+            runnerOptions: { runner: 'options' },
+            ultracacheConfigurationsVersion: version,
+          },
+        ],
+      ]);
     });
 
     it('should see through a wrapper that only forwards', () => {
-      expect(nativeHashingOf(forwardsTo(forwarder(), inProcess()))).toEqual(
-        native
-      );
-    });
-
-    it('should leave other hashers to JS', () => {
-      expect(nativeHashingOf(forwarder())).toBeNull();
-      class Custom extends InProcessTaskHasher {}
-      expect(nativeHashingOf(inProcess(Custom.prototype))).toBeNull();
+      expect(rustHashingOf(forwardsTo(forwarder(), inProcess()))).toEqual({
+        through: 'process',
+        plansFromUltracache: false,
+      });
       expect(
-        nativeHashingOf(
+        rustHashingOf(
           forwardsTo(
             forwarder(),
-            Object.create(DaemonBasedTaskHasher.prototype)
+            throughDaemon(() => ({}))
           )
         )
+      ).toEqual({ through: 'daemon' });
+    });
+
+    it('should leave a hasher to JS once Rust keeps a later one', () => {
+      const earlier = inProcess();
+      const later = throughDaemon(() => ({}));
+
+      expect(rustHashingOf(earlier)).toBeNull();
+      expect(rustHashingOf(forwardsTo(forwarder(), earlier))).toBeNull();
+      expect(rustHashingOf(later)).toEqual({ through: 'daemon' });
+    });
+
+    it('should leave other hashers and daemon clients to JS', () => {
+      class CustomInProcess extends InProcessTaskHasher {}
+      class CustomDaemon extends DaemonBasedTaskHasher {}
+
+      expect(rustHashingOf(forwarder())).toBeNull();
+      expect(
+        rustHashingOf(new CustomInProcess({} as any, {}, {} as any, {}))
       ).toBeNull();
-    });
-
-    it("should give the run's Ultracache configurations with them", () => {
-      const ultracacheConfigurations = { commit: 'c' };
       expect(
-        nativeHashingOf(inProcess(undefined, { ultracacheConfigurations }))
-      ).toEqual({ ...native, ultracacheConfigurations });
-    });
-  });
-
-  describe('daemonHashingOf', () => {
-    const version = { commit: 'c', fetchedAt: 1 };
-    const daemonHasher = (nativeBinding?: () => unknown) =>
-      new DaemonBasedTaskHasher(
-        { nativeBinding } as any,
-        { runner: 'options' },
-        version
-      );
-
-    it("should give the hasher's request where the daemon client is native", () => {
-      const client = {};
-      const expected = {
-        runnerOptions: { runner: 'options' },
-        ultracacheConfigurationsVersion: version,
-      };
-      expect(daemonHashingOf(daemonHasher(() => client))).toEqual(expected);
-      const forwarder = { hashTask: vi.fn(), hashTasks: vi.fn() } as any;
-      expect(
-        daemonHashingOf(
-          forwardsTo(
-            forwarder,
-            daemonHasher(() => client)
-          )
+        rustHashingOf(
+          new CustomDaemon({ nativeBinding: () => ({}) } as any, {})
         )
-      ).toEqual(expected);
+      ).toBeNull();
+      expect(native.keepInProcessHashing).not.toHaveBeenCalled();
+      expect(native.keepDaemonHashing).not.toHaveBeenCalled();
+      expect(rustHashingOf(throughDaemon())).toBeNull();
     });
 
-    it('should leave other daemon clients and hashers to JS', () => {
-      expect(daemonHashingOf(daemonHasher())).toBeNull();
-      class Custom extends DaemonBasedTaskHasher {}
-      expect(
-        daemonHashingOf(new Custom({ nativeBinding: () => ({}) } as any, {}))
-      ).toBeNull();
-      expect(
-        daemonHashingOf(Object.create(InProcessTaskHasher.prototype))
-      ).toBeNull();
+    it('should keep nothing in Rust where Rust does not hash', () => {
+      native.experiment = false;
+
+      expect(rustHashingOf(inProcess())).toBeNull();
+      expect(rustHashingOf(throughDaemon(() => ({})))).toBeNull();
+      expect(native.keepInProcessHashing).not.toHaveBeenCalled();
+      expect(native.keepDaemonHashing).not.toHaveBeenCalled();
     });
   });
 

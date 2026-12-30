@@ -49,14 +49,11 @@ const attachAndKill = async (nativePath: string, dir: string) => {
       colorSupported: false,
       initiatingTaskIds: [task.id],
       hashingDeferredTaskIds: [],
+      hashesInRust: false,
       hashes: ['hash'],
       producerStatics: {},
       executorSchemas: [],
     },
-    null,
-    null,
-    null,
-    null,
     null,
     async () => null
   );

@@ -513,7 +513,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemonHashing: DaemonHashing | undefined | null, upfront: ExternalObject<UpfrontHashing> | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, upfront: ExternalObject<UpfrontHashing> | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
   /** Nx Cloud's latest message, for the TUI to show */
   setCloudMessage(message: string): void
   /** Starts and ends the TUI's command, for a run that failed before it started one */
@@ -1056,8 +1056,6 @@ export interface DaemonErrorDetails {
 /** What every daemon hashing request sends, as `DaemonBasedTaskHasher` would */
 export interface DaemonHashing {
   runnerOptions: any
-  /** `pruneTaskGraph(fullTaskGraph)` */
-  taskGraph: TaskGraph
   ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
@@ -1471,7 +1469,7 @@ export interface HashInputs {
  * Hashes the tasks that need no other task's outputs and records their
  * details. A task left out of `hashes` hashes at run time.
  */
-export declare function hashTasksUpfront(hasher: TaskHasher | undefined | null, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, planConfigurations?: UltracacheConfigurations | undefined | null, daemonHashing?: DaemonHashing | undefined | null, taskDetails?: TaskDetails | undefined | null): UpfrontHashes | Promise<UpfrontHashes>
+export declare function hashTasksUpfront(planner: HashPlanner | undefined | null, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): UpfrontHashes | Promise<UpfrontHashes>
 
 /** Lets the hasher skip collecting inputs nobody reads */
 export declare function hasTaskInputSubscribers(): boolean
@@ -1562,6 +1560,12 @@ export interface JsonChangeValue {
   lhs?: any
   rhs?: any
 }
+
+/** Keeps `DaemonBasedTaskHasher`'s hashing, for Rust that asks the daemon without being handed it */
+export declare function keepDaemonHashing(hashing: DaemonHashing): void
+
+/** Keeps `InProcessTaskHasher`'s hashing, for Rust that hashes without being handed it */
+export declare function keepInProcessHashing(hasher: TaskHasher, planner: HashPlanner, ultracacheConfigurations?: UltracacheConfigurations | undefined | null): void
 
 export declare function killProcessesLeftRunning(): void
 
@@ -1801,8 +1805,12 @@ export interface OrchestratorOptions {
   /** `initiatingProject` */
   initiatingProject?: string
   hashingDeferredTaskIds: Array<string>
-  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, with `ultracache_configurations` */
+  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, where the kept hasher plans from Ultracache */
   customHasherTaskIds?: Array<string>
+  /** Rust keeps the run's hasher, so tasks without a custom hasher hash with it */
+  hashesInRust: boolean
+  /** `pruneTaskGraph(fullTaskGraph)`, which the daemon is sent where it hashes */
+  daemonTaskGraph?: TaskGraph
   /** The run's own tasks, where `graph` is the full task graph of an agent */
   runTasks?: Array<Task>
   /**
@@ -2769,6 +2777,8 @@ export interface UpfrontHashingOptions {
   workspaceRoot: string
   /** Nothing reads `task.hashDetails`: no Nx Cloud runner, no `postTasksExecution` */
   skipHashDetails: boolean
+  /** `pruneTaskGraph(taskGraph)`, which the daemon is sent where it hashes */
+  daemonTaskGraph?: TaskGraph
 }
 
 export declare function validateOutputs(outputs: Array<string>): void
