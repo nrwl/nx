@@ -8,7 +8,6 @@ import {
 } from '@nx/devkit';
 import { assertSupportedReactVersion } from '../../utils/assert-supported-react-version';
 import { ensureTypescript, getProjectSourceRoot } from '@nx/js/internal';
-import type * as ts from 'typescript';
 import {
   findExportDeclarationsForJsx,
   getComponentNode,
@@ -16,7 +15,7 @@ import {
 import { getComponentPropDefaults } from '../../utils/component-props';
 import { getUiFramework } from '../../utils/framework';
 import { join } from 'path';
-import type { TypescriptAst } from '@nx/devkit/internal';
+import type { TypescriptAst, tsTypes } from '@nx/devkit/internal';
 
 let tsModule: TypescriptAst;
 
@@ -114,8 +113,8 @@ export function createComponentStoriesFile(
 
 export function findPropsAndGenerateFile(
   host: Tree,
-  sourceFile: ts.SourceFile,
-  cmpDeclaration: ts.Node,
+  sourceFile: tsTypes.SourceFile,
+  cmpDeclaration: tsTypes.Node,
   componentDirectory: string,
   name: string,
   interactionTests: boolean | undefined,

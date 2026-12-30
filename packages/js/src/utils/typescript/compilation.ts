@@ -5,19 +5,22 @@ import {
   killProcessTreeGraceful,
   requireClassicTypescript,
   unhandledTypescriptBackend,
+  type ApiTypes,
   type ApiTypescriptBackend,
+  type IfClassicTypescript,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import { spawn, spawnSync } from 'child_process';
 import { rmSync } from 'fs';
 import { EOL } from 'os';
 import type * as ts from 'typescript';
-import type { CustomTransformers, Diagnostic, Program } from 'typescript';
 import {
   getTscCliPath,
   parseTscWatchStatus,
   stripTscErrorSummary,
 } from './tsc-cli';
 import { readTsConfig } from './ts-config';
+import type { ClassicTypescriptOnly } from './types';
 
 export interface TypeScriptCompilationOptions {
   outputPath: string;
@@ -27,7 +30,10 @@ export interface TypeScriptCompilationOptions {
   deleteOutputPath?: boolean;
   rootDir?: string;
   watch?: boolean;
-  getCustomTransformers?(program: Program): CustomTransformers;
+  getCustomTransformers?: IfClassicTypescript<
+    (program: tsTypes.Program) => tsTypes.CustomTransformers,
+    ClassicTypescriptOnly<'getCustomTransformers needs TypeScript 6 installed as typescript'>
+  >;
 }
 
 interface NormalizedTypeScriptCompilationOptions extends TypeScriptCompilationOptions {
@@ -35,9 +41,9 @@ interface NormalizedTypeScriptCompilationOptions extends TypeScriptCompilationOp
 }
 
 export interface TypescriptWatchChangeEvent {
-  diagnostic: ts.Diagnostic;
+  diagnostic: tsTypes.Diagnostic;
   newLine: string;
-  options: ts.CompilerOptions;
+  options: tsTypes.CompilerOptions;
   errorCount: number;
 }
 
@@ -65,9 +71,9 @@ export function compileTypeScript(options: TypeScriptCompilationOptions): {
 export function compileTypeScriptWatcher(
   options: TypeScriptCompilationOptions,
   callback: (
-    diagnostic: Diagnostic,
+    diagnostic: tsTypes.Diagnostic,
     newLine: string,
-    options: ts.CompilerOptions,
+    options: tsTypes.CompilerOptions,
     errorCount?: number
   ) => void | Promise<void>,
   onError: (error: Error) => void
@@ -149,12 +155,12 @@ function watchWithClassicProgram(
 }
 
 function mergeCustomTransformers(
-  originalCustomTransformers: CustomTransformers | undefined,
-  consumerCustomTransformers: CustomTransformers | undefined
-): CustomTransformers | undefined {
+  originalCustomTransformers: tsTypes.CustomTransformers | undefined,
+  consumerCustomTransformers: tsTypes.CustomTransformers | undefined
+): tsTypes.CustomTransformers | undefined {
   if (!consumerCustomTransformers) return originalCustomTransformers;
 
-  const mergedCustomTransformers: CustomTransformers = {};
+  const mergedCustomTransformers: tsTypes.CustomTransformers = {};
   if (consumerCustomTransformers.before) {
     mergedCustomTransformers.before = originalCustomTransformers?.before
       ? [
@@ -326,15 +332,20 @@ function watchWithTscCli(
     for (const line of lines) {
       const status = parseTscWatchStatus(line);
       if (status) {
-        const diagnostic = {
+        const diagnostic: ApiTypes['Diagnostic'] = {
           category: backend.sync.DiagnosticCategory.Message,
           code: status.code,
           file: undefined,
           start: undefined,
           length: undefined,
           messageText: status.text,
-        } as Diagnostic;
-        void callback(diagnostic, EOL, tsConfig.options, status.errorCount);
+        };
+        void callback(
+          diagnostic as tsTypes.Diagnostic,
+          EOL,
+          tsConfig.options,
+          status.errorCount
+        );
       }
     }
   });

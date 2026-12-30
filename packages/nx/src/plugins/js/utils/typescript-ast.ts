@@ -13,6 +13,28 @@ import {
   createTypescriptPrinter,
   type TypescriptPrinter,
 } from './typescript-printer';
+import type {
+  ClassicTypescript,
+  IfClassicTypescript,
+} from './classic-typescript';
+import type {
+  LanguageVariant,
+  Node,
+  NodeArray,
+  NumericLiteral,
+  ScriptTarget,
+  SourceFile,
+  SymbolFlags,
+  SyntaxKind,
+} from './typescript-types';
+/** @ts-ignore resolves only when `typescript` is >= 7.1 */
+import type * as apiAst from 'typescript/ast';
+/** @ts-ignore resolves only when `typescript` is >= 7.1 */
+import type * as apiFactory from 'typescript/ast/factory';
+/** @ts-ignore resolves only when `typescript` is >= 7.1 */
+import type * as apiGuards from 'typescript/ast/is';
+/** @ts-ignore resolves only when `typescript` is >= 7.1 */
+import type { SymbolFlags as ApiSymbolFlags } from 'typescript/sync';
 
 /** @ts-ignore resolves only when `typescript` is >= 7.1 */
 type ApiProgram = import('typescript/sync').Program;
@@ -50,9 +72,7 @@ type EnumWithout<E, K extends PropertyKey> = Omit<E, K> & {
   readonly [value: number]: string;
 };
 
-// The node builders both versions have, with TypeScript 6's signatures.
-type TypescriptFactory = Pick<
-  ts.NodeFactory,
+type FactoryMember =
   | 'createArrayLiteralExpression'
   | 'createArrowFunction'
   | 'createAwaitExpression'
@@ -92,12 +112,17 @@ type TypescriptFactory = Pick<
   | 'updateImportDeclaration'
   | 'updateNamedImports'
   | 'updateNewExpression'
-  | 'updateObjectLiteralExpression'
+  | 'updateObjectLiteralExpression';
+
+// The node builders both versions have, with TypeScript 6's signatures.
+type ClassicTypescriptFactory = Pick<
+  ClassicTypescript['factory'],
+  FactoryMember
 > & {
   // TypeScript 7.1 takes positions after the elements, not a trailing comma.
-  createNodeArray<T extends ts.Node>(elements?: readonly T[]): ts.NodeArray<T>;
+  createNodeArray<T extends Node>(elements?: readonly T[]): NodeArray<T>;
   // The adapter drops TypeScript 6's `numericLiteralFlags` argument.
-  createNumericLiteral(value: string | number): ts.NumericLiteral;
+  createNumericLiteral(value: string | number): NumericLiteral;
 };
 
 // Guards both versions export that answer differently for some nodes.
@@ -131,8 +156,13 @@ const divergentNodeGuards = [
  *
  * Print nodes built with `factory` through {@link printNode}.
  */
-export type TypescriptAst = Pick<
-  typeof ts,
+export type TypescriptAst = IfClassicTypescript<
+  ClassicTypescriptAst,
+  ApiTypescriptAst
+>;
+
+type ClassicTypescriptAst = Pick<
+  ClassicTypescript,
   | 'canHaveModifiers'
   | 'createSourceFile'
   | 'forEachChild'
@@ -143,34 +173,40 @@ export type TypescriptAst = Pick<
   | 'LanguageVariant'
   | RenamedNodeGuard
   | Exclude<
-      Extract<keyof typeof ts & keyof TypescriptAstGuardsModule, `is${string}`>,
+      Extract<
+        keyof ClassicTypescript & keyof TypescriptAstGuardsModule,
+        `is${string}`
+      >,
       (typeof divergentNodeGuards)[number]
     >
 > & {
   // TypeScript 7.1's scanner takes no error callback.
   createScanner(
-    languageVersion: ts.ScriptTarget,
+    languageVersion: ScriptTarget,
     skipTrivia: boolean,
-    languageVariant?: ts.LanguageVariant,
+    languageVariant?: LanguageVariant,
     textInitial?: string,
     onError?: undefined,
     start?: number,
     length?: number
-  ): TypescriptScanner;
-  factory: TypescriptFactory;
-  NodeFlags: Pick<typeof ts.NodeFlags, 'BlockScoped' | 'Const'>;
-  ScriptKind: EnumWithout<typeof ts.ScriptKind, 'Deferred' | 'External'>;
+  ): ClassicTypescriptScanner;
+  factory: ClassicTypescriptFactory;
+  NodeFlags: Pick<ClassicTypescript['NodeFlags'], 'BlockScoped' | 'Const'>;
+  ScriptKind: EnumWithout<
+    ClassicTypescript['ScriptKind'],
+    'Deferred' | 'External'
+  >;
   ScriptTarget: EnumWithout<
-    typeof ts.ScriptTarget,
+    ClassicTypescript['ScriptTarget'],
     'ES3' | 'ES5' | 'LatestStandard'
   >;
-  SymbolFlags: Pick<typeof ts.SymbolFlags, 'Alias' | 'Value'>;
-  SyntaxKind: EnumWithout<typeof ts.SyntaxKind, AbsentSyntaxKind>;
+  SymbolFlags: Pick<ClassicTypescript['SymbolFlags'], 'Alias' | 'Value'>;
+  SyntaxKind: EnumWithout<ClassicTypescript['SyntaxKind'], AbsentSyntaxKind>;
 };
 
 // The scanner members TypeScript 7.1 also has.
-type TypescriptScanner = Omit<
-  ts.Scanner,
+type ClassicTypescriptScanner = Omit<
+  ReturnType<ClassicTypescript['createScanner']>,
   | 'getStartPos'
   | 'getTextPos'
   | 'getTokenPos'
@@ -180,6 +216,340 @@ type TypescriptScanner = Omit<
   | 'setScriptTarget'
   | 'setTextPos'
 >;
+
+// The object the adapter builds over the 7.1 API, typed with 7.1's nodes. It
+// has the 7.1 guards that answer as TypeScript 6's do, and TypeScript 6's
+// parameter lists where the two APIs differ.
+type ApiTypescriptAst = Omit<
+  typeof apiGuards,
+  (typeof divergentNodeGuards)[number] | keyof ApiTypescriptAstMembers
+> &
+  ApiTypescriptAstMembers;
+
+// Properties, not methods, as in `ApiTypescriptFactory`.
+interface ApiTypescriptAstMembers {
+  // Both versions also match a `JSDocSignature`, which TypeScript 6's
+  // declared type leaves out.
+  isFunctionLike: (
+    node: apiAst.Node | undefined
+  ) => node is apiAst.SignatureDeclaration;
+  isMethodSignature: typeof apiGuards.isMethodSignatureDeclaration;
+  isParameter: typeof apiGuards.isParameterDeclaration;
+  isPropertySignature: typeof apiGuards.isPropertySignatureDeclaration;
+  isStringLiteralLike: typeof apiGuards.isStringLiteralLikeNode;
+  isTypeAssertionExpression: typeof apiGuards.isTypeAssertion;
+  canHaveModifiers: typeof apiGuards.canHaveModifiers;
+  createScanner: (
+    languageVersion: apiAst.ScriptTarget,
+    skipTrivia: boolean,
+    languageVariant?: apiAst.LanguageVariant,
+    textInitial?: string,
+    onError?: undefined,
+    start?: number,
+    length?: number
+  ) => ReturnType<typeof apiAst.createScanner>;
+  createSourceFile: (
+    fileName: string,
+    sourceText: string,
+    languageVersionOrOptions:
+      | apiAst.ScriptTarget
+      | {
+          languageVersion: apiAst.ScriptTarget;
+          // TypeScript 6's other options, which the adapter can't apply.
+          impliedNodeFormat?: never;
+          setExternalModuleIndicator?: never;
+          jsDocParsingMode?: never;
+        },
+    setParentNodes?: boolean,
+    scriptKind?: apiAst.ScriptKind
+  ) => apiAst.SourceFile;
+  forEachChild: <T>(
+    node: apiAst.Node,
+    cbNode: (node: apiAst.Node) => T | undefined,
+    cbNodes?: (nodes: apiAst.NodeArray<apiAst.Node>) => T | undefined
+  ) => T | undefined;
+  getModifiers: (
+    node: ApiNodeWithModifiers
+  ) => readonly apiAst.Modifier[] | undefined;
+  getJSDocTags: typeof apiAst.getJSDocTags;
+  getLeadingCommentRanges: typeof apiAst.getLeadingCommentRanges;
+  getTrailingCommentRanges: typeof apiAst.getTrailingCommentRanges;
+  factory: ApiTypescriptFactory;
+  LanguageVariant: typeof apiAst.LanguageVariant;
+  NodeFlags: Pick<typeof apiAst.NodeFlags, 'BlockScoped' | 'Const'>;
+  ScriptKind: typeof apiAst.ScriptKind;
+  ScriptTarget: typeof apiAst.ScriptTarget;
+  SymbolFlags: Pick<typeof ApiSymbolFlags, 'Alias' | 'Value'>;
+  SyntaxKind: typeof apiAst.SyntaxKind & {
+    readonly EndOfFileToken: apiAst.SyntaxKind.EndOfFile;
+  };
+}
+
+// 7.1 has no `HasModifiers` type.
+type ApiNodeWithModifiers = apiAst.Node & {
+  readonly modifiers?: apiAst.NodeArray<apiAst.ModifierLike>;
+};
+
+// The builders whose 7.1 signatures the adapter keeps.
+type ApiPassThroughFactory = Pick<
+  typeof apiFactory,
+  | 'createAwaitExpression'
+  | 'createExpressionStatement'
+  | 'createIdentifier'
+  | 'createImportDeclaration'
+  | 'createImportSpecifier'
+  | 'createMetaProperty'
+  | 'createNamedImports'
+  | 'createObjectBindingPattern'
+  | 'createParenthesizedExpression'
+  | 'createPrefixUnaryExpression'
+  | 'createSpreadAssignment'
+  | 'createSpreadElement'
+  | 'updateArrayLiteralExpression'
+  | 'updateImportDeclaration'
+  | 'updateNamedImports'
+  | 'updateNewExpression'
+  | 'updateObjectLiteralExpression'
+>;
+
+// The builders the adapter wraps to take TypeScript 6's parameter lists.
+// Properties, not methods: `satisfies` accepts a method taking `never`.
+interface ApiTypescriptFactory extends ApiPassThroughFactory {
+  createArrayLiteralExpression: (
+    elements?: readonly apiAst.Expression[],
+    multiLine?: boolean
+  ) => apiAst.ArrayLiteralExpression;
+  createArrowFunction: (
+    modifiers: readonly apiAst.ModifierLike[] | undefined,
+    typeParameters: readonly apiAst.TypeParameterDeclaration[] | undefined,
+    parameters: readonly apiAst.ParameterDeclaration[],
+    type: apiAst.TypeNode | undefined,
+    equalsGreaterThanToken: apiAst.EqualsGreaterThanToken | undefined,
+    body: apiAst.ConciseBody
+  ) => apiAst.ArrowFunction;
+  createBinaryExpression: (
+    left: apiAst.Expression,
+    operator: apiAst.BinaryOperator | apiAst.BinaryOperatorToken,
+    right: apiAst.Expression
+  ) => apiAst.BinaryExpression;
+  createBindingElement: (
+    dotDotDotToken: apiAst.DotDotDotToken | undefined,
+    propertyName: string | apiAst.PropertyName | undefined,
+    name: string | apiAst.BindingName,
+    initializer?: apiAst.Expression
+  ) => apiAst.BindingElement;
+  createCallExpression: (
+    expression: apiAst.Expression,
+    typeArguments: readonly apiAst.TypeNode[] | undefined,
+    argumentsArray: readonly apiAst.Expression[] | undefined
+  ) => apiAst.CallExpression;
+  createElementAccessChain: (
+    expression: apiAst.Expression,
+    questionDotToken: apiAst.QuestionDotToken | undefined,
+    index: number | apiAst.Expression
+  ) => apiAst.ElementAccessExpression;
+  createElementAccessExpression: (
+    expression: apiAst.Expression,
+    index: number | apiAst.Expression
+  ) => apiAst.ElementAccessExpression;
+  createExportAssignment: (
+    modifiers: readonly apiAst.ModifierLike[] | undefined,
+    isExportEquals: boolean | undefined,
+    expression: apiAst.Expression
+  ) => apiAst.ExportAssignment;
+  createFalse: () => apiAst.KeywordExpression<apiAst.SyntaxKind.FalseKeyword>;
+  createImportClause: {
+    (
+      phaseModifier: apiAst.ImportPhaseModifierSyntaxKind | undefined,
+      name: apiAst.Identifier | undefined,
+      namedBindings: apiAst.NamedImportBindings | undefined
+    ): apiAst.ImportClause;
+    /** @deprecated */
+    (
+      isTypeOnly: boolean,
+      name: apiAst.Identifier | undefined,
+      namedBindings: apiAst.NamedImportBindings | undefined
+    ): apiAst.ImportClause;
+  };
+  createNodeArray: <T extends apiAst.Node>(
+    elements?: readonly T[]
+  ) => apiAst.NodeArray<T>;
+  createNull: () => apiAst.KeywordExpression<apiAst.SyntaxKind.NullKeyword>;
+  createNumericLiteral: (value: string | number) => apiAst.NumericLiteral;
+  createObjectLiteralExpression: (
+    properties?: readonly apiAst.ObjectLiteralElementLike[],
+    multiLine?: boolean
+  ) => apiAst.ObjectLiteralExpression;
+  createParameterDeclaration: (
+    modifiers: readonly apiAst.ModifierLike[] | undefined,
+    dotDotDotToken: apiAst.DotDotDotToken | undefined,
+    name: string | apiAst.BindingName,
+    questionToken?: apiAst.QuestionToken,
+    type?: apiAst.TypeNode,
+    initializer?: apiAst.Expression
+  ) => apiAst.ParameterDeclaration;
+  createPropertyAccessChain: (
+    expression: apiAst.Expression,
+    questionDotToken: apiAst.QuestionDotToken | undefined,
+    name: string | apiAst.MemberName
+  ) => apiAst.PropertyAccessExpression;
+  createPropertyAccessExpression: (
+    expression: apiAst.Expression,
+    name: string | apiAst.MemberName
+  ) => apiAst.PropertyAccessExpression;
+  createPropertyAssignment: (
+    name: string | apiAst.PropertyName,
+    initializer: apiAst.Expression
+  ) => apiAst.PropertyAssignment;
+  createStringLiteral: (
+    text: string,
+    isSingleQuote?: boolean
+  ) => apiAst.StringLiteral;
+  // 7.1 types every token as `Token` and takes more kinds, such as
+  // `Identifier`. TypeScript 6 types keyword expressions and keyword types.
+  createToken: {
+    <
+      TKind extends
+        | apiAst.SyntaxKind.SuperKeyword
+        | apiAst.SyntaxKind.ThisKeyword
+        | apiAst.SyntaxKind.NullKeyword
+        | apiAst.SyntaxKind.TrueKeyword
+        | apiAst.SyntaxKind.FalseKeyword,
+    >(
+      token: TKind
+    ): apiAst.KeywordExpression<TKind>;
+    <TKind extends apiAst.KeywordTypeSyntaxKind>(
+      token: TKind
+    ): apiAst.KeywordTypeNode<TKind>;
+    <
+      TKind extends
+        | apiAst.SyntaxKind.Unknown
+        | apiAst.SyntaxKind.EndOfFile
+        | apiAst.PunctuationSyntaxKind
+        | apiAst.ModifierSyntaxKind
+        | apiAst.KeywordSyntaxKind,
+    >(
+      token: TKind
+    ): apiAst.Token<TKind>;
+  };
+  createTrue: () => apiAst.KeywordExpression<apiAst.SyntaxKind.TrueKeyword>;
+  createVariableDeclaration: (
+    name: string | apiAst.BindingName,
+    exclamationToken?: apiAst.ExclamationToken,
+    type?: apiAst.TypeNode,
+    initializer?: apiAst.Expression
+  ) => apiAst.VariableDeclaration;
+  createVariableDeclarationList: (
+    declarations: readonly apiAst.VariableDeclaration[],
+    flags?: apiAst.NodeFlags
+  ) => apiAst.VariableDeclarationList;
+  createVariableStatement: (
+    modifiers: readonly apiAst.ModifierLike[] | undefined,
+    declarationList:
+      | apiAst.VariableDeclarationList
+      | readonly apiAst.VariableDeclaration[]
+  ) => apiAst.VariableStatement;
+  updateCallExpression: (
+    node: apiAst.CallExpression,
+    expression: apiAst.Expression,
+    typeArguments: readonly apiAst.TypeNode[] | undefined,
+    argumentsArray: readonly apiAst.Expression[]
+  ) => apiAst.CallExpression;
+}
+
+// Code that compiles against the TypeScript 6 branch of `TypescriptAst` must
+// compile against the 7.1 branch: builder arguments, enum members and lookups.
+type AssertNone<T extends never> = T;
+type ClassicCallsCompileOnApi = AssertNone<
+  FactoryParameterMismatch | MissingEnumMember | MissingReverseLookup
+>;
+// An import that doesn't resolve has the error type, which satisfies any
+// constraint and absorbs a union, so the check above would pass.
+type TypescriptModulesResolve = AssertNone<UnresolvedTypescriptModule>;
+
+// `keyof` is every key for a module that doesn't resolve, and for `never`.
+type UnresolvedTypescriptModule =
+  | (string extends keyof ClassicTypescript ? 'typescript' : never)
+  | (string extends keyof typeof apiAst ? 'typescript/ast' : never)
+  | (string extends keyof typeof apiFactory ? 'typescript/ast/factory' : never)
+  | (string extends keyof typeof ApiSymbolFlags ? 'typescript/sync' : never);
+
+// Nodes, kinds and flags are different types in each version, so only their
+// category is compared.
+type ErasedVersion<T> = T extends ts.Node | apiAst.Node
+  ? 'node'
+  : T extends
+        | ts.SyntaxKind
+        | apiAst.SyntaxKind
+        | ts.NodeFlags
+        | apiAst.NodeFlags
+    ? 'kind'
+    : T extends readonly (infer U)[]
+      ? readonly ErasedVersion<U>[]
+      : T;
+type ErasedParameterList<P> = P extends readonly unknown[]
+  ? { [I in keyof P]: ErasedVersion<P[I]> }
+  : never;
+
+// The parameter lists of every overload. TypeScript 6's builders have at most
+// 11, in `createToken`; slots past a function's overloads repeat its first.
+type ErasedParameterLists<F> = F extends {
+  (...args: infer A1): unknown;
+  (...args: infer A2): unknown;
+  (...args: infer A3): unknown;
+  (...args: infer A4): unknown;
+  (...args: infer A5): unknown;
+  (...args: infer A6): unknown;
+  (...args: infer A7): unknown;
+  (...args: infer A8): unknown;
+  (...args: infer A9): unknown;
+  (...args: infer A10): unknown;
+  (...args: infer A11): unknown;
+}
+  ? ErasedParameterList<A1 | A2 | A3 | A4 | A5 | A6 | A7 | A8 | A9 | A10 | A11>
+  : never;
+
+type FactoryParameterMismatch = {
+  [K in keyof ClassicTypescriptFactory]: [
+    ErasedParameterLists<ClassicTypescriptFactory[K]>,
+  ] extends [ErasedParameterLists<ApiTypescriptFactory[K]>]
+    ? never
+    : `factory.${K}`;
+}[keyof ClassicTypescriptFactory];
+
+// The enum objects, such as `SyntaxKind`.
+type EnumKey = Exclude<
+  {
+    [K in keyof ClassicTypescriptAst]: ClassicTypescriptAst[K] extends (
+      ...args: never
+    ) => unknown
+      ? never
+      : K;
+  }[keyof ClassicTypescriptAst],
+  'factory'
+>;
+type MemberName<E> = Exclude<keyof E, number>;
+
+type MissingEnumMember = {
+  [K in EnumKey]: `${K}.${Exclude<
+    MemberName<ClassicTypescriptAst[K]>,
+    MemberName<ApiTypescriptAst[K]>
+  > &
+    string}`;
+}[EnumKey];
+
+// What `E[value]` returns. `keyof E` can't tell: it leaves out an enum's
+// number index.
+type ReverseLookup<E> = E extends { readonly [value: number]: infer Name }
+  ? Name
+  : unknown;
+type MissingReverseLookup = {
+  [K in EnumKey]: unknown extends ReverseLookup<ClassicTypescriptAst[K]>
+    ? never
+    : unknown extends ReverseLookup<ApiTypescriptAst[K]>
+      ? `${K}[number]`
+      : never;
+}[EnumKey];
 
 const astByPackageJsonPath = new Map<string, TypescriptAst>();
 
@@ -210,7 +580,7 @@ export function getTypescriptAst(): TypescriptAst {
  * syntax error. The parser recovers from syntax errors, so the tree of such a
  * file is a guess.
  */
-export function hasParseErrors(sourceFile: ts.SourceFile): boolean {
+export function hasParseErrors(sourceFile: SourceFile): boolean {
   const backend = getTypescriptBackend();
   switch (backend.kind) {
     case 'classic':
@@ -244,7 +614,7 @@ function getTypescriptPrinter(): TypescriptPrinter {
  * that holds parsed code, which TypeScript 7.1 reprints without its comments:
  * use {@link printNodeUpdate} for an edit of parsed code.
  */
-export function printNode(node: ts.Node): string {
+export function printNode(node: Node): string {
   assertBuiltNode(node);
   return getTypescriptPrinter().printBuiltNode(node);
 }
@@ -261,7 +631,7 @@ export type PrintListFormat =
  */
 export function printList(
   format: PrintListFormat,
-  nodes: readonly ts.Node[]
+  nodes: readonly Node[]
 ): string {
   const printer = getTypescriptPrinter();
   switch (format) {
@@ -306,8 +676,8 @@ function isEmptySourceFile(node: ts.Node): boolean {
  * and throws an error that names `file` for every other.
  */
 export function printNodeUpdate(
-  original: ts.Node,
-  updated: ts.Node,
+  original: Node,
+  updated: Node,
   file: string
 ): string {
   const printer = getTypescriptPrinter();
@@ -330,9 +700,9 @@ export function printNodeUpdate(
  * takes the place of a parsed one of its kind in a list. Comments on the nodes
  * it prints, such as a new list element, print.
  */
-export function addSyntheticLeadingComment<T extends ts.Node>(
+export function addSyntheticLeadingComment<T extends Node>(
   node: T,
-  kind: ts.SyntaxKind,
+  kind: SyntaxKind,
   text: string,
   hasTrailingNewLine?: boolean
 ): T {
@@ -409,24 +779,19 @@ const singleFileCompilerOptions = {
 
 export interface SourceFileSymbol {
   readonly name: string;
-  readonly declarations?: readonly ts.Node[];
-  readonly valueDeclaration?: ts.Node;
+  readonly declarations?: readonly Node[];
+  readonly valueDeclaration?: Node;
 }
 
 export interface SourceFileChecker {
-  getSymbolAtLocation(node: ts.Node): SourceFileSymbol | undefined;
-  getShorthandAssignmentValueSymbol(
-    node: ts.Node
-  ): SourceFileSymbol | undefined;
+  getSymbolAtLocation(node: Node): SourceFileSymbol | undefined;
+  getShorthandAssignmentValueSymbol(node: Node): SourceFileSymbol | undefined;
   /** `meaning` takes {@link TypescriptAst}'s `SymbolFlags`. */
-  getSymbolsInScope(
-    location: ts.Node,
-    meaning: ts.SymbolFlags
-  ): SourceFileSymbol[];
+  getSymbolsInScope(location: Node, meaning: SymbolFlags): SourceFileSymbol[];
 }
 
 type ReadSourceFile<T> = (
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   checker: SourceFileChecker
 ) => T;
 
@@ -560,7 +925,7 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
   const divergent = new Set<string>(divergentNodeGuards);
   const sharedGuards = Object.fromEntries(
     Object.entries(astGuards).filter(([name]) => !divergent.has(name))
-  );
+  ) as Omit<typeof apiGuards, (typeof divergentNodeGuards)[number]>;
   const { NodeFlags, ScriptKind, SyntaxKind, TokenFlags } = ast;
 
   const createSourceFile = (
@@ -568,7 +933,7 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     sourceText: string,
     _languageVersion: unknown,
     _setParentNodes?: boolean,
-    scriptKind?: number
+    scriptKind?: apiAst.ScriptKind
   ) => {
     // TypeScript 7.1 turns JSDoc types in JS files into nodes (casts,
     // `@satisfies`, `@import`, `@typedef`); TypeScript 6 keeps them as
@@ -595,49 +960,37 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
 
   const f = backend.factory;
   // TypeScript 6 builders also take a name as a string.
-  const asIdentifier = (name: unknown) =>
-    (typeof name === 'string' ? f.createIdentifier(name) : name) as never;
+  const asIdentifier = <T>(name: string | T) =>
+    typeof name === 'string' ? f.createIdentifier(name) : name;
   // TypeScript 6 element access builders also take the index as a number.
-  const asExpression = (index: unknown) =>
-    (typeof index === 'number'
+  const asExpression = (index: number | apiAst.Expression) =>
+    typeof index === 'number'
       ? f.createNumericLiteral(String(index), TokenFlags.None)
-      : index) as never;
+      : index;
+  // `Array.isArray` doesn't narrow a readonly array.
+  const isArray: (value: unknown) => value is readonly unknown[] =
+    Array.isArray;
   const factory = {
-    createArrayLiteralExpression: (elements?: never[], multiLine?: boolean) =>
+    createArrayLiteralExpression: (elements, multiLine) =>
       f.createArrayLiteralExpression(elements ?? [], multiLine),
     createArrowFunction: f.createArrowFunction,
     createAwaitExpression: f.createAwaitExpression,
-    createBinaryExpression: (left: never, operator: unknown, right: never) => {
-      const operatorToken = (
-        typeof operator === 'number'
-          ? f.createToken(operator as never)
-          : operator
-      ) as { kind: number };
-      return f.createBinaryExpression(
+    createBinaryExpression: (left, operator, right) =>
+      f.createBinaryExpression(
         undefined,
         left,
         undefined,
-        operatorToken as never,
+        typeof operator === 'number' ? f.createToken(operator) : operator,
         right
-      );
-    },
-    createBindingElement: (
-      dotDotDotToken: never,
-      propertyName: unknown,
-      name: unknown,
-      initializer?: never
-    ) =>
+      ),
+    createBindingElement: (dotDotDotToken, propertyName, name, initializer) =>
       f.createBindingElement(
         dotDotDotToken,
         asIdentifier(propertyName),
         asIdentifier(name),
         initializer
       ),
-    createCallExpression: (
-      expression: never,
-      typeArguments: never,
-      args?: never[]
-    ) =>
+    createCallExpression: (expression, typeArguments, args) =>
       f.createCallExpression(
         expression,
         undefined,
@@ -645,29 +998,21 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
         args ?? [],
         NodeFlags.None
       ),
-    createElementAccessChain: (
-      expression: never,
-      questionDotToken: never,
-      index: unknown
-    ) =>
+    createElementAccessChain: (expression, questionDotToken, index) =>
       f.createElementAccessExpression(
         expression,
         questionDotToken,
         asExpression(index),
         NodeFlags.OptionalChain
       ),
-    createElementAccessExpression: (expression: never, index: unknown) =>
+    createElementAccessExpression: (expression, index) =>
       f.createElementAccessExpression(
         expression,
         undefined,
         asExpression(index),
         NodeFlags.None
       ),
-    createExportAssignment: (
-      modifiers: never,
-      isExportEquals: boolean | undefined,
-      expression: never
-    ) =>
+    createExportAssignment: (modifiers, isExportEquals, expression) =>
       f.createExportAssignment(
         modifiers,
         isExportEquals,
@@ -678,16 +1023,16 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     createFalse: () => f.createKeywordExpression(SyntaxKind.FalseKeyword),
     createIdentifier: f.createIdentifier,
     createImportClause: (
-      phaseModifier: unknown,
-      name: never,
-      namedBindings: never
+      phaseModifier: apiAst.ImportPhaseModifierSyntaxKind | boolean | undefined,
+      name: apiAst.Identifier | undefined,
+      namedBindings: apiAst.NamedImportBindings | undefined
     ) =>
       f.createImportClause(
-        (typeof phaseModifier === 'boolean'
+        typeof phaseModifier === 'boolean'
           ? phaseModifier
             ? SyntaxKind.TypeKeyword
             : undefined
-          : phaseModifier) as never,
+          : phaseModifier,
         name,
         namedBindings
       ),
@@ -695,22 +1040,20 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     createImportSpecifier: f.createImportSpecifier,
     createMetaProperty: f.createMetaProperty,
     createNamedImports: f.createNamedImports,
-    createNodeArray: (elements?: never[]) => f.createNodeArray(elements ?? []),
+    createNodeArray: (elements) => f.createNodeArray(elements ?? []),
     createNull: () => f.createKeywordExpression(SyntaxKind.NullKeyword),
     createNumericLiteral: (value: string | number) =>
       f.createNumericLiteral(String(value), TokenFlags.None),
     createObjectBindingPattern: f.createObjectBindingPattern,
-    createObjectLiteralExpression: (
-      properties?: never[],
-      multiLine?: boolean
-    ) => f.createObjectLiteralExpression(properties ?? [], multiLine),
+    createObjectLiteralExpression: (properties, multiLine) =>
+      f.createObjectLiteralExpression(properties ?? [], multiLine),
     createParameterDeclaration: (
-      modifiers: never,
-      dotDotDotToken: never,
-      name: unknown,
-      questionToken?: never,
-      type?: never,
-      initializer?: never
+      modifiers,
+      dotDotDotToken,
+      name,
+      questionToken,
+      type,
+      initializer
     ) =>
       f.createParameterDeclaration(
         modifiers,
@@ -722,25 +1065,21 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
       ),
     createParenthesizedExpression: f.createParenthesizedExpression,
     createPrefixUnaryExpression: f.createPrefixUnaryExpression,
-    createPropertyAccessChain: (
-      expression: never,
-      questionDotToken: never,
-      name: unknown
-    ) =>
+    createPropertyAccessChain: (expression, questionDotToken, name) =>
       f.createPropertyAccessExpression(
         expression,
         questionDotToken,
         asIdentifier(name),
         NodeFlags.OptionalChain
       ),
-    createPropertyAccessExpression: (expression: never, name: unknown) =>
+    createPropertyAccessExpression: (expression, name) =>
       f.createPropertyAccessExpression(
         expression,
         undefined,
         asIdentifier(name),
         NodeFlags.None
       ),
-    createPropertyAssignment: (name: unknown, initializer: never) =>
+    createPropertyAssignment: (name, initializer) =>
       f.createPropertyAssignment(
         undefined,
         asIdentifier(name),
@@ -755,43 +1094,32 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
         text,
         isSingleQuote ? TokenFlags.SingleQuote : TokenFlags.None
       ),
-    createToken: f.createToken,
+    // 7.1's `createToken` builds the same node as `createKeywordExpression`
+    // and `createKeywordTypeNode`.
+    createToken: f.createToken as ApiTypescriptFactory['createToken'],
     createTrue: () => f.createKeywordExpression(SyntaxKind.TrueKeyword),
-    createVariableDeclaration: (
-      name: unknown,
-      exclamationToken?: never,
-      type?: never,
-      initializer?: never
-    ) =>
+    createVariableDeclaration: (name, exclamationToken, type, initializer) =>
       f.createVariableDeclaration(
         asIdentifier(name),
         exclamationToken,
         type,
         initializer
       ),
-    createVariableDeclarationList: (declarations: never[], flags?: number) =>
-      f.createVariableDeclarationList(
-        declarations,
-        (flags ?? NodeFlags.None) as never
-      ),
-    createVariableStatement: (modifiers: never, declarationList: unknown) =>
+    createVariableDeclarationList: (declarations, flags) =>
+      f.createVariableDeclarationList(declarations, flags ?? NodeFlags.None),
+    createVariableStatement: (modifiers, declarationList) =>
       f.createVariableStatement(
         modifiers,
-        (Array.isArray(declarationList)
+        isArray(declarationList)
           ? f.createVariableDeclarationList(declarationList, NodeFlags.None)
-          : declarationList) as never
+          : declarationList
       ),
     updateArrayLiteralExpression: f.updateArrayLiteralExpression,
-    updateCallExpression: (
-      node: { questionDotToken?: unknown },
-      expression: never,
-      typeArguments: never,
-      args: never[]
-    ) =>
+    updateCallExpression: (node, expression, typeArguments, args) =>
       f.updateCallExpression(
-        node as never,
+        node,
         expression,
-        node.questionDotToken as never,
+        node.questionDotToken,
         typeArguments,
         args
       ),
@@ -799,25 +1127,27 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     updateNamedImports: f.updateNamedImports,
     updateNewExpression: f.updateNewExpression,
     updateObjectLiteralExpression: f.updateObjectLiteralExpression,
-  } satisfies Record<keyof TypescriptFactory, unknown>;
+  } satisfies ApiTypescriptFactory;
 
   // 7.1 nodes have TypeScript 6's shape for what Nx reads, but not its
   // declared types.
   return {
     ...sharedGuards,
+    isFunctionLike:
+      astGuards.isFunctionLike as ApiTypescriptAst['isFunctionLike'],
     isMethodSignature: astGuards.isMethodSignatureDeclaration,
     isParameter: astGuards.isParameterDeclaration,
     isPropertySignature: astGuards.isPropertySignatureDeclaration,
     isStringLiteralLike: astGuards.isStringLiteralLikeNode,
     isTypeAssertionExpression: astGuards.isTypeAssertion,
     createScanner: (
-      _languageVersion: unknown,
-      skipTrivia: boolean,
-      languageVariant?: number,
-      textInitial?: string,
-      _onError?: undefined,
-      start?: number,
-      length?: number
+      _languageVersion,
+      skipTrivia,
+      languageVariant,
+      textInitial,
+      _onError,
+      start,
+      length
     ) =>
       ast.createScanner(
         skipTrivia,
@@ -827,17 +1157,12 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
         length
       ),
     createSourceFile,
-    forEachChild: (
-      node: { forEachChild: (...args: unknown[]) => unknown } | undefined,
-      cbNode: unknown,
-      cbNodes?: unknown
-    ) => node?.forEachChild(cbNode, cbNodes),
+    forEachChild: (node: apiAst.Node | undefined, cbNode, cbNodes) =>
+      node?.forEachChild(cbNode, cbNodes),
     // TypeScript 7.1 also returns modifiers the parser rejected, such as
     // `public` on a property assignment. TypeScript 6 returns none there.
-    getModifiers: (node: { getModifiers(): unknown }) =>
-      astGuards.canHaveModifiers(node as never)
-        ? node.getModifiers()
-        : undefined,
+    getModifiers: (node) =>
+      astGuards.canHaveModifiers(node) ? node.getModifiers() : undefined,
     factory,
     getJSDocTags: ast.getJSDocTags,
     getLeadingCommentRanges: ast.getLeadingCommentRanges,
@@ -848,10 +1173,7 @@ function createApiAst(backend: ApiTypescriptBackend): TypescriptAst {
     ScriptTarget: ast.ScriptTarget,
     SymbolFlags: backend.sync.SymbolFlags,
     SyntaxKind: { ...SyntaxKind, EndOfFileToken: SyntaxKind.EndOfFile },
-  } satisfies Record<
-    Exclude<keyof TypescriptAst, keyof TypescriptAstGuardsModule>,
-    unknown
-  > as unknown as TypescriptAst;
+  } satisfies ApiTypescriptAst as unknown as TypescriptAst;
 }
 
 /**

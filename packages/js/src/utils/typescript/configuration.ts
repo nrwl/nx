@@ -2,9 +2,9 @@ import type { Tree } from '@nx/devkit';
 import {
   parseTsConfigContent,
   readTsConfigWithoutFiles,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import { dirname } from 'path';
-import type { CompilerOptions } from 'typescript';
 import { createTreeParseConfigHost } from './ts-config';
 
 const enumOptions = new Set<string>([
@@ -23,9 +23,9 @@ const enumOptions = new Set<string>([
  */
 export function getNeededCompilerOptionOverrides(
   tree: Tree,
-  compilerOptions: Record<keyof CompilerOptions, any>,
+  compilerOptions: Record<keyof tsTypes.CompilerOptions, any>,
   tsConfigPath: string
-): Record<keyof CompilerOptions, any> {
+): Record<keyof tsTypes.CompilerOptions, any> {
   const host = createTreeParseConfigHost(tree);
   const parsed = readTsConfigWithoutFiles(tsConfigPath, host);
   // TypeScript accepts several spellings of an enum value and numbers some

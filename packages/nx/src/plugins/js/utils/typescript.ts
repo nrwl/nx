@@ -4,7 +4,13 @@ import { workspaceRoot } from '../../../utils/workspace-root';
 import { existsSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'path';
 import type * as ts from 'typescript';
-import type { Node, SyntaxKind } from 'typescript';
+import type {
+  CompilerOptions,
+  ExtendedConfigCacheEntry,
+  Node,
+  ParsedCommandLine,
+  SyntaxKind,
+} from './typescript-types';
 import {
   getTypescriptBackend,
   unhandledTypescriptBackend,
@@ -16,6 +22,7 @@ import {
   type TypescriptApiFileSystem,
 } from './typescript-backend';
 import { resolveModuleNames } from './typescript-async-resolution';
+import type { ApiTypes } from './typescript-api-types';
 
 const normalizedAppRoot = workspaceRoot.replace(/\\/g, '/');
 
@@ -55,8 +62,8 @@ export function isTypeScriptResolvable(): boolean {
 export function readTsConfig(
   tsConfigPath: string,
   host?: TsConfigHost,
-  extendedConfigCache?: Map<string, ts.ExtendedConfigCacheEntry>
-): ts.ParsedCommandLine {
+  extendedConfigCache?: Map<string, ExtendedConfigCacheEntry>
+): ParsedCommandLine {
   return parseTsConfig(tsConfigPath, host, true, extendedConfigCache);
 }
 
@@ -70,8 +77,8 @@ export function readTsConfig(
 export function readTsConfigWithoutFiles(
   tsConfigPath: string,
   host?: TsConfigHost,
-  extendedConfigCache?: Map<string, ts.ExtendedConfigCacheEntry>
-): ts.ParsedCommandLine {
+  extendedConfigCache?: Map<string, ExtendedConfigCacheEntry>
+): ParsedCommandLine {
   return parseTsConfig(tsConfigPath, host, false, extendedConfigCache);
 }
 
@@ -136,7 +143,7 @@ function toParseConfigHost(
   };
 }
 
-export function readTsConfigOptions(tsConfigPath: string): ts.CompilerOptions {
+export function readTsConfigOptions(tsConfigPath: string): CompilerOptions {
   const { options } = readTsConfigWithoutFiles(tsConfigPath);
 
   return options;
@@ -259,7 +266,7 @@ type TsModuleResolver = (
  * `baseUrl` and ignores it.
  */
 export function createTsModuleResolver(
-  compilerOptions: ts.CompilerOptions
+  compilerOptions: CompilerOptions
 ): TsModuleResolver {
   const backend = getTypescriptBackend();
   switch (backend.kind) {
@@ -325,7 +332,7 @@ export function parseTsConfigContent(
   json: object,
   configDirectory: string,
   host?: TsConfigHost
-): ts.ParsedCommandLine {
+): ParsedCommandLine {
   const backend = getTypescriptBackend();
   switch (backend.kind) {
     case 'classic': {
@@ -362,7 +369,7 @@ export function parseTsConfigContent(
  */
 export function transpileTypescript(
   input: string,
-  compilerOptions: ts.CompilerOptions
+  compilerOptions: CompilerOptions
 ): string {
   const backend = getTypescriptBackend();
   switch (backend.kind) {
@@ -419,7 +426,7 @@ function toClassicParsedCommandLine(
   const toResultPath = keepAbsolutePaths
     ? (path: string) => path
     : (path: string) => relative(cwd, path).replace(/\\/g, '/') || '.';
-  const options = { ...parsed.options } as unknown as ts.CompilerOptions;
+  const options: ApiTypes['CompilerOptions'] = { ...parsed.options };
   for (const key of PATH_OPTIONS) {
     if (typeof options[key] === 'string') {
       options[key] = toResultPath(options[key] as string);
@@ -431,18 +438,21 @@ function toClassicParsedCommandLine(
 
   // `module`, `moduleResolution`, `target` and `jsx` values match TypeScript
   // 6's where both have the member; `newLine` and `moduleDetection` differ.
-  return {
+  const result: ApiTypes['ParsedCommandLine'] = {
     options,
     fileNames: parsed.fileNames.map(toResultPath),
     projectReferences: parsed.projectReferences?.map((reference) => ({
       ...reference,
       path: toResultPath(reference.path),
     })),
-    typeAcquisition: parsed.typeAcquisition as ts.TypeAcquisition,
+    typeAcquisition: parsed.typeAcquisition,
     compileOnSave: parsed.compileOnSave,
     raw: parsed.raw,
     errors: parsed.errors.map(toClassicDiagnostic),
   };
+  // 7.1 consumers get `result` as `ParsedCommandLine`. nx's own code reads it
+  // with TypeScript 6's types.
+  return result as unknown as ts.ParsedCommandLine;
 }
 
 // The path-valued options the 7.1 API resolves to absolute paths.
@@ -462,9 +472,11 @@ const PATH_OPTIONS = [
 ] as const;
 const PATH_LIST_OPTIONS = ['rootDirs', 'typeRoots'] as const;
 
-function toClassicDiagnostic(diagnostic: ApiDiagnostic): ts.Diagnostic {
+function toClassicDiagnostic(
+  diagnostic: ApiDiagnostic
+): ApiTypes['Diagnostic'] {
   return {
-    category: diagnostic.category as ts.DiagnosticCategory,
+    category: diagnostic.category,
     code: diagnostic.code,
     file: undefined,
     start: diagnostic.pos,
@@ -477,10 +489,10 @@ function toClassicDiagnostic(diagnostic: ApiDiagnostic): ts.Diagnostic {
 
 function toClassicMessageChain(
   diagnostic: ApiDiagnostic
-): ts.DiagnosticMessageChain {
+): Exclude<ApiTypes['Diagnostic']['messageText'], string> {
   return {
     messageText: diagnostic.text,
-    category: diagnostic.category as ts.DiagnosticCategory,
+    category: diagnostic.category,
     code: diagnostic.code,
     next: diagnostic.messageChain?.map(toClassicMessageChain),
   };

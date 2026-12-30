@@ -13,7 +13,6 @@ import {
 } from '@nx/devkit';
 import { unlinkSync } from 'fs';
 import { dirname, isAbsolute, join, relative, extname, resolve } from 'path';
-import type * as ts from 'typescript';
 import { readTsConfigPaths, resolvePathsBaseUrl } from './typescript/ts-config';
 import { stripGlobToBaseDir } from './strip-glob-to-base-dir';
 import { randomUUID } from 'crypto';
@@ -22,6 +21,7 @@ import {
   fileExists,
   isProjectGraphExternalNode,
   isProjectGraphProjectNode,
+  type tsTypes,
 } from '@nx/devkit/internal';
 
 function isBuildable(target: string, node: ProjectGraphProjectNode): boolean {
@@ -438,9 +438,9 @@ function collectDependentTasks(
  * @param dependencies Dependencies calculated by Nx.
  */
 export function computeCompilerOptionsPaths(
-  tsConfig: string | ts.ParsedCommandLine,
+  tsConfig: string | tsTypes.ParsedCommandLine,
   dependencies: DependentBuildableProjectNode[]
-) {
+): tsTypes.MapLike<string[]> {
   const paths = readTsConfigPaths(tsConfig) || {};
   updatePaths(dependencies, paths);
   return paths;

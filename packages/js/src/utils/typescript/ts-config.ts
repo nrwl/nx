@@ -10,6 +10,7 @@ import {
   readTsConfig as readTsConfigWithBackend,
   readTsConfigWithoutFiles,
   unhandledTypescriptBackend,
+  type tsTypes,
 } from '@nx/devkit/internal';
 import { existsSync, readFileSync, realpathSync, statSync } from 'fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
@@ -24,8 +25,8 @@ import { isFileSystemCaseSensitive } from './file-system-case';
  */
 export function readTsConfig(
   tsConfigPath: string,
-  sys?: ts.ParseConfigHost
-): ts.ParsedCommandLine {
+  sys?: tsTypes.ParseConfigHost
+): tsTypes.ParsedCommandLine {
   const backend = getTypescriptBackend();
   switch (backend.kind) {
     case 'classic': {
@@ -62,7 +63,7 @@ export function readTsConfig(
 export function readTsConfigFromTree(
   tree: Tree,
   tsConfigPath: string
-): ts.ParsedCommandLine {
+): tsTypes.ParsedCommandLine {
   // Installs a temporary TypeScript when the workspace has none.
   ensureTypescript();
   const backend = getTypescriptBackend();
@@ -94,7 +95,7 @@ export function readTsConfigFromTree(
  */
 export type TreeParseConfigHost = Required<
   Pick<
-    ts.ParseConfigHost,
+    tsTypes.ParseConfigHost,
     | 'useCaseSensitiveFileNames'
     | 'readDirectory'
     | 'readFile'
@@ -247,7 +248,7 @@ function realpathOnDisk(path: string): string {
  * these two codes.
  */
 export function extendsResolutionFailed(
-  errors: readonly ts.Diagnostic[]
+  errors: readonly tsTypes.Diagnostic[]
 ): boolean {
   // 5083: Cannot read file '{0}'. 6053: File '{0}' not found.
   return errors.some((error) => error.code === 5083 || error.code === 6053);
@@ -422,8 +423,8 @@ function resolveExtendsPath(ext: string, fromDir: string): string | null {
 }
 
 export function readTsConfigPaths(
-  tsConfigOrPath?: string | ts.ParsedCommandLine
-) {
+  tsConfigOrPath?: string | tsTypes.ParsedCommandLine
+): tsTypes.MapLike<string[]> | null {
   const tsConfig = tsConfigOrPath ?? getRootTsConfigPath();
   if (!tsConfig) {
     return null;

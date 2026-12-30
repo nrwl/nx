@@ -3,12 +3,20 @@ import {
   ensureTypescript,
   tsquery,
   type TypescriptAst,
+  type tsTypes,
 } from '@nx/devkit/internal';
-import type { CallExpression, Identifier, Node, NodeArray } from 'typescript';
 
 let ts: TypescriptAst;
 
-export function extractRspackOptions(tree: Tree, rspackConfigPath: string) {
+export function extractRspackOptions(
+  tree: Tree,
+  rspackConfigPath: string
+): {
+  withNxConfig: tsTypes.Node | '' | undefined;
+  withReactConfig: tsTypes.Node | '' | undefined;
+  strippedSource: string | undefined;
+  leftoverHelpers: string[];
+} {
   const source = tree.read(rspackConfigPath, 'utf-8');
   if (source === null) {
     throw new Error(`Cannot read ${rspackConfigPath}`);
@@ -19,21 +27,24 @@ export function extractRspackOptions(tree: Tree, rspackConfigPath: string) {
   const withReactQuery = 'CallExpression:has(Identifier[name="withReact"])';
   const withWebQuery = 'CallExpression:has(Identifier[name="withWeb"])';
 
-  const withNxCall = tsquery.query(sourceFile, withNxQuery) as CallExpression[];
+  const withNxCall = tsquery.query(
+    sourceFile,
+    withNxQuery
+  ) as tsTypes.CallExpression[];
 
   const withReactCall = tsquery.query(
     sourceFile,
     withReactQuery
-  ) as CallExpression[];
+  ) as tsTypes.CallExpression[];
 
   const withWebCall = tsquery.query(
     sourceFile,
     withWebQuery
-  ) as CallExpression[];
+  ) as tsTypes.CallExpression[];
 
   // If the config is empty set to empty string to avoid undefined. Undefined is used to check if the withNx exists inside of the config file.
-  let withNxConfig: Node | '' | undefined,
-    withReactConfig: Node | '' | undefined;
+  let withNxConfig: tsTypes.Node | '' | undefined,
+    withReactConfig: tsTypes.Node | '' | undefined;
   // Returned rather than written here so the caller can reject configs whose
   // options are not a plain literal before touching the file.
   let strippedSource: string | undefined;
@@ -101,7 +112,7 @@ const REMOVED_HELPERS = new Set([
 
 function findHelperReferences(source: string): string[] {
   const names = tsquery
-    .query<Identifier>(tsquery.ast(source), 'Identifier')
+    .query<tsTypes.Identifier>(tsquery.ast(source), 'Identifier')
     .map((node) => node.text)
     .filter((name) => REMOVED_HELPERS.has(name));
   return [...new Set(names)];
@@ -115,7 +126,7 @@ function inlineComposePlugins(source: string): string {
     source,
     'CallExpression > Identifier[name="composePlugins"]',
     (node) => {
-      if ((node.parent as CallExpression).expression !== node) {
+      if ((node.parent as tsTypes.CallExpression).expression !== node) {
         return node.getText();
       }
       found = true;
@@ -144,14 +155,15 @@ function removeCallExpressions(
   functionNames.forEach((functionName) => {
     const callExpressionQuery = `CallExpression:has(Identifier[name="composePlugins"]) > CallExpression:has(Identifier[name="${functionName}"])`;
 
-    let callExpression: CallExpression | undefined;
+    let callExpression: tsTypes.CallExpression | undefined;
     while (
-      (callExpression = tsquery.query<CallExpression>(
+      (callExpression = tsquery.query<tsTypes.CallExpression>(
         modifiedSource,
         callExpressionQuery
       )[0])
     ) {
-      const { arguments: args } = callExpression.parent as CallExpression;
+      const { arguments: args } =
+        callExpression.parent as tsTypes.CallExpression;
       const index = args.indexOf(callExpression);
       modifiedSource = removeRange(
         modifiedSource,
@@ -223,7 +235,7 @@ function findImportDeclarationRange(
 // The element with one adjacent comma, so the list stays valid.
 function listElementRange(
   source: string,
-  elements: NodeArray<Node>,
+  elements: tsTypes.NodeArray<tsTypes.Node>,
   index: number
 ): [number, number] {
   const element = elements[index];
