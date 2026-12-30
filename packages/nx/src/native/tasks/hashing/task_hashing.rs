@@ -11,9 +11,9 @@ use crate::native::daemon::messages::{
 };
 use crate::native::daemon::napi::DaemonProjectGraph;
 use crate::native::ipc::value::DaemonValue;
+use crate::native::project_graph::hashing::HashingProjectGraph;
 pub use crate::native::tasks::details::HashedTask as DetailsRow;
 use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
 use crate::native::tasks::types::TaskGraph;
 use crate::native::types::NxJson;
@@ -111,25 +111,35 @@ pub(crate) enum GlobalTaskHasher {
         hasher: TaskHasher,
         ultracache_configurations: Option<Arc<UltracacheConfigurations>>,
     },
-    /// What `DaemonBasedTaskHasher`'s requests send, and a planner over the run's project graph.
+    /// What `DaemonBasedTaskHasher`'s requests send, with the run's nx.json and project graph.
     /// The daemon plans. This process picks the tasks to send it and builds their envs.
     ThroughDaemon {
         request: DaemonHashing,
-        planner: Arc<LazyLock<MadePlanner, MakePlanner>>,
+        nx_json: Arc<NxJson>,
+        project_graph: Arc<LazyLock<BuiltGraph, BuildGraph>>,
     },
 }
 
-type MadePlanner = Result<HashPlanner, String>;
-/// Runs when the planner is first read: its graph may still be building off the JS thread
-type MakePlanner = Box<dyn FnOnce() -> MadePlanner + Send>;
+type BuiltGraph = Result<Arc<HashingProjectGraph>, String>;
+/// Runs when the graph is first read: it may still be building off the JS thread
+type BuildGraph = Box<dyn FnOnce() -> BuiltGraph + Send>;
 
 impl GlobalTaskHasher {
-    pub(crate) fn planner(&self) -> napi::Result<&HashPlanner> {
+    /// The run's project graph and nx.json
+    pub(crate) fn workspace(&self) -> napi::Result<(&HashingProjectGraph, &NxJson)> {
         match self {
-            Self::InProcess { hasher, .. } => Ok(hasher.planner()),
-            Self::ThroughDaemon { planner, .. } => {
-                let made: &MadePlanner = planner;
-                made.as_ref().map_err(napi::Error::from_reason)
+            Self::InProcess { hasher, .. } => {
+                let planner = hasher.planner();
+                Ok((planner.project_graph(), planner.nx_json()))
+            }
+            Self::ThroughDaemon {
+                nx_json,
+                project_graph,
+                ..
+            } => {
+                let built: &BuiltGraph = project_graph;
+                let project_graph = built.as_ref().map_err(napi::Error::from_reason)?;
+                Ok((project_graph, nx_json))
             }
         }
     }
@@ -152,13 +162,19 @@ pub fn set_global_in_process_task_hasher(
 
 /// Makes `DaemonBasedTaskHasher` the global one, for Rust that asks the daemon without being handed it
 #[napi]
-pub fn set_global_daemon_task_hasher(hashing: DaemonHashing, planner: &HashPlanner) {
-    let planner = planner.clone();
-    set_through_daemon(hashing, Box::new(move || Ok(planner)));
+pub fn set_global_daemon_task_hasher(
+    hashing: DaemonHashing,
+    nx_json: NxJson,
+    #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
+        Arc<HashingProjectGraph>,
+    >,
+) {
+    let project_graph = Arc::clone(project_graph);
+    set_through_daemon(hashing, nx_json, Box::new(move || Ok(project_graph)));
 }
 
-/// `set_global_daemon_task_hasher` over the native client's graph. The planner is made when
-/// first read, so a graph still building off the JS thread is not waited on here.
+/// `set_global_daemon_task_hasher` over the native client's graph. It is read when first
+/// needed, so a graph still building off the JS thread is not waited on here.
 #[napi]
 pub fn set_global_daemon_task_hasher_over_daemon_graph(
     hashing: DaemonHashing,
@@ -167,14 +183,14 @@ pub fn set_global_daemon_task_hasher_over_daemon_graph(
     executor_projects: HashMap<String, String>,
 ) {
     let build_graph = graph.hashing_graph_builder(executor_projects);
-    let make_planner = move || Ok(HashPlanner::new(nx_json, &External::new(build_graph()?)));
-    set_through_daemon(hashing, Box::new(make_planner));
+    set_through_daemon(hashing, nx_json, Box::new(build_graph));
 }
 
-fn set_through_daemon(request: DaemonHashing, make_planner: MakePlanner) {
+fn set_through_daemon(request: DaemonHashing, nx_json: NxJson, build_graph: BuildGraph) {
     *GLOBAL_TASK_HASHER.lock() = Some(GlobalTaskHasher::ThroughDaemon {
         request,
-        planner: Arc::new(LazyLock::new(make_planner)),
+        nx_json: Arc::new(nx_json),
+        project_graph: Arc::new(LazyLock::new(build_graph)),
     });
 }
 
@@ -343,18 +359,20 @@ mod tests {
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    fn planner_of(project_name: &str) -> HashPlanner {
-        let nx_json = NxJson {
+    fn graph_of(project_name: &str) -> Arc<HashingProjectGraph> {
+        Arc::new(graph_of_roots(&[(project_name, "libs/lib")]))
+    }
+
+    fn nx_json() -> NxJson {
+        NxJson {
             named_inputs: None,
             max_cache_size: None,
-        };
-        let graph = graph_of_roots(&[(project_name, "libs/lib")]);
-        HashPlanner::new(nx_json, &External::new(Arc::new(graph)))
+        }
     }
 
     // The only test that sets the global task hasher: a second one would race this over it
     #[test]
-    fn rust_reads_the_task_hasher_js_set_last_and_makes_its_planner_when_first_read() {
+    fn rust_reads_the_task_hasher_js_set_last_and_builds_its_graph_when_first_read() {
         let version = |commit: &str| {
             Some(UltracacheConfigurationVersion {
                 commit: commit.into(),
@@ -365,36 +383,32 @@ mod tests {
             runner_options: DaemonValue::default(),
             ultracache_configurations_version: version(commit),
         };
-        let projects = |hashing: &GlobalTaskHasher| {
-            let planner = hashing.planner().ok().expect("no planner was made");
-            planner
-                .project_graph()
-                .nodes
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>()
+        let projects = |task_hasher: &GlobalTaskHasher| {
+            let (project_graph, _) = task_hasher.workspace().ok().expect("no graph was built");
+            project_graph.nodes.keys().cloned().collect::<Vec<_>>()
         };
-        set_global_daemon_task_hasher(hashing_of("earlier"), &planner_of("earlier"));
-        static MADE: AtomicUsize = AtomicUsize::new(0);
-        let make_planner = || {
-            MADE.fetch_add(1, Ordering::SeqCst);
-            Ok(planner_of("last"))
+        let earlier = External::new(graph_of("earlier"));
+        set_global_daemon_task_hasher(hashing_of("earlier"), nx_json(), &earlier);
+        static BUILT: AtomicUsize = AtomicUsize::new(0);
+        let build_graph = || {
+            BUILT.fetch_add(1, Ordering::SeqCst);
+            Ok(graph_of("last"))
         };
-        set_through_daemon(hashing_of("last"), Box::new(make_planner));
+        set_through_daemon(hashing_of("last"), nx_json(), Box::new(build_graph));
 
         let global = global_task_hasher().unwrap();
-        assert_eq!(MADE.load(Ordering::SeqCst), 0);
+        assert_eq!(BUILT.load(Ordering::SeqCst), 0);
         assert_eq!(projects(&global), ["last"]);
         assert_eq!(projects(&global_task_hasher().unwrap()), ["last"]);
-        assert_eq!(MADE.load(Ordering::SeqCst), 1);
+        assert_eq!(BUILT.load(Ordering::SeqCst), 1);
         let GlobalTaskHasher::ThroughDaemon { request, .. } = global else {
             panic!("The global task hasher is not the daemon's");
         };
         assert_eq!(request.ultracache_configurations_version, version("last"));
 
         let no_graph = || Err("The daemon sent no projectGraph".to_string());
-        set_through_daemon(hashing_of("no graph"), Box::new(no_graph));
-        let error = global_task_hasher().unwrap().planner().err().unwrap();
+        set_through_daemon(hashing_of("no graph"), nx_json(), Box::new(no_graph));
+        let error = global_task_hasher().unwrap().workspace().err().unwrap();
         assert_eq!(error.reason, "The daemon sent no projectGraph");
     }
 

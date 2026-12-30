@@ -7,7 +7,7 @@ use crate::native::tasks::hashing::ultracache_eligibility::{
     self, EligibilityInputs, UltracacheEligibilityOptions,
 };
 use crate::native::tasks::types::{
-    ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, Task, TaskGraph,
+    ALWAYS_ON_WORKSPACE_FILES, HashInstruction, HashPlans, InstructionPool, TaskGraph,
 };
 use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;
@@ -137,12 +137,9 @@ impl HashPlanner {
         &self.project_graph
     }
 
-    /// Whether the task's own inputs read a dependency's outputs. One whose
-    /// inputs do not expand is left to planning, which reports why.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) fn has_deps_outputs(&self, task: &Task) -> bool {
-        get_inputs(task, &self.project_graph, &self.nx_json)
-            .is_ok_and(|inputs| !inputs.deps_outputs.is_empty())
+    pub(crate) fn nx_json(&self) -> &NxJson {
+        &self.nx_json
     }
 
     pub fn get_plans_internal(

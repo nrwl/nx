@@ -11,7 +11,6 @@ import {
   type DaemonHashing,
   ExternalNode,
   ExternalObject,
-  HashPlanner,
   setGlobalDaemonTaskHasher,
   setGlobalDaemonTaskHasherOverDaemonGraph,
   Project,
@@ -76,8 +75,8 @@ export function transformProjectGraphForRust(
 }
 
 /**
- * `setGlobalDaemonTaskHasher` with a planner over `graph`. Over the native daemon client's
- * copy Rust makes it when first read, so a graph still building is not waited on here.
+ * `setGlobalDaemonTaskHasher` with `graph`. Rust reads the native daemon client's copy
+ * when it first needs it, so a graph still building is not waited on here.
  */
 export function setGlobalDaemonTaskHasherOverGraph(
   hashing: DaemonHashing,
@@ -95,7 +94,8 @@ export function setGlobalDaemonTaskHasherOverGraph(
   } else {
     setGlobalDaemonTaskHasher(
       hashing,
-      new HashPlanner(nxJson, transformProjectGraphForRust(graph))
+      nxJson,
+      transformProjectGraphForRust(graph)
     );
   }
 }
