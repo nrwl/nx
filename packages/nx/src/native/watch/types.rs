@@ -292,7 +292,7 @@ fn folder_event_rules(origin: &str) -> anyhow::Result<Arc<FolderEventRules>> {
     let rules = Arc::new(FolderEventRules {
         stamp,
         nxignore: builder.build()?,
-        hardcoded: build_glob_set(HARDCODED_IGNORE_PATTERNS)?,
+        hardcoded: build_glob_set(&HARDCODED_IGNORE_PATTERNS)?,
     });
     cache.write().insert(origin.to_string(), Arc::clone(&rules));
     Ok(rules)
