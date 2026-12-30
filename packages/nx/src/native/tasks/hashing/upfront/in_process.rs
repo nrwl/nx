@@ -1,11 +1,11 @@
-use std::collections::HashMap;
-
+use super::UpfrontHashingOptions;
 use super::envs::CandidateEnvs;
 use super::handoff::{Upfront, UpfrontHashing};
 use super::results::{UpfrontHash, UpfrontHashDetails, UpfrontHashes, details_row};
 use crate::native::hasher::hash_array;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::task_hasher::TaskHasher;
+use crate::native::tasks::task_io::has_task_input_subscribers;
 use crate::native::tasks::types::{Task, TaskGraph};
 use crate::native::ultracache::UltracacheConfigurations;
 
@@ -14,11 +14,7 @@ pub(super) struct InProcess<'a> {
     pub hasher: &'a TaskHasher,
     /// The hasher's, which the planner plans from as `NativeTaskHasherImpl.plan` does
     pub configurations: Option<&'a UltracacheConfigurations>,
-    /// `ultracacheEligibilityOptions`' `customHasherTaskIds`
-    pub custom_hasher_task_ids: &'a [String],
-    pub cwd: String,
-    pub collect_inputs: bool,
-    pub skip_hash_details: bool,
+    pub options: UpfrontHashingOptions,
     pub details: Option<&'a TaskDetails>,
 }
 
@@ -29,31 +25,35 @@ impl InProcess<'_> {
         candidates: &[&Task],
         task_graph: &TaskGraph,
         envs: &CandidateEnvs,
-        overrides: &HashMap<String, String>,
     ) -> anyhow::Result<Upfront<UpfrontHashes>> {
+        let options = self.options;
+        let collect_inputs = has_task_input_subscribers();
         let ids = candidates.iter().map(|task| task.id.as_str()).collect();
         let plans = self.hasher.planner().get_plans_internal(
             ids,
             task_graph,
             self.configurations,
-            self.custom_hasher_task_ids,
+            options
+                .plan_custom_hasher_task_ids
+                .as_deref()
+                .unwrap_or(&[]),
         )?;
         let partial = self.hasher.hash_upfront(
             &plans,
             |task_id| envs.of(task_id),
-            self.cwd,
-            Some(self.collect_inputs),
+            options.cwd,
+            Some(collect_inputs),
         )?;
         let hashed = candidates.iter().filter_map(|task| {
             let (_, hash) = partial.0.remove(&task.id)?;
-            let command = hash_task_command(task, overrides.get(&task.id));
+            let command = hash_task_command(task, options.overrides.get(&task.id));
             let hash = UpfrontHash {
                 value: hash_array(vec![Some(hash.value), Some(command.clone())]),
-                details: (!self.skip_hash_details).then_some(UpfrontHashDetails {
+                details: (!options.skip_hash_details).then_some(UpfrontHashDetails {
                     command,
                     nodes: hash.details,
                 }),
-                inputs: self.collect_inputs.then_some(hash.inputs),
+                inputs: collect_inputs.then_some(hash.inputs),
             };
             Some((*task, hash))
         });
@@ -66,7 +66,7 @@ impl InProcess<'_> {
         let handle = UpfrontHashing {
             envs: envs.by_task(),
             hashes: hashes.iter().map(value).collect(),
-            skip_hash_details: self.skip_hash_details,
+            skip_hash_details: options.skip_hash_details,
         };
         let hashes = hashes
             .into_iter()
