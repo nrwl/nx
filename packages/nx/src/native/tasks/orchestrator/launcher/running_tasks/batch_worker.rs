@@ -17,6 +17,7 @@ use super::{DRAIN_AFTER_EXIT, TaskLauncher};
 use crate::native::tasks::batch_graph::BatchGraph;
 use crate::native::tasks::graph::{IndexedTaskGraph, TaskIdx};
 use crate::native::tasks::orchestrator::host::{BatchEnd, BatchFork, EdgePayload, ForkJson};
+use crate::native::tasks::orchestrator::invocation_ancestors;
 use crate::native::tasks::types::TaskGraphEdge;
 use nx_child_process::node_fork::{self, NodeChild};
 use nx_child_process::plain_child;
@@ -194,6 +195,20 @@ impl TaskLauncher {
         );
         let mut env = worker.env.clone();
         env.insert("NX_FORKED_TASK_EXECUTOR".into(), "true".into());
+        let tasks = batch.tasks.iter().map(|&t| {
+            (
+                self.graph.id(t).to_string(),
+                self.statics[t].overrides_hash.clone(),
+            )
+        });
+        env.insert(
+            invocation_ancestors::ENV_KEY.into(),
+            invocation_ancestors::serialize_invocation_ancestors(
+                &self.config.process_env.0,
+                &self.config.workspace_root.to_string_lossy(),
+                tasks,
+            ),
+        );
         Ok(BatchFork {
             argv: worker.argv.clone(),
             cwd: self.config.fork_cwd.clone(),

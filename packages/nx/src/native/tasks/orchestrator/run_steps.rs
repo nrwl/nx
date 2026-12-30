@@ -378,7 +378,6 @@ impl Orchestrator {
                     continue;
                 }
                 self.record_completed(t, result.status);
-                self.loop_detector.release(t);
                 if result.status.is_failure_like() {
                     if self.config.bail {
                         // Only the tasks already running finish

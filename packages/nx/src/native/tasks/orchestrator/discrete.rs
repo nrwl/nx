@@ -147,9 +147,9 @@ impl Orchestrator {
         {
             // After `startTasks`, as `TaskOrchestrator` does these; a loop exits the host
             start.await?;
-            if let Some(chain) = &invocation_loop {
+            if let Some(invocation_loop) = &invocation_loop {
                 self.calls()
-                    .report_invocation_loop(chain, &self.graph[task])
+                    .report_invocation_loop(invocation_loop, &self.graph[task])
                     .await?;
             }
             if let Some(command) = planned.logged_command() {

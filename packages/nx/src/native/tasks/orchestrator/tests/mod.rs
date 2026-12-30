@@ -30,7 +30,6 @@ use crate::native::tasks::hashing::task_hashing::{
 use crate::native::tasks::orchestrator::launcher::readiness::ready_when::{self, ReadyWhen};
 use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 use crate::native::tasks::task_history::test_history;
-use crate::native::tasks::task_invocation_tracker::TaskInvocationTracker;
 use crate::native::tasks::task_io::{TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate};
 use crate::native::tasks::types::Task;
 use crate::native::tasks::types::{TaskGraphEdge, TaskTarget};
@@ -116,8 +115,6 @@ struct FakeHost {
     batch_worker: Option<super::BatchWorker>,
     /// How long each `continuousOutput` takes
     chunk_delay: Duration,
-    /// Given to the orchestrator
-    tracker: RefCell<Option<TaskInvocationTracker>>,
     life_cycles: Option<crate::native::tasks::life_cycles::LifeCycleSet>,
     /// Given to the orchestrator in place of `FakeRunningTasks`
     running_tasks: RefCell<Option<Box<dyn RunningTasksTable>>>,
@@ -498,7 +495,6 @@ fn orchestrator_with(
         configure(&mut config);
     }
     change(&mut config, &mut statics);
-    let tracker = host.tracker.take();
     let running_tasks = host
         .running_tasks
         .take()
@@ -509,7 +505,6 @@ fn orchestrator_with(
         config,
         project_graph,
         statics,
-        tracker,
         Some(running_tasks),
         test_history(&[]),
         cache,

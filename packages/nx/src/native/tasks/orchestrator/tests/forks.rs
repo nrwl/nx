@@ -82,16 +82,14 @@ fn nx_exits_with_a_pty_fork_a_signal_ended() {
 
 #[test]
 fn a_planned_task_in_an_invocation_loop_is_reported_once_it_has_started() {
-    use crate::native::tasks::task_invocation_tracker::tests::{ROOT_PID, in_memory_db, tracker};
-    let db = in_memory_db();
-    // A parent nx process runs `b` already
-    let parent = 7;
-    tracker(&db, vec![ROOT_PID])
-        .register_task(parent, "b".into(), String::new())
-        .unwrap();
     let workspace = tempfile::tempdir().unwrap();
+    // A parent nx process runs `b` already
+    let ancestors = json!([{
+        "workspaceRoot": workspace.path().to_string_lossy(),
+        "tasks": { "b": "" },
+    }]);
     let host = FakeHost {
-        tracker: RefCell::new(Some(tracker(&db, vec![ROOT_PID, parent]))),
+        process_env: HashMap::from([("NX_INVOCATION_ANCESTORS".into(), ancestors.to_string())]),
         workspace: Some(workspace.path().into()),
         run_commands_options: HashMap::from([(
             "b".to_string(),

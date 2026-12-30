@@ -425,7 +425,6 @@ fn estimates_come_from_task_history_not_the_host() {
         project_graph,
         statics,
         None,
-        None,
         test_history(&[("app:build:prod", 42.0), ("app:build", 7.0)]),
         Arc::new(FakeCache::default()),
         None,
