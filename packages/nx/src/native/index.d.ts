@@ -1469,7 +1469,7 @@ export interface HashInputs {
  * Hashes the tasks that need no other task's outputs and records their
  * details. A task left out of `hashes` hashes at run time.
  */
-export declare function hashTasksUpfront(planner: HashPlanner | undefined | null, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): UpfrontHashes | Promise<UpfrontHashes>
+export declare function hashTasksUpfront(taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): UpfrontHashes | Promise<UpfrontHashes>
 
 /** Lets the hasher skip collecting inputs nobody reads */
 export declare function hasTaskInputSubscribers(): boolean
@@ -1562,7 +1562,13 @@ export interface JsonChangeValue {
 }
 
 /** Keeps `DaemonBasedTaskHasher`'s hashing, for Rust that asks the daemon without being handed it */
-export declare function keepDaemonHashing(hashing: DaemonHashing): void
+export declare function keepDaemonHashing(hashing: DaemonHashing, planner: HashPlanner): void
+
+/**
+ * `keep_daemon_hashing` over the native client's graph. The planner is made when
+ * first read, so a graph still building off the JS thread is not waited on here.
+ */
+export declare function keepDaemonHashingOverDaemonGraph(hashing: DaemonHashing, nxJson: NxJson, graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
 
 /** Keeps `InProcessTaskHasher`'s hashing, for Rust that hashes without being handed it */
 export declare function keepInProcessHashing(hasher: TaskHasher, ultracacheConfigurations?: UltracacheConfigurations | undefined | null): void

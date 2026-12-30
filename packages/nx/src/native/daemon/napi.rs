@@ -721,6 +721,23 @@ pub struct DaemonProjectGraph {
     hashing: Arc<OnceLock<std::result::Result<Arc<HashingProjectGraph>, String>>>,
 }
 
+impl DaemonProjectGraph {
+    /// What builds the hasher's graph, or waits for whoever already is. Made on
+    /// the JS thread, where the environment is read.
+    pub(crate) fn hashing_graph_builder(
+        &self,
+        executor_projects: HashMap<String, String>,
+    ) -> impl FnOnce() -> std::result::Result<Arc<HashingProjectGraph>, String> + Send + 'static
+    {
+        let (bytes, hashing) = (Arc::clone(&self.bytes), Arc::clone(&self.hashing));
+        let max_message_size = max_message_size();
+        move || {
+            let build = || build_hashing_graph(&bytes, max_message_size, &executor_projects);
+            hashing.get_or_init(build).clone()
+        }
+    }
+}
+
 /// The graph reply: its value, and a `handle` to the same graph in Rust.
 pub struct GraphReply(Arc<Vec<u8>>);
 
@@ -810,12 +827,7 @@ pub fn project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
 ) -> Result<External<Arc<HashingProjectGraph>>> {
-    // A sync call, so the environment is read on the JS thread.
-    let max_message_size = max_message_size();
-    graph
-        .hashing
-        .get_or_init(|| build_hashing_graph(&graph.bytes, max_message_size, &executor_projects))
-        .clone()
+    graph.hashing_graph_builder(executor_projects)()
         .map(External::new)
         .map_err(napi::Error::from_reason)
 }
@@ -827,11 +839,8 @@ pub fn prepare_project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
 ) {
-    let (bytes, hashing) = (Arc::clone(&graph.bytes), Arc::clone(&graph.hashing));
-    let max_message_size = max_message_size();
-    std::thread::spawn(move || {
-        hashing.get_or_init(|| build_hashing_graph(&bytes, max_message_size, &executor_projects));
-    });
+    let build = graph.hashing_graph_builder(executor_projects);
+    std::thread::spawn(move || drop(build()));
 }
 
 fn build_hashing_graph(

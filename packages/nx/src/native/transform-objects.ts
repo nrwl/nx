@@ -1,3 +1,4 @@
+import type { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import {
@@ -7,8 +8,12 @@ import {
 } from '../project-graph/plugins/local-plugin-project';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
+  type DaemonHashing,
   ExternalNode,
   ExternalObject,
+  HashPlanner,
+  keepDaemonHashing,
+  keepDaemonHashingOverDaemonGraph,
   Project,
   prepareProjectGraphForHashing,
   projectGraphForHashing,
@@ -70,8 +75,45 @@ export function transformProjectGraphForRust(
   return ref;
 }
 
+/**
+ * `keepDaemonHashing` with a planner over `graph`. Over the native daemon client's
+ * copy Rust makes it when first read, so a graph still building is not waited on here.
+ */
+export function keepDaemonHashingOverGraph(
+  hashing: DaemonHashing,
+  nxJson: NxJsonConfiguration,
+  graph: ProjectGraph
+): void {
+  const handle = fromDaemon.get(graph);
+  if (handle) {
+    keepDaemonHashingOverDaemonGraph(
+      hashing,
+      nxJson,
+      handle,
+      executorProjects(graph)
+    );
+  } else {
+    keepDaemonHashing(
+      hashing,
+      new HashPlanner(nxJson, transformProjectGraphForRust(graph))
+    );
+  }
+}
+
+const executorProjectsOf = new WeakMap<ProjectGraph, Record<string, string>>();
+
+/** `findExecutorProjects`, once per graph: preparing, keeping and transferring it each ask. */
+function executorProjects(graph: ProjectGraph): Record<string, string> {
+  let projects = executorProjectsOf.get(graph);
+  if (!projects) {
+    projects = findExecutorProjects(graph);
+    executorProjectsOf.set(graph, projects);
+  }
+  return projects;
+}
+
 /** The project each local executor package loads from, by package name. */
-function executorProjects(
+function findExecutorProjects(
   graph: ProjectGraph,
   root = workspaceRoot
 ): Record<string, string> {

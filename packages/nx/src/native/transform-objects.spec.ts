@@ -1,6 +1,67 @@
 import type { ProjectGraph } from '../config/project-graph';
-import { transferProjectGraph } from './index';
-import { toRustProjectGraph } from './transform-objects';
+import { HashPlanner, transferProjectGraph } from './index';
+import {
+  adoptDaemonProjectGraph,
+  keepDaemonHashingOverGraph,
+  toRustProjectGraph,
+} from './transform-objects';
+
+const native = vi.hoisted(() => ({
+  keepDaemonHashing: vi.fn(),
+  keepDaemonHashingOverDaemonGraph: vi.fn(),
+  projectGraphForHashing: vi.fn(),
+}));
+vi.mock('./index', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./index')>()),
+  ...native,
+}));
+
+describe('keepDaemonHashingOverGraph', () => {
+  const hashing = { runnerOptions: null };
+  const nxJson = { namedInputs: { default: ['{projectRoot}/**/*'] } };
+  const graph = () =>
+    ({
+      nodes: {
+        app: {
+          name: 'app',
+          type: 'app',
+          data: { root: 'app', targets: { build: { executor: 'nx:noop' } } },
+        },
+      },
+      dependencies: {},
+      externalNodes: {},
+    }) as unknown as ProjectGraph;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("should leave the planner over the daemon's graph for Rust to make, without waiting for the graph", () => {
+    const fromDaemon = graph();
+    const handle = {} as any;
+    adoptDaemonProjectGraph(fromDaemon, handle);
+
+    keepDaemonHashingOverGraph(hashing, nxJson, fromDaemon);
+
+    expect(native.keepDaemonHashingOverDaemonGraph.mock.calls).toEqual([
+      [hashing, nxJson, handle, {}],
+    ]);
+    expect(native.keepDaemonHashingOverDaemonGraph.mock.calls[0][2]).toBe(
+      handle
+    );
+    expect(native.projectGraphForHashing).not.toHaveBeenCalled();
+    expect(native.keepDaemonHashing).not.toHaveBeenCalled();
+  });
+
+  it('should make the planner over a graph it copies from JS', () => {
+    keepDaemonHashingOverGraph(hashing, nxJson, graph());
+
+    expect(native.keepDaemonHashing.mock.calls).toEqual([
+      [hashing, expect.any(HashPlanner)],
+    ]);
+    expect(native.keepDaemonHashingOverDaemonGraph).not.toHaveBeenCalled();
+  });
+});
 
 describe('toRustProjectGraph', () => {
   const withServe = (serve: Record<string, unknown>) =>

@@ -926,6 +926,7 @@ module.exports.isEditorInstalled = nativeBinding.isEditorInstalled
 module.exports.IsolatedPluginClientErrorCode = nativeBinding.IsolatedPluginClientErrorCode
 module.exports.isReflectedDaemonEnvVar = nativeBinding.isReflectedDaemonEnvVar
 module.exports.keepDaemonHashing = nativeBinding.keepDaemonHashing
+module.exports.keepDaemonHashingOverDaemonGraph = nativeBinding.keepDaemonHashingOverDaemonGraph
 module.exports.keepInProcessHashing = nativeBinding.keepInProcessHashing
 module.exports.killProcessesLeftRunning = nativeBinding.killProcessesLeftRunning
 module.exports.killProcessTree = nativeBinding.killProcessTree

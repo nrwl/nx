@@ -18,7 +18,6 @@ use napi::bindgen_prelude::{ClassInstance, Either, External, PromiseRaw};
 use crate::native::daemon::napi::process_daemon_client;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hashing::{ProcessHashing, process_hashing};
 use crate::native::tasks::task_env::{ProcessEnv, TaskEnvBuilder};
 use crate::native::tasks::task_io::has_task_input_subscribers;
@@ -59,11 +58,8 @@ pub struct UpfrontHashingOptions {
 /// Hashes the tasks that need no other task's outputs and records their
 /// details. A task left out of `hashes` hashes at run time.
 #[napi(ts_return_type = "UpfrontHashes | Promise<UpfrontHashes>")]
-#[allow(clippy::too_many_arguments)]
 pub fn hash_tasks_upfront<'env>(
     env: &'env Env,
-    // For the daemon's hasher, which has none. The in-process hasher holds its own.
-    planner: Option<&HashPlanner>,
     #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
     options: UpfrontHashingOptions,
     // The run's, which decide the tasks that wait for their producers
@@ -71,15 +67,7 @@ pub fn hash_tasks_upfront<'env>(
     task_details: Option<ClassInstance<'_, TaskDetails>>,
 ) -> napi::Result<Either<Upfront<UpfrontHashes>, PromiseRaw<'env, DaemonAnswer>>> {
     let hashing = process_hashing()?;
-    let planner = match (&hashing, planner) {
-        (ProcessHashing::InProcess { hasher, .. }, _) => hasher.planner(),
-        (ProcessHashing::ThroughDaemon(_), Some(planner)) => planner,
-        (ProcessHashing::ThroughDaemon(_), None) => {
-            return Err(napi::Error::from_reason(
-                "Hashing tasks up front through the daemon takes a planner",
-            ));
-        }
-    };
+    let planner = hashing.planner()?;
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
     let candidates = candidates(
         &tasks,
@@ -114,7 +102,9 @@ pub fn hash_tasks_upfront<'env>(
             let upfront = hashing.hash(&candidates, task_graph, &envs, &options.overrides)?;
             Ok(Either::A(upfront))
         }
-        ProcessHashing::ThroughDaemon(daemon) => {
+        ProcessHashing::ThroughDaemon {
+            request: daemon, ..
+        } => {
             let task_graph = options.daemon_task_graph.ok_or_else(|| {
                 napi::Error::from_reason(
                     "Hashing tasks up front through the daemon takes the task graph it is sent",

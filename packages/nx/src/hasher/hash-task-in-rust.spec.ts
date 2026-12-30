@@ -53,8 +53,8 @@ vi.mock('../native', async (importOriginal) => {
       return binding.isWasm;
     },
     hashTasksUpfront: (...args: Parameters<typeof actual.hashTasksUpfront>) => {
-      // JS hands over a planner only for the daemon's hasher
-      rustDriver[args[0] ? 'daemon' : 'in-process']++;
+      // JS hands over the daemon's task graph only for the daemon's hasher
+      rustDriver[args[1].daemonTaskGraph ? 'daemon' : 'in-process']++;
       return actual.hashTasksUpfront(...args);
     },
   };
@@ -320,7 +320,9 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       keepHashingInRust(
         hashing === 'daemon'
           ? new DaemonBasedTaskHasher(daemonClient, { parallel: 3 })
-          : new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {})
+          : new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {}),
+        projectGraph,
+        nxJson
       ),
       projectGraph,
       taskGraph,
@@ -571,7 +573,9 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
 
     const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
       keepHashingInRust(
-        new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {})
+        new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {}),
+        projectGraph,
+        nxJson
       ),
       projectGraph,
       taskGraph,
@@ -596,8 +600,8 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     process.env.NX_NATIVE_EXPERIMENT = 'true';
     const hasher = () =>
       new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {});
-    const earlier = keepHashingInRust(hasher());
-    keepHashingInRust(hasher());
+    const earlier = keepHashingInRust(hasher(), projectGraph, nxJson);
+    keepHashingInRust(hasher(), projectGraph, nxJson);
     const callsBefore = { ...rustDriver };
 
     const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
@@ -625,7 +629,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     process.env.NX_NATIVE_EXPERIMENT = 'true';
     const hasher = () =>
       new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {});
-    const kept = keepHashingInRust(hasher());
+    const kept = keepHashingInRust(hasher(), projectGraph, nxJson);
     hasher();
     const callsBefore = { ...rustDriver };
 

@@ -14,6 +14,7 @@ import type {
 import { minimatch } from 'minimatch';
 import { escapeGlob } from '../utils/globs';
 import { NativeTaskHasherImpl } from './native-task-hasher-impl';
+import { keepDaemonHashingOverGraph } from '../native/transform-objects';
 import type { TaskPlanningContext } from './task-planning-context';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
@@ -22,7 +23,6 @@ import {
   UltracacheConfigurations,
   NxWorkspaceFilesExternals,
   hasTaskInputSubscribers,
-  keepDaemonHashing,
   keepInProcessHashing,
   nativeExperimentEnabled,
 } from '../native';
@@ -207,11 +207,16 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     private readonly ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
   ) {}
 
-  keepInRust() {
-    keepDaemonHashing({
-      runnerOptions: this.runnerOptions ?? null,
-      ultracacheConfigurationsVersion: this.ultracacheConfigurationsVersion,
-    });
+  /** The daemon plans: Rust's planner over this graph only picks the tasks to send. */
+  keepInRust(projectGraph: ProjectGraph, nxJson: NxJsonConfiguration) {
+    keepDaemonHashingOverGraph(
+      {
+        runnerOptions: this.runnerOptions ?? null,
+        ultracacheConfigurationsVersion: this.ultracacheConfigurationsVersion,
+      },
+      nxJson,
+      projectGraph
+    );
   }
 
   async hashTasks(
@@ -286,9 +291,9 @@ let keptInRust: TaskHasher | undefined;
  */
 export function keepHashingInRust<
   T extends InProcessTaskHasher | DaemonBasedTaskHasher,
->(hasher: T): T {
+>(hasher: T, projectGraph: ProjectGraph, nxJson: NxJsonConfiguration): T {
   if (nativeExperimentEnabled() && !IS_WASM) {
-    hasher.keepInRust();
+    hasher.keepInRust(projectGraph, nxJson);
     keptInRust = hasher;
   }
   return hasher;
