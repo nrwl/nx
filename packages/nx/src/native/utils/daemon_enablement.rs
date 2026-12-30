@@ -80,7 +80,7 @@ fn remember(decision: DaemonEnablementResult) -> DaemonEnablementResult {
     decision
 }
 
-/// Forgets the decision with JS's copy, so Rust acts on no stale one
+/// Forgets the decision when JS drops its copy, so Rust acts on no stale one
 #[napi]
 pub fn forget_daemon_enablement() {
     *DECIDED.lock() = None;
