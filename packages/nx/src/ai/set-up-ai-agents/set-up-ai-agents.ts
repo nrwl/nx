@@ -13,7 +13,10 @@ import {
   CLIErrorMessageConfig,
   CLINoteMessageConfig,
 } from '../../utils/output';
-import { installPackageToTmp } from '../../utils/package-json';
+import {
+  installPackageToTmp,
+  resolveWithoutCachePollution,
+} from '../../utils/package-json';
 import { detectPackageManager } from '../../utils/package-manager';
 import { addEntryToGitIgnore } from '../../utils/ignore';
 import { resolveVersionWithProvenance } from '../../utils/provenance';
@@ -100,11 +103,9 @@ export async function setupAiAgentsGenerator(
       detectPackageManager(tree.root)
     );
 
-    let modulePath = join(
-      tempDir,
-      'node_modules',
-      'nx',
-      'src/ai/set-up-ai-agents/set-up-ai-agents.js'
+    const modulePath = resolveWithoutCachePollution(
+      'nx/src/ai/set-up-ai-agents/set-up-ai-agents.js',
+      [tempDir]
     );
 
     const module = await handleImport(modulePath);

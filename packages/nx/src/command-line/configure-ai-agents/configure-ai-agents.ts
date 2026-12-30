@@ -15,7 +15,10 @@ import {
 } from '../../ai/utils';
 import { isPermissionDenied } from '../../utils/permission-errors';
 import { daemonClient } from '../../daemon/client';
-import { installPackageToTmp } from '../../utils/package-json';
+import {
+  installPackageToTmp,
+  resolveWithoutCachePollution,
+} from '../../utils/package-json';
 import { output } from '../../utils/output';
 import {
   detectPackageManager,
@@ -70,9 +73,9 @@ export async function configureAiAgentsHandler(
     );
     cleanup = packageInstallResults.cleanup;
 
-    let modulePath = require.resolve(
+    const modulePath = resolveWithoutCachePollution(
       'nx/src/command-line/configure-ai-agents/configure-ai-agents.js',
-      { paths: [packageInstallResults.tempDir] }
+      [packageInstallResults.tempDir]
     );
 
     const module = await handleImport(modulePath);

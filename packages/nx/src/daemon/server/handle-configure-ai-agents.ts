@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { serverLogger } from '../logger';
 import { workspaceRoot } from '../../utils/workspace-root';
+import { resolveWithoutCachePollution } from '../../utils/package-json';
 import { getLatestNxTmpPath } from './latest-nx';
 import type { HandlerResult } from './handler-result';
 import type {
@@ -104,9 +105,9 @@ async function computeAgentStatuses(): Promise<ConfigureAiAgentsStatusResponse> 
       modulePath = require.resolve('nx/src/ai/utils.js');
     } else {
       const tmpPath = await getLatestNxTmpPath();
-      modulePath = require.resolve('nx/src/ai/utils.js', {
-        paths: [tmpPath],
-      });
+      modulePath = resolveWithoutCachePollution('nx/src/ai/utils.js', [
+        tmpPath,
+      ]);
     }
 
     const { getAgentConfigurations, supportedAgents } = await import(
