@@ -117,22 +117,34 @@ function toParseConfigHost(
     return scanFiles ? sys : { ...sys, readDirectory: () => [] };
   }
   const cwd = host.getCurrentDirectory?.() ?? sys.getCurrentDirectory();
+  // `sys` resolves a relative path against `process.cwd()`, so the disk reads
+  // resolve it against `cwd` first.
   return {
     ...sys,
     getCurrentDirectory: () => cwd,
     readFile: (path) =>
-      host.readFile ? host.readFile(path) : sys.readFile(path),
+      host.readFile ? host.readFile(path) : sys.readFile(resolve(cwd, path)),
     fileExists: (path) =>
-      host.fileExists ? host.fileExists(path) : sys.fileExists(path),
+      host.fileExists
+        ? host.fileExists(path)
+        : sys.fileExists(resolve(cwd, path)),
     directoryExists: (path) =>
       host.directoryExists
         ? host.directoryExists(path)
-        : sys.directoryExists(path),
+        : sys.directoryExists(resolve(cwd, path)),
     realpath: (path) => {
       const absolutePath = resolve(cwd, path);
       return sys.realpath?.(absolutePath) ?? absolutePath;
     },
-    readDirectory: scanFiles ? sys.readDirectory : () => [],
+    readDirectory: scanFiles
+      ? (path, ...rest) =>
+          isAbsolute(path)
+            ? sys.readDirectory(path, ...rest)
+            : // TypeScript keeps the files of a relative path relative.
+              sys
+                .readDirectory(resolve(cwd, path), ...rest)
+                .map((file) => relative(cwd, file).replace(/\\/g, '/'))
+      : () => [],
   };
 }
 
