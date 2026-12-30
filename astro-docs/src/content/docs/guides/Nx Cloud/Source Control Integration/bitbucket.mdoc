@@ -16,6 +16,9 @@ An API token is a secure credential that allows scripts and other processes to a
 
 #### Creating an API token
 
+If your current token lacks `read:pipeline:bitbucket`, create a new token with all the scopes below
+and replace the token in Nx Cloud.
+
 1. First, navigate to your [BitBucket user security settings](https://id.atlassian.com/manage-profile/security/api-tokens)
 2. Select "Create API token with scopes"
 
@@ -32,6 +35,7 @@ An API token is a secure credential that allows scripts and other processes to a
    - `write:pullrequest:bitbucket` - to write comments on pull requests
    - `read:repository:bitbucket` - to read repository contents
    - `write:repository:bitbucket` - to write files to the repository
+   - `read:pipeline:bitbucket` - to confirm that the CI run belongs to your repository
    - `read:user:bitbucket` - verify username from email address
    - `account:read` - verify username from email address
 
