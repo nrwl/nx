@@ -617,7 +617,7 @@ overrides:
   '@nx/js@24.0.0-rc.1>source-map-support': 0.5.21
   karma-source-map-support@1.4.0>source-map-support: 0.5.21
 
-packageExtensionsChecksum: sha256-SmOvLTtC9SDtb8AUV2GMVP46w20OKZVP3R3Kq/w1ElI=
+packageExtensionsChecksum: sha256-vtOpbW2Wa411BNuLiu+D7gySzSIvl05O7qOcmAjs1bc=
 
 importers:
 
@@ -8428,6 +8428,7 @@ packages:
     resolution: {integrity: sha512-c55j09hU9ar2EFbklh6aRz3ex8nMHazR2XkjscKZmYFsBYl8Ag/CpzbJ4MhopxBW2EhryWyv7m6ZEEnOWLYw6Q==}
     peerDependencies:
       '@napi-rs/cli': ^3.0.0-alpha.55
+      nx: '*'
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.4':
     resolution: {integrity: sha512-LCkGo6JDfaBhgST7UpPWgNgLINpcpabaHfyz5OBx75nUYxBsaEPxjnyNjWpeb/xBup/682QnBfRBy2/LvPutZQ==}
@@ -32075,10 +32076,9 @@ snapshots:
       '@nx/devkit': 22.6.5(nx@24.3.0-beta.0(@swc-node/register@1.11.1(@swc/core@1.15.10(@swc/helpers@0.5.18))(@swc/types@0.1.25)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.10(@swc/helpers@0.5.18))(typescript@6.0.3))
       chalk: 4.1.2
       npm-run-path: 4.0.1
+      nx: 24.3.0-beta.0(@swc-node/register@1.11.1(@swc/core@1.15.10(@swc/helpers@0.5.18))(@swc/types@0.1.25)(supports-color@8.1.1)(typescript@6.0.3))(@swc/core@1.15.10(@swc/helpers@0.5.18))(typescript@6.0.3)
       semver: 7.5.4
       tslib: 2.9.1
-    transitivePeerDependencies:
-      - nx
 
   '@msgpackr-extract/msgpackr-extract-darwin-arm64@3.0.4':
     optional: true

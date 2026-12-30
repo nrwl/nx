@@ -82,6 +82,10 @@ packageExtensions:
   '@nx/angular':
     dependencies:
       browserslist: '^4.26.0'
+  # @monodon/rust requires nx, which it does not list.
+  '@monodon/rust':
+    peerDependencies:
+      nx: '*'
   '@headlessui/react':
     peerDependencies:
       '@types/react': '*'
