@@ -207,7 +207,7 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     private readonly ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
   ) {}
 
-  /** The daemon plans: Rust's planner over this graph only picks the tasks to send. */
+  /** The daemon plans. From this graph, Rust picks the tasks to send it and builds their envs. */
   keepInRust(projectGraph: ProjectGraph, nxJson: NxJsonConfiguration) {
     keepDaemonHashingOverGraph(
       {
