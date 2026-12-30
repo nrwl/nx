@@ -6,6 +6,8 @@ import { performance } from 'node:perf_hooks';
 import type { NxJsonConfiguration } from '../../config/nx-json';
 import { Task, TaskGraph, TaskGraphEdge } from '../../config/task-graph';
 import { withEnvironmentVariables } from '../../internal-testing-utils/with-environment';
+import * as urlShorten from '../../nx-cloud/utilities/url-shorten';
+import * as gitUtils from '../../utils/git-utils';
 import * as nxCloudUtils from '../../utils/nx-cloud-utils';
 import { TaskResult } from '../life-cycle';
 import {
@@ -28,6 +30,7 @@ import {
   buildRecommendations,
   formatReport,
   formatReportMarkdown,
+  prefetchRemoteCacheOnboardingUrl,
   recommendationToPayloadString,
 } from './performance-report';
 import { getThreadPoolSize } from '../task-orchestrator';
@@ -1725,4 +1728,39 @@ describe('parallel value', () => {
 
       expect(lc.getSummary()!.parallel).toBe(parallel);
     }));
+});
+
+describe('prefetchRemoteCacheOnboardingUrl', () => {
+  it.each([
+    ['1', 0],
+    [null, 1],
+    ['0', 1],
+    ['false', 1],
+  ] as const)(
+    'skips prefetching only when DO_NOT_TRACK=1 (got %j)',
+    async (doNotTrack, expectedCalls) => {
+      (nxCloudUtils.isNxCloudUsed as Mock).mockReturnValue(false);
+      const remoteSpy = vi
+        .spyOn(gitUtils, 'getVcsRemoteInfo')
+        .mockReturnValue({ domain: 'github.com', slug: 'org/repo' });
+      // Return a non-short URL so module-level remoteCacheLink stays at its default.
+      const shortenSpy = vi
+        .spyOn(urlShorten, 'createNxCloudOnboardingURL')
+        .mockResolvedValue(
+          'https://cloud.nx.app/setup/connect-workspace/manual'
+        );
+
+      await withEnvironmentVariables(
+        {
+          DO_NOT_TRACK: doNotTrack,
+          NX_NO_CLOUD: null,
+          NX_CLOUD_API: 'https://cloud.nx.app',
+        },
+        () => prefetchRemoteCacheOnboardingUrl({})
+      );
+
+      expect(remoteSpy).toHaveBeenCalledTimes(expectedCalls);
+      expect(shortenSpy).toHaveBeenCalledTimes(expectedCalls);
+    }
+  );
 });
