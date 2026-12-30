@@ -273,6 +273,7 @@ async function generateEmbeddings() {
     console.log('Refresh flag set, re-generating all pages');
   }
 
+  let failedPages = 0;
   for (const [index, embeddingSource] of embeddingSources.entries()) {
     const { type, source, path, url_partial } = embeddingSource;
 
@@ -489,11 +490,16 @@ async function generateEmbeddings() {
         }
       }
     } catch (err) {
+      failedPages++;
       console.error(
         `Page '${path}' or one/multiple of its page sections failed to store properly. Page has been marked with null checksum to indicate that it needs to be re-generated.`
       );
       console.error(err);
     }
+  }
+
+  if (failedPages > 0 && failedPages === embeddingSources.length) {
+    throw new Error(`Failed to generate embeddings for all ${failedPages} pages`);
   }
 
   // Write local JSON files if in local mode
@@ -666,4 +672,7 @@ async function htmlToMarkdown(html:string): Promise<string> {
     .process(processedHtml);
   return String(file);
 }
-main().catch((err) => console.error(err));
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
