@@ -210,18 +210,22 @@ export async function buildProjectGraphUsingProjectFileMap(
       sourceMap
     );
     projectGraph = built.projectGraph;
-    projectFileMapCache = createProjectFileMapCache(
-      nxJson,
-      packageJsonDeps,
-      fileMap,
-      rootTsConfig,
-      externalNodesHash,
-      lockFileHash,
-      typescriptResolvable,
-      catalogsHash,
-      dependencyInputsHash,
-      built.dependenciesWithoutFile
-    );
+    // The same object, which tells `writeCache` that there is nothing to write.
+    projectFileMapCache =
+      unchangedDependencies && fileMapCache
+        ? fileMapCache
+        : createProjectFileMapCache(
+            nxJson,
+            packageJsonDeps,
+            fileMap,
+            rootTsConfig,
+            externalNodesHash,
+            lockFileHash,
+            typescriptResolvable,
+            catalogsHash,
+            dependencyInputsHash,
+            built.dependenciesWithoutFile
+          );
   } catch (e) {
     // we need to include the workspace validity errors in the final error
     if (isAggregateProjectGraphError(e)) {

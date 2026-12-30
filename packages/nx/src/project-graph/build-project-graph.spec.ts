@@ -227,6 +227,7 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
         dependencies: projectGraph.dependencies,
         // As the next process reads it.
         cache: JSON.parse(JSON.stringify(projectFileMapCache)) as FileMapCache,
+        reusedCache: projectFileMapCache === cache,
       };
     };
 
@@ -242,6 +243,7 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
       const plugin = createPlugin();
       const second = await build(first.cache, { plugins: [plugin] });
       expect(createDependencies).not.toHaveBeenCalled();
+      expect(second.reusedCache).toBe(true);
       expect(second.dependencies).toEqual(first.dependencies);
       expect(plugin.notifyPhaseAborted).toHaveBeenCalledExactlyOnceWith(
         'graph',

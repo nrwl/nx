@@ -75,6 +75,17 @@ export function ensureCacheDirectory(): void {
   }
 }
 
+/** The cache this process last read or wrote, and the file's mtime then. */
+let fileMapOnDisk: { cache: FileMapCache; mtimeMs: number } | undefined;
+
+function noteFileMapOnDisk(cache: FileMapCache, mtimeMs: number | undefined) {
+  fileMapOnDisk = mtimeMs === undefined ? undefined : { cache, mtimeMs };
+}
+
+function fileMapMtimeMs(): number | undefined {
+  return statSync(nxFileMap, { throwIfNoEntry: false })?.mtimeMs;
+}
+
 export function readFileMapCache(): null | FileMapCache {
   performance.mark('read cache:start');
   ensureCacheDirectory();
@@ -82,7 +93,9 @@ export function readFileMapCache(): null | FileMapCache {
   let data = null;
   try {
     if (fileExists(nxFileMap)) {
+      const mtimeMs = fileMapMtimeMs();
       data = readJsonFile(nxFileMap);
+      noteFileMapOnDisk(data, mtimeMs);
     }
   } catch (error) {
     console.log(
@@ -260,9 +273,14 @@ export function writeCache(
       // only write the file map if there are no errors
       // if there were errors, the errors make the filemap invalid
       // TODO: We should be able to keep the valid part of the filemap if the errors being thrown told us which parts of the filemap were invalid
-      if (errors.length === 0 && cache) {
+      const alreadyWritten =
+        cache === fileMapOnDisk?.cache &&
+        fileMapOnDisk?.mtimeMs === fileMapMtimeMs();
+      if (errors.length === 0 && cache && !alreadyWritten) {
         writeJsonFile(tmpFileMapPath, cache);
+        const mtimeMs = statSync(tmpFileMapPath).mtimeMs;
         renameSync(tmpFileMapPath, nxFileMap);
+        noteFileMapOnDisk(cache, mtimeMs);
       }
 
       if (isOnDaemon()) {
