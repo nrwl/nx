@@ -74,10 +74,9 @@ describe('TaskHasher', () => {
         version
       );
 
-    it("should give the native daemon client and the hasher's request", () => {
+    it("should give the hasher's request where the daemon client is native", () => {
       const client = {};
       const expected = {
-        client,
         runnerOptions: { runner: 'options' },
         ultracacheConfigurationsVersion: version,
       };

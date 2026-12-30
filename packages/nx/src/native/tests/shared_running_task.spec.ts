@@ -56,7 +56,7 @@ const attachAndKill = async (nativePath: string, dir: string) => {
     null,
     null,
     null,
-    null,
+    false,
     null,
     null,
     async () => null

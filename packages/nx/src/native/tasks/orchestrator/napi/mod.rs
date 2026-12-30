@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::daemon::error::DaemonClientError;
-use crate::native::daemon::napi::{NativeDaemonClient, rejection as daemon_rejection};
+use crate::native::daemon::napi::{process_daemon_client, rejection as daemon_rejection};
 use crate::native::db::connection::NxDbConnection;
 use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::details::TaskDetails;
@@ -165,9 +165,9 @@ impl TaskOrchestrator {
         planner: Option<&HashPlanner>,
         // The run's, which the in-process hasher plans from
         ultracache_configurations: Option<&UltracacheConfigurations>,
-        // The daemon, where it is on: it checks and records outputs, and
-        // hashes where `daemon_hashing` says how
-        daemon: Option<&NativeDaemonClient>,
+        // Where the daemon is on, it checks and records outputs, and hashes
+        // where `daemon_hashing` says how
+        daemon_enabled: bool,
         daemon_hashing: Option<DaemonHashing>,
         // What `hashTasksThatDoNotDependOnOutputsOfOtherTasks` left, where Rust drove it
         #[napi(ts_arg_type = "ExternalObject<UpfrontHashing> | undefined | null")] upfront: Option<
@@ -432,7 +432,7 @@ impl TaskOrchestrator {
         );
         let details = TaskDetails::new(&External::new(Arc::clone(&history_db)))?;
         let task_history = NxTaskHistory::new(&External::new(history_db))?;
-        let daemon = daemon.map(NativeDaemonClient::client);
+        let daemon = daemon_enabled.then(process_daemon_client).transpose()?;
         let hashing = match (hasher, planner, &daemon, daemon_hashing) {
             (Some(hasher), Some(planner), ..) => Some(Arc::new(NativeHasher {
                 hasher: hasher.clone(),
