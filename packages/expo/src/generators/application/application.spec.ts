@@ -73,8 +73,12 @@ describe('app', () => {
       js: false,
       unitTestRunner: 'jest',
     });
-    expect(appTree.exists('my-app/src/app/App.tsx')).toBeTruthy();
-    expect(appTree.exists('my-app/src/app/App.spec.tsx')).toBeTruthy();
+    expect(appTree.exists('my-app/index.ts')).toBeTruthy();
+    expect(appTree.exists('my-app/index.js')).toBeFalsy();
+    expect(appTree.exists('my-app/src/app/_layout.tsx')).toBeTruthy();
+    expect(appTree.exists('my-app/src/app/index.tsx')).toBeTruthy();
+    expect(appTree.exists('my-app/src/app/App.tsx')).toBeFalsy();
+    expect(appTree.exists('my-app/src/__tests__/index.spec.tsx')).toBeTruthy();
 
     const tsconfig = readJson(appTree, 'my-app/tsconfig.json');
     expect(tsconfig.extends).toEqual('../tsconfig.base.json');
@@ -95,8 +99,11 @@ describe('app', () => {
       js: true,
       unitTestRunner: 'jest',
     });
-    expect(appTree.exists('my-app/src/app/App.js')).toBeTruthy();
-    expect(appTree.exists('my-app/src/app/App.spec.js')).toBeTruthy();
+    expect(appTree.exists('my-app/index.js')).toBeTruthy();
+    expect(appTree.exists('my-app/src/app/_layout.js')).toBeTruthy();
+    expect(appTree.exists('my-app/src/app/index.js')).toBeTruthy();
+    expect(appTree.exists('my-app/src/__tests__/index.spec.js')).toBeTruthy();
+    expect(readJson(appTree, 'my-app/package.json').main).toEqual('index.js');
 
     const tsconfig = readJson(appTree, 'my-app/tsconfig.json');
     expect(tsconfig.extends).toEqual('../tsconfig.base.json');
@@ -115,7 +122,7 @@ describe('app', () => {
     });
 
     expect(appTree.exists('my-app/jest.config.cts')).toBeTruthy();
-    expect(appTree.exists('my-app/src/app/App.spec.tsx')).toBeTruthy();
+    expect(appTree.exists('my-app/src/__tests__/index.spec.tsx')).toBeTruthy();
     expect(appTree.exists('my-app/tsconfig.spec.json')).toBeTruthy();
     expect(readJson(appTree, 'my-app/tsconfig.json').references).toEqual(
       expect.arrayContaining([
@@ -132,6 +139,75 @@ describe('app', () => {
     expect(packageJson.devDependencies['jest-expo']).toBeDefined();
   });
 
+  it('should scaffold an Expo Router app', async () => {
+    await expoApplicationGenerator(appTree, {
+      directory: 'my-app',
+      linter: 'eslint',
+      e2eTestRunner: 'none',
+      js: false,
+      unitTestRunner: 'none',
+      skipFormat: true,
+    });
+
+    expect(appTree.read('my-app/index.ts', 'utf-8')).toContain(
+      "import 'expo-router/entry';"
+    );
+    expect(readJson(appTree, 'my-app/package.json').main).toEqual('index.ts');
+    expect(readJson(appTree, 'my-app/app.json').expo.plugins).toContain(
+      'expo-router'
+    );
+    expect(appTree.read('my-app/src/app/_layout.tsx', 'utf-8')).toContain(
+      "from 'expo-router'"
+    );
+    expect(appTree.read('my-app/src/app/index.tsx', 'utf-8')).toContain(
+      'export default Index;'
+    );
+  });
+
+  it.each([
+    [
+      '~58.1.1',
+      {
+        'expo-router': '~58.0.34',
+        'expo-linking': '~58.0.17',
+        'expo-constants': '~58.0.16',
+        'react-native-screens': '~4.30.1',
+        'react-native-safe-area-context': '~5.11.1',
+      },
+    ],
+    [
+      '~54.0.0',
+      {
+        'expo-router': '~6.0.24',
+        'expo-linking': '~8.0.12',
+        'expo-constants': '~18.0.14',
+        'react-native-screens': '~4.16.0',
+        'react-native-safe-area-context': '~5.6.0',
+      },
+    ],
+  ])(
+    'should install Expo Router dependencies for expo %s',
+    async (expoVersion, expected) => {
+      updateJson(appTree, 'package.json', (json) => {
+        json.dependencies = { ...json.dependencies, expo: expoVersion };
+        return json;
+      });
+
+      await expoApplicationGenerator(appTree, {
+        directory: 'my-app',
+        linter: 'eslint',
+        e2eTestRunner: 'none',
+        js: false,
+        unitTestRunner: 'none',
+        skipFormat: true,
+      });
+
+      expect(readJson(appTree, 'package.json').dependencies).toMatchObject(
+        expected
+      );
+    }
+  );
+
   it('should not generate test files or install test dependencies if unitTestRunner is none', async () => {
     await expoApplicationGenerator(appTree, {
       directory: 'my-app',
@@ -143,7 +219,7 @@ describe('app', () => {
     });
 
     expect(appTree.exists('my-app/jest.config.cts')).toBe(false);
-    expect(appTree.exists('my-app/src/app/App.spec.tsx')).toBe(false);
+    expect(appTree.exists('my-app/src/__tests__/index.spec.tsx')).toBe(false);
     expect(appTree.exists('my-app/tsconfig.spec.json')).toBe(false);
     expect(readJson(appTree, 'my-app/tsconfig.json').references).not.toEqual(
       expect.arrayContaining([
@@ -235,7 +311,7 @@ describe('app', () => {
       });
 
       const [firstLine] = appTree
-        .read('my-app/src/app/App.tsx', 'utf-8')
+        .read('my-app/src/app/index.tsx', 'utf-8')
         .split('\n');
       expect(firstLine).toBe(
         disabled
@@ -562,6 +638,7 @@ describe('app', () => {
           "name",
           "version",
           "private",
+          "main",
           "scripts",
           "dependencies",
         ]
@@ -691,6 +768,7 @@ describe('app', () => {
           "name",
           "version",
           "private",
+          "main",
           "scripts",
           "dependencies",
           "nx",
