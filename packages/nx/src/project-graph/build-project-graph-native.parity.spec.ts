@@ -509,6 +509,76 @@ describe('project graph construction parity', () => {
     });
   });
 
+  const runArray = {
+    executor: 'nx:run-commands',
+    options: { command: ['echo', 'hi'] },
+  };
+  const runScript = {
+    executor: 'nx:run-script',
+    options: { script: ['echo', 'hi'] },
+  };
+  it.each([
+    {
+      name: 'a default',
+      build: runArray,
+      default: { ...runArray, cache: true },
+    },
+    {
+      name: 'each of two defaults',
+      build: runArray,
+      default: [
+        { ...runArray, cache: true },
+        { ...runArray, parallelism: false },
+      ],
+    },
+    {
+      name: 'a default between two that do not',
+      build: runArray,
+      default: [
+        { cache: true },
+        { ...runArray, inputs: ['a'] },
+        { parallelism: false },
+      ],
+    },
+    {
+      name: 'no default, though one adds commands,',
+      build: runArray,
+      default: [{ options: { commands: ['a'] } }, { cache: true }],
+    },
+    {
+      name: 'a default, as a script',
+      build: runScript,
+      default: { ...runScript, cache: true },
+    },
+    {
+      name: 'project.json',
+      build: runArray,
+      default: [{ cache: true }, { parallelism: false }],
+      own: runArray,
+    },
+  ])(
+    "agrees with TS when $name repeats a plugin's array command",
+    async ({ build, default: targetDefault, own }) => {
+      const nxJson = {
+        fakeDependencies: [],
+        fakeNodes: appWith({ build: { ...build, outputs: ['dist'] } }),
+        targetDefaults: { build: targetDefault },
+      };
+      await setup(nxJson);
+      if (own) {
+        fs.createFileSync(
+          'apps/app/project.json',
+          JSON.stringify({ targets: { build: own } })
+        );
+      }
+
+      const ts = await viaTs(nxJson);
+      const rust = await viaEngine(nxJson);
+
+      expect(rust).toEqual(ts);
+    }
+  );
+
   it('reports the same configuration errors for invalid settings', async () => {
     const nxJson = {
       fakeDependencies: [],

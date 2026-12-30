@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use super::source_maps::{
-    SourceInformation, SourceMap, TARGET_DEFAULTS_PLUGIN_NAME, read_object_property_source_info,
+    SourceInformation, SourceMap, read_object_property_source_info,
     record_source_map_keys_by_index, record_target_identity_source_map_info,
 };
 use super::utils::{
@@ -1375,16 +1375,38 @@ impl TopLevelMerge<'_> {
 pub fn merge_target_configurations(
     target: &TargetConfiguration,
     base_target: Option<&mut TargetConfiguration>,
+    source_map: Option<&mut SourceMap>,
+    source_information: Option<&SourceInformation>,
+    target_identifier: Option<&str>,
+    defer_spreads_without_base: bool,
+) -> Result<TargetConfiguration> {
+    merge_target_layer(
+        target,
+        base_target,
+        source_map,
+        source_information,
+        target_identifier,
+        defer_spreads_without_base,
+        false,
+    )
+}
+
+/// [`merge_target_configurations`], where `shares_identity` says that TS
+/// would hold one array or object as the executor or command of both sides.
+pub(super) fn merge_target_layer(
+    target: &TargetConfiguration,
+    base_target: Option<&mut TargetConfiguration>,
     mut source_map: Option<&mut SourceMap>,
     source_information: Option<&SourceInformation>,
     target_identifier: Option<&str>,
     defer_spreads_without_base: bool,
+    shares_identity: bool,
 ) -> Result<TargetConfiguration> {
     let identifier = display_identifier(target_identifier);
     let empty = TargetConfiguration::default();
     let base_ref: Option<&TargetConfiguration> = base_target.as_deref();
 
-    let equals = if source_information.is_some_and(|(_, p)| p == TARGET_DEFAULTS_PLUGIN_NAME) {
+    let equals = if shares_identity {
         same_content
     } else {
         strict_equals
@@ -1856,8 +1878,7 @@ fn changes_runner(
 
 type Equals = fn(Option<&Value>, Option<&Value>) -> bool;
 
-/// `===` for target defaults, which carry the executor and command of the
-/// target they merge over: TS compares one object with itself.
+/// `===` between values TS holds as one object.
 fn same_content(a: Option<&Value>, b: Option<&Value>) -> bool {
     a == b
 }

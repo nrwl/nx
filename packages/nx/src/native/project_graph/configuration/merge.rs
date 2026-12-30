@@ -11,7 +11,9 @@ use super::project_nodes::{
     ProjectNodesManager, create_root_map, merge_project_configuration_into_root_map,
 };
 use super::source_maps::{ConfigurationSourceMaps, SourceInformation, TARGET_DEFAULTS_PLUGIN_NAME};
-use super::target_defaults::{TargetDefaultsError, create_target_defaults_results};
+use super::target_defaults::{
+    SharedIdentities, TargetDefaultsError, create_target_defaults_results,
+};
 use super::target_merging::TargetMergingError;
 use super::target_normalization::{
     ExecutorContinuous, ProjectConfigurationError, ValidateAndNormalizeError,
@@ -108,8 +110,9 @@ pub fn merge_create_nodes_results(
         source_maps: ConfigurationSourceMaps::new(),
     };
 
+    let no_shared = SharedIdentities::new();
     for plugin_results in specified_results {
-        merge_from_single_plugin(plugin_results, &mut merged, errors);
+        merge_from_single_plugin(plugin_results, &no_shared, &mut merged, errors);
     }
 
     let target_defaults = nx_json.target_defaults.as_ref();
@@ -142,8 +145,9 @@ pub fn merge_create_nodes_results(
             target_defaults,
             Some(&merged.source_maps),
         )?;
-        if !synthesized.is_empty() {
+        if !synthesized.results.is_empty() {
             let entries: Vec<CreateNodesResultEntry> = synthesized
+                .results
                 .into_iter()
                 .map(|(file, result)| CreateNodesResultEntry {
                     plugin: TARGET_DEFAULTS_PLUGIN_NAME.into(),
@@ -152,12 +156,12 @@ pub fn merge_create_nodes_results(
                     plugin_index: None,
                 })
                 .collect();
-            merge_from_single_plugin(&entries, &mut merged, errors);
+            merge_from_single_plugin(&entries, &synthesized.shared, &mut merged, errors);
         }
     }
 
     for plugin_results in default_results {
-        merge_from_single_plugin(plugin_results, &mut merged, errors);
+        merge_from_single_plugin(plugin_results, &no_shared, &mut merged, errors);
     }
 
     merged.manager.apply_substitutions();
@@ -240,11 +244,13 @@ pub fn finish_project_configurations(
 /// batch first, then register name references against the merged entries.
 fn merge_from_single_plugin(
     plugin_results: &[CreateNodesResultEntry],
+    shared: &SharedIdentities,
     merged: &mut MergedNodes,
     errors: &mut Vec<ConfigurationError>,
 ) {
     for entry in plugin_results {
         let source_info = source_info(entry);
+        let shared = shared.get(&entry.file);
         for (root, node) in entry.result.projects.iter().flatten() {
             let project = match node.read() {
                 Ok(node) => with_root(root, node),
@@ -257,6 +263,7 @@ fn merge_from_single_plugin(
                 project,
                 Some(&mut merged.source_maps),
                 Some(&source_info),
+                shared.and_then(|roots| roots.get(root)),
             ) {
                 errors.push(merge_error(entry, MergeCause::from(&error)));
             }

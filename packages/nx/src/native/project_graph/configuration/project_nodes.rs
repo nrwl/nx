@@ -1,5 +1,7 @@
 //! project-graph/utils/project-configuration/project-nodes-manager.ts.
 
+use std::collections::HashSet;
+
 use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
 
@@ -9,8 +11,7 @@ use super::source_maps::{
     target_source_map_key,
 };
 use super::target_merging::{
-    TargetMergingError, merge_metadata, merge_target_configurations,
-    resolve_command_syntactic_sugar,
+    TargetMergingError, merge_metadata, merge_target_layer, resolve_command_syntactic_sugar,
 };
 use super::target_normalization::{
     MultipleProjectsWithSameNameError, ProjectConfigurationError, ProjectsWithNoNameError,
@@ -56,11 +57,33 @@ fn record_if_absent(
 /// the root, and the base metadata and targets already merged in place.
 pub fn merge_project_configuration_into_root_map(
     project_root_map: &mut IndexMap<String, ProjectConfiguration>,
+    project: ProjectConfiguration,
+    configuration_source_maps: Option<&mut ConfigurationSourceMaps>,
+    source_information: Option<&SourceInformation>,
+    skip_target_normalization: bool,
+    defer_spreads_without_base: bool,
+) -> Result<MergeProjectOutcome> {
+    merge_project_layer(
+        project_root_map,
+        project,
+        configuration_source_maps,
+        source_information,
+        skip_target_normalization,
+        defer_spreads_without_base,
+        None,
+    )
+}
+
+/// [`merge_project_configuration_into_root_map`], where `sharing_identity`
+/// names the targets that share their identity with their base.
+fn merge_project_layer(
+    project_root_map: &mut IndexMap<String, ProjectConfiguration>,
     mut project: ProjectConfiguration,
     configuration_source_maps: Option<&mut ConfigurationSourceMaps>,
     source_information: Option<&SourceInformation>,
     skip_target_normalization: bool,
     defer_spreads_without_base: bool,
+    sharing_identity: Option<&HashSet<String>>,
 ) -> Result<MergeProjectOutcome> {
     if project.root.is_empty() {
         project.root = ".".into();
@@ -192,6 +215,7 @@ pub fn merge_project_configuration_into_root_map(
         };
 
         for (target_name, target) in project_targets {
+            let shares_identity = sharing_identity.is_some_and(|t| t.contains(&target_name));
             if let (Some(source_map), Some(info)) = (source_map.as_deref_mut(), info) {
                 record_target_identity_source_map_info(
                     source_map,
@@ -219,13 +243,14 @@ pub fn merge_project_configuration_into_root_map(
 
             for matching_target_name in matching_targets {
                 let base = targets.get_mut(&matching_target_name).filter(|_| shared);
-                let merged = merge_target_configurations(
+                let merged = merge_target_layer(
                     &normalized,
                     base,
                     source_map.as_deref_mut(),
                     source_information,
                     Some(&format!("targets.{matching_target_name}")),
                     defer_spreads_without_base,
+                    shares_identity,
                 )?;
                 targets.insert(matching_target_name, merged);
             }
@@ -416,6 +441,7 @@ impl ProjectNodesManager {
         project: ProjectConfiguration,
         configuration_source_maps: Option<&mut ConfigurationSourceMaps>,
         source_information: Option<&SourceInformation>,
+        sharing_identity: Option<&HashSet<String>>,
     ) -> Result<()> {
         // Read before the merge normalizes an empty root, as TS does.
         let previous_name = self
@@ -428,13 +454,14 @@ impl ProjectNodesManager {
             project.root.clone()
         };
 
-        merge_project_configuration_into_root_map(
+        merge_project_layer(
             &mut self.root_map,
             project,
             configuration_source_maps,
             source_information,
             false,
             false,
+            sharing_identity,
         )?;
 
         let Some(current_name) = self
@@ -1241,6 +1268,7 @@ mod tests {
                 project(r#"{"root":"libs/a","name":"a","targets":{"build":{}}}"#),
                 Some(&mut source_maps),
                 Some(&source_info),
+                None,
             )
             .unwrap();
         let b: IndexMap<String, OptionalRootProjectConfiguration> = serde_json::from_str(
@@ -1254,6 +1282,7 @@ mod tests {
                 ),
                 Some(&mut source_maps),
                 Some(&source_info),
+                None,
             )
             .unwrap();
         manager.register_name_refs(Some(&b)).unwrap();
@@ -1262,6 +1291,7 @@ mod tests {
                 project(r#"{"root":"libs/a","name":"renamed"}"#),
                 Some(&mut source_maps),
                 Some(&source_info),
+                None,
             )
             .unwrap();
         manager.apply_substitutions();

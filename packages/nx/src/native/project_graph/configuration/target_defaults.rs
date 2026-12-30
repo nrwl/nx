@@ -1,6 +1,6 @@
 //! project-graph/utils/project-configuration/target-defaults.ts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -11,7 +11,7 @@ use super::target_merging::{
     TargetMergingError, is_compatible_target, merge_target_configurations, names_runner,
     resolve_command_syntactic_sugar,
 };
-use super::utils::{get_property, own_keys};
+use super::utils::{NX_SPREAD_TOKEN, get_property, own_keys};
 use super::value::{Object, Value, js_insert};
 use crate::native::config::nx_json::{
     TargetDefaultArrayEntry, TargetDefaultFilter, TargetDefaultValue, TargetDefaults,
@@ -64,6 +64,16 @@ pub struct ApplicableTargetDefaults {
     pub config: TargetConfiguration,
 }
 
+/// By file and root, the targets of the synthetic results whose array or
+/// object executor or command came from the target they merge over.
+pub type SharedIdentities = HashMap<String, HashMap<String, HashSet<String>>>;
+
+#[derive(Debug, Default)]
+pub struct SynthesizedDefaults {
+    pub results: CreateNodesResultArray,
+    pub shared: SharedIdentities,
+}
+
 /// Builds synthetic `createNodes` results from nx.json's `targetDefaults`,
 /// layered between specified-plugin and default-plugin results during
 /// merging. Each matching entry becomes its own `[file, result]`, its file
@@ -74,15 +84,22 @@ pub fn create_target_defaults_results(
     default_plugin_root_map: &IndexMap<String, ProjectConfiguration>,
     target_defaults_config: Option<&TargetDefaults>,
     specified_source_maps: Option<&ConfigurationSourceMaps>,
-) -> Result<CreateNodesResultArray> {
+) -> Result<SynthesizedDefaults> {
     let Some(target_defaults_config) = target_defaults_config else {
-        return Ok(vec![]);
+        return Ok(SynthesizedDefaults::default());
     };
 
     let target_defaults = normalize_target_defaults(Some(target_defaults_config));
     if target_defaults.is_empty() {
-        return Ok(vec![]);
+        return Ok(SynthesizedDefaults::default());
     }
+    let source_file = |key: &str, index| {
+        let is_array_form = matches!(
+            target_defaults_config.get(key),
+            Some(TargetDefaultValue::Entries(_))
+        );
+        target_default_source_file(key, is_array_form.then_some(index))
+    };
 
     let needs_project_nodes =
         any_entry_filter(&target_defaults, |filter| filter.projects.is_some());
@@ -95,6 +112,7 @@ pub fn create_target_defaults_results(
         &str,
         BTreeMap<usize, IndexMap<String, OptionalRootProjectConfiguration>>,
     > = IndexMap::new();
+    let mut shared = SharedIdentities::new();
 
     let all_roots: IndexSet<&String> = specified_plugin_root_map
         .keys()
@@ -148,7 +166,21 @@ pub fn create_target_defaults_results(
                 source_plugin,
             )?;
 
-            for SyntheticTarget { key, index, target } in synthetic_targets {
+            for SyntheticTarget {
+                key,
+                index,
+                target,
+                shares_identity,
+            } in synthetic_targets
+            {
+                if shares_identity {
+                    shared
+                        .entry(source_file(key, index))
+                        .or_default()
+                        .entry(root.clone())
+                        .or_default()
+                        .insert(target_name.clone());
+                }
                 let project = synthetic_projects_by_key_index
                     .entry(key)
                     .or_default()
@@ -170,13 +202,9 @@ pub fn create_target_defaults_results(
 
     let mut results = Vec::new();
     for (key, by_index) in synthetic_projects_by_key_index {
-        let is_array_form = matches!(
-            target_defaults_config.get(key),
-            Some(TargetDefaultValue::Entries(_))
-        );
         for (index, projects) in by_index {
             results.push((
-                target_default_source_file(key, is_array_form.then_some(index)),
+                source_file(key, index),
                 CreateNodesResult {
                     projects: Some(
                         projects
@@ -189,7 +217,7 @@ pub fn create_target_defaults_results(
             ));
         }
     }
-    Ok(results)
+    Ok(SynthesizedDefaults { results, shared })
 }
 
 fn targets_of(
@@ -228,6 +256,17 @@ struct EffectiveTarget {
     /// The layers are incompatible, so the default layer replaces the
     /// specified one.
     replaces_specified: bool,
+}
+
+impl EffectiveTarget {
+    /// Whether JS compares the executor or command by reference.
+    fn is_held_by_reference(&self) -> bool {
+        let command = self.options.as_ref().and_then(|o| o.get("command"));
+        [self.executor.as_ref(), command]
+            .into_iter()
+            .flatten()
+            .any(|value| matches!(value, Value::Object(_) | Value::Array(_)))
+    }
 }
 
 fn effective_target_for_lookup(
@@ -304,6 +343,21 @@ fn authors_command_identity(target: &TargetConfiguration) -> bool {
     option(target, "command").is_some() || option(target, "commands").is_some()
 }
 
+/// Whether merging `target` replaces its base's `options.command`, which a
+/// later `'...'` keeps.
+fn overwrites_command(target: &TargetConfiguration) -> bool {
+    let Some(Value::Object(options)) = &target.options else {
+        return false;
+    };
+    let spread = options
+        .get(NX_SPREAD_TOKEN)
+        .filter(|value| **value == Value::Bool(true))
+        .and_then(|_| options.get_index_of(NX_SPREAD_TOKEN));
+    options
+        .get_index_of("command")
+        .is_some_and(|command| spread.is_none_or(|spread| spread < command))
+}
+
 /// `target.options?.[key]`.
 fn option(target: &TargetConfiguration, key: &str) -> Option<Value> {
     let options = target.options.as_ref().filter(|o| !o.is_null())?;
@@ -323,6 +377,7 @@ struct SyntheticTarget<'a> {
     key: &'a str,
     index: usize,
     target: TargetConfiguration,
+    shares_identity: bool,
 }
 
 /// One synthetic target per matching `targetDefaults` entry for
@@ -353,6 +408,13 @@ fn build_synthetic_targets_for_root<'a>(
         effective_shape.set("executor", executor.clone());
     }
 
+    let identity_shape = TargetConfiguration {
+        options: effective.options.clone().map(Value::Object),
+        ..effective_shape.clone()
+    };
+    let held_by_reference = effective.is_held_by_reference();
+    // Whether the target the next entry merges over has the effective identity.
+    let mut base_has_identity = !effective.replaces_specified;
     let mut synthetics = Vec::new();
     for (index, config) in resolved.matches {
         let authored_executor = config.executor.is_some() || config.rest.contains_key("executor");
@@ -367,7 +429,8 @@ fn build_synthetic_targets_for_root<'a>(
         let would_overwrite_authored_command =
             effective.options.is_some() && authors_command_identity(&synthetic);
 
-        if effective.replaces_specified || !would_overwrite_authored_command {
+        let stamped = effective.replaces_specified || !would_overwrite_authored_command;
+        if stamped {
             if let Some(executor) = &effective.executor {
                 synthetic.set("executor", executor.clone());
             }
@@ -395,11 +458,16 @@ fn build_synthetic_targets_for_root<'a>(
             synthetic.executor = None;
         }
 
+        let keeps_base_command = held_by_reference
+            && is_compatible_target(&identity_shape, &synthetic)?
+            && !overwrites_command(&synthetic);
         synthetics.push(SyntheticTarget {
             key: resolved.key,
             index,
             target: synthetic,
+            shares_identity: held_by_reference && stamped && base_has_identity,
         });
+        base_has_identity = stamped || (base_has_identity && keeps_base_command);
     }
     Ok(synthetics)
 }
@@ -1357,6 +1425,52 @@ mod tests {
             source_maps_json.map(source_maps).as_ref(),
         )
         .unwrap()
+        .results
+    }
+
+    #[test]
+    fn shares_an_array_command_only_with_the_entries_stamped_from_it() {
+        const RUN: &str =
+            r#""executor": "nx:run-commands", "options": {"command": ["echo", "hi"]}"#;
+        let shared = |default: &str, entries: &str| {
+            let plugin = format!(
+                r#"{{"apps/app": {{"root": "apps/app", "targets": {{"build": {{{RUN}}}}}}}}}"#
+            );
+            let synthesized = create_target_defaults_results(
+                &root_map(&plugin),
+                &root_map(default),
+                Some(&td(&format!(r#"{{"build": [{entries}]}}"#))),
+                None,
+            )
+            .unwrap();
+            let mut files: Vec<String> = synthesized.shared.into_keys().collect();
+            files.sort();
+            files
+        };
+        let file = |index| format!("nx.json#targetDefaults.build[{index}]");
+
+        let stamped = r#"{"cache": true}"#;
+        let authored = format!("{{{RUN}}}");
+        assert_eq!(
+            shared("{}", &format!("{stamped}, {stamped}")),
+            [file(0), file(1)]
+        );
+        assert_eq!(
+            shared(
+                "{}",
+                &format!("{stamped}, {authored}, {stamped}, {stamped}")
+            ),
+            [file(0), file(3)]
+        );
+        let beside = r#"{"options": {"commands": ["a"]}}"#;
+        assert_eq!(shared("{}", &format!("{beside}, {stamped}")), [file(1)]);
+        // The default layer's own array replaces the plugin's.
+        let default =
+            format!(r#"{{"apps/app": {{"root": "apps/app", "targets": {{"build": {{{RUN}}}}}}}}}"#);
+        assert_eq!(
+            shared(&default, &format!("{stamped}, {stamped}")),
+            [file(1)]
+        );
     }
 
     #[test]
