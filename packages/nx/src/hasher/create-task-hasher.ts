@@ -34,7 +34,9 @@ export function createTaskHasher(
               fetchedAt: ultracacheConfigurations.resolution.fetchedAt,
             }
           : undefined
-      )
+      ),
+      projectGraph,
+      nxJson
     );
   } else {
     const { rustReferences } = getFileMap();
@@ -46,7 +48,9 @@ export function createTaskHasher(
         runnerOptions,
         planningContext,
         ultracacheConfigurations
-      )
+      ),
+      projectGraph,
+      nxJson
     );
   }
 }

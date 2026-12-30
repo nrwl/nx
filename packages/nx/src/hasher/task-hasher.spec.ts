@@ -20,7 +20,10 @@ vi.mock('../native', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../native')>()),
   nativeExperimentEnabled: () => native.experiment,
   keepInProcessHashing: native.keepInProcessHashing,
-  keepDaemonHashing: native.keepDaemonHashing,
+}));
+vi.mock('../native/transform-objects', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../native/transform-objects')>()),
+  keepDaemonHashingOverGraph: native.keepDaemonHashing,
 }));
 vi.mock('./native-task-hasher-impl', () => ({
   NativeTaskHasherImpl: class {
@@ -51,6 +54,11 @@ describe('TaskHasher', () => {
       hashTasks: vi.fn(),
       hashTasksUpfront: vi.fn(),
     });
+    const projectGraph = { version: 'the run graph' } as any;
+    const nxJson = { namedInputs: { default: [] } };
+    const keep = <T extends InProcessTaskHasher | DaemonBasedTaskHasher>(
+      hasher: T
+    ) => keepHashingInRust(hasher, projectGraph, nxJson);
 
     beforeEach(() => {
       native.experiment = true;
@@ -61,47 +69,48 @@ describe('TaskHasher', () => {
     it("should hand Rust the in-process hasher's hasher and configurations", () => {
       const configurations = { commit: 'c' };
 
-      expect(rustHashingOf(keepHashingInRust(inProcess()))).toEqual({
+      expect(rustHashingOf(keep(inProcess()))).toEqual({
         through: 'process',
         plansFromUltracache: false,
       });
-      expect(
-        rustHashingOf(keepHashingInRust(inProcess(configurations)))
-      ).toEqual({ through: 'process', plansFromUltracache: true });
+      expect(rustHashingOf(keep(inProcess(configurations)))).toEqual({
+        through: 'process',
+        plansFromUltracache: true,
+      });
       expect(native.keepInProcessHashing.mock.calls).toEqual([
         ['hasher', undefined],
         ['hasher', configurations],
       ]);
     });
 
-    it("should hand Rust what the daemon hasher's requests send", () => {
-      expect(
-        rustHashingOf(keepHashingInRust(throughDaemon(() => ({}))))
-      ).toEqual({ through: 'daemon' });
+    it("should hand Rust what the daemon hasher's requests send, and a planner over the run's graph", () => {
+      expect(rustHashingOf(keep(throughDaemon(() => ({}))))).toEqual({
+        through: 'daemon',
+      });
       expect(native.keepDaemonHashing.mock.calls).toEqual([
         [
           {
             runnerOptions: { runner: 'options' },
             ultracacheConfigurationsVersion: version,
           },
+          nxJson,
+          projectGraph,
         ],
       ]);
     });
 
     it('should see through a wrapper that only forwards', () => {
+      expect(rustHashingOf(forwardsTo(forwarder(), keep(inProcess())))).toEqual(
+        { through: 'process', plansFromUltracache: false }
+      );
       expect(
-        rustHashingOf(forwardsTo(forwarder(), keepHashingInRust(inProcess())))
-      ).toEqual({ through: 'process', plansFromUltracache: false });
-      expect(
-        rustHashingOf(
-          forwardsTo(forwarder(), keepHashingInRust(throughDaemon(() => ({}))))
-        )
+        rustHashingOf(forwardsTo(forwarder(), keep(throughDaemon(() => ({})))))
       ).toEqual({ through: 'daemon' });
     });
 
     it('should leave a hasher to JS once Rust keeps a later one', () => {
-      const earlier = keepHashingInRust(inProcess());
-      const later = keepHashingInRust(throughDaemon(() => ({})));
+      const earlier = keep(inProcess());
+      const later = keep(throughDaemon(() => ({})));
 
       expect(rustHashingOf(earlier)).toBeNull();
       expect(rustHashingOf(forwardsTo(forwarder(), earlier))).toBeNull();
@@ -109,7 +118,7 @@ describe('TaskHasher', () => {
     });
 
     it('should not let a hasher Rust was never handed replace the kept one', () => {
-      const kept = keepHashingInRust(inProcess());
+      const kept = keep(inProcess());
       native.keepInProcessHashing.mockClear();
 
       expect(rustHashingOf(inProcess())).toBeNull();
@@ -124,16 +133,14 @@ describe('TaskHasher', () => {
     });
 
     it('should leave a daemon client that is not native to JS', () => {
-      expect(rustHashingOf(keepHashingInRust(throughDaemon()))).toBeNull();
+      expect(rustHashingOf(keep(throughDaemon()))).toBeNull();
     });
 
     it('should keep nothing in Rust where Rust does not hash', () => {
       native.experiment = false;
 
-      expect(rustHashingOf(keepHashingInRust(inProcess()))).toBeNull();
-      expect(
-        rustHashingOf(keepHashingInRust(throughDaemon(() => ({}))))
-      ).toBeNull();
+      expect(rustHashingOf(keep(inProcess()))).toBeNull();
+      expect(rustHashingOf(keep(throughDaemon(() => ({}))))).toBeNull();
       expect(native.keepInProcessHashing).not.toHaveBeenCalled();
       expect(native.keepDaemonHashing).not.toHaveBeenCalled();
     });

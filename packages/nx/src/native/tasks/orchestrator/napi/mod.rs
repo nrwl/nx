@@ -453,16 +453,18 @@ impl TaskOrchestrator {
                 custom_hasher_task_ids: options.custom_hasher_task_ids.unwrap_or_default(),
                 details,
             }) as Arc<dyn TaskHashing>),
-            (Some(ProcessHashing::ThroughDaemon(request)), Some(daemon), Some(task_graph)) => {
-                Some(Arc::new(DaemonHasher {
-                    client: daemon.clone(),
-                    runner_options: request.runner_options,
-                    task_graph,
-                    cwd: cwd.to_string_lossy().into_owned(),
-                    ultracache_configurations_version: request.ultracache_configurations_version,
-                    details,
-                }) as Arc<dyn TaskHashing>)
-            }
+            (
+                Some(ProcessHashing::ThroughDaemon { request, .. }),
+                Some(daemon),
+                Some(task_graph),
+            ) => Some(Arc::new(DaemonHasher {
+                client: daemon.clone(),
+                runner_options: request.runner_options,
+                task_graph,
+                cwd: cwd.to_string_lossy().into_owned(),
+                ultracache_configurations_version: request.ultracache_configurations_version,
+                details,
+            }) as Arc<dyn TaskHashing>),
             _ => None,
         };
         let invocation_ancestor_pids = invocation_ancestor_pids();

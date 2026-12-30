@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use napi::bindgen_prelude::External;
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -8,11 +9,14 @@ use crate::native::daemon::client::DaemonClient;
 use crate::native::daemon::messages::{
     DaemonRequest, SharedTaskEnvs, UltracacheConfigurationVersion,
 };
+use crate::native::daemon::napi::DaemonProjectGraph;
 use crate::native::ipc::value::DaemonValue;
 pub use crate::native::tasks::details::HashedTask as DetailsRow;
 use crate::native::tasks::details::TaskDetails;
+use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
 use crate::native::tasks::types::TaskGraph;
+use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;
 
 /// A task's hash as `TaskHasherImpl` returns it: before its command is folded
@@ -107,7 +111,28 @@ pub(crate) enum ProcessHashing {
         hasher: TaskHasher,
         ultracache_configurations: Option<Arc<UltracacheConfigurations>>,
     },
-    ThroughDaemon(DaemonHashing),
+    /// What `DaemonBasedTaskHasher`'s requests send, and a planner over the run's project
+    /// graph: the daemon plans, and this process picks the tasks to send it
+    ThroughDaemon {
+        request: DaemonHashing,
+        planner: Arc<LazyLock<MadePlanner, MakePlanner>>,
+    },
+}
+
+type MadePlanner = Result<HashPlanner, String>;
+/// Runs when the planner is first read: its graph may still be building off the JS thread
+type MakePlanner = Box<dyn FnOnce() -> MadePlanner + Send>;
+
+impl ProcessHashing {
+    pub(crate) fn planner(&self) -> napi::Result<&HashPlanner> {
+        match self {
+            Self::InProcess { hasher, .. } => Ok(hasher.planner()),
+            Self::ThroughDaemon { planner, .. } => {
+                let made: &MadePlanner = planner;
+                made.as_ref().map_err(napi::Error::from_reason)
+            }
+        }
+    }
 }
 
 static PROCESS_HASHING: Mutex<Option<ProcessHashing>> = Mutex::new(None);
@@ -127,8 +152,30 @@ pub fn keep_in_process_hashing(
 
 /// Keeps `DaemonBasedTaskHasher`'s hashing, for Rust that asks the daemon without being handed it
 #[napi]
-pub fn keep_daemon_hashing(hashing: DaemonHashing) {
-    *PROCESS_HASHING.lock() = Some(ProcessHashing::ThroughDaemon(hashing));
+pub fn keep_daemon_hashing(hashing: DaemonHashing, planner: &HashPlanner) {
+    let planner = planner.clone();
+    keep_through_daemon(hashing, Box::new(move || Ok(planner)));
+}
+
+/// `keep_daemon_hashing` over the native client's graph. The planner is made when
+/// first read, so a graph still building off the JS thread is not waited on here.
+#[napi]
+pub fn keep_daemon_hashing_over_daemon_graph(
+    hashing: DaemonHashing,
+    nx_json: NxJson,
+    graph: &External<DaemonProjectGraph>,
+    executor_projects: HashMap<String, String>,
+) {
+    let build_graph = graph.hashing_graph_builder(executor_projects);
+    let make_planner = move || Ok(HashPlanner::new(nx_json, &External::new(build_graph()?)));
+    keep_through_daemon(hashing, Box::new(make_planner));
+}
+
+fn keep_through_daemon(request: DaemonHashing, make_planner: MakePlanner) {
+    *PROCESS_HASHING.lock() = Some(ProcessHashing::ThroughDaemon {
+        request,
+        planner: Arc::new(LazyLock::new(make_planner)),
+    });
 }
 
 /// The hashing JS kept last
@@ -291,31 +338,64 @@ fn partial_hash(hash: &HashDetails, collect_inputs: bool) -> PartialHash {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::types::{SharedStr, SharedStrMap};
+    use crate::native::test_utils::graph_of_roots;
+    use crate::native::types::{NxJson, SharedStr, SharedStrMap};
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn planner_of(project_name: &str) -> HashPlanner {
+        let nx_json = NxJson {
+            named_inputs: None,
+            max_cache_size: None,
+        };
+        let graph = graph_of_roots(&[(project_name, "libs/lib")]);
+        HashPlanner::new(nx_json, &External::new(Arc::new(graph)))
+    }
 
     // The only test that keeps hashing: a second one would race this over the slot
     #[test]
-    fn rust_reads_the_hashing_js_kept_last() {
+    fn rust_reads_the_hashing_js_kept_last_and_makes_its_planner_when_first_read() {
         let version = |commit: &str| {
             Some(UltracacheConfigurationVersion {
                 commit: commit.into(),
                 fetched_at: 1.0,
             })
         };
-        let keep = |commit| {
-            keep_daemon_hashing(DaemonHashing {
-                runner_options: DaemonValue::default(),
-                ultracache_configurations_version: version(commit),
-            })
+        let hashing_of = |commit| DaemonHashing {
+            runner_options: DaemonValue::default(),
+            ultracache_configurations_version: version(commit),
         };
-        keep("earlier");
-        keep("last");
+        let projects = |hashing: &ProcessHashing| {
+            let planner = hashing.planner().ok().expect("no planner was made");
+            planner
+                .project_graph()
+                .nodes
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        keep_daemon_hashing(hashing_of("earlier"), &planner_of("earlier"));
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let make_planner = || {
+            MADE.fetch_add(1, Ordering::SeqCst);
+            Ok(planner_of("last"))
+        };
+        keep_through_daemon(hashing_of("last"), Box::new(make_planner));
 
-        let Ok(ProcessHashing::ThroughDaemon(kept)) = process_hashing() else {
+        let kept = process_hashing().unwrap();
+        assert_eq!(MADE.load(Ordering::SeqCst), 0);
+        assert_eq!(projects(&kept), ["last"]);
+        assert_eq!(projects(&process_hashing().unwrap()), ["last"]);
+        assert_eq!(MADE.load(Ordering::SeqCst), 1);
+        let ProcessHashing::ThroughDaemon { request, .. } = kept else {
             panic!("Rust kept no daemon hashing");
         };
-        assert_eq!(kept.ultracache_configurations_version, version("last"));
+        assert_eq!(request.ultracache_configurations_version, version("last"));
+
+        let no_graph = || Err("The daemon sent no projectGraph".to_string());
+        keep_through_daemon(hashing_of("no graph"), Box::new(no_graph));
+        let error = process_hashing().unwrap().planner().err().unwrap();
+        assert_eq!(error.reason, "The daemon sent no projectGraph");
     }
 
     fn details() -> HashDetails {

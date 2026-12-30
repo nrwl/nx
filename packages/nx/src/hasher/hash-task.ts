@@ -5,7 +5,6 @@ import { toClientError } from '../daemon/client/native-client';
 import {
   getUltracacheDeferredTaskIds,
   type UltracacheConfigurations,
-  HashPlanner,
   IS_WASM,
   TaskDetails,
   hashTasksUpfront,
@@ -13,7 +12,6 @@ import {
   nativeExperimentEnabled,
   notifyTaskInputs,
 } from '../native';
-import { transformProjectGraphForRust } from '../native/transform-objects';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { pruneTaskGraph } from '../tasks-runner/prune-task-graph';
 import { getTaskSpecificEnv } from '../tasks-runner/task-env';
@@ -68,7 +66,6 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
         rustHashing,
         projectGraph,
         taskGraph,
-        nxJson,
         tasksDetails,
         ultracacheConfigurations,
         tasks,
@@ -103,7 +100,6 @@ async function hashTasksUpfrontInRust(
   rustHashing: RustHashing,
   projectGraph: ProjectGraph,
   taskGraph: TaskGraph,
-  nxJson: NxJsonConfiguration,
   tasksDetails: TaskDetails | null,
   ultracacheConfigurations: UltracacheConfigurations | undefined,
   subset: Task[] | undefined,
@@ -133,14 +129,9 @@ async function hashTasksUpfrontInRust(
     ? nativeTaskGraph(taskGraph)
     : nativeTaskGraphWithoutOverrides(taskGraph);
   const daemonTaskGraph = inProcess ? undefined : pruneTaskGraph(taskGraph);
-  // Last, for `prepareProjectGraphForRust` to finish while the rest is made
-  const daemonPlanner = inProcess
-    ? undefined
-    : new HashPlanner(nxJson, transformProjectGraphForRust(projectGraph));
   let upfront: UpfrontHashes;
   try {
     upfront = await hashTasksUpfront(
-      daemonPlanner,
       nativeGraph,
       {
         taskIds: subset?.map((task) => task.id),
