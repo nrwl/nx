@@ -86,7 +86,7 @@ pub fn forget_daemon_enablement() {
     *DECIDED.lock() = None;
 }
 
-/// What JS was last told, or nothing where it has not asked since `reset()`
+/// What JS was last told, or nothing before it first asks and after `reset()`
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn daemon_decided() -> Option<bool> {
     *DECIDED.lock()
