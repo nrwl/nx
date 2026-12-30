@@ -339,7 +339,7 @@ async function runAnalyzer(
     }
   }
 
-  // Output stderr (includes performance logs when NX_PERF_LOGGING=true)
+  // Output stderr (includes performance logs when NX_PERF_LOGGING is on)
   if (stderr) {
     console.error(stderr);
   }

@@ -36,8 +36,8 @@ pub fn init() {
     }
 }
 
-/// `true` and a report directory both turn it on, matching `readPerfLoggingMode`
-/// in `utils/perf-logging-mode.ts`.
+/// Any value but unset, empty, `false` and `0` turns it on, matching
+/// `readPerfLoggingMode` in `utils/perf-logging-mode.ts`.
 fn enabled_by(value: Option<&str>) -> bool {
     !matches!(value, None | Some("" | "false" | "0"))
 }
