@@ -12,7 +12,7 @@ import update from './add-pnpm-copy-workspace-modules-cache-inputs';
 
 const EXECUTOR = '@nx/js:copy-workspace-modules';
 const PNPM_VERSION_PROBE = {
-  runtime: `node -e "try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').tmpdir()}}).toString().trim())}catch{console.log('pnpm unavailable')}"`,
+  runtime: `node -e "try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').homedir()+'/.cache/nx-pnpm-store'}}).toString().trim())}catch{console.log('pnpm unavailable')}"`,
 };
 const VERSION_INPUTS = [
   { json: '{workspaceRoot}/package.json', fields: ['packageManager'] },
@@ -113,6 +113,19 @@ describe('add-pnpm-copy-workspace-modules-cache-inputs migration', () => {
     expect(readNxJson(tree)?.targetDefaults).toEqual({
       [EXECUTOR]: { inputs: ['production'] },
     });
+  });
+
+  it('leaves a command target alone when targetDefaults set the executor', async () => {
+    const targetDefaults = {
+      'copy-workspace-modules': { executor: EXECUTOR, inputs: ['production'] },
+    };
+    setTargetDefaults(targetDefaults);
+    addApp({ command: 'node copy.js' });
+
+    await update(tree);
+
+    expect(readInputs()).toBeUndefined();
+    expect(readNxJson(tree)?.targetDefaults).toEqual(targetDefaults);
   });
 
   it('does nothing outside a pnpm workspace', async () => {

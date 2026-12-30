@@ -35,7 +35,7 @@ In pnpm workspaces, the migration adds two inputs: the root `packageManager` fie
           "fields": ["packageManager"]
         },
         {
-          "runtime": "node -e \"try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').tmpdir()}}).toString().trim())}catch{console.log('pnpm unavailable')}\""
+          "runtime": "node -e \"try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').homedir()+'/.cache/nx-pnpm-store'}}).toString().trim())}catch{console.log('pnpm unavailable')}\""
         }
       ]
     }

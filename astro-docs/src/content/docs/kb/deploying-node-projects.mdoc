@@ -175,6 +175,12 @@ The install succeeds, but the app fails at runtime with `Cannot find module`, or
 in an ESM build.
 Install with the emitted `pnpm-lock.yaml` to avoid it.
 
+{% aside type="note" title="Changed in Nx 24.3" %}
+Before Nx 24.3, installing with the emitted `pnpm-lock.yaml` fails with `ERR_PNPM_OUTDATED_LOCKFILE`
+for these dependencies on pnpm 11.28.7 and later 11.x versions, and on pnpm 12.8 and later.
+Upgrade Nx before you move to one of those pnpm versions.
+{% /aside %}
+
 The pnpm version decides how `copy-workspace-modules` writes those `link:` paths.
 If you write the target by hand, add the version to its `inputs`:
 
@@ -191,7 +197,7 @@ If you write the target by hand, add the version to its `inputs`:
           "fields": ["packageManager"]
         },
         {
-          "runtime": "node -e \"try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').tmpdir()}}).toString().trim())}catch{console.log('pnpm unavailable')}\""
+          "runtime": "node -e \"try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').homedir()+'/.cache/nx-pnpm-store'}}).toString().trim())}catch{console.log('pnpm unavailable')}\""
         }
       ]
     }

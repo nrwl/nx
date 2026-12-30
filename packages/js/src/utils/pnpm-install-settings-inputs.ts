@@ -62,7 +62,7 @@ export const PNPM_VERSION_INPUTS: (JsonInput | { runtime: string })[] = [
   {
     // Nx hashes stderr too, and pnpm can print machine-specific warnings there.
     // The store dir keeps pnpm from writing temporary files to the workspace.
-    runtime: `node -e "try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').tmpdir()}}).toString().trim())}catch{console.log('pnpm unavailable')}"`,
+    runtime: `node -e "try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').homedir()+'/.cache/nx-pnpm-store'}}).toString().trim())}catch{console.log('pnpm unavailable')}"`,
   },
 ];
 
