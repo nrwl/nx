@@ -8,9 +8,19 @@ import {
   type ProjectGraph,
   type Tree,
 } from '@nx/devkit';
+import { flushChanges, FsTree } from '@nx/devkit/internal';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as ts from 'typescript';
-import { syncGenerator } from './typescript-sync';
+import { syncGenerator, toWorkspaceRelativePath } from './typescript-sync';
 
 function readNxJsonOrThrow(tree: Tree): NxJsonConfiguration {
   const nxJson = readNxJson(tree);
@@ -1705,5 +1715,144 @@ describe('syncGenerator()', () => {
         });
       });
     });
+  });
+});
+
+describe('syncGenerator() with a package extends', () => {
+  let root: string;
+  let originalCwd: string;
+
+  beforeEach(() => {
+    originalCwd = process.cwd();
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'typescript-sync-')));
+
+    // b => a, both extend a shared config by package name, and `composite`
+    // is only set in that shared config. The package is linked into each
+    // project's node_modules, as pnpm does.
+    const tree = new FsTree(root, false);
+    writeJson(tree, 'nx.json', {});
+    writeJson(tree, 'tsconfig.json', {
+      files: [],
+      references: [{ path: './packages/a' }, { path: './packages/b' }],
+    });
+    writeJson(tree, 'packages/configs/package.json', {
+      name: '@repro/configs',
+      version: '0.0.0',
+    });
+    writeJson(tree, 'packages/configs/tsconfig.base.json', {
+      compilerOptions: { composite: true },
+    });
+    for (const name of ['a', 'b']) {
+      writeJson(tree, `packages/${name}/package.json`, {
+        name: `@repro/${name}`,
+        version: '0.0.0',
+      });
+      writeJson(tree, `packages/${name}/tsconfig.json`, {
+        extends: '@repro/configs/tsconfig.base.json',
+        references: name === 'b' ? [{ path: '../a' }] : undefined,
+      });
+      mkdirSync(join(root, 'packages', name, 'node_modules/@repro'), {
+        recursive: true,
+      });
+      symlinkSync(
+        join(root, 'packages/configs'),
+        join(root, 'packages', name, 'node_modules/@repro/configs'),
+        'junction'
+      );
+    }
+
+    flushChanges(root, tree.listChanges());
+
+    projectGraph = {
+      nodes: {
+        a: { name: 'a', type: 'lib', data: { root: 'packages/a' } },
+        b: { name: 'b', type: 'lib', data: { root: 'packages/b' } },
+        configs: {
+          name: 'configs',
+          type: 'lib',
+          data: { root: 'packages/configs' },
+        },
+      },
+      dependencies: {
+        a: [],
+        b: [{ type: 'static', source: 'b', target: 'a' }],
+        configs: [],
+      },
+    };
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each(['.', 'packages/b', 'packages/configs'])(
+    'should keep valid references when run from %s',
+    async (cwd) => {
+      process.chdir(join(root, cwd));
+      const tree = new FsTree(root, false);
+
+      const result = await syncGenerator(tree);
+
+      expect(result).toBeUndefined();
+      expect(tree.listChanges()).toEqual([]);
+      expect(readJson(tree, 'packages/b/tsconfig.json').references).toEqual([
+        { path: '../a' },
+      ]);
+    }
+  );
+});
+
+describe('toWorkspaceRelativePath()', () => {
+  it('maps an absolute path inside the workspace to a workspace-relative path', () => {
+    expect(
+      toWorkspaceRelativePath('/repo', '/repo/packages/a/tsconfig.json')
+    ).toBe('packages/a/tsconfig.json');
+    expect(toWorkspaceRelativePath('/repo', '/repo')).toBe('.');
+  });
+
+  it('maps Windows paths that TypeScript normalized to forward slashes', () => {
+    expect(
+      toWorkspaceRelativePath('C:\\repo', 'C:/repo/packages/a/tsconfig.json')
+    ).toBe('packages/a/tsconfig.json');
+    expect(
+      toWorkspaceRelativePath(
+        'C:\\Users\\runner\\repo',
+        'C:\\Users\\runner\\repo\\packages\\a\\tsconfig.json'
+      )
+    ).toBe('packages/a/tsconfig.json');
+  });
+
+  it('ignores casing differences in Windows paths', () => {
+    expect(
+      toWorkspaceRelativePath(
+        'c:\\users\\dev\\repo',
+        'C:/Users/dev/repo/packages/a/tsconfig.json'
+      )
+    ).toBe('packages/a/tsconfig.json');
+  });
+
+  it('maps UNC paths', () => {
+    expect(
+      toWorkspaceRelativePath(
+        '\\\\\\\\server\\share\\repo',
+        '//server/share/repo/packages/a/tsconfig.json'
+      )
+    ).toBe('packages/a/tsconfig.json');
+  });
+
+  it('leaves relative paths and paths outside the workspace unchanged', () => {
+    expect(toWorkspaceRelativePath('/repo', 'packages/a/tsconfig.json')).toBe(
+      'packages/a/tsconfig.json'
+    );
+    expect(
+      toWorkspaceRelativePath('/repo', 'node_modules/@repro/configs/base.json')
+    ).toBe('node_modules/@repro/configs/base.json');
+    expect(toWorkspaceRelativePath('/repo', '/repo-other/tsconfig.json')).toBe(
+      '/repo-other/tsconfig.json'
+    );
+    expect(toWorkspaceRelativePath('C:\\repo', 'D:/repo/tsconfig.json')).toBe(
+      'D:/repo/tsconfig.json'
+    );
   });
 });

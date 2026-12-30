@@ -11,6 +11,7 @@ import {
 } from '@nx/devkit';
 import ignore from 'ignore';
 import { applyEdits, modify } from 'jsonc-parser';
+import { posix, resolve as resolveNative, win32 } from 'node:path';
 import { dirname, normalize, relative } from 'node:path/posix';
 import type { ExtendedConfigCacheEntry } from 'typescript';
 import { assertSupportedTypescriptVersion } from '../../utils/assert-supported-typescript-version';
@@ -105,24 +106,17 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
     }
   );
 
+  const toTreePath = (path: string) => toWorkspaceRelativePath(tree.root, path);
+
   const tsSysFromTree: TsConfigHost = {
     getCurrentDirectory: () => tree.root,
     fileExists(path) {
-      // Given ts.System.resolve resolve full path for tsconfig within node_modules
-      // We need to remove the workspace root to ensure we don't have double workspace root within the Tree
-      const correctPath = path.startsWith(tree.root)
-        ? relative(tree.root, path)
-        : path;
-      return tsconfigExists(tree, tsconfigInfoCaches, correctPath);
+      return tsconfigExists(tree, tsconfigInfoCaches, toTreePath(path));
     },
     readFile(path) {
-      // Given ts.System.resolve resolve full path for tsconfig within node_modules
-      // We need to remove the workspace root to ensure we don't have double workspace root within the Tree
-      const correctPath = path.startsWith(tree.root)
-        ? relative(tree.root, path)
-        : path;
-      return tsconfigExists(tree, tsconfigInfoCaches, correctPath)
-        ? readRawTsconfigContents(tree, tsconfigInfoCaches, correctPath)
+      const treePath = toTreePath(path);
+      return tsconfigExists(tree, tsconfigInfoCaches, treePath)
+        ? readRawTsconfigContents(tree, tsconfigInfoCaches, treePath)
         : undefined;
     },
   };
@@ -297,7 +291,7 @@ export async function syncGenerator(tree: Tree): Promise<SyncGeneratorResult> {
     let keepReferencesInTsconfigJson = true;
     if (foundRuntimeTsConfig) {
       const sourceProjectTsconfig = readTsConfig(
-        sourceProjectTsconfigPath,
+        resolveNative(tree.root, sourceProjectTsconfigPath),
         tsSysFromTree,
         tsconfigInfoCaches.extendedConfigs
       );
@@ -755,8 +749,10 @@ function hasCompositeEnabled(
 ): boolean {
   let composite = tsconfigInfoCaches.composite.get(tsconfigPath);
   if (composite === undefined) {
+    // A relative path makes TypeScript resolve a package `extends` from the
+    // current directory, so pass the absolute path in the workspace instead.
     const parsed = readTsConfigWithoutFiles(
-      tsconfigPath,
+      resolveNative(tsSysFromTree.getCurrentDirectory!(), tsconfigPath),
       tsSysFromTree,
       tsconfigInfoCaches.extendedConfigs
     );
@@ -784,4 +780,30 @@ function addChangedFile(
   }
 
   details[type].add(referencePath);
+}
+
+/**
+ * Maps a path TypeScript hands to the config host back to a workspace-relative
+ * POSIX path. Windows paths are compared with `win32`, which treats `\` and
+ * `/` alike and ignores case, so a `tree.root` with backslashes still matches
+ * the forward-slash paths TypeScript produces. Relative paths are already
+ * workspace-relative, and a path outside the workspace is returned unchanged.
+ */
+export function toWorkspaceRelativePath(root: string, path: string): string {
+  const isWindowsRoot = /^[a-zA-Z]:[\\/]|^\\\\/.test(root);
+  const pathOps = isWindowsRoot ? win32 : posix;
+  if (!pathOps.isAbsolute(path)) {
+    return path;
+  }
+  // `relative` respects the segment boundary, so a sibling of the root is not
+  // taken for a path inside it.
+  const rel = pathOps.relative(root, path);
+  if (
+    rel === '..' ||
+    rel.startsWith(`..${pathOps.sep}`) ||
+    pathOps.isAbsolute(rel)
+  ) {
+    return path;
+  }
+  return (isWindowsRoot ? rel.replace(/\\/g, '/') : rel) || '.';
 }
