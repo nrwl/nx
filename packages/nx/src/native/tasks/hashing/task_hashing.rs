@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::native::daemon::client::DaemonClient;
@@ -91,14 +93,53 @@ impl TaskHashing for NativeHasher {
 }
 
 /// What every daemon hashing request sends, as `DaemonBasedTaskHasher` would
+#[derive(Clone)]
 #[napi(object, object_to_js = false)]
 pub struct DaemonHashing {
     #[napi(ts_type = "any")]
     pub runner_options: DaemonValue,
-    /// `pruneTaskGraph(fullTaskGraph)`
-    #[napi(ts_type = "TaskGraph")]
-    pub task_graph: DaemonValue,
     pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
+}
+
+/// How this process hashes its tasks, as the hasher JS made last would
+#[derive(Clone)]
+pub(crate) enum ProcessHashing {
+    /// `InProcessTaskHasher`'s hasher and planner, and the configurations they plan from
+    InProcess {
+        hasher: TaskHasher,
+        planner: HashPlanner,
+        ultracache_configurations: Option<Arc<UltracacheConfigurations>>,
+    },
+    ThroughDaemon(DaemonHashing),
+}
+
+static PROCESS_HASHING: Mutex<Option<ProcessHashing>> = Mutex::new(None);
+
+/// Keeps `InProcessTaskHasher`'s hashing, for Rust that hashes without being handed it
+#[napi]
+pub fn keep_in_process_hashing(
+    hasher: &TaskHasher,
+    planner: &HashPlanner,
+    ultracache_configurations: Option<&UltracacheConfigurations>,
+) {
+    *PROCESS_HASHING.lock() = Some(ProcessHashing::InProcess {
+        hasher: hasher.clone(),
+        planner: planner.clone(),
+        ultracache_configurations: ultracache_configurations
+            .map(|configurations| Arc::new(configurations.reopened())),
+    });
+}
+
+/// Keeps `DaemonBasedTaskHasher`'s hashing, for Rust that asks the daemon without being handed it
+#[napi]
+pub fn keep_daemon_hashing(hashing: DaemonHashing) {
+    *PROCESS_HASHING.lock() = Some(ProcessHashing::ThroughDaemon(hashing));
+}
+
+/// The hashing JS kept last
+pub(crate) fn process_hashing() -> napi::Result<ProcessHashing> {
+    let kept = PROCESS_HASHING.lock().clone();
+    kept.ok_or_else(|| napi::Error::from_reason("This process has not kept its hasher's hashing"))
 }
 
 /// `DaemonBasedTaskHasher.hashTasks` through the native daemon client
@@ -257,6 +298,30 @@ mod tests {
     use super::*;
     use crate::native::types::{SharedStr, SharedStrMap};
     use serde_json::json;
+
+    // The only test that keeps hashing: a second one would race this over the slot
+    #[test]
+    fn rust_reads_the_hashing_js_kept_last() {
+        let version = |commit: &str| {
+            Some(UltracacheConfigurationVersion {
+                commit: commit.into(),
+                fetched_at: 1.0,
+            })
+        };
+        let keep = |commit| {
+            keep_daemon_hashing(DaemonHashing {
+                runner_options: DaemonValue::default(),
+                ultracache_configurations_version: version(commit),
+            })
+        };
+        keep("earlier");
+        keep("last");
+
+        let Ok(ProcessHashing::ThroughDaemon(kept)) = process_hashing() else {
+            panic!("Rust kept no daemon hashing");
+        };
+        assert_eq!(kept.ultracache_configurations_version, version("last"));
+    }
 
     fn details() -> HashDetails {
         HashDetails {

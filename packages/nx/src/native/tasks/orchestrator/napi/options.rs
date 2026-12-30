@@ -79,8 +79,13 @@ pub struct OrchestratorOptions {
     /// `initiatingProject`
     pub initiating_project: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
-    /// `ultracacheEligibilityOptions`' `customHasherTaskIds`, with `ultracache_configurations`
+    /// `ultracacheEligibilityOptions`' `customHasherTaskIds`, where the kept hasher plans from Ultracache
     pub custom_hasher_task_ids: Option<Vec<String>>,
+    /// Rust keeps the run's hasher, so tasks without a custom hasher hash with it
+    pub hashes_in_rust: bool,
+    /// `pruneTaskGraph(fullTaskGraph)`, which the daemon is sent where it hashes
+    #[napi(ts_type = "TaskGraph")]
+    pub daemon_task_graph: Option<DaemonValue>,
     /// The run's own tasks, where `graph` is the full task graph of an agent
     pub run_tasks: Option<Vec<Task>>,
     /// Each run task's hash, if hashed before the run. Left out with the

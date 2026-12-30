@@ -20,8 +20,7 @@ import {
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import {
   hashTaskCommand,
-  daemonHashingOf,
-  nativeHashingOf,
+  rustHashingOf,
   type TaskHasher,
 } from '../hasher/task-hasher';
 import {
@@ -270,20 +269,21 @@ export class NativeTaskOrchestrator {
     private readonly fullTaskGraph: TaskGraph = taskGraph,
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
-    const nativeHashing = nativeHashingOf(hasher);
+    // Rust hashes with the hashing it keeps; nothing below awaits before it reads it
+    const rustHashing = rustHashingOf(hasher);
     const upfront = upfrontHashesOf(hashingDeferredTaskIds);
     // Rust reads `enabled()`'s answer itself, and calls the daemon through the client `nativeBinding` makes
     const daemonEnabled = !!(daemon?.enabled() && daemon.nativeBinding?.());
-    const daemonHashing =
-      daemonEnabled && !nativeHashing ? daemonHashingOf(hasher) : null;
+    const inProcess = rustHashing?.through === 'process';
+    const throughDaemon = daemonEnabled && rustHashing?.through === 'daemon';
     const tasks = Object.values(taskGraph.tasks);
     const statics = tasks.map((task) =>
-      this.readTaskStatic(task, !!nativeHashing || !!daemonHashing)
+      this.readTaskStatic(task, inProcess || throughDaemon)
     );
     // Hashing and readiness read the full graph; without either, the run's will do
     const runsOnFullGraph =
       fullTaskGraph !== taskGraph &&
-      (!!nativeHashing ||
+      (inProcess ||
         Object.values(fullTaskGraph.continuousDependencies).some((edges) =>
           edges.some((e) => e.waitFor === 'ready')
         ));
@@ -306,7 +306,7 @@ export class NativeTaskOrchestrator {
     const graph = runsOnFullGraph ? fullTaskGraph : taskGraph;
     this.native = new RustTaskOrchestrator(
       // The hasher's, when it hashes here
-      nativeHashing
+      inProcess
         ? nativeTaskGraph(graph)
         : nativeTaskGraphWithoutOverrides(graph),
       transformProjectGraphForRust(projectGraph),
@@ -337,24 +337,20 @@ export class NativeTaskOrchestrator {
         tui: tui?.options,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         customHasherTaskIds:
-          nativeHashing?.ultracacheConfigurations &&
-          ultracacheEligibilityOptions(projectGraph, fullTaskGraph)
-            .customHasherTaskIds,
+          inProcess && rustHashing.plansFromUltracache
+            ? ultracacheEligibilityOptions(projectGraph, fullTaskGraph)
+                .customHasherTaskIds
+            : undefined,
+        hashesInRust: inProcess || throughDaemon,
+        daemonTaskGraph: throughDaemon
+          ? pruneTaskGraph(fullTaskGraph)
+          : undefined,
         runTasks: runsOnFullGraph ? tasks.map(forRust) : undefined,
         // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
         hashes: upfront ? undefined : tasks.map((t) => t.hash ?? null),
         changedHashes: upfront && hashesChangedSince(upfront, tasks),
         producerStatics,
         executorSchemas: this.executorSchemas,
-      },
-      nativeHashing?.hasher ?? null,
-      nativeHashing?.planner ?? null,
-      nativeHashing?.ultracacheConfigurations ?? null,
-      daemonHashing && {
-        runnerOptions: daemonHashing.runnerOptions ?? null,
-        taskGraph: pruneTaskGraph(fullTaskGraph),
-        ultracacheConfigurationsVersion:
-          daemonHashing.ultracacheConfigurationsVersion,
       },
       upfront?.handle,
       (call) => this.host(call),

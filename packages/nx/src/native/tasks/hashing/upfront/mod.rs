@@ -16,10 +16,10 @@ use napi::Env;
 use napi::bindgen_prelude::{ClassInstance, Either, External, PromiseRaw};
 
 use crate::native::daemon::napi::process_daemon_client;
+use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
-use crate::native::tasks::hashing::task_hasher::TaskHasher;
-use crate::native::tasks::hashing::task_hashing::DaemonHashing;
+use crate::native::tasks::hashing::task_hashing::{ProcessHashing, process_hashing};
 use crate::native::tasks::task_env::{ProcessEnv, TaskEnvBuilder};
 use crate::native::tasks::task_io::has_task_input_subscribers;
 use crate::native::tasks::types::{Task, TaskGraph};
@@ -51,6 +51,9 @@ pub struct UpfrontHashingOptions {
     pub workspace_root: String,
     /// Nothing reads `task.hashDetails`: no Nx Cloud runner, no `postTasksExecution`
     pub skip_hash_details: bool,
+    /// `pruneTaskGraph(taskGraph)`, which the daemon is sent where it hashes
+    #[napi(ts_type = "TaskGraph")]
+    pub daemon_task_graph: Option<DaemonValue>,
 }
 
 /// Hashes the tasks that need no other task's outputs and records their
@@ -59,19 +62,24 @@ pub struct UpfrontHashingOptions {
 #[allow(clippy::too_many_arguments)]
 pub fn hash_tasks_upfront<'env>(
     env: &'env Env,
-    // The in-process hasher's, which then hashes here
-    hasher: Option<&TaskHasher>,
-    planner: &HashPlanner,
+    // For the daemon's hasher, which keeps none. The in-process hasher's is kept with it.
+    planner: Option<&HashPlanner>,
     #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
     options: UpfrontHashingOptions,
     // The run's, which decide the tasks that wait for their producers
     deferral_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
-    // The hasher's, which it plans from
-    plan_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
-    // Without `hasher`, the daemon hashes as `daemon_hashing` says
-    daemon_hashing: Option<DaemonHashing>,
     task_details: Option<ClassInstance<'_, TaskDetails>>,
 ) -> napi::Result<Either<Upfront<UpfrontHashes>, PromiseRaw<'env, DaemonAnswer>>> {
+    let hashing = process_hashing()?;
+    let planner = match (&hashing, planner) {
+        (ProcessHashing::InProcess { planner, .. }, _) => planner,
+        (ProcessHashing::ThroughDaemon(_), Some(planner)) => planner,
+        (ProcessHashing::ThroughDaemon(_), None) => {
+            return Err(napi::Error::from_reason(
+                "Hashing tasks up front through the daemon takes a planner",
+            ));
+        }
+    };
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
     let candidates = candidates(
         &tasks,
@@ -86,12 +94,16 @@ pub fn hash_tasks_upfront<'env>(
     );
     let envs = CandidateEnvs::build(&candidates, planner.project_graph(), &builder)?;
     let collect_inputs = has_task_input_subscribers();
-    match (hasher, daemon_hashing) {
-        (Some(hasher), _) => {
+    match &hashing {
+        ProcessHashing::InProcess {
+            hasher,
+            ultracache_configurations,
+            ..
+        } => {
             let hashing = InProcess {
                 hasher,
                 planner,
-                configurations: plan_configurations.as_deref(),
+                configurations: ultracache_configurations.as_deref(),
                 custom_hasher_task_ids: options
                     .plan_custom_hasher_task_ids
                     .as_deref()
@@ -104,24 +116,28 @@ pub fn hash_tasks_upfront<'env>(
             let upfront = hashing.hash(&candidates, task_graph, &envs, &options.overrides)?;
             Ok(Either::A(upfront))
         }
-        (None, Some(request)) => {
+        ProcessHashing::ThroughDaemon(daemon) => {
+            let task_graph = options.daemon_task_graph.ok_or_else(|| {
+                napi::Error::from_reason(
+                    "Hashing tasks up front through the daemon takes the task graph it is sent",
+                )
+            })?;
             let hashing = ThroughDaemon {
                 client: process_daemon_client()?,
                 request: HashingRequest {
-                    runner_options: request.runner_options,
-                    task_graph: request.task_graph,
+                    runner_options: daemon.runner_options.clone(),
+                    task_graph,
                     cwd: options.cwd,
                     collect_inputs,
-                    ultracache_configurations_version: request.ultracache_configurations_version,
+                    ultracache_configurations_version: daemon
+                        .ultracache_configurations_version
+                        .clone(),
                 },
                 skip_hash_details: options.skip_hash_details,
                 details: task_details.as_deref().map(TaskDetails::share),
             };
             Ok(Either::B(hashing.hash(env, &candidates, envs)?))
         }
-        (None, None) => Err(napi::Error::from_reason(
-            "Hashing tasks up front takes an in-process hasher or a daemon's request",
-        )),
     }
 }
 
