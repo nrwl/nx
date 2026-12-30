@@ -1799,9 +1799,9 @@ export interface OrchestratorOptions {
   /** `initiatingProject` */
   initiatingProject?: string
   hashingDeferredTaskIds: Array<string>
-  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, where the kept hasher plans from Ultracache */
+  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, where the global task hasher plans from Ultracache */
   customHasherTaskIds?: Array<string>
-  /** Rust keeps the run's hasher, so tasks without a custom hasher hash with it */
+  /** Rust hashes with its global task hasher, so tasks without a custom hasher hash with it */
   hashesInRust: boolean
   /** `pruneTaskGraph(fullTaskGraph)`, which the daemon is sent where it hashes */
   daemonTaskGraph?: TaskGraph

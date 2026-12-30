@@ -1,6 +1,6 @@
 import { setGlobalDaemonTaskHasherOverGraph } from '../native/transform-objects';
 import { createTaskHasher } from './create-task-hasher';
-import { InProcessTaskHasher, asGlobalTaskHasher } from './task-hasher';
+import { InProcessTaskHasher, globalTaskHasherKind } from './task-hasher';
 
 const daemon = vi.hoisted(() => ({ enabled: false }));
 vi.mock('../daemon/client', () => ({
@@ -26,7 +26,7 @@ describe('createTaskHasher', () => {
   it('should make the in-process hasher it makes the global task hasher', () => {
     daemon.enabled = false;
 
-    expect(asGlobalTaskHasher(createTaskHasher({} as any, {}))).toEqual({
+    expect(globalTaskHasherKind(createTaskHasher({} as any, {}))).toEqual({
       through: 'process',
       plansFromUltracache: false,
     });
@@ -37,7 +37,9 @@ describe('createTaskHasher', () => {
     const projectGraph = { version: 'the run graph' } as any;
     const nxJson = { namedInputs: { default: [] } };
 
-    expect(asGlobalTaskHasher(createTaskHasher(projectGraph, nxJson))).toEqual({
+    expect(
+      globalTaskHasherKind(createTaskHasher(projectGraph, nxJson))
+    ).toEqual({
       through: 'daemon',
     });
     expect(setGlobalDaemonTaskHasherOverGraph).toHaveBeenLastCalledWith(
@@ -53,6 +55,6 @@ describe('createTaskHasher', () => {
 
     new InProcessTaskHasher({} as any, {}, {} as any, {});
 
-    expect(asGlobalTaskHasher(hasher)).not.toBeNull();
+    expect(globalTaskHasherKind(hasher)).not.toBeNull();
   });
 });

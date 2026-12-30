@@ -32,7 +32,7 @@ use results::UpfrontHashes;
 use through_daemon::{DaemonAnswer, ThroughDaemon};
 
 /// What only JS knows of the tasks to hash
-#[derive(Default)]
+#[cfg_attr(test, derive(Default))]
 #[napi(object)]
 pub struct UpfrontHashingOptions {
     /// The tasks to hash when not the whole graph: an agent runs a few of them

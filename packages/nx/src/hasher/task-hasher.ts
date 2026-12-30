@@ -302,17 +302,17 @@ export function setGlobalTaskHasher<
   return hasher;
 }
 
-export type GlobalTaskHasher =
+export type GlobalTaskHasherKind =
   | { through: 'process'; plansFromUltracache: boolean }
   | { through: 'daemon' };
 
 /**
- * `hasher` as Rust's global task hasher, or null where Rust has another.
+ * Which kind of global task hasher `hasher` is, or null where Rust has another.
  * Ask right before the Rust call that reads it.
  */
-export function asGlobalTaskHasher(
+export function globalTaskHasherKind(
   hasher: TaskHasher
-): GlobalTaskHasher | null {
+): GlobalTaskHasherKind | null {
   const inner = forwarders.get(hasher) ?? hasher;
   if (inner !== globalTaskHasher) {
     return null;
@@ -362,7 +362,7 @@ export class InProcessTaskHasher implements TaskHasher {
     );
   }
 
-  /** Whether the global hasher's planner plans from this run's Ultracache configurations */
+  /** Whether this hasher's planner plans from this run's Ultracache configurations */
   plansFromUltracache() {
     return !!this.ultracacheConfigurations;
   }
