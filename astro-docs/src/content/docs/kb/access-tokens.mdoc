@@ -52,6 +52,8 @@ Keep a personal access token only for jobs that
 [publish conformance rules](/docs/reference/nx-cloud-cli#nx-cloud-auth-configure).
 {% /aside %}
 
+If Nx Cloud still asks for a [verified CI run](/docs/kb/ci-provider-verification), check the repository connection.
+
 ### Azure DevOps
 
 Azure DevOps provides various [mechanisms to limit access to secrets](https://learn.microsoft.com/en-us/azure/devops/pipelines/security/secrets?view=azure-devops#limit-access-to-secret-variables). We'll be using _Variable groups_ in this process, but you can achieve the same result leveraging [Azure Key Vault](https://learn.microsoft.com/en-us/azure/key-vault/general/overview).

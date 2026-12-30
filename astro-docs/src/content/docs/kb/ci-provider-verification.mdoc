@@ -1,0 +1,54 @@
+---
+title: Nx Cloud requires a verified CI run
+description: Fix CI provider permissions when Nx Cloud can't verify a run to create a pipeline or start workers.
+filter: 'type:Guides'
+topics:
+  - 'Troubleshooting'
+  - 'Continuous integration'
+---
+
+Nx Cloud checks with your CI provider that the run belongs to your repository.
+If it can't confirm a match, your CI log may show one of these messages.
+
+```plaintext
+Creating a CI pipeline without an access token requires a verified CI run.
+Starting workers without an access token requires a verified CI pipeline.
+This workspace requires a verified CI run to create a CI pipeline.
+This workspace requires a verified CI pipeline to start workers.
+```
+
+## When you need a verified run
+
+When Nx Cloud enforces verification, you need a verified run to start workers that Nx Cloud manages
+or to create a CI pipeline for a public repository.
+Nx Cloud CI verifies its own runs automatically.
+
+New workspaces get a grace period of 7 days from creation.
+The grace period ends early when Nx Cloud verifies the first run from any provider.
+From then on, the requirement applies even if you use a CI access token.
+
+## Check your repository connection
+
+Connect the repository to Nx Cloud through the integration that matches your CI provider.
+Check that the integration can read runs, then rerun the pipeline.
+
+| CI provider         | Integration                                                                   | What to check                                                                                                                |
+| ------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| GitHub Actions      | [Nx Cloud GitHub App](/docs/kb/github-app-permissions)                        | The app can read **Actions** for the repository.                                                                             |
+| GitLab CI/CD        | [GitLab](/docs/guides/nx-cloud/source-control-integration/gitlab)             | The integration token has the `api` scope to read pipelines.                                                                 |
+| Bitbucket Pipelines | [Bitbucket Cloud](/docs/guides/nx-cloud/source-control-integration/bitbucket) | The API token includes `read:pipeline:bitbucket`.                                                                            |
+| Azure Pipelines     | [Azure DevOps](/docs/guides/nx-cloud/source-control-integration/azure-devops) | The token has **Build** read access.                                                                                         |
+| CircleCI            | GitHub.com                                                                    | CircleCI posts GitHub Checks for the workflow, and the Nx Cloud GitHub App can read **Checks**. No CircleCI token is needed. |
+
+## If Nx Cloud can't verify your CI provider
+
+If the grace period expires before Nx Cloud verifies a run, set
+[`NX_CLOUD_ACCESS_TOKEN`](/docs/kb/access-tokens#setting-ci-access-tokens) for every command in the pipeline.
+
+If Nx Cloud has already verified a run and you use an unsupported provider, ask a workspace
+admin to review **Workspace settings** > **CI provider verification**.
+Look under **Nx Cloud CI** or, if that page isn't available, **General**.
+
+To keep using the unsupported provider, turn on **Disable enforcement** and select **Save changes**.
+This turns off the requirement for both pipeline creation and worker starts across the workspace.
+Nx Cloud still checks runs and records which providers it verifies.
