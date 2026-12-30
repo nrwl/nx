@@ -2,6 +2,7 @@ import {
   getProjectsAffectedByVersionPlan,
   areAllVersionPlanProjectsFiltered,
   validateResolvedVersionPlansAgainstFilter,
+  hasVersionPlanForFilteredProjects,
 } from './version-plan-utils';
 import type {
   GroupVersionPlan,
@@ -30,6 +31,19 @@ describe('version-plan-utils', () => {
       versionPlans: true,
       resolvedVersionPlans: false,
     };
+  });
+
+  const projectsPlan = (
+    fileName: string,
+    projectVersionBumps: ProjectsVersionPlan['projectVersionBumps']
+  ): ProjectsVersionPlan => ({
+    projectVersionBumps,
+    commit: undefined,
+    message: undefined,
+    absolutePath: undefined,
+    relativePath: undefined,
+    fileName,
+    createdOnMs: undefined,
   });
 
   describe('getProjectsAffectedByVersionPlan', () => {
@@ -205,19 +219,6 @@ describe('version-plan-utils', () => {
   });
 
   describe('validateResolvedVersionPlansAgainstFilter', () => {
-    const projectsPlan = (
-      fileName: string,
-      projectVersionBumps: ProjectsVersionPlan['projectVersionBumps']
-    ): ProjectsVersionPlan => ({
-      projectVersionBumps,
-      commit: undefined,
-      message: undefined,
-      absolutePath: undefined,
-      relativePath: undefined,
-      fileName,
-      createdOnMs: undefined,
-    });
-
     const filterError = (fileName: string, projects: string[]) => ({
       title:
         'Version plan contains projects not included in the release filter',
@@ -404,6 +405,65 @@ describe('version-plan-utils', () => {
       );
 
       expect(result).toEqual(filterError('shared.md', ['project-b']));
+    });
+  });
+
+  describe('hasVersionPlanForFilteredProjects', () => {
+    it('should return true when a version plan affects one of the filtered projects', () => {
+      const releaseGroupWithPlan: ReleaseGroupWithName = {
+        ...mockReleaseGroup,
+        resolvedVersionPlans: [
+          projectsPlan('plan.md', {
+            'project-a': 'major',
+            'project-b': 'patch',
+          }),
+        ],
+      };
+
+      const result = hasVersionPlanForFilteredProjects(
+        [releaseGroupWithPlan],
+        new Map([[releaseGroupWithPlan, new Set(['project-a'])]])
+      );
+
+      expect(result).toBe(true);
+    });
+
+    it('should return false when version plans only affect other projects of the release group', () => {
+      const releaseGroupWithPlan: ReleaseGroupWithName = {
+        ...mockReleaseGroup,
+        resolvedVersionPlans: [
+          projectsPlan('plan.md', { 'project-b': 'patch' }),
+        ],
+      };
+
+      const result = hasVersionPlanForFilteredProjects(
+        [releaseGroupWithPlan],
+        new Map([[releaseGroupWithPlan, new Set(['project-a'])]])
+      );
+
+      expect(result).toBe(false);
+    });
+
+    it('should return false when version plans only target release groups outside the filter', () => {
+      const filteredGroup: ReleaseGroupWithName = {
+        ...mockReleaseGroup,
+        name: 'group-a',
+        projects: ['project-a'],
+        resolvedVersionPlans: false,
+      };
+      const unfilteredGroup: ReleaseGroupWithName = {
+        ...mockReleaseGroup,
+        name: 'group-b',
+        projects: ['project-b'],
+        resolvedVersionPlans: [projectsPlan('b.md', { 'project-b': 'minor' })],
+      };
+
+      const result = hasVersionPlanForFilteredProjects(
+        [filteredGroup, unfilteredGroup],
+        new Map([[filteredGroup, new Set(['project-a'])]])
+      );
+
+      expect(result).toBe(false);
     });
   });
 });

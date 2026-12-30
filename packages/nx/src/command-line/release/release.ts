@@ -2,9 +2,11 @@ import { confirmationPrompt } from '../../utils/prompt-helpers';
 import { rmSync } from 'node:fs';
 import { NxReleaseConfiguration, readNxJson } from '../../config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from '../../project-graph/file-map-utils';
+import { FsTree } from '../../generators/tree';
 import { createProjectGraphAsync } from '../../project-graph/project-graph';
 import { handleErrors } from '../../utils/handle-errors';
 import { output } from '../../utils/output';
+import { workspaceRoot } from '../../utils/workspace-root';
 import {
   createAPI as createReleaseChangelogAPI,
   isChangelogEffectivelyEnabled,
@@ -25,6 +27,7 @@ import {
 import { createAPI as createReleasePublishAPI } from './publish';
 import { getCommitHash, gitAdd, gitCommit, gitPush, gitTag } from './utils/git';
 import { printConfigAndExit } from './utils/print-config';
+import { createReleaseGraph } from './utils/release-graph';
 import { createRemoteReleaseClient } from './utils/remote-release-clients/remote-release-client';
 import { resolveNxJsonConfigErrorMessage } from './utils/resolve-nx-json-error-message';
 import {
@@ -35,6 +38,7 @@ import {
 } from './utils/shared';
 import {
   areAllVersionPlanProjectsFiltered,
+  hasVersionPlanForFilteredProjects,
   validateResolvedVersionPlansAgainstFilter,
 } from './utils/version-plan-utils';
 import {
@@ -109,13 +113,41 @@ export function createAPI(
     const rawVersionPlans = await readRawVersionPlans();
 
     if (args.specifier && rawVersionPlans.length > 0) {
-      output.error({
-        title: `A specifier option cannot be provided when using version plans.`,
-        bodyLines: [
-          `To override this behavior, use the Nx Release programmatic API directly (https://nx.dev/features/manage-releases#using-the-programmatic-api-for-nx-release).`,
-        ],
-      });
-      process.exit(1);
+      const { allReleaseGroups, releaseGroupToFilteredProjects } =
+        await createReleaseGraph({
+          tree: new FsTree(workspaceRoot, args.verbose ?? false),
+          projectGraph,
+          nxReleaseConfig,
+          filters: {
+            projects: args.projects,
+            groups: args.groups,
+          },
+          firstRelease: args.firstRelease ?? false,
+          verbose: args.verbose ?? false,
+          preid: args.preid,
+          skipVersionResolution: true,
+        });
+      await setResolvedVersionPlansOnGroups(
+        rawVersionPlans,
+        allReleaseGroups,
+        Object.keys(projectGraph.nodes),
+        args.verbose ?? false
+      );
+
+      if (
+        hasVersionPlanForFilteredProjects(
+          allReleaseGroups,
+          releaseGroupToFilteredProjects
+        )
+      ) {
+        output.error({
+          title: `A specifier option cannot be provided when using version plans.`,
+          bodyLines: [
+            `To override this behavior, use the Nx Release programmatic API directly (https://nx.dev/features/manage-releases#using-the-programmatic-api-for-nx-release).`,
+          ],
+        });
+        process.exit(1);
+      }
     }
 
     // These properties must never be undefined as this command should

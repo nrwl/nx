@@ -1,8 +1,10 @@
 import type { ProjectFileMap, ProjectGraph } from '../../config/project-graph';
 import { TempFs } from '../../internal-testing-utils/temp-fs';
+import { output } from '../../utils/output';
 import type { ReleaseGroupWithName } from './config/filter-release-groups';
 import { createAPI } from './release';
 import type { ReleaseGraph } from './utils/release-graph';
+import { mockResolveVersionActionsForProjectImplementation } from './version/test-utils';
 
 const { releaseVersion } = vi.hoisted(() => ({
   releaseVersion: vi.fn(),
@@ -14,6 +16,16 @@ vi.mock('./version', () => ({
 
 vi.mock('./publish', () => ({
   createAPI: () => vi.fn(),
+}));
+
+vi.mock('./version/version-actions', async () => ({
+  ...(await vi.importActual('./version/version-actions')),
+  resolveVersionActionsForProject: (...args: any[]) =>
+    mockResolveVersionActionsForProjectImplementation(
+      ...(args as Parameters<
+        typeof mockResolveVersionActionsForProjectImplementation
+      >)
+    ),
 }));
 
 vi.mock('../../project-graph/project-graph', () => ({
@@ -229,6 +241,98 @@ describe('release', () => {
     );
     expect(vi.mocked(gitTag).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(gitPush).mock.invocationCallOrder[0]
+    );
+  });
+
+  describe('specifier with version plans on disk', () => {
+    beforeEach(async () => {
+      projectGraph.nodes['pkg-b'] = {
+        name: 'pkg-b',
+        type: 'lib',
+        data: {
+          root: 'packages/pkg-b',
+          tags: [],
+          targets: { 'nx-release-publish': {} },
+        } as any,
+      };
+      projectFileMap['pkg-b'] = [
+        { file: 'packages/pkg-b/package.json', hash: 'def' },
+      ];
+      await tempFs.createFiles({
+        'packages/pkg-b/package.json': JSON.stringify({
+          name: 'pkg-b',
+          version: '1.0.0',
+        }),
+        'nx.json': JSON.stringify({
+          release: {
+            projectsRelationship: 'independent',
+            groups: {
+              'conventional-group': { projects: ['pkg-a'] },
+              'plan-group': { projects: ['pkg-b'], versionPlans: true },
+            },
+            changelog: {
+              workspaceChangelog: false,
+              projectChangelogs: false,
+            },
+          },
+        }),
+        '.nx/version-plans/plan.md': `---\npkg-b: minor\n---\n\nUpdate pkg-b.\n`,
+      });
+
+      const conventionalGroup = {
+        ...releaseGroup,
+        name: 'conventional-group',
+        projectsRelationship: 'independent',
+      } as ReleaseGroupWithName;
+      const planGroup = {
+        ...conventionalGroup,
+        name: 'plan-group',
+        projects: ['pkg-b'],
+        versionPlans: true,
+        resolvedVersionPlans: [],
+      } as unknown as ReleaseGroupWithName;
+      const versionResult = await releaseVersion();
+      releaseVersion.mockClear();
+      releaseVersion.mockResolvedValue({
+        ...versionResult,
+        releaseGraph: {
+          releaseGroups: [conventionalGroup],
+          allReleaseGroups: [conventionalGroup, planGroup],
+          sortedReleaseGroups: ['conventional-group'],
+          releaseGroupToFilteredProjects: new Map([
+            [conventionalGroup, new Set(['pkg-a'])],
+          ]),
+        },
+      });
+    });
+
+    it.each([{ groups: ['conventional-group'] }, { projects: ['pkg-a'] }])(
+      'releases when the plans only affect projects outside the filter: %j',
+      async (filter) => {
+        await runRelease(filter);
+
+        expect(releaseVersion).toHaveBeenCalledTimes(1);
+        expect(gitCommit).toHaveBeenCalledTimes(1);
+        await expect(
+          tempFs.readFile('.nx/version-plans/plan.md')
+        ).resolves.toContain('Update pkg-b.');
+      }
+    );
+
+    it.each([{}, { groups: ['plan-group'] }, { projects: ['pkg-b'] }])(
+      'errors when a plan affects a project being released: %j',
+      async (filter) => {
+        const errorSpy = vi.spyOn(output, 'error');
+
+        await expect(runRelease(filter)).rejects.toThrow('process.exit(1)');
+
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: `A specifier option cannot be provided when using version plans.`,
+          })
+        );
+        expect(releaseVersion).not.toHaveBeenCalled();
+      }
     );
   });
 });
