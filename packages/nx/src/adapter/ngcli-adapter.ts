@@ -93,10 +93,25 @@ function getProjectGraph(): Promise<ProjectGraph> {
   }
 }
 
-function getUndefinedDefaultsTransform(isAngularBuild: boolean) {
-  return isAngularBuild
-    ? schema.transforms.addUndefinedObjectDefaults
-    : schema.transforms.addUndefinedDefaults;
+function createSchemaRegistry(builderName: string) {
+  const isAngularBuild =
+    builderName.startsWith('@angular/build:') ||
+    [
+      '@angular-devkit/build-angular:application',
+      '@nx/angular:application',
+      '@nx/angular:unit-test',
+    ].includes(builderName);
+  const registry = new schema.CoreSchemaRegistry();
+  registry.addPostTransform(
+    isAngularBuild
+      ? schema.transforms.addUndefinedObjectDefaults
+      : schema.transforms.addUndefinedDefaults
+  );
+  registry.addSmartDefaultProvider('unparsed', () => {
+    // This happens when context.scheduleTarget is used to run a target using nx:run-commands
+    return [];
+  });
+  return registry;
 }
 
 export async function createBuilderContext(
@@ -125,17 +140,7 @@ export async function createBuilderContext(
     context.projectsConfigurations.projects
   );
 
-  const registry = new schema.CoreSchemaRegistry();
-  const isAngularBuild =
-    builderInfo.builderName.startsWith('@angular/build:') ||
-    ['@nx/angular:application', '@nx/angular:unit-test'].includes(
-      builderInfo.builderName
-    );
-  registry.addPostTransform(getUndefinedDefaultsTransform(isAngularBuild));
-  registry.addSmartDefaultProvider('unparsed', () => {
-    // This happens when context.scheduleTarget is used to run a target using nx:run-commands
-    return [];
-  });
+  const registry = createSchemaRegistry(builderInfo.builderName);
   const { Architect } = require('@angular-devkit/architect');
 
   const architect: Architect = new Architect(architectHost, registry);
@@ -144,13 +149,20 @@ export async function createBuilderContext(
   const toPromise = (obs: Observable<any>) =>
     firstValueFrom ? firstValueFrom(obs) : obs.toPromise();
 
-  const validateOptions = (options: json.JsonObject, builderName: string) =>
-    toPromise(
-      architect['_scheduler'].schedule('..validateOptions', [
+  const validateOptions = (options: json.JsonObject, builderName: string) => {
+    // A dev server can validate an application builder's options. Use that
+    // builder's defaults rather than those of the outer task.
+    const validationArchitect = new Architect(
+      architectHost,
+      createSchemaRegistry(builderName)
+    );
+    return toPromise(
+      validationArchitect['_scheduler'].schedule('..validateOptions', [
         builderName,
         options,
       ]).output
     );
+  };
 
   const getProjectMetadata = (target: Target | string) =>
     toPromise(
@@ -298,16 +310,7 @@ export async function scheduleTarget(
     );
   }
 
-  const isAngularBuild =
-    builderName.startsWith('@angular/build:') ||
-    ['@nx/angular:application', '@nx/angular:unit-test'].includes(builderName);
-
-  const registry = new schema.CoreSchemaRegistry();
-  registry.addPostTransform(getUndefinedDefaultsTransform(isAngularBuild));
-  registry.addSmartDefaultProvider('unparsed', () => {
-    // This happens when context.scheduleTarget is used to run a target using nx:run-commands
-    return [];
-  });
+  const registry = createSchemaRegistry(builderName);
 
   const architect: Architect = new Architect(architectHost, registry);
   const run = await architect.scheduleTarget(
