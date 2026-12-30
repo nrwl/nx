@@ -7,28 +7,31 @@ use napi::bindgen_prelude::{Either, Object, PromiseRaw, ToNapiValue};
 use napi::{Env, sys};
 use serde::Deserialize;
 
+use super::UpfrontHashingOptions;
 use super::envs::CandidateEnvs;
 use super::handoff::{Upfront, UpfrontHashing};
 use crate::native::daemon::client::DaemonClient;
-use crate::native::daemon::messages::{DaemonRequest, UltracacheConfigurationVersion};
+use crate::native::daemon::messages::DaemonRequest;
 use crate::native::daemon::napi::{Payload, Reply};
 use crate::native::ipc::framing::{self, deserialize, max_message_size};
 use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::details::{HashedTask, TaskDetails};
+use crate::native::tasks::hashing::task_hashing::DaemonHashing;
+use crate::native::tasks::task_io::has_task_input_subscribers;
 use crate::native::tasks::types::{Task, TaskTarget};
 
 /// `DaemonBasedTaskHasher.hashTasksUpfront` through the native daemon client
-pub(super) struct ThroughDaemon {
+pub(super) struct ThroughDaemon<'a> {
     pub client: DaemonClient,
-    pub request: HashingRequest,
-    pub skip_hash_details: bool,
+    pub request: &'a DaemonHashing,
+    pub options: UpfrontHashingOptions,
     pub details: Option<TaskDetails>,
 }
 
 /// What JS gets of the daemon's answer: all of it, or each hash's `value` alone
 pub(super) type DaemonAnswer = Reply<Upfront<Either<Payload, HashValues>>>;
 
-impl ThroughDaemon {
+impl ThroughDaemon<'_> {
     /// Has the daemon hash the candidates, and records the details of those it hashed
     pub fn hash<'env>(
         self,
@@ -39,11 +42,12 @@ impl ThroughDaemon {
         let Self {
             client,
             request,
-            skip_hash_details,
+            options,
             details,
         } = self;
-        let collect_inputs = request.collect_inputs;
-        let request = request.of(candidates, &envs)?;
+        let collect_inputs = has_task_input_subscribers();
+        let skip_hash_details = options.skip_hash_details;
+        let request = hashing_request(request, options, collect_inputs, candidates, &envs)?;
         let hashable = candidates.iter().map(|&task| task.into()).collect();
         let envs = envs.by_task();
         // Read on the JS thread: Node may write the environment while another reads it
@@ -97,35 +101,32 @@ impl ToNapiValue for HashValues {
     }
 }
 
-/// What `HASH_TASKS_UPFRONT` sends besides the tasks and their envs
-pub(super) struct HashingRequest {
-    pub runner_options: DaemonValue,
-    /// `pruneTaskGraph(taskGraph)`, which the request sends whole
-    pub task_graph: DaemonValue,
-    pub cwd: String,
-    pub collect_inputs: bool,
-    pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
-}
-
-impl HashingRequest {
-    /// `hashTasksPayload` for the candidates
-    fn of(self, candidates: &[&Task], envs: &CandidateEnvs) -> anyhow::Result<DaemonRequest> {
-        let all = self.task_graph.get("tasks");
-        let task = |task: &&Task| {
-            all.and_then(|tasks| tasks.get(&task.id))
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!("The task graph has no task {}", task.id))
-        };
-        Ok(DaemonRequest::HashTasksUpfront {
-            runner_options: self.runner_options,
-            task_envs: envs.shared(),
-            tasks: DaemonValue::Array(candidates.iter().map(task).collect::<anyhow::Result<_>>()?),
-            task_graph: self.task_graph,
-            cwd: self.cwd,
-            collect_inputs: Some(self.collect_inputs),
-            ultracache_configurations_version: self.ultracache_configurations_version,
-        })
-    }
+/// `hashTasksPayload` for the candidates
+fn hashing_request(
+    hashing: &DaemonHashing,
+    options: UpfrontHashingOptions,
+    collect_inputs: bool,
+    candidates: &[&Task],
+    envs: &CandidateEnvs,
+) -> anyhow::Result<DaemonRequest> {
+    let task_graph = options.daemon_task_graph.ok_or_else(|| {
+        anyhow::anyhow!("Hashing tasks up front through the daemon takes the task graph it is sent")
+    })?;
+    let all = task_graph.get("tasks");
+    let task = |task: &&Task| {
+        all.and_then(|tasks| tasks.get(&task.id))
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("The task graph has no task {}", task.id))
+    };
+    Ok(DaemonRequest::HashTasksUpfront {
+        runner_options: hashing.runner_options.clone(),
+        task_envs: envs.shared(),
+        tasks: DaemonValue::Array(candidates.iter().map(task).collect::<anyhow::Result<_>>()?),
+        task_graph,
+        cwd: options.cwd,
+        collect_inputs: Some(collect_inputs),
+        ultracache_configurations_version: hashing.ultracache_configurations_version.clone(),
+    })
 }
 
 /// A candidate, held past the borrow of its task graph
@@ -184,19 +185,31 @@ mod tests {
     use serde_json::{Value, json};
     use std::sync::Arc;
 
-    fn request(collect_inputs: bool) -> HashingRequest {
+    fn request(
+        tasks: &[&Task],
+        daemon_task_graph: Option<Value>,
+        collect_inputs: bool,
+    ) -> anyhow::Result<DaemonRequest> {
+        let hashing = DaemonHashing {
+            runner_options: serde_json::from_value(json!({ "parallel": 3 })).unwrap(),
+            ultracache_configurations_version: None,
+        };
+        let options = UpfrontHashingOptions {
+            daemon_task_graph: daemon_task_graph
+                .map(|graph| serde_json::from_value(graph).unwrap()),
+            cwd: "/cwd".into(),
+            ..Default::default()
+        };
+        hashing_request(&hashing, options, collect_inputs, tasks, &envs(tasks))
+    }
+
+    /// The graph JS sends, which holds `app:build` and `app:test`
+    fn sent_graph() -> Option<Value> {
         let task = |id: &str| json!({ "id": id, "overrides": { "watch": true } });
-        let graph = json!({
+        Some(json!({
             "tasks": { "app:build": task("app:build"), "app:test": task("app:test") },
             "dependencies": {},
-        });
-        HashingRequest {
-            runner_options: serde_json::from_value(json!({ "parallel": 3 })).unwrap(),
-            task_graph: serde_json::from_value(graph).unwrap(),
-            cwd: "/cwd".into(),
-            collect_inputs,
-            ultracache_configurations_version: None,
-        }
+        }))
     }
 
     fn envs(tasks: &[&Task]) -> CandidateEnvs {
@@ -210,7 +223,7 @@ mod tests {
     fn sends_the_candidates_as_the_graph_holds_them_with_their_envs() {
         let graph = task_graph(&[("app:test", &[]), ("app:build", &[])], &[]);
         let tasks: Vec<&Task> = graph.tasks.values().collect();
-        let sent = request(true).of(&tasks, &envs(&tasks)).unwrap();
+        let sent = request(&tasks, sent_graph(), true).unwrap();
 
         let sent = serde_json::to_value(&sent).unwrap();
         let ids = |tasks: &Value| -> Vec<Value> {
@@ -235,8 +248,19 @@ mod tests {
     fn fails_for_a_candidate_the_sent_graph_does_not_hold() {
         let graph = task_graph(&[("app:lint", &[])], &[]);
         let tasks: Vec<&Task> = graph.tasks.values().collect();
-        let error = request(false).of(&tasks, &envs(&tasks)).unwrap_err();
+        let error = request(&tasks, sent_graph(), false).unwrap_err();
         assert_eq!(error.to_string(), "The task graph has no task app:lint");
+    }
+
+    #[test]
+    fn fails_without_the_task_graph_the_daemon_is_sent() {
+        let graph = task_graph(&[("app:build", &[])], &[]);
+        let tasks: Vec<&Task> = graph.tasks.values().collect();
+        let error = request(&tasks, None, false).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Hashing tasks up front through the daemon takes the task graph it is sent"
+        );
     }
 
     #[test]

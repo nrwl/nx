@@ -9,6 +9,7 @@ mod results;
 mod through_daemon;
 
 use std::collections::HashMap;
+use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -20,7 +21,6 @@ use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::task_hashing::{GlobalTaskHasher, global_task_hasher};
 use crate::native::tasks::task_env::{ProcessEnv, TaskEnvBuilder};
-use crate::native::tasks::task_io::has_task_input_subscribers;
 use crate::native::tasks::types::{Task, TaskGraph};
 use crate::native::ultracache::UltracacheConfigurations;
 use candidates::candidates;
@@ -29,9 +29,10 @@ use handoff::Upfront;
 pub use handoff::UpfrontHashing;
 use in_process::InProcess;
 use results::UpfrontHashes;
-use through_daemon::{DaemonAnswer, HashingRequest, ThroughDaemon};
+use through_daemon::{DaemonAnswer, ThroughDaemon};
 
 /// What only JS knows of the tasks to hash
+#[derive(Default)]
 #[napi(object)]
 pub struct UpfrontHashingOptions {
     /// The tasks to hash when not the whole graph: an agent runs a few of them
@@ -61,7 +62,7 @@ pub struct UpfrontHashingOptions {
 pub fn hash_tasks_upfront<'env>(
     env: &'env Env,
     #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
-    options: UpfrontHashingOptions,
+    mut options: UpfrontHashingOptions,
     // The run's, which decide the tasks that wait for their producers
     deferral_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
     task_details: Option<ClassInstance<'_, TaskDetails>>,
@@ -77,12 +78,10 @@ pub fn hash_tasks_upfront<'env>(
         &options.custom_hasher_task_ids,
         deferral_configurations.as_deref(),
     );
-    let builder = TaskEnvBuilder::new(
-        PathBuf::from(options.workspace_root),
-        ProcessEnv(Arc::new(options.env)),
-    );
+    // Taken, not copied: nothing below reads the env off the options
+    let process_env = ProcessEnv(Arc::new(mem::take(&mut options.env)));
+    let builder = TaskEnvBuilder::new(PathBuf::from(&options.workspace_root), process_env);
     let envs = CandidateEnvs::build(&candidates, project_graph, &builder)?;
-    let collect_inputs = has_task_input_subscribers();
     match &task_hasher {
         GlobalTaskHasher::InProcess {
             hasher,
@@ -91,38 +90,16 @@ pub fn hash_tasks_upfront<'env>(
             let hashing = InProcess {
                 hasher,
                 configurations: ultracache_configurations.as_deref(),
-                custom_hasher_task_ids: options
-                    .plan_custom_hasher_task_ids
-                    .as_deref()
-                    .unwrap_or(&[]),
-                cwd: options.cwd,
-                collect_inputs,
-                skip_hash_details: options.skip_hash_details,
+                options,
                 details: task_details.as_deref(),
             };
-            let upfront = hashing.hash(&candidates, task_graph, &envs, &options.overrides)?;
-            Ok(Either::A(upfront))
+            Ok(Either::A(hashing.hash(&candidates, task_graph, &envs)?))
         }
-        GlobalTaskHasher::ThroughDaemon {
-            request: daemon, ..
-        } => {
-            let task_graph = options.daemon_task_graph.ok_or_else(|| {
-                napi::Error::from_reason(
-                    "Hashing tasks up front through the daemon takes the task graph it is sent",
-                )
-            })?;
+        GlobalTaskHasher::ThroughDaemon { request, .. } => {
             let hashing = ThroughDaemon {
                 client: global_daemon_client()?,
-                request: HashingRequest {
-                    runner_options: daemon.runner_options.clone(),
-                    task_graph,
-                    cwd: options.cwd,
-                    collect_inputs,
-                    ultracache_configurations_version: daemon
-                        .ultracache_configurations_version
-                        .clone(),
-                },
-                skip_hash_details: options.skip_hash_details,
+                request,
+                options,
                 details: task_details.as_deref().map(TaskDetails::share),
             };
             Ok(Either::B(hashing.hash(env, &candidates, envs)?))
