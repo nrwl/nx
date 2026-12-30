@@ -2,6 +2,8 @@ import { pathToFileURL } from 'node:url';
 import { serverLogger } from '../logger';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { getLatestNxTmpPath } from './latest-nx';
+import { readNxJson } from '../../config/nx-json';
+import { isConfigureAiAgentsEnabled } from '../../ai/is-configure-ai-agents-enabled';
 import type { HandlerResult } from './handler-result';
 import type {
   ConfigureAiAgentsStatusResponse,
@@ -27,6 +29,14 @@ const log = (...messageParts: unknown[]) => {
 export async function handleGetConfigureAiAgentsStatus(): Promise<
   HandlerResult<DaemonResponseOf<'GET_CONFIGURE_AI_AGENTS_STATUS'>>
 > {
+  if (!isConfigureAiAgentsEnabledSafe()) {
+    log('Skipping agent configuration status (disabled by config or env)');
+    return {
+      response: { ...emptyStatus },
+      description: 'handleGetConfigureAiAgentsStatus',
+    };
+  }
+
   if (cachedStatus !== null) {
     log('Returning cached agent configuration status');
     return {
@@ -94,6 +104,15 @@ export async function handleResetConfigureAiAgentsStatus(): Promise<
     response: { success: true },
     description: 'handleResetConfigureAiAgentsStatus',
   };
+}
+
+function isConfigureAiAgentsEnabledSafe(): boolean {
+  try {
+    return isConfigureAiAgentsEnabled(readNxJson(workspaceRoot));
+  } catch {
+    // If nx.json can't be read for any reason, defer to env var only.
+    return isConfigureAiAgentsEnabled(null);
+  }
 }
 
 async function computeAgentStatuses(): Promise<ConfigureAiAgentsStatusResponse> {
