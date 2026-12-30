@@ -10,45 +10,34 @@ import { formatFiles } from './format-files';
 
 const mockIsUsingPrettierInTree = vi.fn();
 
-vi.mock('nx/src/devkit-internals', async () => {
-  const actual = await vi.importActual<any>('nx/src/devkit-internals');
-  const {
-    detectFormatter,
-    detectFormatterInTree,
-    formatFilesWithOxfmt,
-    oxfmtConfigFiles,
-    // The ignore checkers landed in the same nx version as the formatter
-    // exports, so an nx missing one is missing all of them. Leaving these in
-    // would simulate a version that never shipped - and would hide that
-    // `formatFiles` reaches them on the fallback path.
-    createGitIgnoreChecker,
-    createOxfmtIgnoreChecker,
-    createPrettierIgnoreChecker,
-    ...olderNx
-  } = actual;
-  // Explicitly `undefined`, not omitted: vitest throws on reading an export
-  // its mock factory did not return, where an older nx's CJS module reads as
-  // `undefined`.
-  return {
-    ...olderNx,
-    detectFormatter: undefined,
-    detectFormatterInTree: undefined,
-    formatFilesWithOxfmt: undefined,
-    oxfmtConfigFiles: undefined,
-    createGitIgnoreChecker: undefined,
-    createOxfmtIgnoreChecker: undefined,
-    createPrettierIgnoreChecker: undefined,
-    isUsingPrettierInTree: (...args: unknown[]) =>
-      mockIsUsingPrettierInTree(...args),
-  };
-});
+// Explicitly `undefined`, not omitted: vitest throws on reading an export its
+// mock factory did not return, where an older nx's CJS module reads as
+// `undefined`.
+vi.mock('nx/src/devkit-internals/formatters', async () => ({
+  ...(await vi.importActual<any>('nx/src/devkit-internals/formatters')),
+  detectFormatter: undefined,
+  detectFormatterInTree: undefined,
+  formatFilesWithOxfmt: undefined,
+  oxfmtConfigFiles: undefined,
+  isUsingPrettierInTree: (...args: unknown[]) =>
+    mockIsUsingPrettierInTree(...args),
+}));
+// The ignore checkers landed in the same nx version as the formatter exports,
+// so an nx missing one is missing all of them. Leaving these in would simulate
+// a version that never shipped - and would hide that `formatFiles` reaches them
+// on the fallback path.
+vi.mock('nx/src/devkit-internals/ignore', () => ({
+  createGitIgnoreChecker: undefined,
+  createOxfmtIgnoreChecker: undefined,
+  createPrettierIgnoreChecker: undefined,
+}));
 
 describe('formatFiles against an nx without the formatter exports', () => {
   let tree: Tree;
 
   beforeEach(async () => {
     const { isUsingPrettierInTree } = await vi.importActual<any>(
-      'nx/src/devkit-internals'
+      'nx/src/devkit-internals/formatters'
     );
     mockIsUsingPrettierInTree
       .mockReset()
@@ -58,7 +47,10 @@ describe('formatFiles against an nx without the formatter exports', () => {
   it('guards the simulation itself', async () => {
     // Without this the suite passes for the wrong reason: a mock that quietly
     // stopped applying would exercise the current nx and prove nothing.
-    const seen: any = await import('nx/src/devkit-internals');
+    const seen: any = {
+      ...(await import('../nx/devkit-internals/formatters')),
+      ...(await import('../nx/devkit-internals/ignore')),
+    };
     expect(seen.detectFormatterInTree).toBeUndefined();
     expect(seen.formatFilesWithOxfmt).toBeUndefined();
     // Asserted alongside the formatter exports so the two lists cannot drift -
