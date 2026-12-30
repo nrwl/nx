@@ -7,8 +7,8 @@ use super::serde_value::{from_value, to_value};
 use super::value::DaemonValue;
 
 /// A `T` as its author wrote it. Key order survives, which decides how a
-/// `"..."` spread merges, and so does a value `T` cannot hold: only reading
-/// it as a `T` fails.
+/// `"..."` spread merges, and so does a value `T` cannot hold: what that
+/// means is up to `T` when it is read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Relayed<T> {
     value: DaemonValue,

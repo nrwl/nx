@@ -12,7 +12,7 @@ use super::nx_json::{
 };
 use super::tolerant::{
     FromAuthored, Object, TolerantObject, authored_by_serde, from_authored_by_serde,
-    list_from_authored, place, tolerant_deserialize, tolerant_object,
+    list_from_authored, place, spread_object, tolerant_deserialize, tolerant_object,
 };
 use super::ts_types::{MaybeAbsent, StringOrNumber, StringOrStrings, True, TrueOr};
 use crate::native::ipc::js;
@@ -239,7 +239,8 @@ impl<'de, R: ProjectRoot> Deserialize<'de> for ProjectConfiguration<R> {
 
 impl<R: ProjectRoot> ProjectConfiguration<R> {
     /// Reads a project as the TS merge does. Falsy values it skips read as
-    /// absent, and one it would throw on is an error.
+    /// absent, and one it would throw on is an error. So is a `root` that is
+    /// not a string, which the TS merge accepts.
     fn from_object(object: Object) -> std::result::Result<Self, String> {
         let mut name = None;
         let mut targets = None;
@@ -274,14 +275,12 @@ impl<R: ProjectRoot> ProjectConfiguration<R> {
                 | "metadata"
                     if !is_truthy(&value) => {}
                 "targets" => targets = Some(read_targets(value)?),
-                "generators" => generators = Object::from_authored(value).ok(),
+                "generators" => generators = Some(spread_object(value)),
                 "implicitDependencies" => implicit_dependencies = Some(string_list(&key, value)?),
-                "namedInputs" => named_inputs = Object::from_authored(value).ok(),
+                "namedInputs" => named_inputs = Some(spread_object(value)),
                 "tags" => tags = Some(string_list(&key, value)?),
                 "metadata" => {
-                    metadata = Object::from_authored(value)
-                        .ok()
-                        .map(|object| Box::new(ProjectMetadata::from_object(object)))
+                    metadata = Some(Box::new(ProjectMetadata::from_object(spread_object(value))))
                 }
                 _ => {
                     rest.insert(key, value);
@@ -318,18 +317,18 @@ pub fn project_name(name: DaemonValue) -> Option<String> {
 fn read_targets(
     targets: DaemonValue,
 ) -> std::result::Result<IndexMap<String, TargetConfiguration>, String> {
-    Object::from_authored(targets)
-        .unwrap_or_default()
+    spread_object(targets)
         .into_iter()
-        .map(|(name, target)| match target {
-            DaemonValue::Object(target) => Ok((name, TargetConfiguration::from_object(target))),
-            _ => Err(format!("The \"{name}\" target must be an object")),
+        .map(|(name, target)| match Object::from_authored(target) {
+            Ok(target) => Ok((name, TargetConfiguration::from_object(target))),
+            Err(_) => Err(format!("The \"{name}\" target must be an object")),
         })
         .collect()
 }
 
-/// `tags` or `implicitDependencies`. TS concatenates any array, and its
-/// readers compare the items as strings.
+/// `tags` or `implicitDependencies`. TS concatenates any array. It compares
+/// `tags` as strings, but throws on an implicit dependency that is not one,
+/// which here names a project that does not exist.
 fn string_list(key: &str, value: DaemonValue) -> std::result::Result<Vec<String>, String> {
     match value {
         DaemonValue::Array(items) => Ok(items
@@ -823,9 +822,9 @@ macro_rules! target_object {
             const DECLARED: &'static [&'static str] = &[$($key),+];
 
             fn from_object(mut object: Object) -> Self {
-                // The merge skips these when they are null.
+                // The merge skips these when they are falsy.
                 for key in ["options", "configurations"] {
-                    if object.get(key).is_some_and(DaemonValue::is_null) {
+                    if object.get(key).is_some_and(|value| !is_truthy(value)) {
                         object.shift_remove(key);
                     }
                 }

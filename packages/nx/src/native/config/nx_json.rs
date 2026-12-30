@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_with::skip_serializing_none;
 
 use super::project::{InputEntry, TargetConfiguration};
-use super::tolerant::{FromAuthored, Object, TolerantObject, place_by_serde, tolerant_object};
+use super::tolerant::{Object, TolerantObject, place_by_serde, spread_object, tolerant_object};
 use super::ts_types::{
     BooleanOr, False, MaybeAbsent, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr,
 };
@@ -91,7 +91,7 @@ impl<'de> Deserialize<'de> for TargetDefaultValue {
 
 /// `const { filter, ...config } = entry ?? {}`.
 fn target_default_entry(entry: DaemonValue) -> TargetDefaultArrayEntry {
-    let mut config = Object::from_authored(entry).unwrap_or_default();
+    let mut config = spread_object(entry);
     TargetDefaultArrayEntry {
         filter: config
             .shift_remove("filter")
@@ -104,7 +104,7 @@ fn target_default_entry(entry: DaemonValue) -> TargetDefaultArrayEntry {
 /// A filter's criteria as `entryFilterMatches` reads them: a falsy one is
 /// skipped, and `projects` is spread into an array.
 fn target_default_filter(filter: DaemonValue) -> TargetDefaultFilter {
-    let mut rest = Object::from_authored(filter).unwrap_or_default();
+    let mut rest = spread_object(filter);
     let mut take = |key| rest.shift_remove(key).filter(is_truthy);
     let text = |value| js_to_string(Some(&value));
     TargetDefaultFilter {

@@ -390,6 +390,125 @@ describe('project graph construction parity', () => {
     });
   });
 
+  it.each<{
+    name: string;
+    build: unknown;
+    default?: Record<string, unknown>;
+  }>([
+    { name: 'an array command', build: { command: ['echo', 'hi'] } },
+    {
+      name: 'an array command in a default',
+      build: { command: 'x' },
+      default: { command: ['echo', 'hi'] },
+    },
+    {
+      name: 'an array command beside an executor',
+      build: { command: ['echo'], executor: 'nx:noop' },
+    },
+    { name: 'a number executor', build: { executor: 5 } },
+    {
+      name: 'a number executor in a default',
+      build: { command: 'x' },
+      default: { executor: 5, cache: true },
+    },
+    {
+      name: 'a null executor in a default',
+      build: { executor: 'nx:run-commands', options: { command: 'x' } },
+      default: { executor: null, cache: true },
+    },
+    {
+      name: 'a null executor beside a command in a default',
+      build: { command: 'x' },
+      default: { executor: null, command: 'y', cache: true },
+    },
+    {
+      name: 'a null command in a default',
+      build: { command: 'x' },
+      default: { command: null, cache: true },
+    },
+    {
+      name: 'a null executor in a target',
+      build: { executor: null, dependsOn: ['a'] },
+      default: { executor: 'nx:noop' },
+    },
+    {
+      name: 'string configurations',
+      build: { command: 'x', configurations: 'prod' },
+    },
+    {
+      name: 'string configurations in a default',
+      build: { command: 'x', configurations: { dev: {} } },
+      default: { configurations: 'prod' },
+    },
+    {
+      name: 'array configurations',
+      build: { command: 'x', configurations: [{ a: 1 }] },
+    },
+    {
+      name: 'true configurations',
+      build: { command: 'x', configurations: true },
+    },
+    {
+      name: 'true configurations over a default with some',
+      build: { command: 'x', configurations: true },
+      default: { configurations: { dev: {} } },
+    },
+    {
+      name: 'empty configurations',
+      build: { command: 'x', configurations: '' },
+      default: { configurations: { dev: {} } },
+    },
+    {
+      name: 'null metadata under a default that spreads',
+      build: { command: 'x', metadata: null },
+      default: { metadata: { description: 'd' }, '...': true },
+    },
+    {
+      name: 'array metadata over a default',
+      build: { command: 'x', metadata: ['a'] },
+      default: { metadata: { description: 'd' } },
+    },
+    { name: 'an array target', build: ['x'] },
+  ])('agrees with TS on $name', async ({ build, default: targetDefault }) => {
+    const nxJson = {
+      fakeDependencies: [],
+      fakeNodes: appWith({ build, other: { command: 'other' } }),
+      targetDefaults: targetDefault ? { build: targetDefault } : {},
+    };
+    await setup(nxJson);
+
+    const ts = await viaTs(nxJson);
+    const rust = await viaEngine(nxJson);
+
+    expect(rust).toEqual(ts);
+  });
+
+  it("applies defaults to a plugin's target whose command is an array", async () => {
+    const command = ['echo', 'hi'];
+    const nxJson = {
+      fakeDependencies: [],
+      fakeNodes: appWith({
+        build: { command, outputs: ['dist'] },
+        test: {
+          executor: 'nx:run-commands',
+          options: { command },
+          outputs: ['coverage'],
+        },
+      }),
+      targetDefaults: { build: { cache: true }, test: { cache: true } },
+    };
+    await setup(nxJson);
+
+    const ts = await viaTs(nxJson);
+    const rust = await viaEngine(nxJson);
+
+    expect(rust).toEqual(ts);
+    expect(ts.projectGraph.nodes.app.data.targets).toMatchObject({
+      build: { cache: true, outputs: ['dist'] },
+      test: { cache: true, outputs: ['coverage'] },
+    });
+  });
+
   it('reports the same configuration errors for invalid settings', async () => {
     const nxJson = {
       fakeDependencies: [],

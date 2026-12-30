@@ -40,14 +40,21 @@ impl FromAuthored for bool {
     }
 }
 
-/// `{ ...value }`, so an array or a string gives its indexes.
+/// An array gives its indexes, as `Object.keys` does.
 impl FromAuthored for Object {
     fn from_authored(value: DaemonValue) -> Result<Self, DaemonValue> {
         match value {
-            DaemonValue::Object(object) => Ok(object),
-            DaemonValue::Null => Err(DaemonValue::Null),
-            value => Ok(spread_entries(&value).into_iter().collect()),
+            DaemonValue::Object(_) | DaemonValue::Array(_) => Ok(spread_object(value)),
+            value => Err(value),
         }
+    }
+}
+
+/// `{ ...value }`, so an array or a string gives its indexes.
+pub fn spread_object(value: DaemonValue) -> Object {
+    match value {
+        DaemonValue::Object(object) => object,
+        value => spread_entries(&value).into_iter().collect(),
     }
 }
 

@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 use serde::Serialize;
 
 use super::source_maps::{
-    SourceInformation, SourceMap, read_object_property_source_info,
+    SourceInformation, SourceMap, TARGET_DEFAULTS_PLUGIN_NAME, read_object_property_source_info,
     record_source_map_keys_by_index, record_target_identity_source_map_info,
 };
 use super::utils::{
@@ -22,7 +22,7 @@ use crate::native::config::project::{
     TargetConfiguration, TargetDependency, TargetMetadata, TargetMetadataHelp,
     TargetUltracacheSettings,
 };
-use crate::native::config::tolerant::TolerantObject;
+use crate::native::config::tolerant::{TolerantObject, spread_object};
 use crate::native::ipc::serde_value::to_value;
 
 /// The TS messages of `ExecutorAndCommand` and `MisplacedWorkspaceRoot`
@@ -59,22 +59,28 @@ pub fn resolve_command_syntactic_sugar(
     target: TargetConfiguration,
     key: &str,
 ) -> Result<TargetConfiguration> {
-    if truthy_str(&target.command).is_none() {
+    if !names_runner(&target, "command") {
         return Ok(target);
     }
-    if truthy_str(&target.executor).is_some() {
+    if names_runner(&target, "executor") {
         return Err(TargetMergingError::ExecutorAndCommand(key.to_string()));
     }
 
     let mut config = target;
-    let command = config.command.take().expect("checked above");
+    let command = match config.command.take() {
+        Some(command) => Value::String(command),
+        None => config
+            .rest
+            .shift_remove("command")
+            .expect("an off-type command is in `rest`"),
+    };
     let mut options = config
         .options
         .as_ref()
         .map(spread_entries)
         .unwrap_or_default();
-    js_insert(&mut options, "command".into(), Value::String(command));
-    config.executor = Some("nx:run-commands".into());
+    js_insert(&mut options, "command".into(), command);
+    config.set("executor", Value::String("nx:run-commands".into()));
     config.options = Some(Value::Object(options));
     Ok(config)
 }
@@ -1378,7 +1384,12 @@ pub fn merge_target_configurations(
     let empty = TargetConfiguration::default();
     let base_ref: Option<&TargetConfiguration> = base_target.as_deref();
 
-    let is_compatible = is_compatible_target(base_ref.unwrap_or(&empty), target)?;
+    let equals = if source_information.is_some_and(|(_, p)| p == TARGET_DEFAULTS_PLUGIN_NAME) {
+        same_content
+    } else {
+        strict_equals
+    };
+    let is_compatible = targets_are_compatible(base_ref.unwrap_or(&empty), target, equals)?;
 
     if !is_compatible && let Some(source_map) = source_map.as_deref_mut() {
         source_map.retain(|key, _| !key.starts_with(identifier));
@@ -1485,15 +1496,9 @@ pub fn merge_target_configurations(
         target_identifier.filter(|id| !id.is_empty()),
     ) {
         let identity_changed = !is_compatible
-            || target
-                .executor
-                .as_ref()
-                .is_some_and(|e| base_ref.and_then(|b| b.executor.as_ref()) != Some(e))
-            || target
-                .command
-                .as_ref()
-                .is_some_and(|c| base_ref.and_then(|b| b.command.as_ref()) != Some(c))
-            || supplies_new_options_identity(base_ref, target)?;
+            || changes_runner(target, base_ref, "executor", equals)
+            || changes_runner(target, base_ref, "command", equals)
+            || supplies_new_options_identity(base_ref, target, equals)?;
         record_target_identity_source_map_info(source_map, id, info, identity_changed);
     }
 
@@ -1519,9 +1524,27 @@ pub fn merge_target_configurations(
     }
 
     let default_configurations = base_ref.and_then(|b| b.configurations.as_ref());
-    if target.configurations.is_some() || default_configurations.is_some() {
+    let empty_configurations = Object::new();
+    let target_configurations = match target.rest.get("configurations") {
+        Some(value) => {
+            let mut names = default_configurations
+                .filter(|_| is_compatible)
+                .into_iter()
+                .flat_map(|base| base.keys().cloned())
+                .chain(own_keys(value));
+            if let Some(name) = names.next() {
+                return Err(TargetMergingError::TypeError(format!(
+                    "Cannot use 'in' operator to search for '{name}' in {}",
+                    js_to_string(Some(value))
+                )));
+            }
+            Some(&empty_configurations)
+        }
+        None => target.configurations.as_ref(),
+    };
+    if target_configurations.is_some() || default_configurations.is_some() {
         let configurations = merge_configurations(
-            target.configurations.as_ref(),
+            target_configurations,
             default_configurations.filter(|_| is_compatible),
             source_map.as_deref_mut(),
             source_information,
@@ -1531,7 +1554,7 @@ pub fn merge_target_configurations(
         result.configurations = Some(configurations);
         appended.push("configurations");
         if let (Some(source_map), Some(info)) = (source_map.as_deref_mut(), source_information)
-            && target.configurations.is_some()
+            && target_configurations.is_some()
         {
             source_map.insert(format!("{identifier}.configurations"), info.clone());
         }
@@ -1579,7 +1602,12 @@ pub fn merge_target_configurations(
         result.spread = Some(Spread { before, after });
     }
 
-    if let Some(metadata) = target.metadata.as_deref() {
+    let off_type_metadata = target
+        .rest
+        .get("metadata")
+        .filter(|value| is_truthy(value))
+        .map(|value| TargetMetadata::from_object(spread_object(value.clone())));
+    if let Some(metadata) = target.metadata.as_deref().or(off_type_metadata.as_ref()) {
         let matching_metadata = base_target.and_then(|b| b.metadata.as_deref_mut());
         let merged = merge_metadata(
             source_map,
@@ -1589,6 +1617,7 @@ pub fn merge_target_configurations(
             matching_metadata,
         )?;
         result.metadata = Some(Box::new(merged));
+        result.rest.shift_remove("metadata");
         if let Some(spread) = result.spread.as_mut()
             && !written.iter().any(|k| k == "metadata")
         {
@@ -1608,9 +1637,22 @@ fn target_keys_of(target: Option<&TargetConfiguration>) -> Vec<String> {
 /// and so are run-commands or run-script targets with different commands or
 /// scripts.
 pub fn is_compatible_target(a: &TargetConfiguration, b: &TargetConfiguration) -> Result<bool> {
-    let (Some(a_executor), Some(b_executor)) = (truthy_str(&a.executor), truthy_str(&b.executor))
-    else {
+    targets_are_compatible(a, b, strict_equals)
+}
+
+fn targets_are_compatible(
+    a: &TargetConfiguration,
+    b: &TargetConfiguration,
+    equals: Equals,
+) -> Result<bool> {
+    if !names_runner(a, "executor") || !names_runner(b, "executor") {
         return Ok(true);
+    }
+    let (Some(a_executor), Some(b_executor)) = (&a.executor, &b.executor) else {
+        return Ok(equals(
+            a.get("executor").as_ref(),
+            b.get("executor").as_ref(),
+        ));
     };
     if a_executor != b_executor {
         return Ok(false);
@@ -1621,7 +1663,7 @@ pub fn is_compatible_target(a: &TargetConfiguration, b: &TargetConfiguration) ->
         let b_command = runnable_command(b.options.as_ref(), "b.options?.commands?.join")?;
         let one_has_no_command = !a_command.as_ref().is_some_and(is_truthy)
             || !b_command.as_ref().is_some_and(is_truthy);
-        return Ok(one_has_no_command || strict_equals(a_command.as_ref(), b_command.as_ref()));
+        return Ok(one_has_no_command || equals(a_command.as_ref(), b_command.as_ref()));
     }
 
     if a_executor == "nx:run-script" {
@@ -1629,7 +1671,7 @@ pub fn is_compatible_target(a: &TargetConfiguration, b: &TargetConfiguration) ->
         let b_script = option(b.options.as_ref(), "script");
         let one_has_no_script = !a_script.as_deref().is_some_and(is_truthy)
             || !b_script.as_deref().is_some_and(is_truthy);
-        return Ok(one_has_no_script || strict_equals(a_script.as_deref(), b_script.as_deref()));
+        return Ok(one_has_no_script || equals(a_script.as_deref(), b_script.as_deref()));
     }
 
     Ok(true)
@@ -1640,24 +1682,28 @@ pub fn is_compatible_target(a: &TargetConfiguration, b: &TargetConfiguration) ->
 fn supplies_new_options_identity(
     base_target: Option<&TargetConfiguration>,
     target: &TargetConfiguration,
+    equals: Equals,
 ) -> Result<bool> {
     let base_options = base_target.and_then(|b| b.options.as_ref());
-    let executor = target
-        .executor
-        .as_deref()
-        .or_else(|| base_target.and_then(|b| b.executor.as_deref()));
+    let executor = match target.rest.get("executor") {
+        Some(value) if !value.is_null() => return Ok(false),
+        _ => target
+            .executor
+            .as_deref()
+            .or_else(|| base_target.and_then(|b| b.executor.as_deref())),
+    };
     if executor == Some("nx:run-commands") {
         let base_command = runnable_command(base_options, "baseTarget?.options?.commands?.join")?;
         let target_command =
             runnable_command(target.options.as_ref(), "target.options?.commands?.join")?;
         return Ok(target_command.as_ref().is_some_and(is_truthy)
-            && !strict_equals(target_command.as_ref(), base_command.as_ref()));
+            && !equals(target_command.as_ref(), base_command.as_ref()));
     }
     if executor == Some("nx:run-script") {
         let target_script = option(target.options.as_ref(), "script");
         let base_script = option(base_options, "script");
         return Ok(target_script.as_deref().is_some_and(is_truthy)
-            && !strict_equals(target_script.as_deref(), base_script.as_deref()));
+            && !equals(target_script.as_deref(), base_script.as_deref()));
     }
     Ok(false)
 }
@@ -1776,8 +1822,44 @@ fn option<'a>(options: Option<&'a Value>, key: &str) -> Option<std::borrow::Cow<
     get_property(options.filter(|o| !o.is_null())?, key)
 }
 
-fn truthy_str(value: &Option<String>) -> Option<&str> {
-    value.as_deref().filter(|s| !s.is_empty())
+/// `target.executor` or `target.command`, when it is a string.
+fn runner<'a>(target: &'a TargetConfiguration, key: &str) -> Option<&'a String> {
+    match key {
+        "executor" => target.executor.as_ref(),
+        _ => target.command.as_ref(),
+    }
+}
+
+/// Whether `target[key]`, its executor or command, is truthy.
+pub fn names_runner(target: &TargetConfiguration, key: &str) -> bool {
+    match runner(target, key) {
+        Some(name) => !name.is_empty(),
+        None => target.rest.get(key).is_some_and(is_truthy),
+    }
+}
+
+/// `target[key] !== undefined && target[key] !== base?.[key]`.
+fn changes_runner(
+    target: &TargetConfiguration,
+    base: Option<&TargetConfiguration>,
+    key: &str,
+    equals: Equals,
+) -> bool {
+    match runner(target, key) {
+        Some(name) => base.and_then(|b| runner(b, key)) != Some(name),
+        None => target
+            .rest
+            .get(key)
+            .is_some_and(|value| !equals(Some(value), base.and_then(|b| b.get(key)).as_ref())),
+    }
+}
+
+type Equals = fn(Option<&Value>, Option<&Value>) -> bool;
+
+/// `===` for target defaults, which carry the executor and command of the
+/// target they merge over: TS compares one object with itself.
+fn same_content(a: Option<&Value>, b: Option<&Value>) -> bool {
+    a == b
 }
 
 /// `===` where `None` is `undefined`. Objects and arrays are distinct
@@ -2848,6 +2930,44 @@ mod tests {
             error.to_string(),
             "Project at libs/a should not have executor and command both configured."
         );
+    }
+
+    #[test]
+    fn resolves_command_sugar_for_off_type_values() {
+        let resolved = resolve_command_syntactic_sugar(
+            t(r#"{"command":["echo","hi"],"executor":null}"#),
+            "libs/a",
+        )
+        .unwrap();
+        assert_eq!(
+            resolved,
+            t(r#"{"options":{"command":["echo","hi"]},"executor":"nx:run-commands"}"#)
+        );
+        assert!(!resolved.rest.contains_key("executor"));
+    }
+
+    #[test]
+    fn rejects_primitive_configurations_that_name_a_configuration() {
+        let merge = |target: &str, base: &str| {
+            merge_target_configurations(&t(target), Some(&mut t(base)), None, None, None, true)
+        };
+        assert_eq!(
+            merge(r#"{"configurations":"prod"}"#, "{}")
+                .unwrap_err()
+                .to_string(),
+            "Cannot use 'in' operator to search for '0' in prod"
+        );
+        assert_eq!(
+            merge(
+                r#"{"configurations":true}"#,
+                r#"{"configurations":{"dev":{}}}"#
+            )
+            .unwrap_err()
+            .to_string(),
+            "Cannot use 'in' operator to search for 'dev' in true"
+        );
+        let merged = merge(r#"{"configurations":true}"#, "{}").unwrap();
+        assert_eq!(merged, t(r#"{"configurations":{}}"#));
     }
 
     #[test]

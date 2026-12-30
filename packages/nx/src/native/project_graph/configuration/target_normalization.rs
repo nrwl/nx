@@ -10,7 +10,7 @@ use jsonc_parser::{JsonValue, ParseOptions};
 
 use super::source_maps::ConfigurationSourceMaps;
 use super::target_merging::{
-    TargetMergingError, resolve_command_syntactic_sugar, resolve_nx_tokens_in_options,
+    TargetMergingError, names_runner, resolve_command_syntactic_sugar, resolve_nx_tokens_in_options,
 };
 use super::utils::{NX_SPREAD_TOKEN, is_truthy};
 use super::value::{Object, Value, is_typeof_object, js_insert};
@@ -514,12 +514,7 @@ fn normalize_targets(
         );
 
         let holds = |key: &str| target.get(key).as_ref().is_some_and(is_truthy);
-        let names = |name: &Option<String>, key: &str| match name {
-            Some(name) => !name.is_empty(),
-            None => target.rest.get(key).is_some_and(is_truthy),
-        };
-        let does_nothing =
-            !names(&target.executor, "executor") && !names(&target.command, "command");
+        let does_nothing = !names_runner(&target, "executor") && !names_runner(&target, "command");
         let has_dependencies = match (&target.depends_on, target.rest.get("dependsOn")) {
             (Some(dependencies), _) => !dependencies.is_empty(),
             (None, Some(Value::Array(dependencies))) => !dependencies.is_empty(),

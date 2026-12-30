@@ -8,7 +8,7 @@ use super::source_maps::{
     ConfigurationSourceMaps, TARGET_DEFAULTS_PLUGIN_NAME, target_source_map_key,
 };
 use super::target_merging::{
-    TargetMergingError, is_compatible_target, merge_target_configurations,
+    TargetMergingError, is_compatible_target, merge_target_configurations, names_runner,
     resolve_command_syntactic_sugar,
 };
 use super::utils::{get_property, own_keys};
@@ -220,8 +220,8 @@ fn target_default_source_file(key: &str, index: Option<usize>) -> String {
 /// It predicts `merge_target_configurations` gated by `is_compatible_target`,
 /// so a change to either must change this too.
 struct EffectiveTarget {
-    executor: Option<String>,
-    command: Option<String>,
+    executor: Option<Value>,
+    command: Option<Value>,
     /// The winner's `options.command`/`options.commands` when it runs
     /// `nx:run-commands`, which run-commands compatibility keys off (#36067).
     options: Option<Object>,
@@ -247,11 +247,18 @@ fn effective_target_for_lookup(
             if !is_compatible_target(&specified, &default)? {
                 Some(effective_from_winner(default, true))
             } else {
+                // `default[key] ?? specified[key]`
+                let either = |key| {
+                    default
+                        .get(key)
+                        .filter(|value| !value.is_null())
+                        .or_else(|| specified.get(key))
+                };
                 Some(EffectiveTarget {
                     options: run_commands_command_identity(&default)
                         .or_else(|| run_commands_command_identity(&specified)),
-                    executor: default.executor.or(specified.executor),
-                    command: default.command.or(specified.command),
+                    executor: either("executor"),
+                    command: either("command"),
                     replaces_specified: false,
                 })
             }
@@ -265,8 +272,8 @@ fn effective_target_for_lookup(
 fn effective_from_winner(target: TargetConfiguration, replaces_specified: bool) -> EffectiveTarget {
     EffectiveTarget {
         options: run_commands_command_identity(&target),
-        executor: target.executor,
-        command: target.command,
+        executor: target.get("executor"),
+        command: target.get("command"),
         replaces_specified,
     }
 }
@@ -332,7 +339,7 @@ fn build_synthetic_targets_for_root<'a>(
     source_plugin: Option<&str>,
 ) -> Result<Vec<SyntheticTarget<'a>>> {
     let ctx = MatchContext {
-        executor: effective.executor.as_deref(),
+        executor: effective.executor.as_ref().and_then(Value::as_str),
         project_name,
         project_node,
         source_plugin,
@@ -341,16 +348,15 @@ fn build_synthetic_targets_for_root<'a>(
         return Ok(vec![]);
     };
 
-    let effective_shape = TargetConfiguration {
-        executor: effective.executor.clone(),
-        command: effective.command.clone(),
-        ..Default::default()
-    };
+    let mut effective_shape = TargetConfiguration::default();
+    if let Some(executor) = &effective.executor {
+        effective_shape.set("executor", executor.clone());
+    }
 
     let mut synthetics = Vec::new();
     for (index, config) in resolved.matches {
-        let authored_executor = config.executor.is_some();
-        let desugared = config.command.as_deref().is_some_and(|c| !c.is_empty());
+        let authored_executor = config.executor.is_some() || config.rest.contains_key("executor");
+        let desugared = names_runner(config, "command");
         let mut synthetic = resolve_command_syntactic_sugar(config.clone(), root)?;
 
         // An incompatible entry would replace the target in the real merge.
@@ -363,13 +369,13 @@ fn build_synthetic_targets_for_root<'a>(
 
         if effective.replaces_specified || !would_overwrite_authored_command {
             if let Some(executor) = &effective.executor {
-                synthetic.executor = Some(executor.clone());
+                synthetic.set("executor", executor.clone());
             }
             if let Some(command) = &effective.command {
                 if desugared {
                     forget_key_position(&mut synthetic, "command");
                 }
-                synthetic.command = Some(command.clone());
+                synthetic.set("command", command.clone());
             }
             // Both keys are cleared, since `is_compatible_target` prefers
             // `command` over `commands`.
@@ -709,7 +715,11 @@ fn resolve_source_plugin<'a>(
     default_target: Option<&TargetConfiguration>,
     specified_source_maps: Option<&'a ConfigurationSourceMaps>,
 ) -> Option<&'a str> {
-    if default_target.is_some_and(|t| t.executor.is_some() || t.command.is_some()) {
+    if default_target.is_some_and(|t| {
+        ["executor", "command"]
+            .iter()
+            .any(|key| t.get(key).is_some())
+    }) {
         return None;
     }
 
