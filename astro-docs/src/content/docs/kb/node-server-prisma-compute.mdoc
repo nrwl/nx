@@ -1,0 +1,189 @@
+---
+title: Deploy a Node app to Prisma Compute
+description: Bundle a Node.js server from an Nx workspace into a single file and deploy it to Prisma Compute, with an Nx target that builds before every deploy.
+sidebar:
+  label: Deploy a Node app to Prisma Compute
+filter: 'type:Guides'
+topics:
+  - 'Node'
+---
+
+[Prisma Compute](https://www.prisma.io/compute) hosts HTTP servers written in JavaScript or TypeScript.
+It takes one self-contained file per service, so you deploy the
+[bundled output](/docs/kb/bundling-node-projects) of your Node application and skip the Docker image.
+
+Compute runs that file with [Bun](https://bun.sh) instead of Node.js.
+Check that your dependencies work on Bun before you move an existing server.
+
+If you don't have an Nx powered Node project already, create one:
+
+```shell
+npx create-nx-workspace@latest my-api \
+  --preset=node-standalone \
+  --framework=express \
+  --no-workspaces
+```
+
+Pick Express for a bundled deploy.
+The Fastify preset loads its plugins and routes from disk with `@fastify/autoload`,
+so its output doesn't run as a single bundled file.
+
+## Bundle the server
+
+The generated `rolldown.config.ts` keeps every package from `dependencies` out of the bundle.
+Remove the `external` option so that `dist/my-api/main.js` includes Express:
+
+```ts
+// rolldown.config.ts
+import { defineConfig } from 'rolldown';
+
+export default defineConfig([
+  {
+    input: 'src/main.ts',
+    platform: 'node',
+    tsconfig: 'tsconfig.app.json',
+    output: {
+      dir: 'dist/my-api',
+      cleanDir: true,
+      format: 'cjs',
+      sourcemap: true,
+    },
+  },
+]);
+```
+
+The generated `src/main.ts` needs no changes.
+It reads `HOST` and `PORT` from the environment, and Compute sets both.
+
+## Add the deploy configuration
+
+Compute deploys apps that are declared with Prisma Composer.
+Install the two Composer packages and the Prisma CLI:
+
+```shell
+npm install @prisma/composer @prisma/composer-prisma-cloud
+npm install -D prisma
+```
+
+Then add three files to the workspace root.
+`service.ts` names the service and points at the bundle:
+
+```ts
+// service.ts
+import node from '@prisma/composer/node';
+import { compute } from '@prisma/composer-prisma-cloud';
+
+export default compute({
+  name: 'api',
+  deps: {},
+  build: node({ module: import.meta.url, entry: './dist/my-api/main.js' }),
+});
+```
+
+`module.ts` declares the app.
+The first deploy creates a project with that name in your Prisma workspace:
+
+```ts
+// module.ts
+import { appRoot } from '@prisma/composer';
+import api from './service.ts';
+
+export default appRoot('my-api', ({ provision }) => {
+  provision(api);
+});
+```
+
+`prisma.config.ts` holds the deploy settings, including the region the project is created in:
+
+```ts
+// prisma.config.ts
+import { defineConfig as composer } from '@prisma/composer/config';
+import { nodeBuild } from '@prisma/composer/node/control';
+import {
+  prismaCloud,
+  prismaState,
+} from '@prisma/composer-prisma-cloud/control';
+import { definePrismaConfig } from 'prisma/config';
+
+export default definePrismaConfig({
+  composer: composer({
+    entry: './module.ts',
+    extensions: [prismaCloud({ region: 'eu-central-1' }), nodeBuild()],
+    state: prismaState(),
+  }),
+});
+```
+
+The Prisma CLI writes its working files to `.prisma-composer`.
+Add that directory to `.gitignore`.
+Otherwise Nx reads the copied bundle inside it and infers extra targets for the project:
+
+```text
+# .gitignore
+.prisma-composer
+```
+
+{% aside type="caution" title="Keep the workspace on CommonJS" %}
+
+Node prints a `MODULE_TYPELESS_PACKAGE_JSON` warning when the Prisma CLI loads these files,
+and suggests adding `"type": "module"` to `package.json`.
+**Do not** add it.
+The app builds to CommonJS, and with that field `node dist/my-api/main.js` fails with
+`require is not defined in ES module scope`.
+
+{% /aside %}
+
+## Deploy the server
+
+Sign in to your Prisma account:
+
+```shell
+npx prisma auth login
+```
+
+`prisma deploy` uploads the bundle that is already in `dist` and doesn't run a build,
+so build first:
+
+```shell
+nx build
+npx prisma deploy
+```
+
+The command prints the public URL of the service when it finishes:
+
+```text
+my-api.api: https://<service-id>.fra.prisma.build
+✔ Deployed my-api to production in 10.3s.
+```
+
+Request that URL to check the server:
+
+```shell
+curl https://<service-id>.fra.prisma.build
+```
+
+```text
+{"message":"Hello API"}
+```
+
+To read the server output, run `npx prisma service logs @my-api.api`.
+For other settings, such as environment variables and custom domains, see the
+[Prisma Compute documentation](https://www.prisma.io/docs/compute).
+
+## Optional: add a deploy target
+
+A `deploy` target that depends on `build` keeps you from uploading a stale bundle.
+Add it under `targets` in the `project.json` file with [Nx run-commands](/docs/kb/run-commands-executor):
+
+```json
+// project.json
+"deploy": {
+  "dependsOn": [
+    "build"
+  ],
+  "command": "prisma deploy"
+}
+```
+
+`nx deploy` now runs the build before it deploys, and restores the bundle from the cache when the
+source hasn't changed.
