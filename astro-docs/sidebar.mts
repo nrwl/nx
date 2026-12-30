@@ -293,6 +293,10 @@ const learnGroups: SidebarItems = [
                 label: 'Azure SAML',
                 link: 'enterprise/single-tenant/azure-saml',
               },
+              {
+                label: 'Ping SAML',
+                link: 'enterprise/single-tenant/ping-saml',
+              },
             ],
           },
           {
