@@ -1,11 +1,11 @@
 //! `hashTasksThatDoNotDependOnOutputsOfOtherTasks`: hashes, before anything
 //! runs, the tasks whose hash reads no other task's outputs
 
-mod candidates;
 mod envs;
 mod handoff;
 mod in_process;
 mod results;
+mod tasks_to_plan;
 mod through_daemon;
 
 use std::collections::HashMap;
@@ -23,12 +23,12 @@ use crate::native::tasks::hashing::task_hashing::{GlobalTaskHasher, global_task_
 use crate::native::tasks::task_env::{ProcessEnv, TaskEnvBuilder};
 use crate::native::tasks::types::{Task, TaskGraph};
 use crate::native::ultracache::UltracacheConfigurations;
-use candidates::candidates;
-use envs::CandidateEnvs;
+use envs::EnvsOfTasksToPlan;
 use handoff::Upfront;
 pub use handoff::UpfrontHashing;
 use in_process::InProcess;
 use results::UpfrontHashes;
+use tasks_to_plan::tasks_to_plan;
 use through_daemon::{DaemonAnswer, ThroughDaemon};
 
 /// What only JS knows of the tasks to hash
@@ -70,7 +70,7 @@ pub fn hash_tasks_upfront<'env>(
     let task_hasher = global_task_hasher()?;
     let (project_graph, nx_json) = task_hasher.workspace()?;
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
-    let candidates = candidates(
+    let tasks_to_plan = tasks_to_plan(
         &tasks,
         task_graph,
         project_graph,
@@ -81,7 +81,7 @@ pub fn hash_tasks_upfront<'env>(
     // Taken, not copied: nothing below reads the env off the options
     let process_env = ProcessEnv(Arc::new(mem::take(&mut options.env)));
     let builder = TaskEnvBuilder::new(PathBuf::from(&options.workspace_root), process_env);
-    let envs = CandidateEnvs::build(&candidates, project_graph, &builder)?;
+    let envs = EnvsOfTasksToPlan::build(&tasks_to_plan, project_graph, &builder)?;
     match &task_hasher {
         GlobalTaskHasher::InProcess {
             hasher,
@@ -93,7 +93,11 @@ pub fn hash_tasks_upfront<'env>(
                 options,
                 details: task_details.as_deref(),
             };
-            Ok(Either::A(hashing.hash(&candidates, task_graph, &envs)?))
+            Ok(Either::A(hashing.hash(
+                &tasks_to_plan,
+                task_graph,
+                &envs,
+            )?))
         }
         GlobalTaskHasher::ThroughDaemon { request, .. } => {
             let hashing = ThroughDaemon {
@@ -102,7 +106,7 @@ pub fn hash_tasks_upfront<'env>(
                 options,
                 details: task_details.as_deref().map(TaskDetails::share),
             };
-            Ok(Either::B(hashing.hash(env, &candidates, envs)?))
+            Ok(Either::B(hashing.hash(env, &tasks_to_plan, envs)?))
         }
     }
 }

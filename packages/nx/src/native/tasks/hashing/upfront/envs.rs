@@ -6,24 +6,24 @@ use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::task_env::{DotEnvTarget, EnvsReadUpfront, TaskEnv, TaskEnvBuilder};
 use crate::native::tasks::types::Task;
 
-/// `getTaskSpecificEnv` of each candidate, with equal envs held as one map
-pub(super) struct CandidateEnvs {
+/// `getTaskSpecificEnv` of each task to plan, with equal envs held as one map
+pub(super) struct EnvsOfTasksToPlan {
     envs: Vec<Arc<TaskEnv>>,
     /// Each of `envs` as one map, which hashing reads
     maps: Vec<Arc<HashMap<String, String>>>,
     map_of: HashMap<String, usize>,
 }
 
-impl CandidateEnvs {
+impl EnvsOfTasksToPlan {
     pub fn build(
-        candidates: &[&Task],
+        tasks_to_plan: &[&Task],
         project_graph: &HashingProjectGraph,
         builder: &TaskEnvBuilder,
     ) -> anyhow::Result<Self> {
         let (mut envs, mut maps) = (vec![], vec![]);
-        let mut map_of = HashMap::with_capacity(candidates.len());
+        let mut map_of = HashMap::with_capacity(tasks_to_plan.len());
         let mut seen = HashMap::new();
-        for task in candidates {
+        for task in tasks_to_plan {
             let owner = project_graph
                 .env_owner_target(task)
                 .map(|(target, non_atomized)| (target, Some(non_atomized)));
@@ -38,7 +38,7 @@ impl CandidateEnvs {
         Ok(Self { envs, maps, map_of })
     }
 
-    /// Each candidate's env, for the run to start its task with
+    /// The env of each task to plan, for the run to start it with
     pub fn by_task(&self) -> EnvsReadUpfront {
         let env_of = |(id, &index): (&String, &usize)| (id.clone(), Arc::clone(&self.envs[index]));
         EnvsReadUpfront(Arc::new(self.map_of.iter().map(env_of).collect()))
@@ -85,7 +85,7 @@ mod tests {
         let builder = TaskEnvBuilder::new(root.path().into(), ProcessEnv(Arc::new(host)));
         let tasks: Vec<&Task> = graph.tasks.values().collect();
         let projects = graph_of_roots(&[("app", "apps/app"), ("lib", "libs/lib")]);
-        let envs = CandidateEnvs::build(&tasks, &projects, &builder).unwrap();
+        let envs = EnvsOfTasksToPlan::build(&tasks, &projects, &builder).unwrap();
 
         assert_eq!(envs.maps.len(), 2);
         assert!(std::ptr::eq(

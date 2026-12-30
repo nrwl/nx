@@ -8,7 +8,7 @@ use napi::{Env, sys};
 use serde::Deserialize;
 
 use super::UpfrontHashingOptions;
-use super::envs::CandidateEnvs;
+use super::envs::EnvsOfTasksToPlan;
 use super::handoff::{Upfront, UpfrontHashing};
 use crate::native::daemon::client::DaemonClient;
 use crate::native::daemon::messages::DaemonRequest;
@@ -32,12 +32,12 @@ pub(super) struct ThroughDaemon<'a> {
 pub(super) type DaemonAnswer = Reply<Upfront<Either<Payload, HashValues>>>;
 
 impl ThroughDaemon<'_> {
-    /// Has the daemon hash the candidates, and records the details of those it hashed
+    /// Has the daemon plan and hash the tasks, and records the details of those it hashed
     pub fn hash<'env>(
         self,
         env: &'env Env,
-        candidates: &[&Task],
-        envs: CandidateEnvs,
+        tasks_to_plan: &[&Task],
+        envs: EnvsOfTasksToPlan,
     ) -> napi::Result<PromiseRaw<'env, DaemonAnswer>> {
         let Self {
             client,
@@ -47,8 +47,8 @@ impl ThroughDaemon<'_> {
         } = self;
         let collect_inputs = has_task_input_subscribers();
         let skip_hash_details = options.skip_hash_details;
-        let request = hashing_request(request, options, collect_inputs, candidates, &envs)?;
-        let hashable = candidates.iter().map(|&task| task.into()).collect();
+        let request = hashing_request(request, options, collect_inputs, tasks_to_plan, &envs)?;
+        let sent = tasks_to_plan.iter().map(|&task| task.into()).collect();
         let envs = envs.by_task();
         // Read on the JS thread: Node may write the environment while another reads it
         let max_message_size = max_message_size();
@@ -62,7 +62,7 @@ impl ThroughDaemon<'_> {
                 Err(e) => return Ok(Reply::of(Err(e.into()))),
             };
             if let Some(details) = details {
-                let rows = details_rows(&hashes, hashable);
+                let rows = details_rows(&hashes, sent);
                 tokio::task::spawn_blocking(move || details.record_task_details(rows))
                     .await
                     .map_err(|e| napi::Error::from_reason(e.to_string()))??;
@@ -101,13 +101,13 @@ impl ToNapiValue for HashValues {
     }
 }
 
-/// `hashTasksPayload` for the candidates
+/// `hashTasksPayload` for the tasks to plan
 fn hashing_request(
     hashing: &DaemonHashing,
     options: UpfrontHashingOptions,
     collect_inputs: bool,
-    candidates: &[&Task],
-    envs: &CandidateEnvs,
+    tasks_to_plan: &[&Task],
+    envs: &EnvsOfTasksToPlan,
 ) -> anyhow::Result<DaemonRequest> {
     let task_graph = options.daemon_task_graph.ok_or_else(|| {
         anyhow::anyhow!("Hashing tasks up front through the daemon takes the task graph it is sent")
@@ -121,7 +121,12 @@ fn hashing_request(
     Ok(DaemonRequest::HashTasksUpfront {
         runner_options: hashing.runner_options.clone(),
         task_envs: envs.shared(),
-        tasks: DaemonValue::Array(candidates.iter().map(task).collect::<anyhow::Result<_>>()?),
+        tasks: DaemonValue::Array(
+            tasks_to_plan
+                .iter()
+                .map(task)
+                .collect::<anyhow::Result<_>>()?,
+        ),
         task_graph,
         cwd: options.cwd,
         collect_inputs: Some(collect_inputs),
@@ -129,13 +134,13 @@ fn hashing_request(
     })
 }
 
-/// A candidate, held past the borrow of its task graph
-struct Candidate {
+/// A task to plan, held past the borrow of its task graph
+struct TaskToPlan {
     id: String,
     target: TaskTarget,
 }
 
-impl From<&Task> for Candidate {
+impl From<&Task> for TaskToPlan {
     fn from(task: &Task) -> Self {
         Self {
             id: task.id.clone(),
@@ -162,17 +167,15 @@ fn hash_values(
 }
 
 /// The rows `TaskDetails.recordTaskDetails` keeps for the tasks the daemon hashed
-fn details_rows(hashes: &HashMap<String, String>, candidates: Vec<Candidate>) -> Vec<HashedTask> {
-    let rows = candidates
-        .into_iter()
-        .filter_map(|Candidate { id, target }| {
-            Some(HashedTask {
-                hash: hashes.get(&id)?.clone(),
-                project: target.project,
-                target: target.target,
-                configuration: target.configuration,
-            })
-        });
+fn details_rows(hashes: &HashMap<String, String>, sent: Vec<TaskToPlan>) -> Vec<HashedTask> {
+    let rows = sent.into_iter().filter_map(|TaskToPlan { id, target }| {
+        Some(HashedTask {
+            hash: hashes.get(&id)?.clone(),
+            project: target.project,
+            target: target.target,
+            configuration: target.configuration,
+        })
+    });
     rows.collect()
 }
 
@@ -212,15 +215,15 @@ mod tests {
         }))
     }
 
-    fn envs(tasks: &[&Task]) -> CandidateEnvs {
+    fn envs(tasks: &[&Task]) -> EnvsOfTasksToPlan {
         let root = tempfile::tempdir().unwrap();
         let host = HashMap::from([("HOST".to_string(), "1".to_string())]);
         let builder = TaskEnvBuilder::new(root.path().into(), ProcessEnv(Arc::new(host)));
-        CandidateEnvs::build(tasks, &graph_of_roots(&[("app", "apps/app")]), &builder).unwrap()
+        EnvsOfTasksToPlan::build(tasks, &graph_of_roots(&[("app", "apps/app")]), &builder).unwrap()
     }
 
     #[test]
-    fn sends_the_candidates_as_the_graph_holds_them_with_their_envs() {
+    fn sends_the_tasks_to_plan_as_the_graph_holds_them_with_their_envs() {
         let graph = task_graph(&[("app:test", &[]), ("app:build", &[])], &[]);
         let tasks: Vec<&Task> = graph.tasks.values().collect();
         let sent = request(&tasks, sent_graph(), true).unwrap();
@@ -245,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn fails_for_a_candidate_the_sent_graph_does_not_hold() {
+    fn fails_for_a_task_the_sent_graph_does_not_hold() {
         let graph = task_graph(&[("app:lint", &[])], &[]);
         let tasks: Vec<&Task> = graph.tasks.values().collect();
         let error = request(&tasks, sent_graph(), false).unwrap_err();
@@ -264,10 +267,10 @@ mod tests {
     }
 
     #[test]
-    fn records_only_the_candidates_the_daemon_hashed() {
+    fn records_only_the_tasks_the_daemon_hashed() {
         let mut graph = task_graph(&[("app:build:production", &[]), ("app:test", &[])], &[]);
         graph.tasks[0].target.configuration = Some("production".into());
-        let candidates = graph.tasks.values().map(Candidate::from).collect();
+        let sent = graph.tasks.values().map(TaskToPlan::from).collect();
         let response = json!({
             "app:build:production": {
                 "value": "abc",
@@ -278,7 +281,7 @@ mod tests {
         let response = message_pack::encode(&response).unwrap();
 
         let hashes = hash_values(&response, None).unwrap();
-        let rows = details_rows(&hashes, candidates);
+        let rows = details_rows(&hashes, sent);
 
         assert_eq!(hashes["app:build:production"], "abc");
         assert_eq!(rows.len(), 1);

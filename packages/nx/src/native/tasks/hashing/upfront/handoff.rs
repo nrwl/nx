@@ -7,7 +7,7 @@ use crate::native::tasks::task_env::EnvsReadUpfront;
 
 /// What the up-front pass leaves for the run that follows it
 pub struct UpfrontHashing {
-    /// Each candidate's env. JS's `getTaskSpecificEnv` keeps the first env it
+    /// The env of each task to plan. JS's `getTaskSpecificEnv` keeps the first env it
     /// reads for a task, so a task runs with the env it hashed with.
     pub envs: EnvsReadUpfront,
     /// The hash of each task hashed up front

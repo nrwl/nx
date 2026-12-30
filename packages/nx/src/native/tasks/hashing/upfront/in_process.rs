@@ -1,5 +1,5 @@
 use super::UpfrontHashingOptions;
-use super::envs::CandidateEnvs;
+use super::envs::EnvsOfTasksToPlan;
 use super::handoff::{Upfront, UpfrontHashing};
 use super::results::{UpfrontHash, UpfrontHashDetails, UpfrontHashes, details_row};
 use crate::native::hasher::hash_array;
@@ -19,16 +19,16 @@ pub(super) struct InProcess<'a> {
 }
 
 impl InProcess<'_> {
-    /// Hashes each candidate the planner does not defer, and records its details
+    /// Plans the tasks, hashes each one the planner does not defer, and records its details
     pub fn hash(
         self,
-        candidates: &[&Task],
+        tasks_to_plan: &[&Task],
         task_graph: &TaskGraph,
-        envs: &CandidateEnvs,
+        envs: &EnvsOfTasksToPlan,
     ) -> anyhow::Result<Upfront<UpfrontHashes>> {
         let options = self.options;
         let collect_inputs = has_task_input_subscribers();
-        let ids = candidates.iter().map(|task| task.id.as_str()).collect();
+        let ids = tasks_to_plan.iter().map(|task| task.id.as_str()).collect();
         let plans = self.hasher.planner().get_plans_internal(
             ids,
             task_graph,
@@ -44,7 +44,7 @@ impl InProcess<'_> {
             options.cwd,
             Some(collect_inputs),
         )?;
-        let hashed = candidates.iter().filter_map(|task| {
+        let hashed = tasks_to_plan.iter().filter_map(|task| {
             let (_, hash) = partial.0.remove(&task.id)?;
             let command = hash_task_command(task, options.overrides.get(&task.id));
             let hash = UpfrontHash {

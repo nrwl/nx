@@ -230,7 +230,7 @@ async function hashTasksUpfrontInJs(
   // and so does a task whose own inputs read them. The hasher still decides
   // for the rest: outputs also arrive through a dependency's named input or
   // a continuous server, which only planning reveals.
-  const candidates = tasksWithHashers
+  const tasksToPlan = tasksWithHashers
     .filter(
       ({ task, customHasher }) =>
         !customHasher &&
@@ -240,15 +240,15 @@ async function hashTasksUpfrontInJs(
     .map((t) => t.task);
 
   const perTaskEnvs: Record<string, NodeJS.ProcessEnv> = {};
-  for (const task of candidates) {
+  for (const task of tasksToPlan) {
     perTaskEnvs[task.id] = getTaskSpecificEnv(task, projectGraph);
   }
   const hashes = await hasher.hashTasksUpfront(
-    candidates,
+    tasksToPlan,
     taskGraph,
     perTaskEnvs
   );
-  const tasksToHash = candidates.filter((task) => task.id in hashes);
+  const tasksToHash = tasksToPlan.filter((task) => task.id in hashes);
   const hasInputSubscribers = hasTaskInputSubscribers();
   for (const task of tasksToHash) {
     const hash = hashes[task.id];

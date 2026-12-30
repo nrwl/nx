@@ -7,10 +7,10 @@ use crate::native::tasks::types::{Task, TaskGraph};
 use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;
 
-/// The tasks the hasher is asked for: `tasks` without those that have a custom
+/// The tasks handed to planning: `tasks` without those that have a custom
 /// hasher, that their Ultracache configuration defers, or whose own inputs
 /// read a dependency's outputs. Planning defers more of them.
-pub(super) fn candidates<'g>(
+pub(super) fn tasks_to_plan<'g>(
     tasks: &[&'g Task],
     task_graph: &TaskGraph,
     project_graph: &HashingProjectGraph,
@@ -97,7 +97,7 @@ mod tests {
         }
     }
 
-    fn candidate_ids(custom_hasher: &[&str]) -> Vec<String> {
+    fn ids_to_plan(custom_hasher: &[&str]) -> Vec<String> {
         let graph = task_graph(
             &[
                 ("app:build", &[]),
@@ -117,7 +117,7 @@ mod tests {
             max_cache_size: None,
         };
         let custom_hasher = strings(custom_hasher);
-        candidates(
+        tasks_to_plan(
             &tasks,
             &graph,
             &project_graph(),
@@ -132,27 +132,27 @@ mod tests {
 
     #[test]
     fn leaves_out_tasks_with_a_custom_hasher() {
-        assert!(!candidate_ids(&["app:custom"]).contains(&"app:custom".to_string()));
-        assert!(candidate_ids(&[]).contains(&"app:custom".to_string()));
+        assert!(!ids_to_plan(&["app:custom"]).contains(&"app:custom".to_string()));
+        assert!(ids_to_plan(&[]).contains(&"app:custom".to_string()));
     }
 
     #[test]
     fn leaves_out_a_task_that_reads_the_outputs_of_tasks_it_depends_on() {
-        let candidates = candidate_ids(&[]);
-        assert!(!candidates.contains(&"app:typecheck".to_string()));
+        let to_plan = ids_to_plan(&[]);
+        assert!(!to_plan.contains(&"app:typecheck".to_string()));
         // The same input, with no dependency to read from
-        assert!(candidates.contains(&"app:lint".to_string()));
+        assert!(to_plan.contains(&"app:lint".to_string()));
     }
 
     #[test]
     fn keeps_a_task_whose_inputs_do_not_expand_for_planning_to_report() {
-        assert!(candidate_ids(&[]).contains(&"app:broken".to_string()));
+        assert!(ids_to_plan(&[]).contains(&"app:broken".to_string()));
     }
 
     #[test]
     fn keeps_the_order_the_tasks_were_given_in() {
         assert_eq!(
-            candidate_ids(&["app:custom"]),
+            ids_to_plan(&["app:custom"]),
             ["app:build", "app:lint", "app:broken"]
         );
     }
