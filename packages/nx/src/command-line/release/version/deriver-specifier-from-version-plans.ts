@@ -1,4 +1,4 @@
-import { gt, inc, ReleaseType } from 'semver';
+import { gt, inc, prerelease, ReleaseType } from 'semver';
 import type { ProjectGraphProjectNode } from '../../../config/project-graph';
 import { ReleaseGroupWithName } from '../config/filter-release-groups';
 import { GroupVersionPlan, ProjectsVersionPlan } from '../config/version-plans';
@@ -9,7 +9,8 @@ export async function deriveSpecifierFromVersionPlan(
   projectLogger: ProjectLogger,
   releaseGroup: ReleaseGroupWithName,
   projectGraphNode: ProjectGraphProjectNode,
-  currentVersion: string | null
+  currentVersion: string | null,
+  preid?: string
 ): Promise<{
   bumpType: SemverBumpType;
   versionPlanPath: string | null;
@@ -87,6 +88,13 @@ export async function deriveSpecifierFromVersionPlan(
 
   if (!bumpType) {
     projectLogger.buffer(`🚫 No changes were detected within version plans`);
+  } else if (
+    preid &&
+    (bumpType === 'major' || bumpType === 'minor' || bumpType === 'patch')
+  ) {
+    bumpType = prerelease(currentVersion ?? '')
+      ? 'prerelease'
+      : `pre${bumpType}`;
   }
 
   return {

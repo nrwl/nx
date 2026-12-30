@@ -671,7 +671,8 @@ export class ReleaseGroupProcessor {
           projectLogger,
           releaseGroup,
           projectGraphNode,
-          currentVersion
+          currentVersion,
+          this.options.preid
         );
       if (bumpType !== 'none' && versionPlanPath) {
         this.processedVersionPlanFiles.add(versionPlanPath);
