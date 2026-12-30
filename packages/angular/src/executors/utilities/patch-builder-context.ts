@@ -12,14 +12,35 @@ const executorToBuilderMap = new Map<string, string>([
   ['@nx/angular:application', '@angular-devkit/build-angular:application'],
 ]);
 
+const executorToAngularBuildBuilderMap = new Map<string, string>([
+  ['@angular-devkit/build-angular:application', '@angular/build:application'],
+  [
+    '@angular-devkit/build-angular:browser-esbuild',
+    '@angular/build:application',
+  ],
+  ['@nx/angular:application', '@angular/build:application'],
+  ['@nx/angular:browser-esbuild', '@angular/build:application'],
+]);
+
 export function patchBuilderContext(
   context: BuilderContext,
   isUsingEsbuildBuilder: boolean,
-  buildTarget: Target
+  buildTarget: Target,
+  delegatePackage:
+    | '@angular-devkit/build-angular'
+    | '@angular/build' = '@angular-devkit/build-angular'
 ): void {
   const originalGetBuilderNameForTarget = context.getBuilderNameForTarget;
   context.getBuilderNameForTarget = async (target) => {
     const builderName = await originalGetBuilderNameForTarget(target);
+
+    if (delegatePackage === '@angular/build') {
+      if (executorToAngularBuildBuilderMap.has(builderName)) {
+        return executorToAngularBuildBuilderMap.get(builderName)!;
+      }
+
+      return builderName;
+    }
 
     if (executorToBuilderMap.has(builderName)) {
       return executorToBuilderMap.get(builderName)!;

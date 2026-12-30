@@ -1,5 +1,6 @@
 import type { BuilderContext } from '@angular-devkit/architect';
 import type { DevServerBuilderOptions } from '@angular-devkit/build-angular';
+import type { DevServerBuilderOptions as AngularBuildDevServerBuilderOptions } from '@angular/build';
 import {
   joinPathFragments,
   normalizePath,
@@ -7,6 +8,7 @@ import {
   readCachedProjectGraph,
   readProjectsConfigurationFromProjectGraph,
   workspaceRoot,
+  type Target,
 } from '@nx/devkit';
 import { getRootTsConfigPath } from '@nx/js';
 import type { DependentBuildableProjectNode } from '@nx/js/internal';
@@ -159,6 +161,10 @@ export function executeDevServerBuilder(
   }
 
   const delegateBuilderOptions = getDelegateBuilderOptions(options);
+  const isUsingBrowserEsbuildBuilder = [
+    '@angular-devkit/build-angular:browser-esbuild',
+    '@nx/angular:browser-esbuild',
+  ].includes(buildTarget.executor ?? '');
   const isUsingWebpackBuilder = ![
     '@angular/build:application',
     '@angular-devkit/build-angular:application',
@@ -173,7 +179,27 @@ export function executeDevServerBuilder(
    * builders. Since we are using a custom builder, we patch the context to
    * handle `@nx/angular:*` executors.
    */
-  patchBuilderContext(context, !isUsingWebpackBuilder, parsedBuildTarget);
+  patchBuilderContext(
+    context,
+    !isUsingWebpackBuilder,
+    parsedBuildTarget,
+    isUsingWebpackBuilder ? '@angular-devkit/build-angular' : '@angular/build'
+  );
+
+  if (!isUsingWebpackBuilder) {
+    if (isUsingBrowserEsbuildBuilder) {
+      patchBrowserEsbuildTargetOptions(context, parsedBuildTarget);
+    }
+
+    return executeAngularBuildDevServer(
+      delegateBuilderOptions,
+      context,
+      buildTargetOptions,
+      options.esbuildMiddleware,
+      pathToIndexFileTransformer
+    );
+  }
+
   assertPackageIsInstalled(
     '@angular-devkit/build-angular',
     '@nx/angular:dev-server'
@@ -275,9 +301,119 @@ export default require('@angular-devkit/architect').createBuilder(
   executeDevServerBuilder
 ) as any;
 
+function executeAngularBuildDevServer(
+  delegateBuilderOptions: NormalizedSchema & DevServerBuilderOptions,
+  context: BuilderContext,
+  buildTargetOptions: BuildTargetOptions,
+  esbuildMiddleware: string[] | undefined,
+  pathToIndexFileTransformer: string | undefined
+) {
+  assertPackageIsInstalled('@angular/build', '@nx/angular:dev-server');
+
+  const { publicHost, disableHostCheck } = delegateBuilderOptions;
+  const angularBuildOptions = {
+    ...delegateBuilderOptions,
+  } as AngularBuildDevServerBuilderOptions & {
+    publicHost?: string;
+    disableHostCheck?: boolean;
+    forceEsbuild?: boolean;
+    esbuildMiddleware?: string[];
+  };
+  delete angularBuildOptions.publicHost;
+  delete angularBuildOptions.disableHostCheck;
+  delete angularBuildOptions.forceEsbuild;
+  delete angularBuildOptions.esbuildMiddleware;
+
+  if (publicHost) {
+    context.logger.warn(
+      `The "publicHost" option will not be used because it is not supported by the "@angular/build:dev-server" builder.`
+    );
+  }
+  if (disableHostCheck) {
+    angularBuildOptions.allowedHosts = true;
+  }
+
+  return combineLatest([
+    from(import('@angular/build')),
+    from(loadPlugins(buildTargetOptions.plugins, buildTargetOptions.tsConfig)),
+    from(loadMiddleware(esbuildMiddleware, buildTargetOptions.tsConfig)),
+    from(
+      loadIndexHtmlFileTransformer(
+        pathToIndexFileTransformer,
+        buildTargetOptions.tsConfig,
+        context,
+        false
+      )
+    ),
+  ]).pipe(
+    switchMap(
+      ([
+        { executeDevServerBuilder },
+        plugins,
+        middleware,
+        indexHtmlTransformer,
+      ]) =>
+        executeDevServerBuilder(angularBuildOptions, context, {
+          buildPlugins: plugins,
+          middleware,
+          indexHtmlTransformer,
+        })
+    )
+  );
+}
+
+function patchBrowserEsbuildTargetOptions(
+  context: BuilderContext,
+  buildTarget: Target
+): void {
+  const originalGetTargetOptions = context.getTargetOptions;
+  context.getTargetOptions = async (target) => {
+    const options = await originalGetTargetOptions(target);
+
+    if (
+      target.project === buildTarget.project &&
+      target.target === buildTarget.target &&
+      target.configuration === buildTarget.configuration
+    ) {
+      return convertBrowserEsbuildOptionsToApplicationOptions(options);
+    }
+
+    return options;
+  };
+}
+
+function convertBrowserEsbuildOptionsToApplicationOptions(options: any) {
+  const {
+    main: browser,
+    outputPath,
+    ngswConfigPath,
+    serviceWorker,
+    polyfills,
+    resourcesOutputPath,
+    ...otherOptions
+  } = options;
+
+  delete otherOptions.buildOptimizer;
+  delete otherOptions.commonChunk;
+  delete otherOptions.vendorChunk;
+
+  return {
+    browser,
+    serviceWorker: serviceWorker ? ngswConfigPath : false,
+    polyfills: typeof polyfills === 'string' ? [polyfills] : polyfills,
+    outputPath: {
+      base: outputPath,
+      browser: '',
+      server: '',
+      media: resourcesOutputPath ?? 'media',
+    },
+    ...otherOptions,
+  };
+}
+
 function getDelegateBuilderOptions(
   options: NormalizedSchema
-): DevServerBuilderOptions {
+): NormalizedSchema & DevServerBuilderOptions {
   const delegateBuilderOptions: NormalizedSchema & DevServerBuilderOptions = {
     ...options,
   };
