@@ -939,7 +939,6 @@ module.exports.parseTaskStatus = nativeBinding.parseTaskStatus
 module.exports.PluginHook = nativeBinding.PluginHook
 module.exports.prepareProjectGraphForHashing = nativeBinding.prepareProjectGraphForHashing
 module.exports.projectGraphForHashing = nativeBinding.projectGraphForHashing
-module.exports.readNativeFileMapCache = nativeBinding.readNativeFileMapCache
 module.exports.readNativeSourceMaps = nativeBinding.readNativeSourceMaps
 module.exports.readShebangHeaders = nativeBinding.readShebangHeaders
 module.exports.readWorkspaceFileMap = nativeBinding.readWorkspaceFileMap

@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::cache::{CacheInputs, FileMapCache, read_file_map_cache, write_file_map_cache};
+use super::cache::{CacheInputs, FileMapCache, write_file_map_cache};
 use super::output::{GraphOutput, NativeGraphOutput};
 use super::pipeline::{GraphState, PipelineOutcome, WorkspaceFileReferences};
 use super::{GraphError, GraphHook, GraphPlugin, PluginFailure, file_map_from_workspace};
@@ -132,12 +132,6 @@ pub fn read_workspace_file_map(
     >,
 ) -> Js<FileMap> {
     Js(file_map_from_workspace(project_files, global_files))
-}
-
-/// `null` when the file is missing or unreadable.
-#[napi(ts_return_type = "ExternalObject<NativeFileMapCache> | null")]
-pub fn read_native_file_map_cache(path: String) -> Option<External<NativeFileMapCache>> {
-    read_file_map_cache(Path::new(&path)).map(|cache| External::new(Arc::new(cache)))
 }
 
 #[napi]

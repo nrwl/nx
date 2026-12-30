@@ -2186,9 +2186,6 @@ export interface ReadinessProbeConfig {
   interval?: number
 }
 
-/** `null` when the file is missing or unreadable. */
-export declare function readNativeFileMapCache(path: string): ExternalObject<NativeFileMapCache> | null
-
 export declare function readNativeSourceMaps(output: ExternalObject<NativeGraphOutput>): import('../project-graph/utils/project-configuration/source-maps').ConfigurationSourceMaps
 
 /**

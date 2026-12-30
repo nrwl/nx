@@ -417,13 +417,6 @@ export function getWorkspaceContext(workspaceRoot: string): WorkspaceContext {
   return ensureContextAvailable(workspaceRoot);
 }
 
-/** The workspace context once its files are ready, for a native graph build. */
-export function getReadyWorkspaceContext(
-  workspaceRoot: string
-): Promise<WorkspaceContext> {
-  return ensureFilesReady(workspaceRoot);
-}
-
 /**
  * Waits for the walk behind the context without holding the event loop. The
  * native readers block the calling thread until the files exist, so the async

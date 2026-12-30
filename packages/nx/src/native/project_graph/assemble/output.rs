@@ -4,9 +4,9 @@
 
 use napi::bindgen_prelude::*;
 use std::fs;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
@@ -191,7 +191,7 @@ fn write_atomically(path: &Path, parts: &[&[u8]]) -> std::io::Result<()> {
     }
     let tmp = tmp_path(path);
     let written = (|| {
-        let mut writer = BufWriter::new(fs::File::create(&tmp)?);
+        let mut writer = BufWriter::new(fs::File::create_new(&tmp)?);
         for part in parts {
             writer.write_all(part)?;
         }
@@ -206,12 +206,9 @@ fn write_atomically(path: &Path, parts: &[&[u8]]) -> std::io::Result<()> {
 }
 
 fn tmp_path(path: &Path) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Random, since containers sharing a workspace can share a pid.
+    let unique = RandomState::new().hash_one(std::process::id());
     let mut name = path.as_os_str().to_owned();
-    name.push(format!(
-        "~{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    name.push(format!("~{unique:016x}"));
     PathBuf::from(name)
 }
