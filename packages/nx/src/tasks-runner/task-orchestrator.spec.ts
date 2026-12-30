@@ -3877,6 +3877,182 @@ describe('TaskOrchestrator', () => {
     });
   });
 
+  describe('batches', () => {
+    function createTask(id: string): Task {
+      const [project, target] = id.split(':');
+      return {
+        id,
+        target: { project, target },
+        overrides: {},
+        outputs: [],
+        projectRoot: project,
+        cache: false,
+        parallelism: true,
+        continuous: false,
+        hash: `${id}-hash`,
+      } as Task;
+    }
+
+    // Each dispatched batch and task runs until the test settles it
+    function createCoordinator(batchTaskIds: string[][], taskIds: string[]) {
+      const orchestrator: any = Object.create(TaskOrchestrator.prototype);
+      const ids = [...batchTaskIds.flat(), ...taskIds];
+      const tasks = Object.fromEntries(ids.map((id) => [id, createTask(id)]));
+      const batches = batchTaskIds.map((members, i) => ({
+        id: `batch ${i + 1}`,
+        executorName: 'batch',
+        taskGraph: {
+          tasks: Object.fromEntries(members.map((id) => [id, tasks[id]])),
+          dependencies: Object.fromEntries(members.map((id) => [id, []])),
+          continuousDependencies: Object.fromEntries(
+            members.map((id) => [id, []])
+          ),
+          roots: members,
+        },
+      }));
+      const queue = [...taskIds];
+      orchestrator.taskGraph = {
+        tasks,
+        dependencies: Object.fromEntries(ids.map((id) => [id, []])),
+        continuousDependencies: Object.fromEntries(ids.map((id) => [id, []])),
+        roots: ids,
+      };
+      orchestrator.fullTaskGraph = orchestrator.taskGraph;
+      orchestrator.tasksSchedule = {
+        getAllScheduledTasks: () => ({
+          scheduledTasks: [...queue],
+          scheduledBatches: [...batches],
+        }),
+        nextBatch: () => batches.shift() ?? null,
+        nextTask: () =>
+          queue.length > 0 ? orchestrator.taskGraph.tasks[queue.shift()] : null,
+        hasTasks: () => batches.length + queue.length > 0,
+        scheduleNextTasks: async () => {},
+      };
+      orchestrator.completedTasks = new Map();
+      orchestrator.processedTasks = new Map();
+      orchestrator.pendingDiscreteWorkers = new Set();
+      orchestrator.waitingForTasks = [];
+      orchestrator.groups = [];
+      orchestrator.bailed = false;
+      orchestrator.stopRequested = false;
+      orchestrator.readinessSettled = false;
+      orchestrator.options = {
+        parallel: 2,
+        lifeCycle: { scheduleTask: vi.fn(), setTaskStatus: vi.fn() },
+      };
+      orchestrator.processTask = vi.fn(async () => process.env);
+      const running: Record<
+        string,
+        { resolve: () => void; reject: (e: unknown) => void }
+      > = {};
+      const run = (id: string) =>
+        new Promise<void>((resolve, reject) => {
+          running[id] = { resolve, reject };
+        });
+      orchestrator.applyFromCacheOrRunBatch = vi.fn(
+        (_: boolean, batch: { id: string }) => run(batch.id)
+      );
+      orchestrator.runTaskDirectly = vi.fn((_: boolean, task: Task) =>
+        run(task.id)
+      );
+      return { orchestrator, running };
+    }
+
+    it('runs batches beside each other and other tasks, one slot each', async () => {
+      const { orchestrator, running } = createCoordinator(
+        [['a:build'], ['b:lint'], ['c:e2e']],
+        ['d:test']
+      );
+      const loop = orchestrator.executeCoordinatorLoop(false, 2);
+      await vi.waitFor(() =>
+        expect(Object.keys(running)).toEqual(['batch 1', 'batch 2'])
+      );
+
+      running['batch 1'].resolve();
+      await vi.waitFor(() =>
+        expect(Object.keys(running)).toEqual(['batch 1', 'batch 2', 'batch 3'])
+      );
+      running['batch 2'].resolve();
+      await vi.waitFor(() => expect(running).toHaveProperty('d:test'));
+      expect(orchestrator.groups).toEqual([true, true]);
+
+      running['batch 3'].resolve();
+      running['d:test'].resolve();
+      await loop;
+      expect(orchestrator.groups).toEqual([false, false]);
+      expect(
+        orchestrator.applyFromCacheOrRunBatch.mock.calls.map(
+          ([doNotSkipCache, batch, groupId]: [
+            boolean,
+            { id: string },
+            number,
+          ]) => [doNotSkipCache, batch.id, groupId]
+        )
+      ).toEqual([
+        [false, 'batch 1', 0],
+        [false, 'batch 2', 1],
+        [false, 'batch 3', 0],
+      ]);
+    });
+
+    it('rejects with the error of a batch whose worker rejects', async () => {
+      const { orchestrator, running } = createCoordinator(
+        [['a:build'], ['b:build']],
+        []
+      );
+      const loop = orchestrator.executeCoordinatorLoop(false, 2);
+      await vi.waitFor(() => expect(running).toHaveProperty('batch 2'));
+
+      const error = new Error('remote cache is down');
+      running['batch 2'].reject(error);
+      await expect(loop).rejects.toBe(error);
+      expect(orchestrator.groups).toEqual([true, false]);
+    });
+
+    it('rejects when a batch worker rejects while the coordinator is mid-pass', async () => {
+      const { orchestrator, running } = createCoordinator(
+        [['a:build']],
+        ['b:test']
+      );
+      // The task that waits on the batch stays in the schedule
+      orchestrator.tasksSchedule.nextTask = () => null;
+      const loop = orchestrator.executeCoordinatorLoop(false, 2);
+      await vi.waitFor(() => expect(running).toHaveProperty('batch 1'));
+
+      // A readiness verdict makes the coordinator await a scheduling pass
+      let endPass = () => {};
+      const passStarted = new Promise<void>((started) => {
+        orchestrator.tasksSchedule.scheduleNextTasks = () => {
+          started();
+          return new Promise<void>((r) => (endPass = r));
+        };
+      });
+      orchestrator.readinessSettled = true;
+      orchestrator.releaseThreads();
+      await passStarted;
+
+      const error = new Error('remote cache is down');
+      running['batch 1'].reject(error);
+      await new Promise((r) => setTimeout(r));
+      endPass();
+      await expect(loop).rejects.toBe(error);
+    });
+
+    it('rejects when a batch worker rejects while a failed task bails the run', async () => {
+      const { orchestrator, running } = createCoordinator([['a:build']], []);
+      const loop = orchestrator.executeCoordinatorLoop(false, 2);
+      await vi.waitFor(() => expect(running).toHaveProperty('batch 1'));
+
+      orchestrator.bailed = true;
+      orchestrator.releaseThreads();
+      await new Promise((r) => setTimeout(r));
+      const error = new Error('remote cache is down');
+      running['batch 1'].reject(error);
+      await expect(loop).rejects.toBe(error);
+    });
+  });
+
   describe('discrete task whose run fails', () => {
     async function useRealExecutorSchema() {
       const actualUtils =

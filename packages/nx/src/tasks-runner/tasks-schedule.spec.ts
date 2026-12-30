@@ -930,6 +930,96 @@ describe('TasksSchedule', () => {
         });
       });
     });
+
+    describe('next to a batch', () => {
+      it('should not schedule the task until the whole batch is complete', async () => {
+        vi.spyOn(nxJsonUtils, 'readNxJson').mockReturnValue({});
+        vi.spyOn(executorUtils, 'getExecutorInformation').mockReturnValue({
+          schema: { version: 2, properties: {} },
+          implementationFactory: vi.fn(),
+          batchImplementationFactory: vi.fn(),
+          preferBatch: true,
+          isNgCompat: true,
+          isNxExecutor: true,
+        });
+        taskHistory.getEstimatedTaskTimings.mockReturnValue({});
+        const taskGraph: TaskGraph = {
+          tasks: {
+            'lib1:build': createMockTask('lib1:build'),
+            'lib2:build': createMockTask('lib2:build'),
+            'app:deploy': createMockTask('app:deploy', false),
+          },
+          dependencies: {
+            'lib1:build': [],
+            'lib2:build': [],
+            'app:deploy': [],
+          },
+          continuousDependencies: {
+            'lib1:build': [],
+            'lib2:build': [],
+            'app:deploy': [],
+          },
+          roots: ['lib1:build', 'lib2:build', 'app:deploy'],
+        };
+        const projectGraph: ProjectGraph = {
+          nodes: {
+            lib1: {
+              name: 'lib1',
+              type: 'lib',
+              data: {
+                root: 'lib1',
+                targets: { build: { executor: 'awesome-executors:build' } },
+              },
+            },
+            lib2: {
+              name: 'lib2',
+              type: 'lib',
+              data: {
+                root: 'lib2',
+                targets: { build: { executor: 'awesome-executors:build' } },
+              },
+            },
+            app: {
+              name: 'app',
+              type: 'app',
+              data: {
+                root: 'app',
+                targets: { deploy: { executor: 'awesome-executors:deploy' } },
+              },
+            },
+          } as any,
+          dependencies: { lib1: [], lib2: [], app: [] },
+          externalNodes: {},
+          version: '5',
+        };
+        const taskSchedule = new TasksSchedule(
+          projectGraph,
+          readProjectsConfigurationFromProjectGraph(projectGraph).projects,
+          taskGraph,
+          { lifeCycle }
+        );
+        await taskSchedule.init();
+        await taskSchedule.scheduleNextTasks();
+
+        expect(taskSchedule.nextBatch()).toMatchObject({
+          taskGraph: {
+            tasks: {
+              'lib1:build': expect.anything(),
+              'lib2:build': expect.anything(),
+            },
+          },
+        });
+        expect(taskSchedule.nextTask()).toBeNull();
+
+        taskSchedule.complete(['lib1:build']);
+        await taskSchedule.scheduleNextTasks();
+        expect(taskSchedule.nextTask()).toBeNull();
+
+        taskSchedule.complete(['lib2:build']);
+        await taskSchedule.scheduleNextTasks();
+        expect(taskSchedule.nextTask()?.id).toBe('app:deploy');
+      });
+    });
   });
 
   describe('preferBatch', () => {
