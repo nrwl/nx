@@ -1,3 +1,4 @@
+import type { FileMap, ProjectGraph } from '../config/project-graph';
 import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { TempFs } from '../internal-testing-utils/temp-fs';
 import type { NxWorkspaceFilesExternals } from '../native';
@@ -8,6 +9,7 @@ import {
   hydrateFileMap,
 } from './build-project-graph';
 import type { FileMapCache } from './nx-deps-cache';
+import type { NxPlugin } from './plugins';
 import { LoadedNxPlugin } from './plugins/loaded-nx-plugin';
 
 describe('hydrateFileMap', () => {
@@ -157,5 +159,145 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
     } finally {
       tempFs.cleanup();
     }
+  });
+
+  describe('when nothing changed since the last build', () => {
+    const projects = (): Record<string, ProjectConfiguration> => ({
+      a: { name: 'a', root: 'a' },
+      b: { name: 'b', root: 'b' },
+      c: { name: 'c', root: 'c' },
+    });
+    const files = () => ({
+      nonProjectFiles: [{ file: 'README.md', hash: 'r' }],
+      projectFileMap: {
+        a: [
+          { file: 'a/x.ts', hash: 'x' },
+          { file: 'a/y.ts', hash: 'y' },
+        ],
+        b: [{ file: 'b/z.ts', hash: 'z' }],
+        c: [],
+      },
+    });
+    const createDependencies = vi.fn(() => [
+      {
+        source: 'a',
+        target: 'b',
+        type: 'static' as const,
+        sourceFile: 'a/x.ts',
+      },
+      { source: 'b', target: 'c', type: 'implicit' as const },
+    ]);
+    const createPlugin = (hooks: Partial<NxPlugin> = {}) => {
+      const plugin = new LoadedNxPlugin(
+        {
+          name: 'plugin',
+          createNodes: ['**/x.ts', () => []],
+          createDependencies,
+          ...hooks,
+        },
+        'plugin'
+      );
+      plugin.notifyPhaseAborted = vi.fn();
+      return plugin;
+    };
+    const build = async (
+      cache: FileMapCache | null,
+      {
+        plugins = [createPlugin()],
+        fileMap = files(),
+        projectRootMap = projects(),
+      }: {
+        plugins?: LoadedNxPlugin[];
+        fileMap?: FileMap;
+        projectRootMap?: Record<string, ProjectConfiguration>;
+      } = {}
+    ) => {
+      createDependencies.mockClear();
+      const { projectGraph, projectFileMapCache } =
+        await buildProjectGraphUsingProjectFileMap(
+          projectRootMap,
+          {},
+          fileMap,
+          {} as NxWorkspaceFilesExternals,
+          cache,
+          plugins,
+          {}
+        );
+      return {
+        dependencies: projectGraph.dependencies,
+        // As the next process reads it.
+        cache: JSON.parse(JSON.stringify(projectFileMapCache)) as FileMapCache,
+      };
+    };
+
+    it('skips createDependencies and keeps every dependency', async () => {
+      const first = await build(null);
+      expect(createDependencies).toHaveBeenCalledTimes(1);
+      expect(first.dependencies).toEqual({
+        a: [{ source: 'a', target: 'b', type: 'static' }],
+        b: [{ source: 'b', target: 'c', type: 'implicit' }],
+        c: [],
+      });
+
+      const plugin = createPlugin();
+      const second = await build(first.cache, { plugins: [plugin] });
+      expect(createDependencies).not.toHaveBeenCalled();
+      expect(second.dependencies).toEqual(first.dependencies);
+      expect(plugin.notifyPhaseAborted).toHaveBeenCalledExactlyOnceWith(
+        'graph',
+        'createNodes'
+      );
+
+      const third = await build(second.cache);
+      expect(createDependencies).not.toHaveBeenCalled();
+      expect(third.dependencies).toEqual(first.dependencies);
+    });
+
+    it.each<[string, (fileMap: ReturnType<typeof files>) => void]>([
+      ['a changed file', (f) => (f.projectFileMap.a[0].hash = 'x2')],
+      ['a changed root file', (f) => (f.nonProjectFiles[0].hash = 'r2')],
+      ['a removed file', (f) => f.projectFileMap.a.pop()],
+      ['the last file of a project removed', (f) => f.projectFileMap.b.pop()],
+      ['a removed root file', (f) => f.nonProjectFiles.pop()],
+    ])('calls createDependencies after %s', async (_, change) => {
+      const { cache } = await build(null);
+      const fileMap = files();
+      change(fileMap);
+      await build(cache, { fileMap });
+      expect(createDependencies).toHaveBeenCalledTimes(1);
+    });
+
+    it('calls createDependencies when a project changed without its files', async () => {
+      const { cache } = await build(null);
+      const projectRootMap = projects();
+      projectRootMap.a.targets = { build: { command: 'other' } };
+      await build(cache, { projectRootMap });
+      expect(createDependencies).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, Partial<NxPlugin>]>([
+      ['has createMetadata', { createMetadata: () => ({}) }],
+      ['has no createNodes', { createNodes: undefined }],
+    ])('calls createDependencies of a plugin that %s', async (_, hooks) => {
+      const plugins = [createPlugin(hooks)];
+      const first = await build(null, { plugins });
+      const second = await build(first.cache, { plugins });
+      expect(createDependencies).toHaveBeenCalledTimes(1);
+      expect(plugins[0].notifyPhaseAborted).not.toHaveBeenCalled();
+      expect(second.dependencies).toEqual(first.dependencies);
+    });
+
+    it('gives createMetadata the dependencies of the skipped plugins', async () => {
+      const createMetadata = vi.fn((_graph: ProjectGraph) => ({}));
+      const plugins = [
+        createPlugin(),
+        new LoadedNxPlugin({ name: 'metadata', createMetadata }, 'metadata'),
+      ];
+      const first = await build(null, { plugins });
+      await build(first.cache, { plugins });
+      expect(createDependencies).not.toHaveBeenCalled();
+      const [[before], [after]] = createMetadata.mock.calls;
+      expect(after.dependencies).toEqual(before.dependencies);
+    });
   });
 });

@@ -26,6 +26,7 @@ import {
   ProjectGraphErrorTypes,
   StaleProjectGraphCacheError,
 } from './error-types';
+import type { RawProjectGraphDependency } from './project-graph-builder';
 import { ConfigurationSourceMaps } from './utils/project-configuration/source-maps';
 
 export interface FileMapCache {
@@ -39,6 +40,9 @@ export interface FileMapCache {
   lockFileHash?: string;
   typescriptResolvable?: boolean;
   catalogsHash?: string;
+  dependencyInputsHash?: string;
+  /** Plugin dependencies with no `sourceFile`, so no entry in `fileMap`. */
+  dependenciesWithoutFile?: RawProjectGraphDependency[];
 }
 
 export const nxProjectGraph = join(
@@ -191,7 +195,9 @@ export function createProjectFileMapCache(
   externalNodesHash: string,
   lockFileHash: string,
   typescriptResolvable: boolean,
-  catalogsHash: string
+  catalogsHash: string,
+  dependencyInputsHash: string,
+  dependenciesWithoutFile: RawProjectGraphDependency[]
 ) {
   const nxJsonPlugins = getNxJsonPluginsData(nxJson, packageJsonDeps);
   const newValue: FileMapCache = {
@@ -206,6 +212,8 @@ export function createProjectFileMapCache(
     lockFileHash,
     typescriptResolvable,
     catalogsHash,
+    dependencyInputsHash,
+    dependenciesWithoutFile,
   };
   return newValue;
 }
@@ -457,6 +465,30 @@ export function extractCachedFileData(
     filesToProcess,
     cachedFileData,
   };
+}
+
+/** Whether no file was added, changed or removed since `cache` was written. */
+export function hasSameFiles(
+  cache: FileMapCache,
+  filesToProcess: FileMap,
+  cachedFileData: CachedFileData
+): boolean {
+  if (
+    filesToProcess.nonProjectFiles.length > 0 ||
+    Object.values(filesToProcess.projectFileMap).some((f) => f.length > 0)
+  ) {
+    return false;
+  }
+  // Every current file is in the cache, so a removed one leaves it larger.
+  return (
+    cache.fileMap.nonProjectFiles.length ===
+      Object.keys(cachedFileData.nonProjectFiles).length &&
+    Object.entries(cache.fileMap.projectFileMap).every(
+      ([project, files]) =>
+        files.length ===
+        Object.keys(cachedFileData.projectFileMap[project] ?? {}).length
+    )
+  );
 }
 
 function processNonProjectFiles(
