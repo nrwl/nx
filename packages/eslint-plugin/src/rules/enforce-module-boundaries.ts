@@ -2,6 +2,7 @@ import {
   joinPathFragments,
   normalizePath,
   NX_VERSION,
+  ProjectGraph,
   ProjectGraphExternalNode,
   ProjectGraphProjectNode,
   workspaceRoot,
@@ -87,6 +88,50 @@ export type MessageIds =
   | 'emptyOnlyTagsConstraintViolation'
   | 'notTagsConstraintViolation';
 export const RULE_NAME = 'enforce-module-boundaries';
+
+interface ExpandedIgnoredCircularDependencies {
+  allowed: Map<string, Set<string>>;
+  /** Every circular path contains an ignored pair, so there is no need to search for one. */
+  ignoresAllPairs: boolean;
+}
+
+// `create` runs for every linted file, and expanding a pattern such as `['*', '*']` builds a set of
+// every project for every project, so expand each set of options once per project graph.
+const expandedIgnoredCircularDependenciesCache = new WeakMap<
+  ProjectGraph,
+  Map<string, ExpandedIgnoredCircularDependencies>
+>();
+
+function getExpandedIgnoredCircularDependencies(
+  ignoredCircularDependencies: Array<[string, string]>,
+  projectGraph: ProjectGraph
+): ExpandedIgnoredCircularDependencies {
+  let cacheForGraph =
+    expandedIgnoredCircularDependenciesCache.get(projectGraph);
+  if (!cacheForGraph) {
+    cacheForGraph = new Map();
+    expandedIgnoredCircularDependenciesCache.set(projectGraph, cacheForGraph);
+  }
+  const cacheKey = JSON.stringify(ignoredCircularDependencies);
+  let expanded = cacheForGraph.get(cacheKey);
+  if (!expanded) {
+    const allowed = expandIgnoredCircularDependencies(
+      ignoredCircularDependencies,
+      projectGraph
+    );
+    const projectCount = Object.keys(projectGraph.nodes).length;
+    expanded = {
+      allowed,
+      ignoresAllPairs:
+        allowed.size === projectCount &&
+        [...allowed.values()].every(
+          (projects) => projects.size === projectCount
+        ),
+    };
+    cacheForGraph.set(cacheKey, expanded);
+  }
+  return expanded;
+}
 
 export default ESLintUtils.RuleCreator(
   () =>
@@ -253,11 +298,13 @@ export default ESLintUtils.RuleCreator(
 
     const workspaceLayout = (global as any).workspaceLayout;
 
-    const expandedIgnoreCircularDependencies =
-      expandIgnoredCircularDependencies(
-        ignoredCircularDependencies,
-        projectGraph
-      );
+    const {
+      allowed: expandedIgnoreCircularDependencies,
+      ignoresAllPairs: ignoresAllCircularDependencies,
+    } = getExpandedIgnoredCircularDependencies(
+      ignoredCircularDependencies,
+      projectGraph
+    );
 
     let ignoreServerInputsSpec: boolean | undefined;
     // Atomized e2e specs (`<target>--<spec path>`) with
@@ -600,11 +647,9 @@ export default ESLintUtils.RuleCreator(
 
       // check constraints between libs and apps
       // check for circular dependency
-      const circularPath = checkCircularPath(
-        projectGraph,
-        sourceProject,
-        targetProject
-      );
+      const circularPath = ignoresAllCircularDependencies
+        ? []
+        : checkCircularPath(projectGraph, sourceProject, targetProject);
       if (
         circularPath.length !== 0 &&
         !circularPathHasPair(circularPath, expandedIgnoreCircularDependencies)
