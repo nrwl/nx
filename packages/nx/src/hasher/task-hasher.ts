@@ -221,10 +221,9 @@ export class DaemonBasedTaskHasher implements TaskHasher {
   }
 
   nativeDaemonHashing() {
-    const client = this.daemonClient.nativeBinding?.();
-    return client
+    // Makes the Rust client, which Rust then reaches itself
+    return this.daemonClient.nativeBinding?.()
       ? {
-          client,
           runnerOptions: this.runnerOptions,
           ultracacheConfigurationsVersion: this.ultracacheConfigurationsVersion,
         }
@@ -283,7 +282,7 @@ export function nativeHashingOf(hasher: TaskHasher) {
     : null;
 }
 
-/** The native daemon client and request behind `hasher`, when Rust can send it */
+/** The daemon request behind `hasher`, when Rust can send it */
 export function daemonHashingOf(hasher: TaskHasher) {
   const inner = forwarders.get(hasher) ?? hasher;
   return inner.constructor === DaemonBasedTaskHasher

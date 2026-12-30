@@ -6,6 +6,7 @@
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -89,11 +90,15 @@ pub struct NativeDaemonClient {
     client: DaemonClient,
 }
 
-impl NativeDaemonClient {
-    /// The Rust client, for the native task orchestrator's hashing
-    pub(crate) fn client(&self) -> DaemonClient {
-        self.client.clone()
-    }
+/// The client JS made last. A run makes one, on its first daemon call.
+static PROCESS_CLIENT: Mutex<Option<DaemonClient>> = Mutex::new(None);
+
+/// The process's client, for Rust that calls the daemon itself
+pub(crate) fn process_daemon_client() -> Result<DaemonClient> {
+    PROCESS_CLIENT
+        .lock()
+        .clone()
+        .ok_or_else(|| Error::from_reason("This process has not made its daemon client"))
 }
 
 /// One registration; `unsubscribe` ends it.
@@ -147,9 +152,9 @@ impl NativeDaemonClient {
                 }) as super::client::ConnectedHandler
             }),
         };
-        Ok(Self {
-            client: DaemonClient::new(client_options(options)?, hooks),
-        })
+        let client = DaemonClient::new(client_options(options)?, hooks);
+        *PROCESS_CLIENT.lock() = Some(client.clone());
+        Ok(Self { client })
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -945,6 +950,16 @@ mod tests {
     #[test]
     fn a_plugin_worker_gets_no_launcher() {
         assert!(client_options(options(true)).unwrap().launcher.is_none());
+    }
+
+    #[test]
+    fn rust_reaches_the_client_js_made_last() {
+        NativeDaemonClient::new(options(true), None, None).unwrap();
+        let last = NativeDaemonClient::new(options(true), None, None).unwrap();
+
+        let reached = process_daemon_client().unwrap();
+
+        assert!(Arc::ptr_eq(&reached.inner, &last.client.inner));
     }
 
     #[test]

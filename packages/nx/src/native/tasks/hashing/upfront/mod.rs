@@ -15,7 +15,7 @@ use std::sync::Arc;
 use napi::Env;
 use napi::bindgen_prelude::{ClassInstance, Either, External, PromiseRaw};
 
-use crate::native::daemon::napi::NativeDaemonClient;
+use crate::native::daemon::napi::process_daemon_client;
 use crate::native::tasks::details::TaskDetails;
 use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::TaskHasher;
@@ -69,7 +69,6 @@ pub fn hash_tasks_upfront<'env>(
     // The hasher's, which it plans from
     plan_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
     // Without `hasher`, the daemon hashes as `daemon_hashing` says
-    daemon: Option<&NativeDaemonClient>,
     daemon_hashing: Option<DaemonHashing>,
     task_details: Option<ClassInstance<'_, TaskDetails>>,
 ) -> napi::Result<Either<Upfront<UpfrontHashes>, PromiseRaw<'env, DaemonAnswer>>> {
@@ -87,8 +86,8 @@ pub fn hash_tasks_upfront<'env>(
     );
     let envs = CandidateEnvs::build(&candidates, planner.project_graph(), &builder)?;
     let collect_inputs = has_task_input_subscribers();
-    match (hasher, daemon, daemon_hashing) {
-        (Some(hasher), ..) => {
+    match (hasher, daemon_hashing) {
+        (Some(hasher), _) => {
             let hashing = InProcess {
                 hasher,
                 planner,
@@ -105,9 +104,9 @@ pub fn hash_tasks_upfront<'env>(
             let upfront = hashing.hash(&candidates, task_graph, &envs, &options.overrides)?;
             Ok(Either::A(upfront))
         }
-        (None, Some(daemon), Some(request)) => {
+        (None, Some(request)) => {
             let hashing = ThroughDaemon {
-                client: daemon.client(),
+                client: process_daemon_client()?,
                 request: HashingRequest {
                     runner_options: request.runner_options,
                     task_graph: request.task_graph,
@@ -120,8 +119,8 @@ pub fn hash_tasks_upfront<'env>(
             };
             Ok(Either::B(hashing.hash(env, &candidates, envs)?))
         }
-        _ => Err(napi::Error::from_reason(
-            "Hashing tasks up front takes an in-process hasher, or a daemon and its request",
+        (None, None) => Err(napi::Error::from_reason(
+            "Hashing tasks up front takes an in-process hasher or a daemon's request",
         )),
     }
 }

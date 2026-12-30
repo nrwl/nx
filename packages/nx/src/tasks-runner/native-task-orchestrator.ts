@@ -272,12 +272,10 @@ export class NativeTaskOrchestrator {
   ) {
     const nativeHashing = nativeHashingOf(hasher);
     const upfront = upfrontHashesOf(hashingDeferredTaskIds);
-    // Rust calls the daemon itself, through the client it is handed
-    const nativeDaemon =
-      (daemon?.enabled() && daemon.nativeBinding?.()) || null;
-    const hashingRequest = nativeHashing ? null : daemonHashingOf(hasher);
+    // Rust calls the daemon itself, through the client `nativeBinding` makes
+    const daemonEnabled = !!(daemon?.enabled() && daemon.nativeBinding?.());
     const daemonHashing =
-      hashingRequest?.client === nativeDaemon ? hashingRequest : null;
+      daemonEnabled && !nativeHashing ? daemonHashingOf(hasher) : null;
     const tasks = Object.values(taskGraph.tasks);
     const statics = tasks.map((task) =>
       this.readTaskStatic(task, !!nativeHashing || !!daemonHashing)
@@ -352,7 +350,7 @@ export class NativeTaskOrchestrator {
       nativeHashing?.hasher ?? null,
       nativeHashing?.planner ?? null,
       nativeHashing?.ultracacheConfigurations ?? null,
-      nativeDaemon,
+      daemonEnabled,
       daemonHashing && {
         runnerOptions: daemonHashing.runnerOptions ?? null,
         taskGraph: pruneTaskGraph(fullTaskGraph),

@@ -553,7 +553,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, upfront: ExternalObject<UpfrontHashing> | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemonEnabled: boolean, daemonHashing: DaemonHashing | undefined | null, upfront: ExternalObject<UpfrontHashing> | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
   /** Nx Cloud's latest message, for the TUI to show */
   setCloudMessage(message: string): void
   /** Starts and ends the TUI's command, for a run that failed before it started one */
@@ -1508,7 +1508,7 @@ export interface HashInputs {
  * Hashes the tasks that need no other task's outputs and records their
  * details. A task left out of `hashes` hashes at run time.
  */
-export declare function hashTasksUpfront(hasher: TaskHasher | undefined | null, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, planConfigurations?: UltracacheConfigurations | undefined | null, daemon?: NativeDaemonClient | undefined | null, daemonHashing?: DaemonHashing | undefined | null, taskDetails?: TaskDetails | undefined | null): UpfrontHashes | Promise<UpfrontHashes>
+export declare function hashTasksUpfront(hasher: TaskHasher | undefined | null, planner: HashPlanner, taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, planConfigurations?: UltracacheConfigurations | undefined | null, daemonHashing?: DaemonHashing | undefined | null, taskDetails?: TaskDetails | undefined | null): UpfrontHashes | Promise<UpfrontHashes>
 
 /** Lets the hasher skip collecting inputs nobody reads */
 export declare function hasTaskInputSubscribers(): boolean

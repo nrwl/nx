@@ -99,7 +99,7 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
 
 /**
  * The driver in Rust: JS hands over only what Rust cannot read itself. Rust
- * hashes here with `nativeHashing`, or else asks the daemon of `daemonHashing`.
+ * hashes here with `nativeHashing`, or else sends the daemon `daemonHashing`.
  */
 async function hashTasksUpfrontInRust(
   nativeHashing: ReturnType<typeof nativeHashingOf>,
@@ -165,7 +165,6 @@ async function hashTasksUpfrontInRust(
       },
       ultracacheConfigurations,
       nativeHashing?.ultracacheConfigurations,
-      daemonHashing?.client,
       daemonRequest,
       tasksDetails ?? undefined
     );
