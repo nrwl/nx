@@ -9,6 +9,8 @@ Content-Security-Policy = "frame-ancestors 'none'"
 [build.environment]
 NX_GRADLE_DISABLE = "true"
 NX_MAVEN_DISABLE = "true"
+# The Next.js runtime only bundles packages that are installed inside the repo
+PNPM_CONFIG_VIRTUAL_STORE_TYPE = "project"
 
 [[plugins]]
 package = "@netlify/plugin-nextjs"
