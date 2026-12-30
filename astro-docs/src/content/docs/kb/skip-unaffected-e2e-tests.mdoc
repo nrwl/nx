@@ -55,7 +55,7 @@ Notes:
 - Without a recorded Ultracache run (local machines, the first CI run, or `NX_CLOUD_ULTRACACHE_MODE=off`), a task with `@nx-ignore-server-inputs` hashes its declared inputs minus the server task's inputs.
 - Without Ultracache, every split task hashes the whole e2e project, so an edit to any test file reruns all of them.
 - Ultracache records reads as folder patterns per kind of file (JavaScript and TypeScript together, other files by extension). A new file under a folder the test read from changes the hash. Existing files the test didn't read don't.
-- `nx affected -t e2e-ci` still selects `e2e-ci` by its unscoped inputs. Each split task whose hash didn't change replays from the cache.
+- With task-based affected, `nx affected -t e2e-ci` selects each split task by its own inputs and skips the rest. With `affected.legacy` set, it runs every split task of an affected project, and the ones whose hash didn't change replay from the cache.
 - A test file with both directives is scoped by projects.
 
 Report which test files you scoped, the directive and imports you added to each, and any test file you left unscoped and why.

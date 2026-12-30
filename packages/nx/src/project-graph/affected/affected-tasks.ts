@@ -118,7 +118,11 @@ export interface ComputeAffectedTasksOptions {
   overrides?: Record<string, unknown>;
   extraTargetDependencies?: TargetDependencies;
   excludeTaskDependencies?: boolean;
-  /** `--exclude` project patterns. Their tasks leave the selection but still carry a change and run as dependencies. */
+  /**
+   * `--exclude` project patterns. Their tasks do not count as requested, but
+   * still carry a change, run as dependencies, and can be selected in place of
+   * a requested `nx:noop`.
+   */
   exclude?: string[];
   packageJson?: any;
   /** This command's Ultracache configurations. Selection plans with them, as the run hashes with them. */
@@ -374,6 +378,7 @@ async function matchAffectedTasks(
       ? findMatchingProjects(request.exclude, projectGraph.nodes)
       : [],
     targets,
+    expandNoops: !request.excludeTaskDependencies,
     revisions: fileRevisions(request.fileChangeArgs),
     selectivelyHashTsConfig: request.selectivelyHashTsConfig ?? false,
     explain: request.explain ?? false,
@@ -389,15 +394,15 @@ async function matchAffectedTasks(
   );
   // The run builds from the owning projects, so only their requested tasks
   // take the CLI overrides there; every other task is a dependency.
-  const owning = new Set(
-    selection.affected.map((id) => taskGraph.tasks[id].target.project)
-  );
+  const requestedTasks = selection.requested.map((id) => taskGraph.tasks[id]);
+  const owning = new Set(requestedTasks.map((task) => task.target.project));
   const initial = new Set(
     taskIds.filter((id) => {
       const { project, target } = taskGraph.tasks[id].target;
       return owning.has(project) && targets.includes(target);
     })
   );
+  const affected = new Set(selection.affected);
   // Without dependencies the run builds its initial tasks and nothing else.
   const keep = request.excludeTaskDependencies
     ? selection.required.filter((id) => initial.has(id))
@@ -423,8 +428,12 @@ async function matchAffectedTasks(
     }
   }
   const kept = new Set(keep);
+  const replacedNoops = new Set(selection.replacedNoops);
   const skippedTasks = [...runnable]
-    .filter((id) => !kept.has(id) && taskGraph.tasks[id].cache)
+    .filter(
+      (id) =>
+        !kept.has(id) && !replacedNoops.has(id) && taskGraph.tasks[id].cache
+    )
     .map((id) => {
       const { project, target } = taskGraph.tasks[id].target;
       return { id, project, target };
@@ -438,7 +447,7 @@ async function matchAffectedTasks(
     : [];
 
   return {
-    affectedTaskIds: new Set(selection.affected),
+    affectedTaskIds: affected,
     taskGraph,
     explanation: selection.explanation && {
       ...explainTasks(
@@ -450,7 +459,7 @@ async function matchAffectedTasks(
         customHashed,
         keep
       ),
-      requested: requestedTasks(taskIds, taskGraph, targets, options),
+      requested: { targets, total: selection.candidateCount },
     },
     taskSelection: {
       // Edges that disagree on a dependency's overrides leave it to a build
@@ -475,7 +484,11 @@ async function matchAffectedTasks(
           ),
           keep
         ),
-      initiatingTaskIds: keep.filter((id) => initial.has(id)),
+      initiatingTaskIds: keep.filter(
+        (id) => initial.has(id) || affected.has(id)
+      ),
+      requestedTasks,
+      replacedNoops: selection.replacedNoops.map((id) => taskGraph.tasks[id]),
       taskIds: keep,
       skippedTasks,
       ultracacheSkippedTaskIds,
@@ -725,24 +738,4 @@ function explainTasks(
     (result.moved[file] ??= []).push(pkg);
   }
   return result;
-}
-
-/**
- * How many tasks of the requested targets selection chose among. Tasks of
- * excluded projects are left out, since they were never candidates.
- */
-function requestedTasks(
-  taskIds: string[],
-  taskGraph: TaskGraph,
-  targets: string[],
-  options: { excludedProjects: string[] }
-): AffectedExplanation['requested'] {
-  const excluded = new Set(options.excludedProjects);
-  return {
-    targets,
-    total: taskIds.filter((id) => {
-      const { project, target } = taskGraph.tasks[id].target;
-      return targets.includes(target) && !excluded.has(project);
-    }).length,
-  };
 }

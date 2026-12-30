@@ -283,7 +283,10 @@ describe('task graph utils', () => {
           },
         },
       };
-      validateNoAtomizedTasks(taskGraph as any, projectGraph as any);
+      validateNoAtomizedTasks(
+        Object.values(taskGraph.tasks) as any,
+        projectGraph as any
+      );
       expect(mockProcessExit).not.toHaveBeenCalled();
     });
 
@@ -314,7 +317,10 @@ describe('task graph utils', () => {
           },
         },
       };
-      validateNoAtomizedTasks(taskGraph as any, projectGraph as any);
+      validateNoAtomizedTasks(
+        Object.values(taskGraph.tasks) as any,
+        projectGraph as any
+      );
       expect(mockProcessExit).toHaveBeenCalledWith(1);
     });
     it('should exit if multiple atomized tasks are present', () => {
@@ -362,7 +368,10 @@ describe('task graph utils', () => {
           },
         },
       };
-      validateNoAtomizedTasks(taskGraph as any, projectGraph as any);
+      validateNoAtomizedTasks(
+        Object.values(taskGraph.tasks) as any,
+        projectGraph as any
+      );
       expect(mockProcessExit).toHaveBeenCalledWith(1);
     });
   });

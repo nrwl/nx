@@ -33,13 +33,9 @@ export function formatTargetsAndProjects(
   let projectsText = '';
   let dependentTasksText = '';
 
-  const tasksTargets = new Set();
-  const tasksProjects = new Set();
   const dependentTasks = new Set();
 
   for (const task of tasks) {
-    tasksTargets.add(task.target.target);
-    tasksProjects.add(task.target.project);
     if (
       !projectNames.includes(task.target.project) ||
       !targets.includes(task.target.target)
@@ -47,9 +43,6 @@ export function formatTargetsAndProjects(
       dependentTasks.add(task);
     }
   }
-
-  targets = targets.filter((t) => tasksTargets.has(t)); // filter out targets that don't exist
-  projectNames = projectNames.filter((p) => tasksProjects.has(p)); // filter out projects that don't exist
 
   if (targets.length === 1) {
     targetsText = `target ${output.bold(targets[0])}`;
