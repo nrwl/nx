@@ -7,7 +7,7 @@ import {
   combineOptionsForExecutor,
   getExecutorInformation,
   parseExecutor,
-} from 'nx/src/devkit-internals';
+} from '../nx/devkit-internals/executors';
 
 /**
  * Reads and combines options for a given target.
