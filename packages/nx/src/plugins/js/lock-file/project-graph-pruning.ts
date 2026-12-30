@@ -25,14 +25,26 @@ export function getExternalNodes(
   return graph.externalNodes;
 }
 
-/**
- * The version a lockfile locks `packageName@range` to, when the package
- * manager locks a range to one version for the whole workspace.
- */
+/** The version the root lockfile locks `packageName@range` to. */
 export type LockedVersionResolver = (
   packageName: string,
   range: string
 ) => string | undefined;
+
+export function findLockedNode(
+  graph: ProjectGraph,
+  packageName: string,
+  range: string,
+  resolveLockedVersion: LockedVersionResolver | undefined
+): ProjectGraphExternalNode | undefined {
+  const lockedVersion = resolveLockedVersion?.(packageName, range);
+  return lockedVersion
+    ? Object.values(getExternalNodes(graph)).find(
+        (n) =>
+          n.data.packageName === packageName && n.data.version === lockedVersion
+      )
+    : undefined;
+}
 
 /**
  * Prune project graph's external nodes and their dependencies
@@ -143,18 +155,13 @@ function normalizeDependencies(
         return;
       }
       // otherwise we need to find the correct version
-      const lockedVersion = resolveLockedVersion?.(
-        packageName,
-        resolvedVersionRange
-      );
       const node =
-        (lockedVersion &&
-          Object.values(externalNodes).find(
-            (n) =>
-              n.data.packageName === packageName &&
-              n.data.version === lockedVersion
-          )) ||
-        findNodeMatchingVersion(graph, packageName, resolvedVersionRange);
+        findLockedNode(
+          graph,
+          packageName,
+          resolvedVersionRange,
+          resolveLockedVersion
+        ) || findNodeMatchingVersion(graph, packageName, resolvedVersionRange);
       // A file:/link: local-path dependency (e.g. a vendored tarball) records a
       // path where a version would go, so the version-based lookups above never
       // match it; findLocalPathNode matches it on that path instead (pnpm-only,
