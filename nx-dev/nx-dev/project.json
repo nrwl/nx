@@ -28,6 +28,7 @@
         { "externalDependencies": ["next"] },
         { "dependentTasksOutputFiles": "**/*", "transitive": true },
         { "env": "NEXT_PUBLIC_ASTRO_URL" },
+        { "env": "PNPM_CONFIG_VIRTUAL_STORE_TYPE" },
         { "env": "NX_DEV_URL" },
         { "env": "NEXT_PUBLIC_NO_INDEX" }
       ],
@@ -59,6 +60,11 @@
     },
     "build": {
       "dependsOn": ["sitemap", "copy-redirects"],
+      "inputs": [
+        "production",
+        "^production",
+        { "env": "PNPM_CONFIG_VIRTUAL_STORE_TYPE" }
+      ],
       "outputs": ["{projectRoot}/.next", "{projectRoot}/public/sitemap*.xml"]
     },
     "deploy-build": {
