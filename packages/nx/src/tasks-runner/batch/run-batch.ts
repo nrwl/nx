@@ -71,27 +71,28 @@ async function runTasks(
     projectGraph,
     taskGraph: fullTaskGraph,
   };
-  for (const task of tasks) {
-    const projectConfiguration =
-      projectsConfigurations.projects[task.target.project];
-    const targetConfiguration =
-      projectConfiguration.targets?.[task.target.target];
-    if (!targetConfiguration) {
-      throw new Error(
-        `Cannot find target "${task.target.target}" for task "${task.id}".`
-      );
-    }
-    input[task.id] = combineOptionsForExecutor(
-      task.overrides as Options,
-      task.target.configuration ?? '',
-      targetConfiguration,
-      batchExecutor.schema,
-      null,
-      process.cwd()
-    );
-  }
 
   try {
+    for (const task of tasks) {
+      const projectConfiguration =
+        projectsConfigurations.projects[task.target.project];
+      const targetConfiguration =
+        projectConfiguration.targets?.[task.target.target];
+      if (!targetConfiguration) {
+        throw new Error(
+          `Cannot find target "${task.target.target}" for task "${task.id}".`
+        );
+      }
+      input[task.id] = combineOptionsForExecutor(
+        task.overrides as Options,
+        task.target.configuration ?? '',
+        targetConfiguration,
+        batchExecutor.schema,
+        null,
+        process.cwd()
+      );
+    }
+
     if (!batchExecutor.batchImplementationFactory) {
       throw new Error(`"${executorName}" does not support batch execution`);
     }
