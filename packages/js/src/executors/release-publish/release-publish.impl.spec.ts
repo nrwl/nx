@@ -923,6 +923,21 @@ describe('release-publish executor', () => {
       );
     });
 
+    it('should keep leading zeros in otp', async () => {
+      mockExec
+        .mockImplementationOnce(() => {
+          throw npmViewNotFoundError();
+        }) // npm view: version not published yet
+        .mockReturnValueOnce('{}'); // npm publish
+      vi.spyOn(extractModule, 'extractNpmPublishJsonData').mockReturnValue(
+        noPublishJsonData
+      );
+
+      await runExecutor({ ...options, otp: '012345' }, context);
+
+      expect(argvFor('npm', 'publish')).toContain('--otp=012345');
+    });
+
     it('should pass otp and access through as single argv elements', async () => {
       mockExec
         .mockImplementationOnce(() => {
@@ -936,7 +951,7 @@ describe('release-publish executor', () => {
       await runExecutor(
         {
           ...options,
-          otp: '123456; touch NX_PWNED' as any,
+          otp: '123456; touch NX_PWNED',
           access: 'public evil' as any,
         },
         context

@@ -94,7 +94,7 @@ export type PublishOptions = NxReleaseArgs &
     registry?: string;
     tag?: string;
     access?: string;
-    otp?: number;
+    otp?: string;
     /**
      * Unlike the CLI path, which normalizes the raw yargs string via
      * readParallelFromArgsAndEnv() before it reaches this type, programmatic
@@ -130,7 +130,7 @@ export type ReleaseOptions = NxReleaseArgs &
     preid?: VersionOptions['preid'];
     skipPublish?: boolean;
     tag?: string;
-    otp?: number;
+    otp?: string;
     gitPush?: boolean;
   };
 
@@ -263,7 +263,7 @@ const releaseCommand: CommandModule<NxReleaseArgs, ReleaseOptions> = {
               'The distribution tag to apply to the published package.',
           })
           .option('otp', {
-            type: 'number',
+            type: 'string',
             description:
               'A one-time password for publishing to a registry that requires 2FA.',
           })
@@ -423,7 +423,7 @@ const publishCommand: CommandModule<NxReleaseArgs, PublishCLIOptions> = {
             'Overrides the access level of the published package. Unscoped packages cannot be set to restricted. See the npm publish documentation for more information.',
         })
         .option('otp', {
-          type: 'number',
+          type: 'string',
           description:
             'A one-time password for publishing to a registry that requires 2FA.',
         })

@@ -17,6 +17,10 @@
       "type": "string",
       "description": "The distribution tag to apply to the published package."
     },
+    "otp": {
+      "type": "string",
+      "description": "A one-time password for publishing to a registry that requires 2FA. Passed as a string so leading zeros are preserved."
+    },
     "access": {
       "type": "string",
       "enum": ["public", "restricted"],
