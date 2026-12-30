@@ -36,10 +36,11 @@ vi.mock('../is-nx-version-mismatch', () => ({
   isNxVersionMismatch: () => workspace.versionMismatch,
 }));
 const forgetDaemonEnablement = vi.hoisted(() => vi.fn());
-vi.mock('../../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../native')>()),
-  forgetDaemonEnablement,
-}));
+vi.mock('../../native', async (importOriginal) => {
+  const native = await importOriginal<typeof import('../../native')>();
+  forgetDaemonEnablement.mockImplementation(native.forgetDaemonEnablement);
+  return { ...native, forgetDaemonEnablement };
+});
 
 import { output } from '../../utils/output';
 import { disableDaemonForThisProcess } from '../../native';
@@ -130,11 +131,18 @@ describe('the daemon enabled check in Rust', () => {
   function decide(decidesInRust: boolean, useDaemonProcess: unknown) {
     resetDisabledMarkerWarningForTesting();
     warn.mockClear();
-    const enablement = new DaemonEnablement(decidesInRust);
-    (enablement as unknown as { nxJson: object }).nxJson = { useDaemonProcess };
+    const enablement = withNxJson(decidesInRust, useDaemonProcess);
+    // Rust keeps its decision past this instance
+    enablement.reset();
     const enabled = enablement.enabled();
     enablement.warnIfDisabledByMarker();
     return { enabled, warnings: warn.mock.calls.map(([warning]) => warning) };
+  }
+
+  function withNxJson(decidesInRust: boolean, useDaemonProcess: unknown) {
+    const enablement = new DaemonEnablement(decidesInRust);
+    (enablement as unknown as { nxJson: object }).nxJson = { useDaemonProcess };
+    return enablement;
   }
 
   function decideInRust(scenario: Scenario) {
@@ -212,6 +220,22 @@ describe('the daemon enabled check in Rust', () => {
       expect(warnings[0].bodyLines[0]).toBe('Reason: daemon blew up');
     }
   );
+
+  it('should keep no copy of what Rust decided', () => {
+    const first = withNxJson(true, undefined);
+    const second = withNxJson(true, undefined);
+    first.reset();
+    stage({ ...usable, nxDaemon: 'true' });
+    expect(first.enabled()).toBe(true);
+
+    // Deciding again would now say no
+    stage({ ...usable, nxDaemon: 'false' });
+    expect(first.enabled()).toBe(true);
+    expect(second.enabled()).toBe(true);
+
+    second.reset();
+    expect(first.enabled()).toBe(false);
+  });
 
   it('should have Rust forget its decision when the native client resets', () => {
     forgetDaemonEnablement.mockClear();

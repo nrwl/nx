@@ -14,8 +14,8 @@ use crate::native::utils::socket_path::workspace_data_directory;
 /// Why the daemon is off for this process, once something turned it off
 static DISABLED_FOR_THIS_PROCESS: Mutex<Option<String>> = Mutex::new(None);
 
-/// What `daemon_enablement` last told JS, which keeps its own copy until `reset()`
-static DECIDED: Mutex<Option<bool>> = Mutex::new(None);
+/// What `daemon_enablement` decided last. The native client keeps no copy and reads this one.
+static DECIDED: Mutex<Option<DaemonEnablementResult>> = Mutex::new(None);
 
 /// Turns the daemon off for this process only, leaving no marker behind.
 /// For a cause in the environment, not the workspace: a sandbox refusing the
@@ -40,6 +40,7 @@ pub struct DaemonEnablementFacts {
     pub use_daemon_process: Option<Value>,
 }
 
+#[derive(Clone)]
 #[napi(object)]
 pub struct DaemonEnablementResult {
     pub enabled: bool,
@@ -76,23 +77,30 @@ pub fn daemon_enablement(
 }
 
 fn remember(decision: DaemonEnablementResult) -> DaemonEnablementResult {
-    *DECIDED.lock() = Some(decision.enabled);
+    *DECIDED.lock() = Some(decision.clone());
     decision
 }
 
-/// Forgets the decision when JS drops its copy, so Rust acts on no stale one
+/// Forgets the decision, so the next ask decides again
 #[napi]
 pub fn forget_daemon_enablement() {
     *DECIDED.lock() = None;
 }
 
-/// What JS was last told, or nothing before it first asks and after `reset()`
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(crate) fn daemon_decided() -> Option<bool> {
-    *DECIDED.lock()
+/// Whether the daemon is on, or nothing before the first decision and after it is forgotten
+#[napi]
+pub fn daemon_decided() -> Option<bool> {
+    DECIDED.lock().as_ref().map(|decision| decision.enabled)
 }
 
-/// Whether the daemon is on, as JS was last told
+/// The on-disk marker's reason, when the marker is what turned the daemon off in that decision
+#[napi]
+pub fn daemon_disabled_marker_reason() -> Option<String> {
+    let decided = DECIDED.lock();
+    decided.as_ref()?.disabled_marker_reason.clone()
+}
+
+/// Whether the daemon is on, as last decided
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn daemon_decided_enabled() -> bool {
     daemon_decided() == Some(true)
@@ -168,19 +176,26 @@ mod tests {
 
     // The only test that writes the decision: a second one would race this over it
     #[test]
-    fn rust_keeps_the_last_decision_until_js_forgets_it() {
-        let decided = |enabled| {
+    fn rust_keeps_the_last_decision_until_it_is_forgotten() {
+        let decided = |enabled, marker: Option<&str>| {
             remember(DaemonEnablementResult {
                 enabled,
-                disabled_marker_reason: None,
+                disabled_marker_reason: marker.map(str::to_string),
             });
-            daemon_decided_enabled()
+            (daemon_decided(), daemon_disabled_marker_reason())
         };
 
-        assert!(decided(true));
-        assert!(!decided(false));
-        assert!(decided(true));
+        assert_eq!(decided(true, None), (Some(true), None));
+        assert!(daemon_decided_enabled());
+        let off = (Some(false), Some("daemon blew up".to_string()));
+        assert_eq!(decided(false, Some("daemon blew up")), off);
+        assert!(!daemon_decided_enabled());
+        assert_eq!(decided(true, None), (Some(true), None));
         forget_daemon_enablement();
+        assert_eq!(
+            (daemon_decided(), daemon_disabled_marker_reason()),
+            (None, None)
+        );
         assert!(!daemon_decided_enabled());
     }
 

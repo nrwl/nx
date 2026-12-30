@@ -2,6 +2,8 @@ import { readFileSync, statSync } from 'node:fs';
 import { readNxJson } from '../../config/configuration';
 import { hasNxJson, type NxJsonConfiguration } from '../../config/nx-json';
 import {
+  daemonDecided,
+  daemonDisabledMarkerReason,
   daemonEnablement,
   forgetDaemonEnablement,
   IS_WASM,
@@ -29,18 +31,19 @@ export class DaemonEnablement {
   }
 
   enabled() {
+    if (this.decidesInRust) {
+      // No copy here: Rust keeps the decision, and its own readers see the same one
+      return (
+        daemonDecided() ??
+        daemonEnablement(workspaceRoot, {
+          versionMismatch: isNxVersionMismatch(),
+          useDaemonProcess: this.nxJson?.useDaemonProcess,
+        }).enabled
+      );
+    }
     if (this._enabled === undefined) {
       this._disabledMarkerReason = undefined;
       const useDaemonProcessOption = this.nxJson?.useDaemonProcess;
-      if (this.decidesInRust) {
-        const decision = daemonEnablement(workspaceRoot, {
-          versionMismatch: isNxVersionMismatch(),
-          useDaemonProcess: useDaemonProcessOption,
-        });
-        this._disabledMarkerReason = decision.disabledMarkerReason;
-        this._enabled = decision.enabled;
-        return this._enabled;
-      }
       const env = process.env.NX_DAEMON;
 
       // env takes precedence
@@ -96,8 +99,11 @@ export class DaemonEnablement {
    */
   warnIfDisabledByMarker() {
     this.enabled();
-    if (this._disabledMarkerReason !== undefined) {
-      warnDaemonDisabledByMarker(this._disabledMarkerReason);
+    const reason = this.decidesInRust
+      ? daemonDisabledMarkerReason()
+      : this._disabledMarkerReason;
+    if (reason != null) {
+      warnDaemonDisabledByMarker(reason);
     }
   }
 

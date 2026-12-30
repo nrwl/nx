@@ -995,6 +995,12 @@ export interface CreateNodesPayload {
 /** The renderer a run's output style needs */
 export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
+/** Whether the daemon is on, or nothing before the first decision and after it is forgotten */
+export declare function daemonDecided(): boolean | null
+
+/** The on-disk marker's reason, when the marker is what turned the daemon off in that decision */
+export declare function daemonDisabledMarkerReason(): string | null
+
 export declare function daemonEnablement(workspaceRoot: string, facts: DaemonEnablementFacts): DaemonEnablementResult
 
 /** What takes Node's module resolution to work out */
@@ -1318,7 +1324,7 @@ export declare function flushTerminal(): Promise<void>
  */
 export declare function flushTerminalAtExit(): void
 
-/** Forgets the decision when JS drops its copy, so Rust acts on no stale one */
+/** Forgets the decision, so the next ask decides again */
 export declare function forgetDaemonEnablement(): void
 
 /**
