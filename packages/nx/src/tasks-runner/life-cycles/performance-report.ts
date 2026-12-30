@@ -49,7 +49,11 @@ const ONBOARDING_URL_TIMEOUT = 5000;
 export async function prefetchRemoteCacheOnboardingUrl(
   nxJson: NxJsonConfiguration
 ): Promise<void> {
-  if (isNxCloudDisabled(nxJson) || isNxCloudUsed(nxJson)) {
+  if (
+    process.env.DO_NOT_TRACK === '1' ||
+    isNxCloudDisabled(nxJson) ||
+    isNxCloudUsed(nxJson)
+  ) {
     return;
   }
   if (getVcsRemoteInfo()?.domain !== 'github.com') {
