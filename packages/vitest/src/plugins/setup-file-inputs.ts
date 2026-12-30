@@ -1,6 +1,8 @@
-import { walkTsconfigExtendsChain } from '@nx/js/internal';
-import type { RawTsconfigJsonCache } from '@nx/js/internal';
-import { getRootTsConfigFileName } from '@nx/js';
+import {
+  walkTsconfigExtendsChain,
+  type RawTsconfigJsonCache,
+  getRootTsConfigFileName,
+} from '@nx/js/internals/tsconfig';
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ResolvedConfig } from 'vite';

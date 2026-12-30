@@ -1,29 +1,33 @@
 import {
+  AggregateCreateNodesError,
+  type CreateNodesContext,
+  createNodesFromFiles,
+  type CreateNodesResult,
+  type CreateNodesResultArray,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
+import {
   getNamedInputs,
-  getReadyCheckReadyWhen,
   calculateHashesForCreateNodes,
-  loadConfigFile,
+} from '@nx/devkit/internals/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import {
   PluginCache,
   workspaceDataDirectory,
-  hashObject,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/plugin-cache';
+import { getReadyCheckReadyWhen } from '@nx/devkit/internals/ready-when';
 import {
-  AggregateCreateNodesError,
-  CreateNodesContext,
-  createNodesFromFiles,
-  CreateNodesResult,
-  CreateNodesResultArray,
-  CreateNodes,
   detectPackageManager,
   getPackageManagerCommand,
-  NxJsonConfiguration,
+  type NxJsonConfiguration,
   readJsonFile,
-  TargetConfiguration,
-} from '@nx/devkit';
+  type TargetConfiguration,
+} from '@nx/devkit/common';
+import { addBuildAndWatchDepsTargets } from '@nx/js/internals/build-and-watch-deps';
 import { dirname, join } from 'path';
-import { getLockFileName } from '@nx/js';
 import { readdirSync } from 'fs';
-import { addBuildAndWatchDepsTargets } from '@nx/js/internal';
 
 export interface ExpoPluginOptions {
   startTargetName?: string;

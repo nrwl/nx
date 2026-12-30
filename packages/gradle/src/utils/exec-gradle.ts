@@ -1,18 +1,15 @@
-import {
-  AggregateCreateNodesError,
-  NxJsonConfiguration,
-  workspaceRoot,
-} from '@nx/devkit';
-import { SpawnOptions } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { dirname, join, isAbsolute } from 'node:path';
-import { GradlePluginOptions } from '../plugin/utils/gradle-plugin-options';
+import { AggregateCreateNodesError } from '@nx/devkit/create-nodes';
 import {
   killChildOnHostExit,
   killProcessTreeGraceful,
   safeSpawn,
   signalToCode,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/child-process';
+import { type NxJsonConfiguration, workspaceRoot } from '@nx/devkit/common';
+import { SpawnOptions } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { dirname, join, isAbsolute } from 'node:path';
+import { GradlePluginOptions } from '../plugin/utils/gradle-plugin-options';
 
 export const fileSeparator = process.platform.startsWith('win')
   ? 'file:///'

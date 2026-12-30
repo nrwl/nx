@@ -1,32 +1,33 @@
 import {
-  FsTree,
-  getCatalogManager,
-  getNamedInputs,
-  hashFile,
-  hashObject,
-  getLockFileName,
-  workspaceDataDirectory,
-  readLockFileSnapshot,
-  type PackageJson,
-  readTsConfigWithoutFiles,
-  emitPluginWorkerLog,
-} from '@nx/devkit/internal';
-import {
-  escapeGlob,
   createNodesFromFiles,
-  detectPackageManager,
-  getPackageManagerCommand,
-  joinPathFragments,
-  normalizePath,
-  readJsonFile,
-  writeJsonFile,
   type CreateNodesContext,
   type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import {
+  detectPackageManager,
+  escapeGlob,
+  getPackageManagerCommand,
+  hashArray,
+  joinPathFragments,
+  normalizePath,
   type NxJsonConfiguration,
   type ProjectConfiguration,
+  readJsonFile,
   type TargetConfiguration,
-  hashArray,
-} from '@nx/devkit';
+  writeJsonFile,
+} from '@nx/devkit/common';
+import { getCatalogManager } from '@nx/devkit/internals/catalog';
+import {
+  getNamedInputs,
+  emitPluginWorkerLog,
+} from '@nx/devkit/internals/create-nodes';
+import { hashFile, hashObject } from '@nx/devkit/internals/hash';
+import { readLockFileSnapshot } from '@nx/devkit/internals/lock-file';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
+import type { PackageJson } from '@nx/devkit/internals/package-json';
+import { workspaceDataDirectory } from '@nx/devkit/internals/plugin-cache';
+import { FsTree } from '@nx/devkit/internals/tree';
+import { readTsConfigWithoutFiles } from '@nx/devkit/internals/typescript';
 import {
   existsSync,
   readdirSync,
@@ -58,7 +59,7 @@ import {
   selectTypecheckTsConfig,
 } from './typecheck-target';
 import { buildTypechecksProject } from './build-typechecks';
-import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
+import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-detection';
 
 export interface TscPluginOptions {
   /**

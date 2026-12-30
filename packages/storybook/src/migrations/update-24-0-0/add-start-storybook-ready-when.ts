@@ -12,7 +12,7 @@ import {
   mergeTargetConfigurations,
   readApplicableTargetDefaults,
 } from '@nx/devkit/internal';
-import { getStartStorybookReadyWhen } from '../../utils/dev-server-ready-check';
+import { getStartStorybookReadyWhen } from '../../utils/start-storybook-ready-when';
 
 const startStorybookExecutor = '@storybook/angular:start-storybook';
 

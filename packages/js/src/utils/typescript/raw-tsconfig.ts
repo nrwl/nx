@@ -1,4 +1,4 @@
-import { readJsonFile } from '@nx/devkit';
+import { readJsonFile } from '@nx/devkit/common';
 import { dirname } from 'node:path';
 
 /**

@@ -1,17 +1,16 @@
-import {
-  CreateNodesContext,
-  ProjectGraph,
-  Task,
-  workspaceRoot,
-} from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
 import {
   getEnvFilesForTask,
   getEnvPathsForTask,
-  setWorkspaceRoot,
-} from '@nx/devkit/internal';
-import * as devkitInternal from '@nx/devkit/internal';
+} from '@nx/devkit/internals/task-env';
+import { type ProjectGraph, workspaceRoot } from '@nx/devkit/common';
+import type { Task } from '@nx/devkit';
+import { setWorkspaceRoot } from '@nx/devkit/internal';
+import * as createNodesInternals from '@nx/devkit/internals/create-nodes';
+import * as taskEnv from '@nx/devkit/internals/task-env';
+import * as workspaceContext from '@nx/devkit/internals/workspace-context';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
-import * as jsUtils from '@nx/js';
+import * as jsTsconfig from '@nx/js/internals/tsconfig';
 import { PlaywrightTestConfig } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1903,7 +1902,7 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
     setWorkspaceRoot(tempFs.tempDir);
     installFreshConfigEval();
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -1973,7 +1972,7 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
     setWorkspaceRoot(tempFs.tempDir);
     installFreshConfigEval();
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -2093,7 +2092,7 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
     setWorkspaceRoot(tempFs.tempDir);
     installFreshConfigEval();
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -2192,7 +2191,7 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
     setWorkspaceRoot(tempFs.tempDir);
     installFreshConfigEval();
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -2305,7 +2304,7 @@ module.exports = { testDir: 'tests', testMatch, testIgnore };`
     delete process.env.no_proxy;
     setWorkspaceRoot(tempFs.tempDir);
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -2464,7 +2463,7 @@ module.exports = {
     setWorkspaceRoot(tempFs.tempDir);
     installFreshConfigEval();
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -2719,7 +2718,7 @@ module.exports = {
     // jest's module registry pins to its first evaluation. Observe the rebuild
     // through the test-file listing instead, which only a cache miss reaches.
     const listTestFiles = vi.spyOn(
-      devkitInternal,
+      workspaceContext,
       'getFilesInDirectoryUsingContext'
     );
 
@@ -2796,7 +2795,7 @@ module.exports = {
     // in-process config load is pinned to its first evaluation), so observe it
     // through the test-file listing, which only a cache miss reaches.
     const listTestFiles = vi.spyOn(
-      devkitInternal,
+      workspaceContext,
       'getFilesInDirectoryUsingContext'
     );
 
@@ -2844,7 +2843,7 @@ module.exports = {
     setWorkspaceRoot(tempFs.tempDir);
     process.env.NX_CACHE_PROJECT_GRAPH = 'true';
     const listTestFiles = vi.spyOn(
-      devkitInternal,
+      workspaceContext,
       'getFilesInDirectoryUsingContext'
     );
 
@@ -2886,7 +2885,7 @@ module.exports = {
     setWorkspaceRoot(tempFs.tempDir);
     process.env.NX_CACHE_PROJECT_GRAPH = 'true';
     const listTestFiles = vi.spyOn(
-      devkitInternal,
+      workspaceContext,
       'getFilesInDirectoryUsingContext'
     );
 
@@ -2930,7 +2929,7 @@ module.exports = {};`,
     setWorkspaceRoot(tempFs.tempDir);
     process.env.NX_CACHE_PROJECT_GRAPH = 'true';
     const listTestFiles = vi.spyOn(
-      devkitInternal,
+      workspaceContext,
       'getFilesInDirectoryUsingContext'
     );
     // Another client's env landing on the worker mid-pass and being restored
@@ -2938,10 +2937,7 @@ module.exports = {};`,
     // application count can reveal that entries were built under the interim
     // env. Simulated through the count alone: it moves between the pass-start
     // read and the write-guard read.
-    const envGeneration = vi.spyOn(
-      devkitInternal,
-      'getDaemonClientEnvGeneration'
-    );
+    const envGeneration = vi.spyOn(taskEnv, 'getDaemonClientEnvGeneration');
     envGeneration.mockReturnValueOnce(0);
     envGeneration.mockReturnValue(1);
 
@@ -3077,7 +3073,7 @@ module.exports = {};`,
     // The plugin warns through emitPluginWorkerLog so the message survives the
     // daemon, where `logger.warn` routes to the daemon log file.
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -3146,7 +3142,7 @@ module.exports = {};`,
       }
     });
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -3217,7 +3213,7 @@ module.exports = {};`,
       }
     });
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
 
     try {
@@ -3556,7 +3552,7 @@ module.exports = {};`,
     'should infer the serve dependency from a bun-prefixed webServer command (%s)',
     async (command) => {
       const warn = vi
-        .spyOn(devkitInternal, 'emitPluginWorkerLog')
+        .spyOn(createNodesInternals, 'emitPluginWorkerLog')
         .mockImplementation(() => {});
       try {
         await mockPlaywrightConfig(tempFs, {
@@ -3588,7 +3584,7 @@ module.exports = {};`,
 
   it('warns when a reuseExistingServer webServer command cannot be inferred', async () => {
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
     try {
       await mockPlaywrightConfig(tempFs, {
@@ -3624,7 +3620,7 @@ module.exports = {};`,
 
   it('warns for a versioned nx invocation that cannot be inferred', async () => {
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
     try {
       await mockPlaywrightConfig(tempFs, {
@@ -3656,7 +3652,7 @@ module.exports = {};`,
 
   it('does not warn for a webServer command that is not an Nx invocation', async () => {
     const warn = vi
-      .spyOn(devkitInternal, 'emitPluginWorkerLog')
+      .spyOn(createNodesInternals, 'emitPluginWorkerLog')
       .mockImplementation(() => {});
     try {
       await mockPlaywrightConfig(tempFs, {
@@ -4143,7 +4139,7 @@ module.exports = {};`,
     });
 
     it('should add tsconfig files from the project tsconfig extends chain that live outside the project root', async () => {
-      vi.spyOn(jsUtils, 'getRootTsConfigFileName').mockReturnValue(
+      vi.spyOn(jsTsconfig, 'getRootTsConfigFileName').mockReturnValue(
         'tsconfig.base.json'
       );
       await tempFs.createFiles({
@@ -4178,7 +4174,7 @@ module.exports = {};`,
     });
 
     it('should escape glob characters in tsconfig file inputs', async () => {
-      vi.spyOn(jsUtils, 'getRootTsConfigFileName').mockReturnValue(
+      vi.spyOn(jsTsconfig, 'getRootTsConfigFileName').mockReturnValue(
         'tsconfig.base.json'
       );
       await tempFs.createFiles({
@@ -4207,7 +4203,7 @@ module.exports = {};`,
     });
 
     it('should add the workspace root tsconfig.json when tsconfig.base.json exists (handled by nxE2EPreset at runtime)', async () => {
-      vi.spyOn(jsUtils, 'getRootTsConfigFileName').mockReturnValue(
+      vi.spyOn(jsTsconfig, 'getRootTsConfigFileName').mockReturnValue(
         'tsconfig.base.json'
       );
       await tempFs.createFiles({
@@ -4243,7 +4239,7 @@ module.exports = {};`,
     });
 
     it('should not add the workspace root tsconfig.json when it is the native hasher file (no tsconfig.base.json)', async () => {
-      vi.spyOn(jsUtils, 'getRootTsConfigFileName').mockReturnValue(
+      vi.spyOn(jsTsconfig, 'getRootTsConfigFileName').mockReturnValue(
         'tsconfig.json'
       );
       await tempFs.createFiles({
@@ -4270,7 +4266,7 @@ module.exports = {};`,
     });
 
     it('should not add tsconfig files inside the project root', async () => {
-      vi.spyOn(jsUtils, 'getRootTsConfigFileName').mockReturnValue(
+      vi.spyOn(jsTsconfig, 'getRootTsConfigFileName').mockReturnValue(
         'tsconfig.base.json'
       );
       await tempFs.createFiles({
@@ -4300,7 +4296,7 @@ module.exports = {};`,
     });
 
     it('should add the same tsconfig inputs to the ciTargetName target', async () => {
-      vi.spyOn(jsUtils, 'getRootTsConfigFileName').mockReturnValue(
+      vi.spyOn(jsTsconfig, 'getRootTsConfigFileName').mockReturnValue(
         'tsconfig.base.json'
       );
       await tempFs.createFiles({

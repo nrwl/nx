@@ -9,6 +9,9 @@ import {
   type TypescriptAst,
 } from '@nx/devkit/internal';
 import { getSourceNodes } from './get-source-nodes';
+import { findNodes } from './find-nodes';
+
+export { findNodes };
 
 const normalizedAppRoot = workspaceRoot.replace(/\\/g, '/');
 
@@ -398,39 +401,4 @@ export function findClass(
   }
 
   return clazz;
-}
-
-export function findNodes(
-  node: Node,
-  kind: SyntaxKind | SyntaxKind[],
-  max = Infinity
-): Node[] {
-  if (!node || max == 0) {
-    return [];
-  }
-
-  const arr: Node[] = [];
-  const hasMatch = Array.isArray(kind)
-    ? kind.includes(node.kind)
-    : node.kind === kind;
-  if (hasMatch) {
-    arr.push(node);
-    max--;
-  }
-  if (max > 0) {
-    for (const child of node.getChildren()) {
-      findNodes(child, kind, max).forEach((node) => {
-        if (max > 0) {
-          arr.push(node);
-        }
-        max--;
-      });
-
-      if (max <= 0) {
-        break;
-      }
-    }
-  }
-
-  return arr;
 }

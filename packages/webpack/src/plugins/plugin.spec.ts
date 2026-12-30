@@ -1,24 +1,25 @@
 // Needed so the current environment is not used
-vi.mock('@nx/devkit', async () => ({
-  ...(await vi.importActual<any>('@nx/devkit')),
+vi.mock('@nx/devkit/common', async () => ({
+  ...(await vi.importActual<any>('@nx/devkit/common')),
   getPackageManagerCommand: vi.fn(() => ({
     exec: 'npx',
   })),
 }));
 
 // Needed so the current environment is not used
-vi.mock('@nx/js/internal', async () => ({
-  ...(await vi.importActual<any>('@nx/js/internal')),
+vi.mock('@nx/js/internals/ts-solution', async () => ({
+  ...(await vi.importActual<any>('@nx/js/internals/ts-solution')),
   isUsingTsSolutionSetup: vi.fn(() => false),
 }));
 
-import { CreateNodesContext } from '@nx/devkit';
+import type { CreateNodesContext } from '@nx/devkit/create-nodes';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { workspaceDataDirectory } from '@nx/devkit/internals/plugin-cache';
 import {
   BUN_INSTALL_SETTINGS_INPUTS,
   PNPM_INSTALL_SETTINGS_INPUTS,
   PNPM_MAJOR_RUNTIME_INPUT,
-} from '@nx/js/internal';
-import { hashObject, workspaceDataDirectory } from '@nx/devkit/internal';
+} from '@nx/js/internals/install-settings';
 import { rmSync } from 'fs';
 import { createNodesV2 } from './plugin';
 import { join } from 'path';

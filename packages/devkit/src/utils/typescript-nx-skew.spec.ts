@@ -2,7 +2,7 @@ import { createTree } from 'nx/src/generators/testing-utils/create-tree';
 import { toJS } from '../generators/to-js';
 import { rewriteDevkitDeepImports } from '../migrations/update-23-0-0/update-deep-imports';
 import { ensureTypescript } from './ensure-typescript';
-import { ensurePackage } from './package-json';
+import { ensurePackage } from './ensure-package';
 
 // devkit's `nx` peer spans a major either side, and an nx without the
 // TypeScript backend hands devkit `undefined` for its exports rather than a
@@ -12,8 +12,12 @@ vi.mock('nx/src/devkit-internals', async () => ({
   getTypescriptAst: undefined,
   transpileTypescript: undefined,
 }));
-vi.mock('./package-json', async () => {
-  const actual = await vi.importActual<any>('./package-json');
+vi.mock('nx/src/devkit-internals/typescript', async () => ({
+  ...(await vi.importActual<any>('nx/src/devkit-internals/typescript')),
+  getTypescriptAst: undefined,
+}));
+vi.mock('./ensure-package', async () => {
+  const actual = await vi.importActual<any>('./ensure-package');
   return { ...actual, ensurePackage: vi.fn(actual.ensurePackage) };
 });
 

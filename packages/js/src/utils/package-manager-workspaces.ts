@@ -1,18 +1,18 @@
 import {
+  getGlobPatternsFromPackageManagerWorkspaces,
+  type PackageJson,
+} from '@nx/devkit/internals/package-json';
+import {
   detectPackageManager,
   getPackageManagerVersion,
   output,
   readJson,
-  type GeneratorCallback,
   type Tree,
-} from '@nx/devkit';
+} from '@nx/devkit/common';
+import type { GeneratorCallback } from '@nx/devkit';
 import picomatch = require('picomatch');
 import { join } from 'node:path/posix';
 import { lt } from 'semver';
-import {
-  getGlobPatternsFromPackageManagerWorkspaces,
-  PackageJson,
-} from '@nx/devkit/internal';
 
 export type ProjectPackageManagerWorkspaceState =
   | 'included'

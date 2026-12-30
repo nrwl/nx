@@ -1,8 +1,8 @@
+import { loadConfigFile } from '@nx/devkit/internals/config-files';
 import {
   applyDaemonEnvFromClient,
   getAppliedDaemonClientEnv,
-  loadConfigFile,
-} from '@nx/devkit/internal';
+} from '@nx/devkit/internals/task-env';
 import type { PlaywrightTestConfig } from '@playwright/test';
 import { fork, type ForkOptions } from 'node:child_process';
 import { cpus } from 'node:os';

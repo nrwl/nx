@@ -49,10 +49,8 @@ import {
 import { ensureDependencies } from './lib/ensure-dependencies';
 import { editRootTsConfig } from './lib/edit-root-tsconfig';
 import { acknowledgeSwcBuildScripts, getProjectType } from '@nx/js/internal';
-import {
-  isViteBuilderFramework,
-  setUpVitestAddon,
-} from '../../utils/vitest-addon';
+import { setUpVitestAddon } from '../../utils/vitest-addon';
+import { isViteBuilderFramework } from '../../utils/vitest-addon-detection';
 
 export function configurationGenerator(
   tree: Tree,

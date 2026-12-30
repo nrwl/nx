@@ -1,5 +1,5 @@
 import { existsSync } from 'fs';
-import { safeExecFileSync } from '@nx/devkit/internal';
+import { safeExecFileSync } from '@nx/devkit/internals/child-process';
 
 import { detectMavenExecutable } from './detect-maven-executable';
 
@@ -8,7 +8,7 @@ vi.mock('fs', async () => ({
   existsSync: vi.fn(),
 }));
 
-vi.mock('@nx/devkit/internal', () => ({
+vi.mock('@nx/devkit/internals/child-process', () => ({
   safeExecFileSync: vi.fn(),
 }));
 

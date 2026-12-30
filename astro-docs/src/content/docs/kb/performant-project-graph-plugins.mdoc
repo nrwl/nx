@@ -203,6 +203,48 @@ Two patterns quietly dominate graph-creation time:
 - **Spawning a child process per file.** If your plugin shells out to a tool to read configuration, the process-startup cost is paid for every project and is especially expensive on Windows. Batch the work into a single invocation where possible, or read the configuration directly instead of shelling out.
 - **Heavy imports at module load.** Everything imported at the top of your plugin entry point is loaded every time Nx loads the plugin, even when your plugin's own cache answers every file. Keep top-level imports light and `await import(...)` heavy or rarely-used dependencies inside the code path that actually needs them.
 
+## Import from the smaller devkit entries
+
+These entries require `nx` and `@nx/devkit` 24.3 or later:
+
+- `@nx/devkit/create-nodes` has the `createNodes` types and `createNodesFromFiles`.
+- `@nx/devkit/create-dependencies` has the `createDependencies` types, `DependencyType`, and `validateDependency`.
+- `@nx/devkit/common` has shared types such as `TargetConfiguration`, plus the JSON, path, logger, and package manager helpers.
+
+`@nx/devkit` loads several hundred files, including generator code your plugin doesn't need during graph creation.
+In files that Nx loads with your plugin, import from the smaller entries instead:
+
+```ts
+import { detectPackageManager } from '@nx/devkit/common';
+import {
+  type CreateNodes,
+  createNodesFromFiles,
+} from '@nx/devkit/create-nodes';
+```
+
+A single value import from `@nx/devkit`, `@nx/devkit/internal`, or `nx/src/devkit-internals` loads hundreds of files, even when it's in a file your plugin imports.
+The [caching example](#cache-results-to-disk) has value imports from all three, so a plugin that uses it as written doesn't load fewer files.
+To load fewer, import `createNodesFromFiles` from `@nx/devkit/create-nodes` and write your own content hash and JSON cache file in place of the other helpers.
+Compare both before you switch, because `calculateHashesForCreateNodes` hashes all project roots in one call.
+Your own cache must also skip reading its file when `NX_CACHE_PROJECT_GRAPH` is `false`.
+
+The `nx` peer dependency range of `@nx/devkit` also accepts versions before 24.3.
+On those versions, your plugin fails to load.
+If `@nx/devkit` is also older than 24.3, the error is `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+If only `nx` is older, it's a `Cannot find module` error that names a file in `devkit-exports`.
+
+If your plugin supports versions before 24.3, keep importing from `@nx/devkit`.
+Otherwise, set the minimum in the `package.json` of your plugin:
+
+```json title="package.json"
+{
+  "peerDependencies": {
+    "nx": ">=24.3.0",
+    "@nx/devkit": ">=24.3.0"
+  }
+}
+```
+
 ## Declare your hooks in a plugin manifest
 
 Nx loads your plugin to learn its `createNodes` glob and which hooks it exports.

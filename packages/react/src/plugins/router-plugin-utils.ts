@@ -1,4 +1,4 @@
-import { resolveInstalledPackage } from '@nx/devkit/internal';
+import { resolveInstalledPackage } from '@nx/devkit/internals/installed-packages';
 
 export function resolveOptionalModule(
   request: string,

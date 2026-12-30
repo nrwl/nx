@@ -1,27 +1,30 @@
 import {
-  calculateHashesForCreateNodes,
-  PluginCache,
-  hashObject,
-  combineGlobPatterns,
-  globWithWorkspaceContext,
-  quoteShellArg,
-  workspaceDataDirectory,
-} from '@nx/devkit/internal';
-import {
-  escapeGlob,
-  CreateNodesContext,
+  type CreateNodesContext,
   createNodesFromFiles,
-  CreateNodesResult,
-  CreateNodes,
-  detectPackageManager,
-  getPackageManagerCommand,
-  TargetConfiguration,
-} from '@nx/devkit';
-import { getLockFileName, getRootTsConfigFileName } from '@nx/js';
+  type CreateNodesResult,
+  type CreateNodes,
+} from '@nx/devkit/create-nodes';
+import { quoteShellArg } from '@nx/devkit/internals/child-process';
+import { calculateHashesForCreateNodes } from '@nx/devkit/internals/create-nodes';
+import { combineGlobPatterns } from '@nx/devkit/internals/globs';
+import { hashObject } from '@nx/devkit/internals/hash';
+import { getLockFileName } from '@nx/devkit/internals/lock-file-name';
 import {
+  PluginCache,
+  workspaceDataDirectory,
+} from '@nx/devkit/internals/plugin-cache';
+import { globWithWorkspaceContext } from '@nx/devkit/internals/workspace-context';
+import {
+  detectPackageManager,
+  escapeGlob,
+  getPackageManagerCommand,
+  type TargetConfiguration,
+} from '@nx/devkit/common';
+import {
+  getRootTsConfigFileName,
   walkTsconfigExtendsChain,
   type RawTsconfigJsonCache,
-} from '@nx/js/internal';
+} from '@nx/js/internals/tsconfig';
 import type { ESLint as ESLintType } from 'eslint';
 import { existsSync } from 'node:fs';
 import { relative as nativeRelative, sep as nativeSep } from 'node:path';
