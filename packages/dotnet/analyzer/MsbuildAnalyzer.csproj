@@ -11,6 +11,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!--
+      Roslyn ships localized diagnostic resources in 13 satellite assemblies,
+      ~6.5MB, which are shipped in the @nx/dotnet npm package. The analyzer only
+      parses syntax and never reports a Roslyn diagnostic, so none of them are
+      ever loaded.
+    -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,6 +29,19 @@
     <PackageReference Include="Microsoft.Build.Locator" Version="1.8.1" />
     <!-- The SDK ships NuGet.Frameworks next to MSBuild; MSBuildLocator loads it from there. -->
     <PackageReference Include="NuGet.Frameworks" Version="6.8.0" ExcludeAssets="runtime" />
+    <!--
+      Used to enumerate test classes and methods when a project opts into test
+      splitting. Parsing only: no compilation and no semantic model.
+      ExcludeAssets="runtime" for the same reason as the MSBuild packages above,
+      with RoslynResolver loading the SDK's copy at startup.
+    -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.11.0" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lets the test project reach internal helpers without widening the
+         analyzer's public surface. -->
+    <InternalsVisibleTo Include="MsbuildAnalyzer.Tests" />
   </ItemGroup>
 
   <PropertyGroup>
