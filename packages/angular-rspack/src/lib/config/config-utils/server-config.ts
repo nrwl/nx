@@ -122,10 +122,18 @@ export async function getServerConfig(
       generateEngineManifestSource(engineWiring)
     );
   }
+  const ssrPlatform =
+    typeof normalizedOptions.ssr === 'object'
+      ? normalizedOptions.ssr.platform
+      : 'node';
   const platformServerExportsLoaderOptions: PlatformServerExportsLoaderOptions =
     {
       angularSSRInstalled,
-      isZoneJsInstalled: isPackageInstalled(root, 'zone.js'),
+      zoneJsImport: normalizedOptions.zoneless
+        ? undefined
+        : ssrPlatform === 'neutral'
+          ? 'zone.js'
+          : 'zone.js/node',
       ...(engineWiring ? { engineWiring } : {}),
     };
 

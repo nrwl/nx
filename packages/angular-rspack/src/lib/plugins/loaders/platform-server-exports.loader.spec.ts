@@ -56,7 +56,7 @@ describe('platform-server-exports.loader', () => {
   it('should append the platform-server exports and prepend the zone.js import', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: false,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
     });
 
     expect(result.trimStart().startsWith(`import 'zone.js/node';`)).toBe(true);
@@ -67,10 +67,10 @@ describe('platform-server-exports.loader', () => {
     expect(result).not.toContain('@angular/ssr');
   });
 
-  it('should not prepend the zone.js import when zone.js is not installed', () => {
+  it('should not prepend the zone.js import when zone.js is not used', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: false,
-      isZoneJsInstalled: false,
+      zoneJsImport: undefined,
     });
 
     expect(result).not.toContain('zone.js/node');
@@ -79,7 +79,7 @@ describe('platform-server-exports.loader', () => {
   it('should re-export the router config helper when @angular/ssr is installed', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: true,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
     });
 
     expect(result).toContain(
@@ -90,7 +90,7 @@ describe('platform-server-exports.loader', () => {
   it('should register the app and engine manifests before the user code', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: true,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
       engineWiring,
     });
 
@@ -131,7 +131,7 @@ describe('platform-server-exports.loader', () => {
   it('should import the manifest module instead of inlining the registration when one is provided', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: true,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
       engineWiring: {
         ...engineWiring,
         manifestModuleRequest: '/root/__manifest__.js',
@@ -153,7 +153,7 @@ describe('platform-server-exports.loader', () => {
   it('should disable the engine host check when the wiring requests it', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: true,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
       engineWiring: { ...engineWiring, disableHostCheck: true },
     });
 
@@ -165,7 +165,7 @@ describe('platform-server-exports.loader', () => {
   it('should not disable the engine host check by default', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: true,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
       engineWiring,
     });
 
@@ -175,7 +175,7 @@ describe('platform-server-exports.loader', () => {
   it('should trim the trailing slash from the engine manifest base path', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: true,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
       engineWiring,
     });
 
@@ -185,7 +185,7 @@ describe('platform-server-exports.loader', () => {
   it('should keep a root base href as the engine manifest base path', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: true,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
       engineWiring: { ...engineWiring, baseHref: '/' },
     });
 
@@ -195,7 +195,7 @@ describe('platform-server-exports.loader', () => {
   it('should re-export the engine entry points and the main.server bootstrap', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: true,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
       engineWiring,
     });
 
@@ -217,20 +217,24 @@ describe('platform-server-exports.loader', () => {
       mappings: incomingMappings,
     };
     const prefixCases: [string, PlatformServerExportsLoaderOptions][] = [
-      ['nothing', { angularSSRInstalled: false, isZoneJsInstalled: false }],
+      ['nothing', { angularSSRInstalled: false, zoneJsImport: undefined }],
       [
         'the zone.js import',
-        { angularSSRInstalled: false, isZoneJsInstalled: true },
+        { angularSSRInstalled: false, zoneJsImport: 'zone.js/node' },
       ],
       [
         'the inlined engine manifest',
-        { angularSSRInstalled: true, isZoneJsInstalled: true, engineWiring },
+        {
+          angularSSRInstalled: true,
+          zoneJsImport: 'zone.js/node',
+          engineWiring,
+        },
       ],
       [
         'the engine manifest module import',
         {
           angularSSRInstalled: true,
-          isZoneJsInstalled: false,
+          zoneJsImport: undefined,
           engineWiring: {
             ...engineWiring,
             manifestModuleRequest: '/root/__manifest__.js',
@@ -277,7 +281,7 @@ describe('platform-server-exports.loader', () => {
     it('should forward a malformed sourcemap unchanged', () => {
       const { map } = invokeLoader(
         userContent,
-        { angularSSRInstalled: false, isZoneJsInstalled: true },
+        { angularSSRInstalled: false, zoneJsImport: 'zone.js/node' },
         '{ not json'
       );
 
@@ -292,7 +296,7 @@ describe('platform-server-exports.loader', () => {
 
       const { map } = invokeLoader(
         userContent,
-        { angularSSRInstalled: false, isZoneJsInstalled: true },
+        { angularSSRInstalled: false, zoneJsImport: 'zone.js/node' },
         unusable
       );
 
@@ -302,7 +306,7 @@ describe('platform-server-exports.loader', () => {
     it('should pass through a missing sourcemap', () => {
       const { map } = invokeLoader(userContent, {
         angularSSRInstalled: false,
-        isZoneJsInstalled: true,
+        zoneJsImport: 'zone.js/node',
       });
 
       expect(map).toBeUndefined();
@@ -312,7 +316,7 @@ describe('platform-server-exports.loader', () => {
   it('should not wire the engine when @angular/ssr is not installed', () => {
     const result = runLoader(userContent, {
       angularSSRInstalled: false,
-      isZoneJsInstalled: true,
+      zoneJsImport: 'zone.js/node',
       engineWiring,
     });
 
