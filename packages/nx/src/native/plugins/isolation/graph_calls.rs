@@ -161,7 +161,7 @@ struct RunState {
     served: bool,
     /// It answered a call that was not traced, so what it loaded then is in no entry.
     untraced: bool,
-    /// Whether every call it answered was stored from a run with plugin caches off.
+    /// It answered a call that was not stored from a run with plugin caches off.
     unrecorded: bool,
     recorded: Vec<(CallReads, i64)>,
     nodes_ran: Option<u64>,
