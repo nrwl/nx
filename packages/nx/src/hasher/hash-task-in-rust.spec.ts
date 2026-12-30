@@ -11,6 +11,7 @@ import { serializeWithFallback } from '../daemon/socket-utils';
 import { TempFs } from '../internal-testing-utils/temp-fs';
 import {
   daemonEnablement,
+  forgetDaemonEnablement,
   type NxWorkspaceFilesExternals,
   NxTaskHistory,
   TaskDetails,
@@ -664,6 +665,16 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       ...callsBefore,
       'in-process': callsBefore['in-process'] + 1,
     });
+  });
+
+  it('should build no global task hasher before the daemon decision is made', () => {
+    forgetDaemonEnablement();
+
+    expect(() =>
+      createGlobalTaskHasher(daemonClient, projectGraph, nxJson, {})
+    ).toThrow(
+      'The daemon decision is not made, so the global task hasher cannot be built'
+    );
   });
 
   it("should fail with the daemon's error as the JS driver does", async () => {

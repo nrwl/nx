@@ -335,7 +335,7 @@ fn changed_field_paths(before: &Ordered, after: &Ordered) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The root tsconfig split as `NativeTaskHasherImpl` splits it: everything but
+/// The root tsconfig split as `readRootTsConfig` splits it: everything but
 /// `compilerOptions.paths`, stringified with key order, and the paths apart.
 struct TsConfigParts {
     rest: Ordered,

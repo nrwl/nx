@@ -12,7 +12,7 @@ use crate::native::ultracache::UltracacheConfigurations;
 /// `InProcessTaskHasher.hashTasksUpfront` with the hasher and planner it hashes with, sharing their caches
 pub(super) struct InProcess<'a> {
     pub hasher: &'a TaskHasher,
-    /// The hasher's, which the planner plans from as `NativeTaskHasherImpl.plan` does
+    /// The hasher's, which the planner plans from as `BuiltNativeTaskHasherImpl.plan` does
     pub configurations: Option<&'a UltracacheConfigurations>,
     pub options: UpfrontHashingOptions,
     pub details: Option<&'a TaskDetails>,

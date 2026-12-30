@@ -86,10 +86,16 @@ pub fn forget_daemon_enablement() {
     *DECIDED.lock() = None;
 }
 
+/// What JS was last told, or nothing where it has not asked since `reset()`
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn daemon_decided() -> Option<bool> {
+    *DECIDED.lock()
+}
+
 /// Whether the daemon is on, as JS was last told
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn daemon_decided_enabled() -> bool {
-    *DECIDED.lock() == Some(true)
+    daemon_decided() == Some(true)
 }
 
 /// What Rust reads for itself

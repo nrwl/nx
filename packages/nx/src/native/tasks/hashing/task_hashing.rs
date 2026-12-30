@@ -21,7 +21,7 @@ use crate::native::tasks::hashing::task_hasher::{
 use crate::native::tasks::types::TaskGraph;
 use crate::native::types::NxJson;
 use crate::native::ultracache::UltracacheConfigurations;
-use crate::native::utils::daemon_enablement::daemon_decided_enabled;
+use crate::native::utils::daemon_enablement::daemon_decided;
 use crate::native::workspace::workspace_files::{GlobalWorkspaceFiles, global_workspace_files};
 
 /// A task's hash as `TaskHasherImpl` returns it: before its command is folded
@@ -52,13 +52,13 @@ pub trait TaskHashing: Send + Sync {
     fn record_details(&self, tasks: Vec<DetailsRow>) -> anyhow::Result<()>;
 }
 
-/// `NativeTaskHasherImpl.hashTasks` with the hasher and planner JS hashes with, sharing their caches
+/// `BuiltNativeTaskHasherImpl.hashTasks` with the hasher and planner JS hashes with, sharing their caches
 pub struct NativeHasher {
     pub hasher: TaskHasher,
     /// `nativeTaskGraph(fullTaskGraph)`
     pub graph: TaskGraph,
     pub cwd: String,
-    /// The run's, which the planner plans from as `NativeTaskHasherImpl.plan` does
+    /// The run's, which the planner plans from as `BuiltNativeTaskHasherImpl.plan` does
     pub ultracache_configurations: Option<UltracacheConfigurations>,
     /// `ultracacheEligibilityOptions`' `customHasherTaskIds`
     pub custom_hasher_task_ids: Vec<String>,
@@ -182,6 +182,7 @@ pub fn build_global_task_hasher(
 ) -> napi::Result<Option<TaskHasher>> {
     let project_graph = Arc::clone(project_graph);
     build(
+        daemon_decided(),
         options,
         Box::new(move || Ok(project_graph)),
         || read_root_ts_config.call(()),
@@ -202,6 +203,7 @@ pub fn build_global_task_hasher_over_daemon_graph(
     planner: Option<&HashPlanner>,
 ) -> napi::Result<Option<TaskHasher>> {
     build(
+        daemon_decided(),
         options,
         Box::new(graph.hashing_graph_builder(executor_projects)),
         || read_root_ts_config.call(()),
@@ -211,13 +213,19 @@ pub fn build_global_task_hasher_over_daemon_graph(
 }
 
 fn build(
+    daemon_enabled: Option<bool>,
     options: GlobalTaskHasherOptions,
     build_graph: BuildGraph,
     read_root_ts_config: impl FnOnce() -> napi::Result<RootTsConfig>,
     ultracache_configurations: Option<&UltracacheConfigurations>,
     planner: Option<&HashPlanner>,
 ) -> napi::Result<Option<TaskHasher>> {
-    let global = if daemon_decided_enabled() {
+    let daemon_enabled = daemon_enabled.ok_or_else(|| {
+        napi::Error::from_reason(
+            "The daemon decision is not made, so the global task hasher cannot be built",
+        )
+    })?;
+    let global = if daemon_enabled {
         through_daemon(options, build_graph, ultracache_configurations)
     } else {
         let files = global_workspace_files();
@@ -580,6 +588,28 @@ mod tests {
         assert_eq!(
             error.reason,
             "Task hashing requires workspace file references."
+        );
+    }
+
+    #[test]
+    fn builds_no_task_hasher_before_the_daemon_decision_is_made() {
+        let build_graph: BuildGraph = Box::new(|| panic!("The run's graph was built"));
+        let read_root_ts_config = || panic!("The root tsconfig was read");
+
+        let error = build(
+            None,
+            options(),
+            build_graph,
+            read_root_ts_config,
+            None,
+            None,
+        )
+        .err()
+        .unwrap();
+
+        assert_eq!(
+            error.reason,
+            "The daemon decision is not made, so the global task hasher cannot be built"
         );
     }
 
