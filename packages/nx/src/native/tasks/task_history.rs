@@ -53,6 +53,7 @@ const ESTIMATED_TASK_TIMINGS: &str = "
         GROUP BY target_string
 ";
 
+#[derive(Debug, serde::Deserialize)]
 pub struct TaskRun {
     pub hash: String,
     pub status: String,

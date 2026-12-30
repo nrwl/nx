@@ -93,7 +93,7 @@ pub(super) fn is_dir_from_kind(kind: &EventKind) -> Option<bool> {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum EventType {
     #[allow(non_camel_case_types)]
     delete,
@@ -107,7 +107,7 @@ pub enum EventType {
     rescan,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WatchEvent {
     pub path: String,
     pub r#type: EventType,

@@ -84,6 +84,7 @@ winapi = { version = "0.3", features = [
   "winbase",
   "winnt",
 ] }
+widestring = "1"
 
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -110,7 +111,12 @@ libc = "0.2"
 fixedbitset = "0.5.7"
 hickory-resolver = "0.25"
 petgraph = { version = "0.8.3", default-features = false, features = ["std"] }
-tokio = { version = "1.44.0", features = ["net", "process"] }
+tokio = { version = "1.44.0", features = [
+  "net",
+  "process",
+  "rt-multi-thread",
+  "signal",
+] }
 vte = "0.14"
 arboard = { version = "3.4.1", default-features = false, features = [
   "wayland-data-control",

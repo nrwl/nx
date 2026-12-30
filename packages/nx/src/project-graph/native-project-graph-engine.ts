@@ -196,7 +196,7 @@ export async function buildProjectGraphWithEngine(
  * what the default plugins found, which locate local plugins; without them,
  * the plugins that need them are left out.
  */
-async function resolvePlugins({
+export async function resolvePlugins({
   plugins,
   defaultPlugins,
   projects,
