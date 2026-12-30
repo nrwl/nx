@@ -28,8 +28,8 @@ import {
 import {
   getInputs,
   type Hash,
-  type RustHashing,
-  rustHashingOf,
+  type GlobalTaskHasher,
+  asGlobalTaskHasher,
   sortedOverridesJson,
   TaskHasher,
 } from './task-hasher';
@@ -60,10 +60,10 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   // The Rust driver hands over to the native orchestrator, which WASM lacks. The JS orchestrator
   // would also need its envs in the `getTaskSpecificEnv` cache, or tasks run with a `.env` changed after hashing.
   const inRust = nativeExperimentEnabled() && !IS_WASM;
-  const rustHashing = inRust ? rustHashingOf(hasher) : null;
-  const deferred = rustHashing
+  const globalHasher = inRust ? asGlobalTaskHasher(hasher) : null;
+  const deferred = globalHasher
     ? await hashTasksUpfrontInRust(
-        rustHashing,
+        globalHasher,
         projectGraph,
         taskGraph,
         tasksDetails,
@@ -93,11 +93,11 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
 
 /**
  * The driver in Rust: JS hands over only what Rust cannot read itself. Rust
- * hashes with the hashing it keeps, here or through the daemon. Nothing may
- * await before the Rust call, or another hasher's could replace it.
+ * hashes with its global task hasher, here or through the daemon. Nothing may
+ * await before the Rust call, or another hasher could replace it.
  */
 async function hashTasksUpfrontInRust(
-  rustHashing: RustHashing,
+  globalHasher: GlobalTaskHasher,
   projectGraph: ProjectGraph,
   taskGraph: TaskGraph,
   tasksDetails: TaskDetails | null,
@@ -105,7 +105,7 @@ async function hashTasksUpfrontInRust(
   subset: Task[] | undefined,
   skipHashDetails: boolean
 ): Promise<Set<string>> {
-  const inProcess = rustHashing.through === 'process';
+  const inProcess = globalHasher.through === 'process';
   const tasks = subset ?? Object.values(taskGraph.tasks);
   const projects =
     readProjectsConfigurationFromProjectGraph(projectGraph).projects;
@@ -137,7 +137,7 @@ async function hashTasksUpfrontInRust(
         taskIds: subset?.map((task) => task.id),
         customHasherTaskIds,
         planCustomHasherTaskIds:
-          inProcess && rustHashing.plansFromUltracache
+          inProcess && globalHasher.plansFromUltracache
             ? ultracacheEligibilityOptions(projectGraph, taskGraph)
                 .customHasherTaskIds
             : undefined,

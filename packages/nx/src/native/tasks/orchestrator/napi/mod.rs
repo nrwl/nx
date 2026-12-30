@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::daemon::error::DaemonClientError;
-use crate::native::daemon::napi::{process_daemon_client, rejection as daemon_rejection};
+use crate::native::daemon::napi::{global_daemon_client, rejection as daemon_rejection};
 use crate::native::db::connection::NxDbConnection;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::hashing::HashingProjectGraph;
@@ -47,7 +47,7 @@ use super::{
 };
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
 use crate::native::tasks::hashing::task_hashing::{
-    DaemonHasher, NativeHasher, ProcessHashing, TaskHashing, process_hashing,
+    DaemonHasher, GlobalTaskHasher, NativeHasher, TaskHashing, global_task_hasher,
 };
 use crate::native::tasks::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
@@ -434,12 +434,15 @@ impl TaskOrchestrator {
         let details = TaskDetails::new(&External::new(Arc::clone(&history_db)))?;
         let task_history = NxTaskHistory::new(&External::new(history_db))?;
         let daemon = daemon_decided_enabled()
-            .then(process_daemon_client)
+            .then(global_daemon_client)
             .transpose()?;
-        let kept = options.hashes_in_rust.then(process_hashing).transpose()?;
-        let hashing = match (kept, &daemon, options.daemon_task_graph) {
+        let global = options
+            .hashes_in_rust
+            .then(global_task_hasher)
+            .transpose()?;
+        let hashing = match (global, &daemon, options.daemon_task_graph) {
             (
-                Some(ProcessHashing::InProcess {
+                Some(GlobalTaskHasher::InProcess {
                     hasher,
                     ultracache_configurations,
                 }),
@@ -454,7 +457,7 @@ impl TaskOrchestrator {
                 details,
             }) as Arc<dyn TaskHashing>),
             (
-                Some(ProcessHashing::ThroughDaemon { request, .. }),
+                Some(GlobalTaskHasher::ThroughDaemon { request, .. }),
                 Some(daemon),
                 Some(task_graph),
             ) => Some(Arc::new(DaemonHasher {

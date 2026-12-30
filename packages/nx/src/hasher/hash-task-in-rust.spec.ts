@@ -34,7 +34,7 @@ import {
 import {
   DaemonBasedTaskHasher,
   InProcessTaskHasher,
-  keepHashingInRust,
+  setGlobalTaskHasher,
 } from './task-hasher';
 
 vi.mock('../tasks-runner/utils', async (importOriginal) => ({
@@ -317,7 +317,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     inputsSeen.length = 0;
     daemonRequests.length = 0;
     const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
-      keepHashingInRust(
+      setGlobalTaskHasher(
         hashing === 'daemon'
           ? new DaemonBasedTaskHasher(daemonClient, { parallel: 3 })
           : new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {}),
@@ -572,7 +572,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     binding.isWasm = true;
 
     const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
-      keepHashingInRust(
+      setGlobalTaskHasher(
         new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {}),
         projectGraph,
         nxJson
@@ -588,7 +588,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     expect(Object.values(taskGraph.tasks).some((task) => task.hash)).toBe(true);
   });
 
-  it('should hash with the JS driver for a hasher Rust no longer keeps', async () => {
+  it('should hash with the JS driver for a hasher that is no longer the global one', async () => {
     const taskGraph = createTaskGraph(
       projectGraph,
       {},
@@ -600,8 +600,8 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     process.env.NX_NATIVE_EXPERIMENT = 'true';
     const hasher = () =>
       new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {});
-    const earlier = keepHashingInRust(hasher(), projectGraph, nxJson);
-    keepHashingInRust(hasher(), projectGraph, nxJson);
+    const earlier = setGlobalTaskHasher(hasher(), projectGraph, nxJson);
+    setGlobalTaskHasher(hasher(), projectGraph, nxJson);
     const callsBefore = { ...rustDriver };
 
     const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
@@ -617,7 +617,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     expect(Object.values(taskGraph.tasks).some((task) => task.hash)).toBe(true);
   });
 
-  it('should keep hashing in Rust after a hasher is made that Rust is not handed', async () => {
+  it('should still hash in Rust after a hasher is made that Rust is not handed', async () => {
     const taskGraph = createTaskGraph(
       projectGraph,
       {},
@@ -629,12 +629,12 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     process.env.NX_NATIVE_EXPERIMENT = 'true';
     const hasher = () =>
       new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {});
-    const kept = keepHashingInRust(hasher(), projectGraph, nxJson);
+    const global = setGlobalTaskHasher(hasher(), projectGraph, nxJson);
     hasher();
     const callsBefore = { ...rustDriver };
 
     await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
-      kept,
+      global,
       projectGraph,
       taskGraph,
       nxJson,

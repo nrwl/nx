@@ -91,11 +91,11 @@ pub struct NativeDaemonClient {
 }
 
 /// The client JS made last. A run makes one, on its first daemon call.
-static PROCESS_CLIENT: Mutex<Option<DaemonClient>> = Mutex::new(None);
+static GLOBAL_DAEMON_CLIENT: Mutex<Option<DaemonClient>> = Mutex::new(None);
 
-/// The process's client, for Rust that calls the daemon itself
-pub(crate) fn process_daemon_client() -> Result<DaemonClient> {
-    PROCESS_CLIENT
+/// The client JS made last, for Rust that calls the daemon itself
+pub(crate) fn global_daemon_client() -> Result<DaemonClient> {
+    GLOBAL_DAEMON_CLIENT
         .lock()
         .clone()
         .ok_or_else(|| Error::from_reason("This process has not made its daemon client"))
@@ -153,7 +153,7 @@ impl NativeDaemonClient {
             }),
         };
         let client = DaemonClient::new(client_options(options)?, hooks);
-        *PROCESS_CLIENT.lock() = Some(client.clone());
+        *GLOBAL_DAEMON_CLIENT.lock() = Some(client.clone());
         Ok(Self { client })
     }
 
@@ -967,7 +967,7 @@ mod tests {
         NativeDaemonClient::new(options(true), None, None).unwrap();
         let last = NativeDaemonClient::new(options(true), None, None).unwrap();
 
-        let reached = process_daemon_client().unwrap();
+        let reached = global_daemon_client().unwrap();
 
         assert!(Arc::ptr_eq(&reached.inner, &last.client.inner));
     }

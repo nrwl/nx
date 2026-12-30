@@ -7,7 +7,7 @@ import { getFileMap } from '../project-graph/build-project-graph';
 import {
   DaemonBasedTaskHasher,
   InProcessTaskHasher,
-  keepHashingInRust,
+  setGlobalTaskHasher,
   TaskHasher,
 } from './task-hasher';
 
@@ -24,7 +24,7 @@ export function createTaskHasher(
   planningContext?: TaskPlanningContext
 ): TaskHasher {
   if (daemonClient.enabled()) {
-    return keepHashingInRust(
+    return setGlobalTaskHasher(
       new DaemonBasedTaskHasher(
         daemonClient,
         runnerOptions,
@@ -40,7 +40,7 @@ export function createTaskHasher(
     );
   } else {
     const { rustReferences } = getFileMap();
-    return keepHashingInRust(
+    return setGlobalTaskHasher(
       new InProcessTaskHasher(
         projectGraph,
         nxJson,

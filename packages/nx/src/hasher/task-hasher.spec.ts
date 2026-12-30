@@ -5,25 +5,25 @@ import {
   filterUsingGlobPatterns,
   forwardsTo,
   InProcessTaskHasher,
-  keepHashingInRust,
-  rustHashingOf,
+  setGlobalTaskHasher,
+  asGlobalTaskHasher,
   splitInputsIntoSelfAndDependencies,
   type TaskHasher,
 } from './task-hasher';
 
 const native = vi.hoisted(() => ({
   experiment: true,
-  keepInProcessHashing: vi.fn(),
-  keepDaemonHashing: vi.fn(),
+  setGlobalInProcessTaskHasher: vi.fn(),
+  setGlobalDaemonTaskHasher: vi.fn(),
 }));
 vi.mock('../native', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../native')>()),
   nativeExperimentEnabled: () => native.experiment,
-  keepInProcessHashing: native.keepInProcessHashing,
+  setGlobalInProcessTaskHasher: native.setGlobalInProcessTaskHasher,
 }));
 vi.mock('../native/transform-objects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../native/transform-objects')>()),
-  keepDaemonHashingOverGraph: native.keepDaemonHashing,
+  setGlobalDaemonTaskHasherOverGraph: native.setGlobalDaemonTaskHasher,
 }));
 vi.mock('./native-task-hasher-impl', () => ({
   NativeTaskHasherImpl: class {
@@ -32,7 +32,7 @@ vi.mock('./native-task-hasher-impl', () => ({
 }));
 
 describe('TaskHasher', () => {
-  describe('rustHashingOf', () => {
+  describe('asGlobalTaskHasher', () => {
     const version = { commit: 'c', fetchedAt: 1 };
     const inProcess = (ultracacheConfigurations?: object) =>
       new InProcessTaskHasher(
@@ -56,38 +56,38 @@ describe('TaskHasher', () => {
     });
     const projectGraph = { version: 'the run graph' } as any;
     const nxJson = { namedInputs: { default: [] } };
-    const keep = <T extends InProcessTaskHasher | DaemonBasedTaskHasher>(
+    const setGlobal = <T extends InProcessTaskHasher | DaemonBasedTaskHasher>(
       hasher: T
-    ) => keepHashingInRust(hasher, projectGraph, nxJson);
+    ) => setGlobalTaskHasher(hasher, projectGraph, nxJson);
 
     beforeEach(() => {
       native.experiment = true;
-      native.keepInProcessHashing.mockClear();
-      native.keepDaemonHashing.mockClear();
+      native.setGlobalInProcessTaskHasher.mockClear();
+      native.setGlobalDaemonTaskHasher.mockClear();
     });
 
     it("should hand Rust the in-process hasher's hasher and configurations", () => {
       const configurations = { commit: 'c' };
 
-      expect(rustHashingOf(keep(inProcess()))).toEqual({
+      expect(asGlobalTaskHasher(setGlobal(inProcess()))).toEqual({
         through: 'process',
         plansFromUltracache: false,
       });
-      expect(rustHashingOf(keep(inProcess(configurations)))).toEqual({
+      expect(asGlobalTaskHasher(setGlobal(inProcess(configurations)))).toEqual({
         through: 'process',
         plansFromUltracache: true,
       });
-      expect(native.keepInProcessHashing.mock.calls).toEqual([
+      expect(native.setGlobalInProcessTaskHasher.mock.calls).toEqual([
         ['hasher', undefined],
         ['hasher', configurations],
       ]);
     });
 
     it("should hand Rust what the daemon hasher's requests send, and a planner over the run's graph", () => {
-      expect(rustHashingOf(keep(throughDaemon(() => ({}))))).toEqual({
+      expect(asGlobalTaskHasher(setGlobal(throughDaemon(() => ({}))))).toEqual({
         through: 'daemon',
       });
-      expect(native.keepDaemonHashing.mock.calls).toEqual([
+      expect(native.setGlobalDaemonTaskHasher.mock.calls).toEqual([
         [
           {
             runnerOptions: { runner: 'options' },
@@ -100,49 +100,53 @@ describe('TaskHasher', () => {
     });
 
     it('should see through a wrapper that only forwards', () => {
-      expect(rustHashingOf(forwardsTo(forwarder(), keep(inProcess())))).toEqual(
-        { through: 'process', plansFromUltracache: false }
-      );
       expect(
-        rustHashingOf(forwardsTo(forwarder(), keep(throughDaemon(() => ({})))))
+        asGlobalTaskHasher(forwardsTo(forwarder(), setGlobal(inProcess())))
+      ).toEqual({ through: 'process', plansFromUltracache: false });
+      expect(
+        asGlobalTaskHasher(
+          forwardsTo(forwarder(), setGlobal(throughDaemon(() => ({}))))
+        )
       ).toEqual({ through: 'daemon' });
     });
 
-    it('should leave a hasher to JS once Rust keeps a later one', () => {
-      const earlier = keep(inProcess());
-      const later = keep(throughDaemon(() => ({})));
+    it('should leave a hasher to JS once a later one is the global task hasher', () => {
+      const earlier = setGlobal(inProcess());
+      const later = setGlobal(throughDaemon(() => ({})));
 
-      expect(rustHashingOf(earlier)).toBeNull();
-      expect(rustHashingOf(forwardsTo(forwarder(), earlier))).toBeNull();
-      expect(rustHashingOf(later)).toEqual({ through: 'daemon' });
+      expect(asGlobalTaskHasher(earlier)).toBeNull();
+      expect(asGlobalTaskHasher(forwardsTo(forwarder(), earlier))).toBeNull();
+      expect(asGlobalTaskHasher(later)).toEqual({ through: 'daemon' });
     });
 
-    it('should not let a hasher Rust was never handed replace the kept one', () => {
-      const kept = keep(inProcess());
-      native.keepInProcessHashing.mockClear();
+    it('should not let a hasher Rust was never handed replace the global one', () => {
+      const global = setGlobal(inProcess());
+      native.setGlobalInProcessTaskHasher.mockClear();
 
-      expect(rustHashingOf(inProcess())).toBeNull();
-      expect(rustHashingOf(throughDaemon(() => ({})))).toBeNull();
-      expect(rustHashingOf(forwarder())).toBeNull();
-      expect(native.keepInProcessHashing).not.toHaveBeenCalled();
-      expect(native.keepDaemonHashing).not.toHaveBeenCalled();
-      expect(rustHashingOf(kept)).toEqual({
+      expect(asGlobalTaskHasher(inProcess())).toBeNull();
+      expect(asGlobalTaskHasher(throughDaemon(() => ({})))).toBeNull();
+      expect(asGlobalTaskHasher(forwarder())).toBeNull();
+      expect(native.setGlobalInProcessTaskHasher).not.toHaveBeenCalled();
+      expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();
+      expect(asGlobalTaskHasher(global)).toEqual({
         through: 'process',
         plansFromUltracache: false,
       });
     });
 
     it('should leave a daemon client that is not native to JS', () => {
-      expect(rustHashingOf(keep(throughDaemon()))).toBeNull();
+      expect(asGlobalTaskHasher(setGlobal(throughDaemon()))).toBeNull();
     });
 
-    it('should keep nothing in Rust where Rust does not hash', () => {
+    it('should set no global task hasher where Rust does not hash', () => {
       native.experiment = false;
 
-      expect(rustHashingOf(keep(inProcess()))).toBeNull();
-      expect(rustHashingOf(keep(throughDaemon(() => ({}))))).toBeNull();
-      expect(native.keepInProcessHashing).not.toHaveBeenCalled();
-      expect(native.keepDaemonHashing).not.toHaveBeenCalled();
+      expect(asGlobalTaskHasher(setGlobal(inProcess()))).toBeNull();
+      expect(
+        asGlobalTaskHasher(setGlobal(throughDaemon(() => ({}))))
+      ).toBeNull();
+      expect(native.setGlobalInProcessTaskHasher).not.toHaveBeenCalled();
+      expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();
     });
   });
 

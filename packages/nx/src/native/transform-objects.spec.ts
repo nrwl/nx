@@ -2,13 +2,13 @@ import type { ProjectGraph } from '../config/project-graph';
 import { HashPlanner, transferProjectGraph } from './index';
 import {
   adoptDaemonProjectGraph,
-  keepDaemonHashingOverGraph,
+  setGlobalDaemonTaskHasherOverGraph,
   toRustProjectGraph,
 } from './transform-objects';
 
 const native = vi.hoisted(() => ({
-  keepDaemonHashing: vi.fn(),
-  keepDaemonHashingOverDaemonGraph: vi.fn(),
+  setGlobalDaemonTaskHasher: vi.fn(),
+  setGlobalDaemonTaskHasherOverDaemonGraph: vi.fn(),
   projectGraphForHashing: vi.fn(),
 }));
 vi.mock('./index', async (importOriginal) => ({
@@ -16,7 +16,7 @@ vi.mock('./index', async (importOriginal) => ({
   ...native,
 }));
 
-describe('keepDaemonHashingOverGraph', () => {
+describe('setGlobalDaemonTaskHasherOverGraph', () => {
   const hashing = { runnerOptions: null };
   const nxJson = { namedInputs: { default: ['{projectRoot}/**/*'] } };
   const graph = () =>
@@ -41,25 +41,27 @@ describe('keepDaemonHashingOverGraph', () => {
     const handle = {} as any;
     adoptDaemonProjectGraph(fromDaemon, handle);
 
-    keepDaemonHashingOverGraph(hashing, nxJson, fromDaemon);
+    setGlobalDaemonTaskHasherOverGraph(hashing, nxJson, fromDaemon);
 
-    expect(native.keepDaemonHashingOverDaemonGraph.mock.calls).toEqual([
+    expect(native.setGlobalDaemonTaskHasherOverDaemonGraph.mock.calls).toEqual([
       [hashing, nxJson, handle, {}],
     ]);
-    expect(native.keepDaemonHashingOverDaemonGraph.mock.calls[0][2]).toBe(
-      handle
-    );
+    expect(
+      native.setGlobalDaemonTaskHasherOverDaemonGraph.mock.calls[0][2]
+    ).toBe(handle);
     expect(native.projectGraphForHashing).not.toHaveBeenCalled();
-    expect(native.keepDaemonHashing).not.toHaveBeenCalled();
+    expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();
   });
 
   it('should make the planner over a graph it copies from JS', () => {
-    keepDaemonHashingOverGraph(hashing, nxJson, graph());
+    setGlobalDaemonTaskHasherOverGraph(hashing, nxJson, graph());
 
-    expect(native.keepDaemonHashing.mock.calls).toEqual([
+    expect(native.setGlobalDaemonTaskHasher.mock.calls).toEqual([
       [hashing, expect.any(HashPlanner)],
     ]);
-    expect(native.keepDaemonHashingOverDaemonGraph).not.toHaveBeenCalled();
+    expect(
+      native.setGlobalDaemonTaskHasherOverDaemonGraph
+    ).not.toHaveBeenCalled();
   });
 });
 
