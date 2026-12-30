@@ -1,5 +1,5 @@
 const { pathToFileURL } = require('node:url');
-const { register } = require('node:module');
+const { register, registerHooks } = require('node:module');
 const path = require('node:path');
 
 // Dynamic import helper to prevent TypeScript from transforming it
@@ -7,11 +7,14 @@ const dynamicImportEsm = new Function('specifier', 'return import(specifier)');
 
 async function main() {
   try {
-    // Register ESM loader for workspace path mappings
-    register(
-      pathToFileURL(path.join(__dirname, 'lib', 'esm-loader.js')).href,
-      pathToFileURL(__filename)
-    );
+    if (typeof registerHooks === 'function') {
+      registerHooks({ resolve: require('./lib/esm-loader').resolve });
+    } else {
+      register(
+        pathToFileURL(path.join(__dirname, 'lib', 'esm-loader.js')).href,
+        pathToFileURL(__filename)
+      );
+    }
 
     // Import and run the file
     const fileToRun = process.env.NX_FILE_TO_RUN;

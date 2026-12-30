@@ -25,6 +25,30 @@ describe('ESM Loader', () => {
   });
 
   describe('resolve', () => {
+    it('returns a synchronous result for registerHooks', () => {
+      tempFs.createFilesSync({ 'dist/lib/index.js': 'export default {};' });
+      const path = `${tempFs.tempDir}/dist/lib`;
+      process.env.NX_MAPPINGS = JSON.stringify({ '@myorg/lib': path });
+
+      expect(
+        resolve('@myorg/lib', mockContext, (url: string) => ({ url }))
+      ).toEqual({
+        url: pathToFileURL(`${path}/index.js`).href,
+      });
+    });
+
+    it('leaves CommonJS require calls to the native resolver', () => {
+      tempFs.createFilesSync({ 'dist/lib/index.js': 'export default {};' });
+      process.env.NX_MAPPINGS = JSON.stringify({
+        '@myorg/lib': `${tempFs.tempDir}/dist/lib`,
+      });
+      const context = { conditions: ['node', 'require'] };
+
+      resolve('@myorg/lib', context, mockNextResolve);
+
+      expect(mockNextResolve).toHaveBeenCalledWith('@myorg/lib', context);
+    });
+
     it('should resolve workspace library mappings', async () => {
       const distPath = `${tempFs.tempDir}/dist/libs/lib1`;
       await tempFs.createFiles({

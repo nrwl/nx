@@ -14,11 +14,14 @@ import { join } from 'node:path';
  * actual file system locations based on the NX_MAPPINGS environment variable set by
  * the Node executor.
  */
-export async function resolve(
-  specifier: string,
-  context: any,
-  nextResolve: any
-) {
+export function resolve(specifier: string, context: any, nextResolve: any) {
+  if (
+    context.conditions &&
+    !Array.from(context.conditions).includes('import')
+  ) {
+    return nextResolve(specifier, context);
+  }
+
   // Parse mappings on each call to ensure we get the latest values
   const mappings = JSON.parse(process.env.NX_MAPPINGS || '{}');
   const mappingKeys = Object.keys(mappings);
