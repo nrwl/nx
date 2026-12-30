@@ -3,6 +3,7 @@ import { readNxJson } from '../../config/configuration';
 import { hasNxJson, type NxJsonConfiguration } from '../../config/nx-json';
 import {
   daemonEnablement,
+  forgetDaemonEnablement,
   IS_WASM,
   isDaemonDisabledForThisProcess,
 } from '../../native';
@@ -102,6 +103,9 @@ export class DaemonEnablement {
 
   reset() {
     this._enabled = undefined;
+    if (this.decidesInRust) {
+      forgetDaemonEnablement();
+    }
   }
 }
 

@@ -952,6 +952,7 @@ mod tests {
         assert!(client_options(options(true)).unwrap().launcher.is_none());
     }
 
+    // The only test that makes a client: a second one would race this over the slot
     #[test]
     fn rust_reaches_the_client_js_made_last() {
         NativeDaemonClient::new(options(true), None, None).unwrap();

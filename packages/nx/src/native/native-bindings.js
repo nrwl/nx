@@ -894,6 +894,7 @@ module.exports.findImports = nativeBinding.findImports
 module.exports.flushTelemetry = nativeBinding.flushTelemetry
 module.exports.flushTerminal = nativeBinding.flushTerminal
 module.exports.flushTerminalAtExit = nativeBinding.flushTerminalAtExit
+module.exports.forgetDaemonEnablement = nativeBinding.forgetDaemonEnablement
 module.exports.formatDuration = nativeBinding.formatDuration
 module.exports.getBinaryTarget = nativeBinding.getBinaryTarget
 module.exports.getDbConnection = nativeBinding.getDbConnection
