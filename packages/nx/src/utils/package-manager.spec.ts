@@ -39,7 +39,7 @@ for (const name of ['exec', 'execFile'] as const) {
     );
   }
 }
-import { tmpdir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { parse } from 'yaml';
 
 import * as configModule from '../config/configuration';
@@ -403,6 +403,9 @@ describe('package-manager', () => {
           cwd: '/workspace',
           encoding: 'utf-8',
           windowsHide: true,
+          env: expect.objectContaining({
+            PNPM_CONFIG_STORE_DIR: join(homedir(), '.cache/nx-pnpm-store'),
+          }),
         })
       );
     });
