@@ -318,6 +318,24 @@ describe('WorkspaceContext graph engine', () => {
     expect(retried.revision).toBeGreaterThan(failedAgain.revision);
   });
 
+  it('retries a watched graph whose plugin did not load', async () => {
+    const worker = join(fs.tempDir, 'late-worker.js');
+    const { context } = await engine(
+      { fakeNodes: {}, fakeDependencies: [] },
+      worker
+    );
+    context.watchProjectGraph(null, () => {});
+    await expect(context.projectGraph()).rejects.toThrow(/fake-plugin/);
+
+    fs.createFileSync(
+      'late-worker.js',
+      `require(${JSON.stringify(fakeWorker)});`
+    );
+    context.retryProjectGraph();
+
+    expect((await context.projectGraph()).build!.errors).toEqual([]);
+  });
+
   it('fails the build when a plugin does not load', async () => {
     const { context } = await engine(
       { fakeDependencies: [] },

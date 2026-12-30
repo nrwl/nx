@@ -175,7 +175,7 @@ describe('daemon recomputation through the workspace context engine', () => {
     }
   );
 
-  const nativeBuild = (root: string, errors: Error[] = []) => ({
+  const nativeBuild = (root: string) => ({
     projectGraph: {
       nodes: { [root]: { name: root, type: 'lib', data: { root } } },
       dependencies: {},
@@ -185,7 +185,7 @@ describe('daemon recomputation through the workspace context engine', () => {
     output: {},
     rustReferences: null,
     projectFileMapCache: {},
-    errors,
+    errors: [],
   });
 
   // Serves whatever `nextGraph` resolves with; an invalidation bumps the
