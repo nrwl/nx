@@ -25,7 +25,6 @@ vi.mock('../native', async (importOriginal) => ({
 vi.mock('./native-task-hasher-impl', () => ({
   NativeTaskHasherImpl: class {
     hasher = 'hasher';
-    planner = 'planner';
   },
 }));
 
@@ -59,7 +58,7 @@ describe('TaskHasher', () => {
       native.keepDaemonHashing.mockClear();
     });
 
-    it("should hand Rust the in-process hasher's hasher, planner and configurations", () => {
+    it("should hand Rust the in-process hasher's hasher and configurations", () => {
       const configurations = { commit: 'c' };
 
       expect(rustHashingOf(keepHashingInRust(inProcess()))).toEqual({
@@ -70,8 +69,8 @@ describe('TaskHasher', () => {
         rustHashingOf(keepHashingInRust(inProcess(configurations)))
       ).toEqual({ through: 'process', plansFromUltracache: true });
       expect(native.keepInProcessHashing.mock.calls).toEqual([
-        ['hasher', 'planner', undefined],
-        ['hasher', 'planner', configurations],
+        ['hasher', undefined],
+        ['hasher', configurations],
       ]);
     });
 

@@ -81,7 +81,8 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
       paths,
       rootTsConfigPath,
       options,
-      this.ignoredIndexRef
+      this.ignoredIndexRef,
+      this.planner
     );
   }
 

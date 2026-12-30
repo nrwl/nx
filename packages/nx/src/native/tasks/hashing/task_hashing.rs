@@ -11,7 +11,6 @@ use crate::native::daemon::messages::{
 use crate::native::ipc::value::DaemonValue;
 pub use crate::native::tasks::details::HashedTask as DetailsRow;
 use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
 use crate::native::tasks::types::TaskGraph;
 use crate::native::ultracache::UltracacheConfigurations;
@@ -47,7 +46,6 @@ pub trait TaskHashing: Send + Sync {
 /// `NativeTaskHasherImpl.hashTasks` with JS's hasher and planner, sharing their caches
 pub struct NativeHasher {
     pub hasher: TaskHasher,
-    pub planner: HashPlanner,
     /// `nativeTaskGraph(fullTaskGraph)`
     pub graph: TaskGraph,
     pub cwd: String,
@@ -67,7 +65,7 @@ impl TaskHashing for NativeHasher {
         collect_inputs: bool,
     ) -> anyhow::Result<SettledHashes> {
         let ids = task_ids.iter().map(String::as_str).collect();
-        let plans = self.planner.get_plans_settled(
+        let plans = self.hasher.planner().get_plans_settled(
             ids,
             &self.graph,
             self.ultracache_configurations.as_ref(),
@@ -104,10 +102,9 @@ pub struct DaemonHashing {
 /// How this process hashes its tasks, as the hasher JS made last would
 #[derive(Clone)]
 pub(crate) enum ProcessHashing {
-    /// `InProcessTaskHasher`'s hasher and planner, and the configurations they plan from
+    /// `InProcessTaskHasher`'s hasher, and the configurations its planner plans from
     InProcess {
         hasher: TaskHasher,
-        planner: HashPlanner,
         ultracache_configurations: Option<Arc<UltracacheConfigurations>>,
     },
     ThroughDaemon(DaemonHashing),
@@ -119,12 +116,10 @@ static PROCESS_HASHING: Mutex<Option<ProcessHashing>> = Mutex::new(None);
 #[napi]
 pub fn keep_in_process_hashing(
     hasher: &TaskHasher,
-    planner: &HashPlanner,
     ultracache_configurations: Option<&UltracacheConfigurations>,
 ) {
     *PROCESS_HASHING.lock() = Some(ProcessHashing::InProcess {
         hasher: hasher.clone(),
-        planner: planner.clone(),
         ultracache_configurations: ultracache_configurations
             .map(|configurations| Arc::new(configurations.reopened())),
     });

@@ -346,14 +346,10 @@ export class InProcessTaskHasher implements TaskHasher {
   }
 
   keepInRust() {
-    keepInProcessHashing(
-      this.taskHasher.hasher,
-      this.taskHasher.planner,
-      this.ultracacheConfigurations
-    );
+    keepInProcessHashing(this.taskHasher.hasher, this.ultracacheConfigurations);
   }
 
-  /** Whether the kept planner plans from this run's Ultracache configurations */
+  /** Whether the kept hasher's planner plans from this run's Ultracache configurations */
   plansFromUltracache() {
     return !!this.ultracacheConfigurations;
   }

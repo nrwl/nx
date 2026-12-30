@@ -472,7 +472,7 @@ export declare class TaskDetails {
 
 /** Shares its state, caches included, with clones such as the native orchestrator's */
 export declare class TaskHasher {
-  constructor(workspaceRoot: string, projectGraph: ExternalObject<HashingProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>)
+  constructor(workspaceRoot: string, projectGraph: ExternalObject<HashingProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>, planner: HashPlanner)
   /**
    * Hash each task's instructions using the env map keyed by `task.id`.
    * Every task in `hash_plans` must have an entry in `per_task_envs` —
@@ -1565,7 +1565,7 @@ export interface JsonChangeValue {
 export declare function keepDaemonHashing(hashing: DaemonHashing): void
 
 /** Keeps `InProcessTaskHasher`'s hashing, for Rust that hashes without being handed it */
-export declare function keepInProcessHashing(hasher: TaskHasher, planner: HashPlanner, ultracacheConfigurations?: UltracacheConfigurations | undefined | null): void
+export declare function keepInProcessHashing(hasher: TaskHasher, ultracacheConfigurations?: UltracacheConfigurations | undefined | null): void
 
 export declare function killProcessesLeftRunning(): void
 

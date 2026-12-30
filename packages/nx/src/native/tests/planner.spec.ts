@@ -1463,7 +1463,8 @@ describe('task planner', () => {
           {},
           undefined,
           { selectivelyHashTsConfig: false },
-          files.ignoredIndex
+          files.ignoredIndex,
+          reorderedPlanner
         );
         return hasher.hashPlans(
           reorderedPlanner.getPlansReference(
@@ -1710,7 +1711,8 @@ describe('task planner', () => {
         {},
         undefined,
         { selectivelyHashTsConfig: false },
-        files.ignoredIndex
+        files.ignoredIndex,
+        planner
       );
       return hasher.hashPlans(
         planner.getPlansReference(['app:build'], nativeTaskGraph(tasks)),
@@ -2466,7 +2468,8 @@ describe('task planner', () => {
         {},
         undefined,
         { selectivelyHashTsConfig: false },
-        files.ignoredIndex
+        files.ignoredIndex,
+        planner
       );
       const hash = (handle: typeof legacy) =>
         hasher.hashPlans(

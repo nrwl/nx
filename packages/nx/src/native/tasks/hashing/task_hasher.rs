@@ -14,6 +14,7 @@ use crate::native::{
 };
 use crate::native::{
     project_graph::utils::ProjectRootMappings,
+    tasks::hashing::hash_planner::HashPlanner,
     tasks::hashing::hashers::{TrackedScopes, hash_cwd, hash_env, hash_runtime},
 };
 use crate::native::{
@@ -346,6 +347,7 @@ pub struct TaskHasherState {
     ignored_index: Arc<IgnoredIndexReader>,
     workspace_root: String,
     project_graph: Arc<HashingProjectGraph>,
+    planner: HashPlanner,
     project_file_map: Arc<HashMap<String, Vec<FileData>>>,
     all_workspace_files: Arc<Vec<FileData>>,
     ts_config: Vec<u8>,
@@ -398,12 +400,14 @@ impl TaskHasher {
         #[napi(ts_arg_type = "ExternalObject<IgnoredIndexReader>")] ignored_index: &External<
             Arc<IgnoredIndexReader>,
         >,
+        planner: &HashPlanner,
     ) -> Self {
         Self {
             state: Arc::new(TaskHasherState {
                 ignored_index: Arc::clone(ignored_index),
                 workspace_root,
                 project_graph: Arc::clone(project_graph),
+                planner: planner.clone(),
                 project_file_map: Arc::clone(project_file_map),
                 all_workspace_files: Arc::clone(all_workspace_files),
                 ts_config: ts_config.to_vec(),
@@ -422,6 +426,11 @@ impl TaskHasher {
                 workspace_file_index: WorkspaceFileIndex::new(Arc::clone(&all_workspace_files)),
             }),
         }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn planner(&self) -> &HashPlanner {
+        &self.planner
     }
 
     /// Hands the index the directories the plans read from disk: the literal
@@ -1599,10 +1608,19 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+    use crate::native::types::NxJson;
     use crate::native::workspace::ignored_index::IgnoredIndex;
 
     fn hasher(workspace_root: &Path, ignored_index: IgnoredIndexReader) -> TaskHasher {
         hasher_tracking(workspace_root, ignored_index, &[])
+    }
+
+    fn planner(project_graph: &Arc<HashingProjectGraph>) -> HashPlanner {
+        let nx_json = NxJson {
+            named_inputs: None,
+            max_cache_size: None,
+        };
+        HashPlanner::new(nx_json, &External::new(Arc::clone(project_graph)))
     }
 
     /// A hasher whose file map holds `tracked`, each under the project named
@@ -1646,15 +1664,17 @@ mod tests {
                 (project.to_string(), files(&|file| file.starts_with(&root)))
             })
             .collect();
+        let project_graph = Arc::new(HashingProjectGraph {
+            nodes,
+            dependencies: HashMap::new(),
+            external_nodes: HashMap::new(),
+        });
         TaskHasher {
             state: Arc::new(TaskHasherState {
                 ignored_index: Arc::new(ignored_index),
                 workspace_root: workspace_root.to_string_lossy().to_string(),
-                project_graph: Arc::new(HashingProjectGraph {
-                    nodes,
-                    dependencies: HashMap::new(),
-                    external_nodes: HashMap::new(),
-                }),
+                planner: planner(&project_graph),
+                project_graph,
                 project_file_map: Arc::new(project_file_map),
                 all_workspace_files: Arc::clone(&all_workspace_files),
                 ts_config: Vec::new(),
@@ -1921,13 +1941,14 @@ mod tests {
             .skipping(&["tmp/nx-cache".into()]),
         );
         let reader = Arc::new(IgnoredIndexReader::new(Arc::clone(&index), Arc::new(|| {})));
+        let project_graph = Arc::new(HashingProjectGraph {
+            nodes: HashMap::new(),
+            dependencies: HashMap::new(),
+            external_nodes: HashMap::new(),
+        });
         let hasher = TaskHasher::new(
             root.to_string_lossy().into_owned(),
-            &External::new(Arc::new(HashingProjectGraph {
-                nodes: HashMap::new(),
-                dependencies: HashMap::new(),
-                external_nodes: HashMap::new(),
-            })),
+            &External::new(Arc::clone(&project_graph)),
             &External::new(Arc::new(HashMap::new())),
             &External::new(Arc::new(Vec::new())),
             Vec::new().into(),
@@ -1937,6 +1958,7 @@ mod tests {
                 selectively_hash_ts_config: false,
             }),
             &External::new(reader),
+            &planner(&project_graph),
         );
         let plans = hash_plans(&[(
             "task",

@@ -80,7 +80,8 @@ describe('task hash result conversion and assembly', () => {
       {},
       undefined,
       { selectivelyHashTsConfig: false },
-      files.ignoredIndex
+      files.ignoredIndex,
+      planner
     );
     const ids = Object.keys(tasks.tasks);
     const envs = Object.fromEntries(
@@ -283,7 +284,8 @@ describe('nx:run-script bodies', () => {
       {},
       undefined,
       { selectivelyHashTsConfig: false },
-      files.ignoredIndex
+      files.ignoredIndex,
+      planner
     );
     const id = 'app:build';
     return hasher.hashPlans(
