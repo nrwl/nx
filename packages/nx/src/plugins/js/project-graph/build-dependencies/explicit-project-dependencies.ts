@@ -8,7 +8,10 @@ import {
 } from '../../../../project-graph/project-graph-builder';
 import { normalizePath } from '../../../../utils/path';
 import { workspaceRoot } from '../../../../utils/workspace-root';
-import { TargetProjectLocator } from './target-project-locator';
+import {
+  isBuiltinModuleImport,
+  TargetProjectLocator,
+} from './target-project-locator';
 
 function isRoot(
   projects: Record<string, ProjectConfiguration>,
@@ -28,8 +31,12 @@ function addDependencies(
   res: RawProjectGraphDependency[],
   ctx: CreateDependenciesContext,
   targets: string[],
-  { sourceFile, source, type }: ImportToResolve
+  { importExpr, sourceFile, source, type }: ImportToResolve,
+  unresolvedFiles: Set<string>
 ): void {
+  if (!targets.length && !isBuiltinModuleImport(importExpr)) {
+    unresolvedFiles.add(sourceFile);
+  }
   for (const target of targets) {
     const dependency = { source, target, sourceFile, type };
     // TODO: These edges technically should be allowed but we need to figure out how to separate config files out from root
@@ -44,7 +51,8 @@ function addDependencies(
 
 export async function buildExplicitTypeScriptDependencies(
   ctx: CreateDependenciesContext,
-  targetProjectLocator: TargetProjectLocator
+  targetProjectLocator: TargetProjectLocator,
+  unresolvedFiles = new Set<string>()
 ): Promise<RawProjectGraphDependency[]> {
   const res: RawProjectGraphDependency[] = [];
 
@@ -93,7 +101,7 @@ export async function buildExplicitTypeScriptDependencies(
           importToResolve.sourceFile
         );
     if (targets) {
-      addDependencies(res, ctx, targets, importToResolve);
+      addDependencies(res, ctx, targets, importToResolve, unresolvedFiles);
     } else {
       deferredImports.push({ ...importToResolve, index: res.length });
     }
@@ -141,7 +149,8 @@ export async function buildExplicitTypeScriptDependencies(
         deferredImport.importExpr,
         deferredImport.sourceFile
       ),
-      deferredImport
+      deferredImport,
+      unresolvedFiles
     );
   }
   while (next < res.length) {

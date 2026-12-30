@@ -17,6 +17,7 @@ import {
   getRootTsConfigPath,
   isTypeScriptResolvable,
 } from '../plugins/js/utils/typescript';
+import { readUnresolvedImportFiles } from '../plugins/js/project-graph/build-dependencies/unresolved-imports-cache';
 import { assertWorkspaceValidity } from '../utils/assert-workspace-validity';
 import { getCatalogManager } from '../utils/catalog';
 import { DelayedSpinner } from '../utils/delayed-spinner';
@@ -163,7 +164,13 @@ export async function buildProjectGraphUsingProjectFileMap(
       catalogsHash
     );
   if (useCacheData) {
-    const fromCache = extractCachedFileData(fileMap, fileMapCache);
+    const fromCache = extractCachedFileData(
+      fileMap,
+      fileMapCache,
+      projects,
+      externalNodes,
+      readUnresolvedImportFiles()
+    );
     filesToProcess = fromCache.filesToProcess;
     cachedFileData = fromCache.cachedFileData;
   } else {
