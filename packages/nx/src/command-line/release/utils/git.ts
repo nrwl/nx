@@ -297,7 +297,7 @@ export async function getGitDiff(
     '--no-pager',
     'log',
     range,
-    `--pretty="%x00%s%x00%h%x00%an%x00%ae%x00%b"%x00`,
+    `--pretty=%x00%s%x00%h%x00%an%x00%ae%x00%b%x00`,
     '--name-status',
   ];
   // Support cases where the nx workspace root is located at a nested path within the git repo
@@ -317,7 +317,7 @@ export async function getGitDiff(
       message,
       shortHash,
       author: { name: authorName, email: authorEmail },
-      body: body + nameStatus,
+      body,
       nameStatus,
     });
   }
@@ -693,7 +693,7 @@ const IssueRE = /(#\d+)/gm;
 const IssueClosingKeywordRE =
   /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(#\d+)/gim;
 const ChangedFileRegex = /(A|M|D|R\d*|C\d*)\t([^\t\n]*)\t?(.*)?/gm;
-const RevertHashRE = /This reverts commit (?<hash>[\da-f]{40})./gm;
+const RevertHashRE = /This reverts commit (?<hash>[\da-f]{40})/gm;
 
 export function parseVersionPlanCommit(commit: RawGitCommit): {
   references: Reference[];
