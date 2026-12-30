@@ -205,14 +205,13 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     private readonly daemonClient: DaemonClient,
     private readonly runnerOptions: any,
     private readonly ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
-  ) {
-    if (rustKeepsHashing() && this.constructor === DaemonBasedTaskHasher) {
-      keepDaemonHashing({
-        runnerOptions: runnerOptions ?? null,
-        ultracacheConfigurationsVersion,
-      });
-      keptInRust = this;
-    }
+  ) {}
+
+  keepInRust() {
+    keepDaemonHashing({
+      runnerOptions: this.runnerOptions ?? null,
+      ultracacheConfigurationsVersion: this.ultracacheConfigurationsVersion,
+    });
   }
 
   async hashTasks(
@@ -278,16 +277,22 @@ export function forwardsTo<T extends TaskHasher>(
   return forwarder;
 }
 
-/** The Rust driver and orchestrator read the hashing kept for them, where they run */
-function rustKeepsHashing() {
-  return nativeExperimentEnabled() && !IS_WASM;
-}
+let keptInRust: TaskHasher | undefined;
 
 /**
- * The hasher whose hashing Rust keeps: the plain one made last. A subclass
- * may hash differently, so it keeps none.
+ * Has Rust keep `hasher`'s hashing, where its driver and orchestrator run.
+ * For `createTaskHasher` alone: a hasher made any other way, as the daemon
+ * and Nx Cloud make theirs, must not replace the run's.
  */
-let keptInRust: TaskHasher | undefined;
+export function keepHashingInRust<
+  T extends InProcessTaskHasher | DaemonBasedTaskHasher,
+>(hasher: T): T {
+  if (nativeExperimentEnabled() && !IS_WASM) {
+    hasher.keepInRust();
+    keptInRust = hasher;
+  }
+  return hasher;
+}
 
 export type RustHashing =
   | { through: 'process'; plansFromUltracache: boolean }
@@ -314,7 +319,7 @@ export function rustHashingOf(hasher: TaskHasher): RustHashing | null {
 }
 
 export class InProcessTaskHasher implements TaskHasher {
-  private taskHasher: TaskHasherImpl;
+  private taskHasher: NativeTaskHasherImpl;
 
   constructor(
     private readonly projectGraph: ProjectGraph,
@@ -328,7 +333,7 @@ export class InProcessTaskHasher implements TaskHasher {
     if (!externalRustReferences) {
       throw new Error('Task hashing requires workspace file references.');
     }
-    const taskHasher = new NativeTaskHasherImpl(
+    this.taskHasher = new NativeTaskHasherImpl(
       workspaceRoot,
       this.nxJson,
       this.projectGraph,
@@ -338,15 +343,14 @@ export class InProcessTaskHasher implements TaskHasher {
       },
       this.planningContext
     );
-    this.taskHasher = taskHasher;
-    if (rustKeepsHashing() && this.constructor === InProcessTaskHasher) {
-      keepInProcessHashing(
-        taskHasher.hasher,
-        taskHasher.planner,
-        this.ultracacheConfigurations
-      );
-      keptInRust = this;
-    }
+  }
+
+  keepInRust() {
+    keepInProcessHashing(
+      this.taskHasher.hasher,
+      this.taskHasher.planner,
+      this.ultracacheConfigurations
+    );
   }
 
   /** Whether the kept planner plans from this run's Ultracache configurations */
