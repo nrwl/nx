@@ -1,4 +1,12 @@
+#[cfg(not(target_arch = "wasm32"))]
+pub mod assemble;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod configuration;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod core_plugins;
 mod dependency;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod engine;
 mod external_node;
 pub mod file_map;
 pub mod hashing;

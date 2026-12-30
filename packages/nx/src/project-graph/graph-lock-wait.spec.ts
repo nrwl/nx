@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('../native', () => ({
   IS_WASM: false,
+  nativeExperimentEnabled: () => false,
   FileLock: class {
     locked = state.locked;
     check = () => state.locked;

@@ -1,12 +1,17 @@
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_with::skip_serializing_none;
 
 use super::project::{InputEntry, TargetConfiguration};
+use super::tolerant::{Object, TolerantObject, place_by_serde, spread_object, tolerant_object};
 use super::ts_types::{
     BooleanOr, False, MaybeAbsent, StringOrFalse, StringOrNumber, StringOrStrings, TrueOr,
 };
+use crate::native::ipc::serde_value::from_value;
 use crate::native::ipc::value::DaemonValue;
+use crate::native::project_graph::configuration::utils::{is_truthy, js_to_string};
+use crate::native::project_graph::configuration::value::spread_entries;
 
 /// The `'*'` literal in `ImplicitDependencyEntry` in config/nx-json.ts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +48,7 @@ pub struct NxAffectedConfig {
 
 /// `TargetDefaultFilter` in config/nx-json.ts.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetDefaultFilter {
     pub plugin: Option<String>,
@@ -53,24 +58,66 @@ pub struct TargetDefaultFilter {
     pub rest: IndexMap<String, DaemonValue>,
 }
 
-/// `TargetDefaultArrayEntry` in config/nx-json.ts.
+/// `TargetDefaultArrayEntry` in config/nx-json.ts. Keys `TargetConfiguration`
+/// does not declare land in `config.rest`.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetDefaultArrayEntry {
     pub filter: Option<TargetDefaultFilter>,
     #[serde(flatten)]
     pub config: TargetConfiguration,
-    #[serde(flatten)]
-    pub rest: IndexMap<String, DaemonValue>,
 }
 
-/// `TargetDefaultValue` in config/nx-json.ts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// `TargetDefaultValue` in config/nx-json.ts. The TS type forbids `filter` on
+/// the object form, but graph construction honors one there.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum TargetDefaultValue {
     Entries(Vec<TargetDefaultArrayEntry>),
-    Config(Box<TargetConfiguration>),
+    Config(Box<TargetDefaultArrayEntry>),
+}
+
+impl<'de> Deserialize<'de> for TargetDefaultValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match DaemonValue::deserialize(deserializer)? {
+            DaemonValue::Array(entries) => {
+                Self::Entries(entries.into_iter().map(target_default_entry).collect())
+            }
+            entry => Self::Config(Box::new(target_default_entry(entry))),
+        })
+    }
+}
+
+/// `const { filter, ...config } = entry ?? {}`.
+fn target_default_entry(entry: DaemonValue) -> TargetDefaultArrayEntry {
+    let mut config = spread_object(entry);
+    TargetDefaultArrayEntry {
+        filter: config
+            .shift_remove("filter")
+            .filter(is_truthy)
+            .map(target_default_filter),
+        config: TargetConfiguration::from_object(config),
+    }
+}
+
+/// A filter's criteria as `entryFilterMatches` reads them: a falsy one is
+/// skipped, and `projects` is spread into an array.
+fn target_default_filter(filter: DaemonValue) -> TargetDefaultFilter {
+    let mut rest = spread_object(filter);
+    let mut take = |key| rest.shift_remove(key).filter(is_truthy);
+    let text = |value| js_to_string(Some(&value));
+    TargetDefaultFilter {
+        plugin: take("plugin").map(text),
+        projects: take("projects").map(|projects| {
+            spread_entries(&projects)
+                .into_iter()
+                .map(|(_, project)| text(project))
+                .collect()
+        }),
+        executor: take("executor").map(text),
+        rest,
+    }
 }
 
 /// `TargetDefaults` in config/nx-json.ts.
@@ -741,7 +788,7 @@ pub enum PluginConfiguration {
 
 /// `NxJsonConfiguration` in config/nx-json.ts.
 #[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NxJsonConfiguration {
     #[serde(rename = "$schema")]
@@ -781,6 +828,54 @@ pub struct NxJsonConfiguration {
     /// Keys nx.json files carry that the TS type does not declare.
     #[serde(flatten)]
     pub rest: IndexMap<String, DaemonValue>,
+}
+
+tolerant_object!(NxJsonConfiguration, place_by_serde, {
+    schema: "$schema",
+    extends: "extends",
+    implicit_dependencies: "implicitDependencies",
+    named_inputs: "namedInputs",
+    target_defaults: "targetDefaults",
+    affected: "affected",
+    default_base: "defaultBase",
+    workspace_layout: "workspaceLayout",
+    tasks_runner_options: "tasksRunnerOptions",
+    generators: "generators",
+    cli: "cli",
+    plugins: "plugins",
+    plugins_config: "pluginsConfig",
+    default_project: "defaultProject",
+    installation: "installation",
+    release: "release",
+    nx_cloud_access_token: "nxCloudAccessToken",
+    nx_cloud_id: "nxCloudId",
+    nx_cloud_url: "nxCloudUrl",
+    nx_cloud_encryption_key: "nxCloudEncryptionKey",
+    parallel: "parallel",
+    cache_directory: "cacheDirectory",
+    use_daemon_process: "useDaemonProcess",
+    use_inference_plugins: "useInferencePlugins",
+    never_connect_to_cloud: "neverConnectToCloud",
+    analytics: "analytics",
+    sync: "sync",
+    migrate: "migrate",
+    conformance: "conformance",
+    owners: "owners",
+    max_cache_size: "maxCacheSize",
+    tui: "tui",
+});
+
+impl<'de> Deserialize<'de> for NxJsonConfiguration {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let nx_json = Self::from_object(Object::deserialize(deserializer)?);
+        // Read as absent, these would build a graph without the plugins.
+        if let Some(plugins) = nx_json.rest.get("plugins").filter(|p| !p.is_null()) {
+            from_value::<Vec<PluginConfiguration>>(plugins).map_err(|error| {
+                D::Error::custom(format!("\"plugins\" in nx.json is invalid: {error}"))
+            })?;
+        }
+        Ok(nx_json)
+    }
 }
 
 #[cfg(test)]
@@ -964,7 +1059,15 @@ mod tests {
         let TargetDefaultValue::Config(build) = &target_defaults["build"] else {
             panic!("expected the object form");
         };
-        assert!(build.options.as_ref().unwrap().get("custom").is_some());
+        assert!(
+            build
+                .config
+                .options
+                .as_ref()
+                .unwrap()
+                .get("custom")
+                .is_some()
+        );
         let TargetDefaultValue::Entries(test) = &target_defaults["test"] else {
             panic!("expected the array form");
         };
@@ -985,6 +1088,44 @@ mod tests {
     fn release_docker_refuses_false() {
         assert!(
             serde_json::from_value::<NxReleaseConfiguration>(json!({ "docker": false })).is_err()
+        );
+    }
+
+    #[test]
+    fn one_off_type_value_does_not_fail_nx_json() {
+        let nx_json = round_trip(json!({
+            "defaultBase": 1,
+            "targetDefaults": {
+                "build": { "cache": "true", "inputs": "default" },
+                "test": [{ "ultracache": { "mode": "disabled" } }],
+            },
+        }));
+        assert_eq!(nx_json.default_base, None);
+        assert!(nx_json.rest.contains_key("defaultBase"));
+        let defaults = nx_json.target_defaults.unwrap();
+        assert!(matches!(&defaults["build"], TargetDefaultValue::Config(_)));
+        assert!(matches!(&defaults["test"], TargetDefaultValue::Entries(e) if e.len() == 1));
+    }
+
+    #[test]
+    fn a_null_target_default_is_an_empty_one() {
+        let nx_json: NxJsonConfiguration =
+            serde_json::from_value(json!({ "targetDefaults": { "build": null } })).unwrap();
+        let TargetDefaultValue::Config(build) = &nx_json.target_defaults.unwrap()["build"] else {
+            panic!("expected an object");
+        };
+        assert_eq!(**build, TargetDefaultArrayEntry::default());
+    }
+
+    #[test]
+    fn invalid_plugins_fail_nx_json_by_name() {
+        let error = serde_json::from_value::<NxJsonConfiguration>(
+            json!({ "plugins": [{ "options": {} }] }),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("\"plugins\" in nx.json"),
+            "{error}"
         );
     }
 }

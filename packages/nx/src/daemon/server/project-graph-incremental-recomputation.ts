@@ -5,22 +5,46 @@ import { FileData, FileMap, ProjectGraph } from '../../config/project-graph';
 import { ProjectConfiguration } from '../../config/workspace-json-project-json';
 import { hashArray, hashObject } from '../../hasher/file-hasher';
 import { NxWorkspaceFilesExternals } from '../../native';
-import type { ChangeBatch } from '../../native';
+import type {
+  ChangeBatch,
+  ProjectGraphStatus,
+  WorkspaceContext,
+} from '../../native';
 import { buildProjectGraphUsingProjectFileMap as buildProjectGraphUsingFileMap } from '../../project-graph/build-project-graph';
+import {
+  type NativeGraphBuild,
+  type NativeGraphOutput,
+} from '../../project-graph/build-project-graph-native';
+import {
+  currentProjectGraphFromEngine,
+  disposeNativeProjectGraphEngine,
+  invalidateNativeProjectGraph,
+  leavesEngineForTs,
+  retryNativeProjectGraph,
+  usesNativeProjectGraphEngine,
+  watchProjectGraphWithEngine,
+} from '../../project-graph/native-project-graph-engine';
 import {
   coerceToError,
   DaemonProjectGraphError,
   ProjectConfigurationsError,
+  type ProjectGraphErrorTypes,
   isAggregateProjectGraphError,
 } from '../../project-graph/error-types';
 import { updateFileMap } from '../../project-graph/file-map-utils';
 import {
-  FileMapCache,
+  type AnyFileMapCache,
+  isCacheStale,
+  isNativeFileMapCache,
+  type NativeFileMapCache,
   nxProjectGraph,
   readFileMapCache,
   writeCache,
   writeCacheIfStale,
+  writeNativeCache,
+  nxFileMap,
 } from '../../project-graph/nx-deps-cache';
+import { serializeNativeGraph } from '../../native';
 import {
   getPlugins,
   getPluginsSeparated,
@@ -65,11 +89,13 @@ type SerializedProjectGraph =
   | {
       error: null;
       projectGraph: ProjectGraph;
-      projectFileMapCache: FileMapCache;
+      projectFileMapCache: AnyFileMapCache;
       serializedProjectGraph: string;
       serializedSourceMaps: string;
       sourceMaps: ConfigurationSourceMaps;
       rustReferences: NxWorkspaceFilesExternals | null;
+      /** The Rust build's serialized graph; unset on the TS path. */
+      nativeOutput?: NativeGraphOutput;
     }
   | {
       error: Error;
@@ -85,13 +111,14 @@ let cachedSerializedProjectGraphPromise:
   | Promise<SerializedProjectGraph>
   | null
   | undefined;
+/** `fileMap` is unset when only the Rust assembler reads the files. */
 export let fileMapWithFiles:
   | {
-      fileMap: FileMap;
+      fileMap: FileMap | undefined;
       rustReferences: NxWorkspaceFilesExternals | undefined;
     }
   | undefined;
-export let currentProjectFileMapCache: FileMapCache | undefined;
+export let currentProjectFileMapCache: AnyFileMapCache | undefined;
 export let currentProjectGraph: ProjectGraph | undefined;
 export let currentSourceMaps: ConfigurationSourceMaps | undefined;
 
@@ -249,6 +276,17 @@ export async function getCachedSerializedProjectGraphPromise(
   }
   let graphPromise = cachedSerializedProjectGraphPromise;
   try {
+    if (usesNativeProjectGraphEngine()) {
+      await flushPendingWorkspaceChanges();
+      await resetInternalStateIfNxDepsMissing();
+      // Per request: a retry on failure would never end.
+      retryNativeProjectGraph();
+      const served = await serveEngineGraph();
+      if (!served.error || !leaveEngine(served.error)) {
+        return served;
+      }
+    }
+
     // Drain anything the native watcher has buffered before deciding
     // whether the cached graph is fresh. Without this, a file change
     // that already arrived in the watcher's accumulator but hasn't
@@ -342,12 +380,18 @@ export async function getCachedSerializedProjectGraphPromise(
       result.projectFileMapCache &&
       result.sourceMaps
     ) {
-      writeCacheIfStale(
-        result.projectFileMapCache,
-        result.projectGraph,
-        result.sourceMaps,
-        extractErrors(result.error)
-      );
+      if (result.nativeOutput) {
+        if (isCacheStale()) {
+          persistNativeGraph(result.nativeOutput, result.projectFileMapCache);
+        }
+      } else {
+        writeCacheIfStale(
+          result.projectFileMapCache,
+          result.projectGraph,
+          result.sourceMaps,
+          extractErrors(result.error)
+        );
+      }
     }
 
     const errors = extractErrors(result.error);
@@ -476,18 +520,7 @@ function scheduleAppliedChanges(batch: ChangeBatch) {
     return;
   }
 
-  ++fileChangeCounter;
   const { createdFiles, updatedFiles, deletedFiles } = batch;
-
-  for (const { file, hash } of [...createdFiles, ...updatedFiles]) {
-    collectedDeletedFiles.delete(file);
-    collectedUpdatedFiles.set(file, { version: fileChangeCounter, hash });
-  }
-  for (const file of deletedFiles) {
-    collectedUpdatedFiles.delete(file);
-    collectedDeletedFiles.set(file, fileChangeCounter);
-  }
-
   const createdFileNames = fileNames(createdFiles);
   const updatedFileNames = fileNames(updatedFiles);
   notifyFileChangeListeners({
@@ -496,6 +529,19 @@ function scheduleAppliedChanges(batch: ChangeBatch) {
     deletedFiles,
   });
   notifyFileWatcherSockets(createdFileNames, updatedFileNames, deletedFiles);
+
+  // The engine rebuilds on its own when the workspace context's files change.
+  if (usesNativeProjectGraphEngine()) return;
+
+  ++fileChangeCounter;
+  for (const { file, hash } of [...createdFiles, ...updatedFiles]) {
+    collectedDeletedFiles.delete(file);
+    collectedUpdatedFiles.set(file, { version: fileChangeCounter, hash });
+  }
+  for (const file of deletedFiles) {
+    collectedUpdatedFiles.delete(file);
+    collectedDeletedFiles.set(file, fileChangeCounter);
+  }
   // Mark older builds stale before the new rebuild waits for plugins.
   ++recomputationGeneration;
   kickOffRecompute();
@@ -503,7 +549,9 @@ function scheduleAppliedChanges(batch: ChangeBatch) {
 
 /** Computes the first project graph, unless one is already on its way. */
 export function scheduleInitialProjectGraphComputation() {
-  if (!cachedSerializedProjectGraphPromise) {
+  if (usesNativeProjectGraphEngine()) {
+    void serveEngineGraph();
+  } else if (!cachedSerializedProjectGraphPromise) {
     kickOffRecompute();
   }
 }
@@ -542,6 +590,7 @@ async function processCollectedUpdatedAndDeletedFiles(
   updatedFileHashes: Record<string, string>,
   deletedFiles: string[]
 ): Promise<FileMapUpdate> {
+  const retrieve = () => retrieveWorkspaceFiles(workspaceRoot, projectRootMap);
   try {
     const configHash = computeWorkspaceConfigHash(projects);
 
@@ -550,8 +599,7 @@ async function processCollectedUpdatedAndDeletedFiles(
     // gate the commit on its staleness check, so a slower stale compute
     // can't clobber a faster newer one's already-committed state.
     if (configHash !== storedWorkspaceConfigHash) {
-      const fresh = await retrieveWorkspaceFiles(workspaceRoot, projectRootMap);
-      return { fileMap: fresh, configHash };
+      return { fileMap: await retrieve(), configHash };
     }
 
     // Config unchanged → patch the existing file map in place.
@@ -572,8 +620,7 @@ async function processCollectedUpdatedAndDeletedFiles(
     }
 
     // No prior map (first compute on this daemon).
-    const fresh = await retrieveWorkspaceFiles(workspaceRoot, projectRootMap);
-    return { fileMap: fresh, configHash };
+    return { fileMap: await retrieve(), configHash };
   } catch (e) {
     // this is expected
     // for instance, project.json can be incorrect or a file we are trying to has
@@ -608,6 +655,7 @@ export function invalidateGraphCache() {
   cachedSerializedProjectGraphPromise = null;
   ++recomputationGeneration;
   servedGraphState = null;
+  invalidateNativeProjectGraph();
 }
 
 /**
@@ -667,6 +715,84 @@ async function processFilesAndCreateAndSerializeProjectGraph(
     const nxJson = readNxJson(workspaceRoot);
     global.NX_GRAPH_CREATION = true;
 
+    // An error result is never cached, notified, or persisted, so a queued
+    // dotenv edit that may already have fixed the failing input earns one
+    // retry instead of surfacing the error. The peek consumes nothing (a
+    // successful successor's drain classifies the entries against a real
+    // graph, which these branches may lack: `g.projectGraph` can be null
+    // here) and a persistent error retries once, because the successor
+    // claims a generation above every recorded stamp. Content hashes are
+    // dropped, though: one recorded during this failed computation could
+    // suppress a callback landing while the successor reads. The catch at
+    // the end of this function stays excluded: a throw there can predate
+    // projectConfigurationsResult and the plugin hooks' balancing, and the
+    // next request recomputes at a fresh generation anyway.
+    const retryForPendingDotEnv = () => {
+      if (!hasPendingDotEnvEvidence(myGeneration)) return null;
+      clearDotEnvFileHashes();
+      invalidateGraphCache();
+      return chainToLatest(false);
+    };
+
+    const fail = (
+      errors: ProjectGraphErrorTypes[],
+      graph: ProjectGraph | null,
+      sourceMaps: ConfigurationSourceMaps
+    ) =>
+      retryForPendingDotEnv() ??
+      errorResult(new DaemonProjectGraphError(errors, graph, sourceMaps));
+
+    const serve = (g: SerializedProjectGraph & { error: null }) => {
+      // Replay the dotenv events no committed root could classify on arrival
+      // against the graph about to be served. Runs after the last staleness
+      // gate so a stale compute leaves the queue for its successor, and only
+      // on the success path: an error result is never notified or persisted.
+      // Queue evidence is decisive here even for files the file-change stream
+      // covers: the two streams deliver independently, so tracking alone does
+      // not prove that watcher's recomputation was already scheduled.
+      let staleDotEnv: boolean;
+      try {
+        const pending = drainPendingDotEnvEvents(g.projectGraph, myGeneration);
+        staleDotEnv = pending.overflowed || pending.invalidating.length > 0;
+      } catch (e) {
+        serverLogger.log(
+          `Failed to re-check pending dotenv changes; recomputing to be safe: ${
+            e instanceof Error ? e.message : e
+          }`
+        );
+        staleDotEnv = true;
+      }
+      if (staleDotEnv) {
+        // This graph read the file before the queued edit landed. The bump plus
+        // chain hands every awaiting caller the successor's result and keeps
+        // this one from being notified or persisted.
+        invalidateGraphCache();
+        return successorOf(myPromise);
+      }
+      servedGraphCandidate = {
+        graph: g.projectGraph,
+        generation: myGeneration,
+      };
+      return g;
+    };
+
+    // Drain only after committing — a stale compute that returns at a
+    // staleness check must leave its snapshot in `collected*` so the newer
+    // compute still sees those files. Match version-stamps so a file
+    // modified mid-flight (higher version) stays queued for reprocessing.
+    const drainProcessedChanges = () => {
+      for (const [f, { version }] of updatedFilesSnapshot) {
+        if (collectedUpdatedFiles.get(f)?.version === version) {
+          collectedUpdatedFiles.delete(f);
+        }
+      }
+      for (const [f, version] of deletedFilesSnapshot) {
+        if (collectedDeletedFiles.get(f) === version) {
+          collectedDeletedFiles.delete(f);
+        }
+      }
+    };
+
     let projectConfigurationsResult: ConfigurationResult;
     let projectConfigurationsError: ProjectConfigurationsError | undefined;
 
@@ -702,24 +828,7 @@ async function processFilesAndCreateAndSerializeProjectGraph(
     // can't clobber a newer compute's write.
     fileMapWithFiles = fileMapUpdate.fileMap;
     storedWorkspaceConfigHash = fileMapUpdate.configHash;
-
-    // Drain only after committing — a stale compute that returns at the
-    // staleness check above must leave its snapshot in `collected*` so the
-    // newer compute still sees those files. Removing them earlier would
-    // make the next compute snapshot empty and the file changes vanish
-    // from the daemon's view (project graph misses recently added files).
-    // Match version-stamps so a file modified mid-flight (higher version)
-    // stays in the queue for reprocessing.
-    for (const [f, { version }] of updatedFilesSnapshot) {
-      if (collectedUpdatedFiles.get(f)?.version === version) {
-        collectedUpdatedFiles.delete(f);
-      }
-    }
-    for (const [f, version] of deletedFilesSnapshot) {
-      if (collectedDeletedFiles.get(f) === version) {
-        collectedDeletedFiles.delete(f);
-      }
-    }
+    drainProcessedChanges();
 
     const g = await createAndSerializeProjectGraph(projectConfigurationsResult);
 
@@ -736,73 +845,198 @@ async function processFilesAndCreateAndSerializeProjectGraph(
         ? g.error
         : null;
 
-    // An error result is never cached, notified, or persisted, so a queued
-    // dotenv edit that may already have fixed the failing input earns one
-    // retry instead of surfacing the error. The peek consumes nothing (a
-    // successful successor's drain classifies the entries against a real
-    // graph, which these branches may lack: `g.projectGraph` can be null
-    // here) and a persistent error retries once, because the successor
-    // claims a generation above every recorded stamp. Content hashes are
-    // dropped, though: one recorded during this failed computation could
-    // suppress a callback landing while the successor reads. The catch at
-    // the end of this function stays excluded: a throw there can predate
-    // projectConfigurationsResult and the plugin hooks' balancing, and the
-    // next request recomputes at a fresh generation anyway.
-    const retryForPendingDotEnv = () => {
-      if (!hasPendingDotEnvEvidence(myGeneration)) return null;
-      clearDotEnvFileHashes();
-      invalidateGraphCache();
-      return chainToLatest(false);
-    };
-
     if (g.error && !aggregate) {
       return retryForPendingDotEnv() ?? errorResult(g.error);
     }
     if (aggregate) errors.push(...aggregate.errors);
     if (errors.length > 0) {
-      return (
-        retryForPendingDotEnv() ??
-        errorResult(
-          new DaemonProjectGraphError(
-            errors,
-            g.projectGraph,
-            projectConfigurationsResult.sourceMaps
-          )
-        )
+      return fail(
+        errors,
+        g.projectGraph,
+        projectConfigurationsResult.sourceMaps
       );
     }
-
-    // Replay the dotenv events no committed root could classify on arrival
-    // against the graph about to be served. Runs after the last staleness
-    // gate so a stale compute leaves the queue for its successor, and only
-    // on the success path: an error result is never notified or persisted.
-    // Queue evidence is decisive here even for files the file-change stream
-    // covers: the two streams deliver independently, so tracking alone does
-    // not prove that watcher's recomputation was already scheduled.
-    let staleDotEnv: boolean;
-    try {
-      const pending = drainPendingDotEnvEvents(g.projectGraph, myGeneration);
-      staleDotEnv = pending.overflowed || pending.invalidating.length > 0;
-    } catch (e) {
-      serverLogger.log(
-        `Failed to re-check pending dotenv changes; recomputing to be safe: ${
-          e instanceof Error ? e.message : e
-        }`
-      );
-      staleDotEnv = true;
-    }
-    if (staleDotEnv) {
-      // This graph read the file before the queued edit landed. The bump plus
-      // chain hands every awaiting caller the successor's result and keeps
-      // this one from being notified or persisted.
-      invalidateGraphCache();
-      return successorOf(myPromise);
-    }
-    servedGraphCandidate = { graph: g.projectGraph, generation: myGeneration };
-    return g;
+    return serve(g as SerializedProjectGraph & { error: null });
   } catch (err) {
     return errorResult(coerceToError(err));
   }
+}
+
+/** What the engine's latest revision served, committed once per revision. */
+let engineServed:
+  | { revision: number; result: SerializedProjectGraph }
+  | undefined;
+
+/**
+ * The latest revision found to predate a dotenv edit. Its queue is drained
+ * once, so other serves of the revision learn of the edit from here.
+ */
+let staleEngineRevision = 0;
+
+function onEngineStatus({ status, generation, error }: ProjectGraphStatus) {
+  serverLogger.watcherLog(
+    `Project graph ${status} (generation ${generation})${
+      error ? `: ${error}` : ''
+    }`
+  );
+  // A serve still waiting on the engine is handed this revision already.
+  if (status === 'updated' && !engineServing?.waiting) {
+    void serveEngineGraph();
+  }
+}
+
+/**
+ * A serve in flight, shared by callers that want the same generation.
+ * `waiting` holds until the engine hands it a revision.
+ */
+interface EngineServing {
+  generation: number;
+  promise: Promise<SerializedProjectGraph>;
+  waiting: boolean;
+}
+
+let engineServing: EngineServing | undefined;
+
+/**
+ * Serves the workspace context's graph for the files as of now, committing
+ * each newer revision once: the daemon's state, its listeners, and the cache.
+ */
+async function serveEngineGraph(): Promise<SerializedProjectGraph> {
+  const context = await watchProjectGraphWithEngine(nxFileMap, onEngineStatus);
+  const generation = context.projectGraphGeneration();
+  if (engineServing?.generation !== generation) {
+    const serving: EngineServing = {
+      generation,
+      waiting: true,
+      promise: undefined as unknown as Promise<SerializedProjectGraph>,
+    };
+    serving.promise = serveEngineRevision(context, serving).finally(() => {
+      if (engineServing === serving) engineServing = undefined;
+    });
+    engineServing = serving;
+  }
+  return engineServing.promise;
+}
+
+/**
+ * Hands the graph to the TS recompute when the engine's `error` means its
+ * plugins run in process, dropping what the engine served.
+ */
+function leaveEngine(error: Error): boolean {
+  if (!leavesEngineForTs(error)) {
+    return false;
+  }
+  engineServed = undefined;
+  engineServing = undefined;
+  staleEngineRevision = 0;
+  fileMapWithFiles = undefined;
+  currentProjectFileMapCache = undefined;
+  currentProjectGraph = undefined;
+  currentSourceMaps = undefined;
+  return true;
+}
+
+async function serveEngineRevision(
+  context: WorkspaceContext,
+  serving: EngineServing
+): Promise<SerializedProjectGraph> {
+  const generation = resetGeneration;
+  const serveAgain = () => {
+    // Joining the serve this call belongs to would wait on itself.
+    if (engineServing === serving) engineServing = undefined;
+    return serveEngineGraph();
+  };
+  try {
+    const { revision, build } = await currentProjectGraphFromEngine(
+      context,
+      engineServed?.revision
+    );
+    // A reset replaced the engine, whose revisions start over.
+    if (generation !== resetGeneration) return serveAgain();
+    serving.waiting = false;
+    if (!build) {
+      // A reset can drop the served revision while this call waits.
+      return engineServed?.revision === revision
+        ? engineServed.result
+        : serveEngineRevision(context, serving);
+    }
+    if (engineServed && engineServed.revision >= revision) {
+      return engineServed.revision === revision
+        ? engineServed.result
+        : serializeEngineBuild(build);
+    }
+    const result = serializeEngineBuild(build);
+    if (revision <= staleEngineRevision) return serveAgain();
+    if (!result.error && takeUnreadDotEnvEdit(build.projectGraph)) {
+      staleEngineRevision = revision;
+      invalidateNativeProjectGraph();
+      return serveAgain();
+    }
+    engineServed = { revision, result };
+    fileMapWithFiles = {
+      fileMap: undefined,
+      rustReferences: build.rustReferences,
+    };
+    currentProjectGraph = build.projectGraph;
+    currentSourceMaps = build.sourceMaps;
+    if (result.projectGraph) {
+      currentProjectFileMapCache = result.projectFileMapCache;
+      notifyProjectGraphRecomputationListeners(
+        result.projectGraph,
+        result.sourceMaps,
+        null
+      );
+      persistProjectGraphToDisk(result);
+    }
+    return result;
+  } catch (e) {
+    // A reset disposes the engine under the callers waiting on it.
+    if (generation !== resetGeneration) return serveAgain();
+    return errorResult(coerceToError(e));
+  }
+}
+
+/**
+ * Drains the queued dotenv edits, and returns whether `projectGraph` may have
+ * been built without one: an edit no earlier graph had a project root for, or
+ * one to a tracked file. The engine takes no recomputation generation, so any
+ * queued edit counts, at the cost of one more build when the graph did read it.
+ */
+function takeUnreadDotEnvEdit(projectGraph: ProjectGraph): boolean {
+  const { invalidating, overflowed } = drainPendingDotEnvEvents(
+    projectGraph,
+    0
+  );
+  return overflowed || invalidating.length > 0;
+}
+
+function serializeEngineBuild(build: NativeGraphBuild): SerializedProjectGraph {
+  if (build.errors.length > 0) {
+    return errorResult(
+      new DaemonProjectGraphError(
+        build.errors,
+        build.projectGraph,
+        build.sourceMaps
+      )
+    );
+  }
+  // Only a JSON client reads the serialized graph.
+  let serialized: ReturnType<typeof serializeNativeGraph> | undefined;
+  const json = () => (serialized ??= serializeNativeGraph(build.output));
+  return {
+    error: null,
+    projectGraph: build.projectGraph,
+    projectFileMapCache: build.projectFileMapCache!,
+    get serializedProjectGraph() {
+      return json().projectGraph;
+    },
+    get serializedSourceMaps() {
+      return json().sourceMaps;
+    },
+    sourceMaps: build.sourceMaps,
+    rustReferences: build.rustReferences,
+    nativeOutput: build.output,
+  };
 }
 
 function errorResult(error: Error): SerializedProjectGraph {
@@ -830,6 +1064,10 @@ function persistProjectGraphToDisk(result: SerializedProjectGraph) {
   ) {
     return;
   }
+  if (result.nativeOutput) {
+    persistNativeGraph(result.nativeOutput, result.projectFileMapCache);
+    return;
+  }
   writeCache(
     result.projectFileMapCache,
     result.projectGraph,
@@ -838,6 +1076,20 @@ function persistProjectGraphToDisk(result: SerializedProjectGraph) {
     Date.now()
   );
   cacheHasBeenPersisted = true;
+}
+
+// Rust writes off the JS thread; chained so an older graph never lands last,
+// and dropped when a reset comes between queueing and writing.
+let nativePersist: Promise<void> = Promise.resolve();
+let nativePersistGeneration = 0;
+
+function persistNativeGraph(output: NativeGraphOutput, cache: AnyFileMapCache) {
+  const generation = nativePersistGeneration;
+  nativePersist = nativePersist.then(async () => {
+    if (generation !== nativePersistGeneration) return;
+    await writeNativeCache(output, cache as NativeFileMapCache, Date.now());
+    if (generation === nativePersistGeneration) cacheHasBeenPersisted = true;
+  });
 }
 
 function copyFileData<T extends FileData>(d: T[]) {
@@ -862,18 +1114,20 @@ async function createAndSerializeProjectGraph({
 }: ConfigurationResult): Promise<SerializedProjectGraph> {
   try {
     performance.mark('create-project-graph-start');
-    if (!fileMapWithFiles) {
+    if (!fileMapWithFiles?.fileMap) {
       throw new Error('The workspace file map has not been computed');
     }
-    const fileMap = copyFileMap(fileMapWithFiles.fileMap);
     const rustReferences = fileMapWithFiles.rustReferences;
+    const previousCache = currentProjectFileMapCache;
     const { projectGraph, projectFileMapCache } =
       await buildProjectGraphUsingFileMap(
         projects,
         externalNodes,
-        fileMap,
+        copyFileMap(fileMapWithFiles.fileMap),
         rustReferences,
-        currentProjectFileMapCache || readFileMapCache(),
+        previousCache && !isNativeFileMapCache(previousCache)
+          ? previousCache
+          : readFileMapCache(),
         await getPlugins(readNxJson(workspaceRoot)),
         sourceMaps
       );
@@ -925,6 +1179,9 @@ async function createAndSerializeProjectGraph({
   }
 }
 
+// Bumped by every reset, so a serve can tell its engine was replaced.
+let resetGeneration = 0;
+
 let cacheDirectoryMayHaveMoved = false;
 // The cache folder the daemon's workspace context was built to skip.
 let contextCacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
@@ -952,7 +1209,14 @@ export function resetIfCacheDirectoryMoved(): void {
 }
 
 async function resetInternalState() {
+  nativePersistGeneration++;
   cachedSerializedProjectGraphPromise = undefined;
+  // The context is replaced below, and its engine with it.
+  disposeNativeProjectGraphEngine();
+  resetGeneration++;
+  engineServed = undefined;
+  engineServing = undefined;
+  staleEngineRevision = 0;
   servedGraphState = null;
   servedGraphCandidate = null;
   fileMapWithFiles = undefined;
@@ -975,7 +1239,10 @@ async function resetInternalStateIfNxDepsMissing() {
     return;
   }
   try {
-    if (!fileExists(nxProjectGraph) && cachedSerializedProjectGraphPromise) {
+    if (
+      !fileExists(nxProjectGraph) &&
+      (cachedSerializedProjectGraphPromise || engineServed)
+    ) {
       await resetInternalState();
     }
   } catch {

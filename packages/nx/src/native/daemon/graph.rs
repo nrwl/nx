@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(build.configurations.as_deref(), Some(r#"{"prod":{}}"#));
         assert_eq!(build.parallelism, Some(false));
         assert!(
-            matches!(&build.inputs.as_ref().unwrap()[2], InputEntry::Definition(InputDefinition::Env { env }) if env == "CI")
+            matches!(&build.inputs.as_ref().unwrap()[2], InputEntry::Definition(InputDefinition::Env { env, .. }) if env == "CI")
         );
 
         let lint = &graph.nodes["app"].targets["lint"];

@@ -307,6 +307,7 @@ mod always_tests {
             dependencies: Some(dependencies),
             projects: None,
             always: Some(always),
+            rest: Default::default(),
         })
     }
 
@@ -318,6 +319,7 @@ mod always_tests {
                 projects.iter().map(|p| p.to_string()).collect(),
             )),
             always: Some(always),
+            rest: Default::default(),
         })
     }
 
@@ -329,6 +331,7 @@ mod always_tests {
                 projects.iter().map(|p| p.to_string()).collect(),
             )),
             always: Some(always),
+            rest: Default::default(),
         })
     }
 
@@ -338,6 +341,7 @@ mod always_tests {
             dependencies: None,
             include_ignored: None,
             always: Some(always),
+            rest: Default::default(),
         })
     }
 
@@ -347,6 +351,7 @@ mod always_tests {
             dependencies: Some(dependencies),
             include_ignored: Some(true),
             always: Some(always),
+            rest: Default::default(),
         })
     }
 
@@ -1011,6 +1016,7 @@ mod always_tests {
                     InputDefinition::DependentTasksOutputFiles {
                         dependent_tasks_output_files: "**/*.d.ts".into(),
                         transitive: None,
+                        rest: Default::default(),
                     },
                 )],
             )],
@@ -1090,6 +1096,7 @@ mod always_tests {
                 dependencies: Some(true),
                 include_ignored: None,
                 always: Some(always),
+                rest: Default::default(),
             })
         };
         let json = |always| {
@@ -1098,6 +1105,7 @@ mod always_tests {
                 fields: None,
                 exclude_fields: None,
                 always: Some(always),
+                rest: Default::default(),
             })
         };
         let cases: [(&dyn Fn(bool) -> InputEntry, fn(&HashInstruction) -> bool); 3] = [
@@ -1132,6 +1140,7 @@ mod always_tests {
             fields: None,
             exclude_fields: None,
             always: Some(false),
+            rest: Default::default(),
         });
         let planner = planner(vec![("e2e:e2e", vec![json])], &[]);
         let keeps_json = |reads: &[&str]| {
