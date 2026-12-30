@@ -6,23 +6,41 @@
  * It has to: the root is picked at runtime from an ordered chain that can
  * demote, so a second derivation cannot track it, and Nx Console binds the
  * socket Nx dials. What stays here is the wording and the once-per-process
- * latches, because the logger is here.
+ * latches, because the logger is here, and what the WASM binding cannot check.
  *
  * Daemon logs are not here — they live in the workspace data dir alongside the
  * `disabled` marker, which is why that path survives a socket-root change.
  */
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'path';
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join, relative, sep } from 'path';
 import { workspaceDataDirectory } from '../utils/cache-directory';
 import {
+  IS_WASM,
   resolveDaemonSocketPath,
   resolveForkedProcessSocketPath,
   resolveNxConsoleSocketPath,
   resolvePluginSocketPath,
   type SocketDirDetails,
 } from '../native';
-import { NX_HOME_TMP_DIR, NX_TMP_DIR } from '../utils/nx-tmp-dir';
+import {
+  homeDirIsDistinctFromSharedTmp,
+  NX_HOME_TMP_DIR,
+  NX_TMP_DIR,
+} from '../utils/nx-tmp-dir';
 import { isSandbox } from '../utils/is-sandbox';
+import {
+  describeRefusal,
+  ensureOwnedPrivateDir,
+  ensureSafeAncestry,
+  ensureSafeSharedRoot,
+  type GuardResult,
+} from '../utils/owned-private-dir';
 import { workspaceRoot } from '../utils/workspace-root';
 
 /**
@@ -293,7 +311,9 @@ export function getDaemonSocketPath(): string {
 
 /** A forked task process's socket, in the daemon's per-run directory. */
 export function getForkedProcessSocketPath(id: string): string {
-  return adopt(resolveForkedProcessSocketPath(workspaceRoot, id));
+  return adoptWorkerSocket(`fp${id}.sock`, (...env) =>
+    resolveForkedProcessSocketPath(workspaceRoot, id, ...env)
+  );
 }
 
 /**
@@ -301,7 +321,172 @@ export function getForkedProcessSocketPath(id: string): string {
  * sitting in the shared system temp dir, which cannot be locked down.
  */
 export function getPluginSocketPath(id: string): string {
-  return adopt(resolvePluginSocketPath(workspaceRoot, id));
+  return adoptWorkerSocket(`p${id}.sock`, (...env) =>
+    resolvePluginSocketPath(workspaceRoot, id, ...env)
+  );
+}
+
+function adoptWorkerSocket(
+  fileName: string,
+  resolve: (...env: [Record<string, string>?]) => SocketDirDetails
+): string {
+  if (!IS_WASM) {
+    return adopt(resolve());
+  }
+  // The WASM binding is built for WASI, so it resolves a file path here.
+  if (process.platform === 'win32') {
+    return `\\\\.\\pipe\\nx\\${fileName}`;
+  }
+  // WASI copies the environment when the binding loads, before `.env` is read.
+  return adopt(
+    lockDownSocketDir(resolve({ ...process.env } as Record<string, string>))
+  );
+}
+
+/**
+ * WASI reports no file owner or mode, so the WASM binding's own checks of them
+ * always pass. Node can see both. Falls back in the order that
+ * `native/utils/socket_path.rs` does.
+ */
+function lockDownSocketDir(details: SocketDirDetails): SocketDirDetails {
+  if (details.invalidReason) {
+    return details;
+  }
+
+  const refusals = [details.refusalError, details.refusalDetails].filter(
+    (reason) => !!reason
+  );
+  const isUsable = (...guards: Guard[]) => {
+    const refusal = firstRefusal(guards);
+    if (refusal) {
+      refusals.push(refusal);
+    }
+    return !refusal;
+  };
+  const moveTo = (dir: string, why: Partial<SocketDirDetails>) => {
+    const path = join(dir, basename(details.path));
+    return {
+      path,
+      dir,
+      // The same limit as MAX_SOCKET_PATH in native/utils/socket_path.rs.
+      tooLong: Buffer.byteLength(path) > 95,
+      usedWorkspaceFallback: false,
+      remedies: [],
+      ...why,
+    };
+  };
+
+  const configured = !!(
+    process.env.NX_SOCKET_DIR || process.env.NX_DAEMON_SOCKET_DIR
+  );
+  if (!details.usedWorkspaceFallback) {
+    if (configured) {
+      if (isUsable(...configuredDirGuards(details.dir))) {
+        return details;
+      }
+    } else {
+      const home = homeDirIsDistinctFromSharedTmp()
+        ? NX_HOME_TMP_DIR
+        : undefined;
+      const choseHome = !isInside(NX_TMP_DIR, details.dir);
+      if (!choseHome && isUsable(...sharedTmpGuards(details.dir))) {
+        return details;
+      }
+      if (home) {
+        const dir = join(home, 'sockets', basename(details.dir));
+        if (isUsable(...homeGuards(dirname(home), dir))) {
+          return choseHome
+            ? details
+            : moveTo(dir, {
+                demotedFrom: details.dir,
+                refusalDetails: refusals[0],
+              });
+        }
+      }
+    }
+  }
+
+  const workspaceDir = details.usedWorkspaceFallback
+    ? details.dir
+    : DAEMON_DIR_FOR_CURRENT_WORKSPACE;
+  if (!isUsable(...workspaceGuards(workspaceDir))) {
+    throw new Error(
+      [
+        'Nx could not find a socket directory that other users cannot write to.',
+        ...refusals,
+        'Set NX_SOCKET_DIR to a directory that only your user can access.',
+      ].join('\n')
+    );
+  }
+  if (details.usedWorkspaceFallback) {
+    return details;
+  }
+  return moveTo(workspaceDir, {
+    usedWorkspaceFallback: true,
+    ...(configured
+      ? { refusedConfiguredDir: details.dir, refusalError: refusals[0] }
+      : {
+          attemptedDir: details.demotedFrom ?? details.dir,
+          refusalDetails: refusals.join('; '),
+        }),
+  });
+}
+
+type Guard = () => GuardResult<string>;
+
+function firstRefusal(guards: Guard[]): string | undefined {
+  for (const guard of guards) {
+    const verdict = guard();
+    if (verdict.status === 'refused') {
+      return describeRefusal(verdict.refusal);
+    }
+  }
+  return undefined;
+}
+
+const configuredDirGuards = (dir: string): Guard[] => [
+  () => ensureSafeAncestry(dirname(dir)),
+  () => ensureOwnedPrivateDir(dir),
+];
+
+const sharedTmpGuards = (dir: string): Guard[] => [
+  () => ensureSafeAncestry(dirname(NX_TMP_DIR)),
+  () => ensureSafeSharedRoot(NX_TMP_DIR),
+  ...privateLevels(NX_TMP_DIR, dir),
+];
+
+const homeGuards = (home: string, dir: string): Guard[] => [
+  () => ensureSafeAncestry(home),
+  ...privateLevels(home, dir),
+];
+
+/** The levels of a checkout are the user's to arrange, so only `dir` is judged. */
+const workspaceGuards = (dir: string): Guard[] =>
+  isInside(workspaceRoot, dir)
+    ? [() => createDir(dirname(dir)), () => ensureOwnedPrivateDir(dir)]
+    : configuredDirGuards(dir);
+
+function createDir(dir: string): GuardResult<string> {
+  try {
+    mkdirSync(dir, { recursive: true });
+    return { status: 'ok', path: dir };
+  } catch (e: any) {
+    return {
+      status: 'refused',
+      refusal: { kind: 'not-created', dir, code: e?.code },
+    };
+  }
+}
+
+const isInside = (root: string, dir: string) =>
+  relative(root, dir).split(sep)[0] !== '..';
+
+/** One guard for each directory below `root`, down to `dir`. */
+function privateLevels(root: string, dir: string): Guard[] {
+  const names = relative(root, dir).split(sep);
+  return names.map(
+    (_, i) => () => ensureOwnedPrivateDir(join(root, ...names.slice(0, i + 1)))
+  );
 }
 
 /**
