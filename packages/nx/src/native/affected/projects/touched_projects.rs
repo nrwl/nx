@@ -1,6 +1,6 @@
-use crate::native::affected::project_paths::ProjectRoots;
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::utils::path::normalize_js_path;
+use crate::affected::project_paths::ProjectRoots;
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::utils::path::normalize_js_path;
 
 /// Maps each changed file to the project that owns it.
 pub(super) fn touched_projects(
@@ -17,7 +17,7 @@ pub(super) fn touched_projects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::test_utils::{files, graph, project};
+    use crate::test_utils::{files, graph, project};
 
     /// Unsorted: `touched_projects` emits one entry per changed file, in input
     /// order, and downstream dedupes.

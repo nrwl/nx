@@ -7,16 +7,16 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use napi::Either;
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use tokio::sync::mpsc;
 
 use super::super::log_matcher::LogMatcher;
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
+use crate::pseudo_terminal::process_killer::kill_process_tree_graceful;
 
 use super::{CommandsPlan, RunningTask, Stream, TaskLauncher};
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::host::RunOutcome;
-use crate::native::tasks::orchestrator::output::output_style::{self, CommandStyle, Prefixer};
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::host::RunOutcome;
+use crate::tasks::orchestrator::output::output_style::{self, CommandStyle, Prefixer};
 use nx_child_process::plain_child;
 
 /// Each says whether a sibling had failed when it was sent, as JS reads it then
@@ -247,7 +247,7 @@ impl TaskLauncher {
         }
         // As `runTask` does for a `RunningNodeProcess`
         let pane = self.config.tui.as_ref().map(|tui| {
-            tui.register_running_plain_task(id.clone());
+            tui.register_running_task_with_empty_parser(id.clone());
             self.append_warnings(&id, plan);
         });
         let colors = self.config.color_supported;
@@ -360,7 +360,12 @@ impl TaskLauncher {
     /// SIGTERM, not awaited, as `terminateRemainingProcesses` sends it
     fn kill_command(&self, pid: u32) {
         self.spawn_task(async move {
-            kill_process_tree_graceful(pid as i32, Some(Either::A("SIGTERM".into())), None).await;
+            kill_process_tree_graceful(
+                pid as i32,
+                Some(ProcessSignal::Name("SIGTERM".into())),
+                None,
+            )
+            .await;
         });
     }
 

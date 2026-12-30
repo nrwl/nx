@@ -7,9 +7,9 @@ use super::disk_expansion::{
     expand_cached, expand_entries,
 };
 use super::hash_ignored_files::hash_files;
-use crate::native::glob::{build_glob_set, partition_glob};
-use crate::native::utils::path::escapes_workspace;
-use crate::native::workspace::ignored_index::{IgnoredIndex, RunStage};
+use crate::glob::{build_glob_set, partition_glob};
+use crate::utils::path::escapes_workspace;
+use crate::workspace::ignored_index::{IgnoredIndex, RunStage};
 
 /// Result of hashing task output files, including the matched file paths
 pub struct TaskOutputHashResult {

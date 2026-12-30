@@ -11,15 +11,14 @@ use dashmap::DashMap;
 use rayon::prelude::*;
 use tracing::trace;
 
-use crate::native::cache::expand_outputs::{copied_files, normalize_outputs, output_files_via};
-use crate::native::glob::glob_transform::partition_glob;
-use crate::native::hasher::hash_file_path;
-use crate::native::utils::Normalize;
-use crate::native::workspace::ignored_index::{
+use crate::cache::expand_outputs::{copied_files, normalize_outputs, output_files_via};
+use crate::glob::glob_transform::partition_glob;
+use crate::hasher::hash_file_path;
+use crate::utils::Normalize;
+use crate::workspace::ignored_index::{
     FileStamp, IgnoredIndex, IgnoredIndexReader, now_secs, stamp_of,
 };
 
-#[napi(object)]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TaskOutputs {
     pub outputs: Vec<String>,
@@ -32,7 +31,6 @@ pub struct TaskOutputs {
 }
 
 /// A workspace-relative file with the stamp it was left with.
-#[napi(object)]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OutputFile {
     pub path: String,
@@ -247,7 +245,7 @@ mod tests {
     use assert_fs::prelude::*;
 
     use super::*;
-    use crate::native::workspace::ignored_index::Watch;
+    use crate::workspace::ignored_index::Watch;
 
     fn workspace() -> TempDir {
         let temp = TempDir::new().unwrap();
@@ -268,7 +266,7 @@ mod tests {
 
     /// A reader that counts its catch-ups.
     fn counted() -> (IgnoredIndexReader, Arc<AtomicUsize>) {
-        let delivers_under: crate::native::workspace::ignored_index::DeliversUnder =
+        let delivers_under: crate::workspace::ignored_index::DeliversUnder =
             Arc::new(|path: &str| !path.starts_with("node_modules"));
         let count = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&count);

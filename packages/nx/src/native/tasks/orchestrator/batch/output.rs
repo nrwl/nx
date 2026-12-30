@@ -9,7 +9,7 @@ use super::super::Orchestrator;
 use super::super::host::{BatchEnd, BatchFold, BatchTaskReport, TaskResult, TaskStatus};
 use super::super::output::Entry;
 use super::BatchGraph;
-use crate::native::terminal::OpenFile;
+use crate::terminal::OpenFile;
 
 /// A `CompleteTask` message
 #[derive(Deserialize)]
@@ -148,7 +148,7 @@ fn worker_log_explains(status: TaskStatus) -> bool {
 
 impl Orchestrator {
     /// `runBatch`'s `onTaskResults`, for a `CompleteTask` message
-    pub(in crate::native::tasks::orchestrator) async fn apply_batch_task_result(
+    pub(in crate::tasks::orchestrator) async fn apply_batch_task_result(
         &self,
         message: &str,
     ) -> anyhow::Result<()> {
@@ -200,12 +200,12 @@ impl Orchestrator {
 
     /// Whether a batch's output is captured: under log grouping, or where it
     /// is not printed as it comes
-    pub(in crate::native::tasks::orchestrator) fn captures_batch_output(&self) -> bool {
+    pub(in crate::tasks::orchestrator) fn captures_batch_output(&self) -> bool {
         self.config.group_batch_output || !self.prints_batch_output()
     }
 
     /// `runBatch`'s end: the batch's results, rendered
-    pub(in crate::native::tasks::orchestrator) async fn finish_batch(
+    pub(in crate::tasks::orchestrator) async fn finish_batch(
         &self,
         batch: &BatchGraph,
         end: BatchEnd,

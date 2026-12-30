@@ -17,9 +17,9 @@ use super::target_normalization::{
     MultipleProjectsWithSameNameError, ProjectConfigurationError, ProjectsWithNoNameError,
     ValidateProjectError, analyze_worktree_conflicts,
 };
-use super::utils::is_truthy;
-use super::value::{Object, Value, js_insert, spread_entries};
-use crate::native::config::project::{OptionalRootProjectConfiguration, ProjectConfiguration};
+use nx_project_graph::config::project::{OptionalRootProjectConfiguration, ProjectConfiguration};
+use nx_project_graph::value::is_truthy;
+use nx_project_graph::value::{Object, Value, js_insert, spread_entries};
 
 pub use super::target_normalization::validate_project;
 
@@ -334,7 +334,7 @@ fn is_glob_pattern(pattern: &str) -> bool {
 /// matches nothing. Unlike minimatch, a wildcard matches a leading `.`.
 fn minimatch(name: &str, pattern: &str) -> bool {
     !pattern.starts_with('#')
-        && crate::native::glob::build_glob_set(&[pattern]).is_ok_and(|glob| glob.is_match(name))
+        && crate::glob::build_glob_set(&[pattern]).is_ok_and(|glob| glob.is_match(name))
 }
 
 /// Validates every project and keys them by name. Strips a truthy
@@ -520,7 +520,7 @@ impl ProjectNodesManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::ipc::value::DaemonValue as Value;
+    use nx_ipc::value::DaemonValue as Value;
 
     fn value(json: &str) -> Value {
         serde_json::from_str(json).unwrap()

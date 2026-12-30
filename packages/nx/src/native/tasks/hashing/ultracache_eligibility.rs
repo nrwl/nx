@@ -1,14 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::native::cache::expand_outputs::match_output_path_refs;
-use crate::native::config::project::{TaskUltracacheSettings, UltracacheMode};
-use crate::native::glob::expand_literal_braces;
-use crate::native::tasks::hashing::hash_planner::walk_root;
-use crate::native::tasks::hashing::hashers::{parse_group, validate_files_glob};
-use crate::native::tasks::types::TaskGraph;
-use crate::native::ultracache::Entries;
-use crate::native::ultracache::set::SharedInputs;
-use crate::native::ultracache::{UltracacheConfigurationResolution, UltracacheConfigurations};
+use crate::cache::expand_outputs::match_output_path_refs;
+use crate::glob::expand_literal_braces;
+use crate::tasks::hashing::hash_planner::walk_root;
+use crate::tasks::hashing::hashers::{parse_group, validate_files_glob};
+use crate::tasks::types::TaskGraph;
+use crate::ultracache::Entries;
+use crate::ultracache::set::SharedInputs;
+use crate::ultracache::{UltracacheConfigurationResolution, UltracacheConfigurations};
+use nx_project_graph::config::project::{TaskUltracacheSettings, UltracacheMode};
 use rayon::prelude::*;
 use std::sync::Arc;
 use xxhash_rust::xxh3::Xxh3;
@@ -24,10 +24,8 @@ pub(crate) struct EligibilityInputs {
 }
 
 /// What JS knows about a run's tasks that the eligibility walk needs.
-#[napi(object)]
 #[derive(Default)]
 pub struct UltracacheEligibilityOptions {
-    /// Tasks whose executor ships a custom hasher.
     pub custom_hasher_task_ids: Option<Vec<String>>,
     pub continuous_task_ids: Option<Vec<String>>,
 }
@@ -65,7 +63,6 @@ pub(crate) struct UltracacheTask {
 
 /// Why a task (or the whole run) hashes natively; `reason` is rendered by the
 /// run summary.
-#[napi(object)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UltracacheDiagnostic {
     pub reason: String,
@@ -95,10 +92,8 @@ impl UltracacheDiagnostic {
     }
 }
 
-#[napi(object)]
 #[derive(Clone, Debug)]
 pub struct UltracacheReport {
-    /// Task ids hashed from their Ultracache configuration.
     pub used: Vec<String>,
     pub diagnostics: Vec<UltracacheDiagnostic>,
     pub resolution: UltracacheConfigurationResolution,
@@ -272,14 +267,9 @@ pub(crate) fn resolve<'a>(
     }
 }
 
-/// The eligibility report, for the run summary and the skipped task report.
-#[napi]
 pub fn get_ultracache_report(
     configurations: &UltracacheConfigurations,
-    #[napi(ts_arg_type = "Record<string, TaskUltracacheSettings | null>")] tasks: HashMap<
-        String,
-        Option<TaskUltracacheSettings>,
-    >,
+    tasks: HashMap<String, Option<TaskUltracacheSettings>>,
     options: Option<UltracacheEligibilityOptions>,
 ) -> UltracacheReport {
     resolve(
@@ -460,14 +450,6 @@ fn reads_dependency_outputs(
     false
 }
 
-/// Tasks hashing unstable files whose Ultracache configuration read another
-/// task's outputs: they hash after their producers ran, because those files
-/// only exist then. Any other task hashes its tracked reads alone. Needs
-/// no project graph, so the client can call it before the first hashing wave
-/// on the daemon path.
-/// Opted-out and custom-hasher tasks are not excluded: deferring a task that
-/// ends up hashed natively only delays its hash, it never changes it.
-#[napi]
 pub fn get_ultracache_deferred_task_ids(
     configurations: &UltracacheConfigurations,
     task_graph: TaskGraph,

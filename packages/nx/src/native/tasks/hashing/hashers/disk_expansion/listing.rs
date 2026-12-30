@@ -15,8 +15,8 @@ use rayon::prelude::*;
 use std::fs::Metadata;
 use std::path::Path;
 
-use crate::native::utils::path::parent_dirs;
-use crate::native::walker::{DiskWalkIgnores, PathPredicate, disk_relative_path, walk_disk};
+use crate::utils::path::parent_dirs;
+use crate::walker::{DiskWalkIgnores, PathPredicate, disk_relative_path, walk_disk};
 
 pub(super) const MIN_PARALLEL_DISK_OPS: usize = 64;
 pub(super) const MIN_DISK_CHUNK_SIZE: usize = 16;
@@ -369,8 +369,8 @@ impl DiskListing {
 mod tests {
     use super::super::{NOTHING_TRACKED, Source, expand_globs};
     use super::*;
-    use crate::native::walker::disk_relative_path;
-    use crate::native::workspace::ignored_index::IgnoredIndex;
+    use crate::walker::disk_relative_path;
+    use crate::workspace::ignored_index::IgnoredIndex;
     use assert_fs::TempDir;
 
     #[cfg(unix)]

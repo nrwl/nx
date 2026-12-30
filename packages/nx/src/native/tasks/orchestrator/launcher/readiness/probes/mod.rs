@@ -17,16 +17,15 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(unix)]
-use crate::native::pseudo_terminal::process_killer::kill_process_group_and_strays;
+use crate::pseudo_terminal::process_killer::kill_process_group_and_strays;
 #[cfg(windows)]
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_internal;
+use crate::pseudo_terminal::process_killer::kill_process_tree_internal;
 
 const DEFAULT_INTERVAL: Duration = Duration::from_millis(250);
 // Killed processes exit at once; past this, waiting for them would only hang
 const REAP_MS: u64 = 1000;
 
 /// Exactly one of `url`, `port` or `command` is set.
-#[napi(object)]
 pub struct ReadinessProbeConfig {
     pub url: Option<String>,
     pub port: Option<u32>,
@@ -334,7 +333,6 @@ fn extra_roots(path: &Path) -> Vec<CertificateDer<'static>> {
 
 /// Retries a probe until it passes, the timeout elapses or `cancel` is called.
 /// A failing attempt is never an error.
-#[napi]
 pub struct ReadinessProbe {
     probe: Probe,
     timeout: Duration,
@@ -360,16 +358,13 @@ impl ReadinessProbe {
     }
 }
 
-#[napi]
 impl ReadinessProbe {
-    #[napi(constructor)]
     pub fn new(config: ReadinessProbeConfig, cwd: String) -> anyhow::Result<Self> {
         // On the JS thread, which a `process.env` write cannot race
         Self::with_env(config, cwd, |name| std::env::var_os(name))
     }
 
     /// False once the timeout elapses or `cancel` is called.
-    #[napi]
     pub async fn wait(&self) -> anyhow::Result<bool> {
         let deadline = Instant::now() + self.timeout;
         while !self.token.is_cancelled() && Instant::now() < deadline {
@@ -384,7 +379,6 @@ impl ReadinessProbe {
         Ok(false)
     }
 
-    #[napi]
     pub fn cancel(&self) {
         self.token.cancel();
     }

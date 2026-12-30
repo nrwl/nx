@@ -2,21 +2,20 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use futures::FutureExt;
-use napi_derive::napi;
 
 use super::host::{Host, HostCalls, StatusUpdate};
 use super::life_cycle::{Hook, LifeCycle, Printed, TasksEnded, heard};
-use crate::native::tasks::running_tasks_service::TaskReadiness;
-use crate::native::tasks::types::{Task, TaskGraph, TaskResult as LifeCycleTaskResult};
-use crate::native::tui::lifecycle::{AppLifeCycle, RunMode, TuiCliArgs, TuiConfig};
+use crate::tasks::running_tasks_service::TaskReadiness;
+use crate::tasks::types::{Task, TaskGraph, TaskResult as LifeCycleTaskResult};
+use crate::tui::config::TuiConfig;
+use crate::tui::lifecycle::{AppLifeCycle, RunMode};
 
 /// What the native orchestrator needs to make the run's TUI
-#[napi(object)]
 pub struct TuiOptions {
     pub project_names: Vec<String>,
-    /// `nxArgs`
-    pub cli_args: TuiCliArgs,
-    /// nx.json's `tui`
+    /// `nxArgs.targets`
+    pub targets: Vec<String>,
+    /// nx.json's `tui`, with `nxArgs` applied
     pub config: TuiConfig,
     /// `isNxCloudUsed(nxJson)`
     pub cloud: bool,
@@ -31,13 +30,12 @@ pub(super) fn create(
     ready_dependencies: HashMap<String, Vec<String>>,
     workspace_root: String,
 ) -> AppLifeCycle {
-    let targets = options.cli_args.targets.clone().unwrap_or_default();
     let (pinned, title) = header(
         &graph,
         &initiating_task_ids,
         run_one,
         &options.project_names,
-        &targets,
+        &options.targets,
     );
     AppLifeCycle::new(
         graph.tasks.values().cloned().collect(),
@@ -48,7 +46,6 @@ pub(super) fn create(
             RunMode::RunMany
         },
         pinned,
-        options.cli_args,
         options.config,
         title,
         workspace_root,
@@ -105,32 +102,30 @@ pub(super) struct TuiLifeCycle {
 impl TuiLifeCycle {
     fn print(&self, outputs: &[Printed]) {
         for o in outputs {
-            self.app.print_task_terminal_output_from_rust(
-                o.task_id.to_string(),
-                o.terminal_output.to_string(),
-            );
+            self.app
+                .show_task_terminal_output(o.task_id.to_string(), o.terminal_output.to_string());
         }
     }
 }
 
 impl LifeCycle for TuiLifeCycle {
     fn start_command(&self, total: usize, _discrete: usize) -> Hook<'_> {
-        self.app.start_command_from_rust(Some(total as u32));
+        self.app.start_command(Some(total as u32));
         heard()
     }
 
     fn command_failed(&self) {
-        self.app.end_command_from_rust(None);
+        self.app.end_command(None);
     }
 
     fn end_command<'a>(
         &'a self,
         _batch_logs: &'a [(String, String)],
-        _ended: &'a mut Option<crate::native::tasks::life_cycles::CommandEnd>,
+        _ended: &'a mut Option<crate::tasks::life_cycles::CommandEnd>,
     ) -> Hook<'a> {
         async move {
             let summary = HostCalls(&*self.host).exit_summary().await;
-            self.app.end_command_from_rust(summary);
+            self.app.end_command(summary);
             Ok(())
         }
         .boxed_local()
@@ -141,7 +136,7 @@ impl LifeCycle for TuiLifeCycle {
             start_time: Some(now as i64),
             ..t.clone()
         });
-        self.app.start_tasks_from_rust(started.collect());
+        self.app.start_tasks(started.collect());
         heard()
     }
 
@@ -163,7 +158,7 @@ impl LifeCycle for TuiLifeCycle {
                 code: e.code,
                 terminal_output: e.terminal_output.map(str::to_string),
             });
-            self.app.end_tasks_from_rust(results.collect());
+            self.app.end_tasks(results.collect());
         }
         heard()
     }
@@ -184,7 +179,7 @@ impl LifeCycle for TuiLifeCycle {
 
     fn set_estimated_task_timings<'a>(&'a self, timings: &'a HashMap<String, f64>) -> Hook<'a> {
         let timings = timings.iter().map(|(id, &ms)| (id.clone(), ms as i64));
-        let _ = self.app.set_estimated_task_timings(timings.collect());
+        self.app.set_estimated_task_timings(timings.collect());
         heard()
     }
 }
@@ -192,7 +187,7 @@ impl LifeCycle for TuiLifeCycle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::{Task, TaskGraphEdge, TaskTarget};
+    use crate::tasks::types::{Task, TaskGraphEdge, TaskTarget};
 
     fn graph(ids: &[&str], continuous: &[(&str, &str)]) -> TaskGraph {
         TaskGraph {

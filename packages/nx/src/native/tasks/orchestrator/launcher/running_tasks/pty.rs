@@ -4,20 +4,18 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use napi::Either;
+use crate::pseudo_terminal::process_killer::ProcessSignal;
 use tokio::sync::mpsc;
 
 use super::running_task::Watched;
 use super::{DRAIN_AFTER_EXIT, RunningTask, Stream, TaskLauncher};
-use crate::native::profiler;
-use crate::native::pseudo_terminal::child_process::ChildProcess;
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_graceful;
-use crate::native::pseudo_terminal::pseudo_terminal::{
-    PseudoTerminal, PseudoTerminalOptions, PtyOutput,
-};
-use crate::native::tasks::orchestrator::command_planning::{CommandsPlan, ForkPlan};
-use crate::native::tasks::orchestrator::output::output_style::Prefixer;
-use crate::native::terminal;
+use crate::profiler;
+use crate::pseudo_terminal::child_process::ChildProcess;
+use crate::pseudo_terminal::process_killer::kill_process_tree_graceful;
+use crate::pseudo_terminal::pseudo_terminal::{PseudoTerminal, PseudoTerminalOptions, PtyOutput};
+use crate::tasks::orchestrator::command_planning::{CommandsPlan, ForkPlan};
+use crate::tasks::orchestrator::output::output_style::Prefixer;
+use crate::terminal;
 use nx_child_process::node_fork;
 
 enum PtyEvent {
@@ -215,7 +213,7 @@ impl TaskLauncher {
         handle: &'a RunningTask,
         output: &mut String,
         fork: bool,
-        start: impl FnOnce(&mut PseudoTerminal) -> napi::Result<ChildProcess> + Send + 'static,
+        start: impl FnOnce(&mut PseudoTerminal) -> anyhow::Result<ChildProcess> + Send + 'static,
     ) -> anyhow::Result<Option<(Watched<'a>, mpsc::UnboundedReceiver<PtyEvent>)>> {
         let spawn_start = profiler::start();
         let opened = terminal.take();
@@ -228,7 +226,7 @@ impl TaskLauncher {
                 None => PseudoTerminal::new(PseudoTerminalOptions::default())?,
             };
             let child = start(&mut terminal)?;
-            napi::Result::Ok((terminal, child.parts()))
+            anyhow::Ok((terminal, child.parts()))
         })
         .await
         .map_err(anyhow::Error::from)
@@ -254,10 +252,11 @@ impl TaskLauncher {
         if let Some(signal) = handle.kill_signal()
             && !handle.first_signals([pid]).is_empty()
         {
-            kill_process_tree_graceful(pid as i32, Some(Either::A(signal.into())), None).await;
+            kill_process_tree_graceful(pid as i32, Some(ProcessSignal::Name(signal.into())), None)
+                .await;
         }
         if let Some(tui) = &self.config.tui {
-            tui.register_running_pty_task(id.to_string(), &pty_handles);
+            tui.register_running_task(id.to_string(), &pty_handles);
         }
         if let Some(task_processes) = &self.config.task_processes {
             task_processes.register_task_process(id.to_string(), pid as i32);

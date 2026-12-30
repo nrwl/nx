@@ -7,7 +7,8 @@ pub mod cache;
 mod normalize;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub mod napi;
+pub mod built;
+pub mod hosted;
 pub mod output;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pipeline;
@@ -16,32 +17,32 @@ pub mod prefetch;
 #[cfg(test)]
 mod tests;
 
-use crate::native::profiler;
+use crate::profiler;
 use futures::future::{BoxFuture, join_all};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::config::project::ProjectConfiguration;
-use crate::native::ipc::relayed::Relayed;
-use crate::native::ipc::value::DaemonValue;
-use crate::native::plugins::public_api::{
+use crate::plugins::public_api::{
     CreateDependenciesContext, CreateMetadataContext, ProjectsMetadata, RawProjectGraphDependency,
 };
-use crate::native::project_graph::configuration::source_maps::SourceMap;
-use crate::native::project_graph::configuration::target_merging::merge_metadata;
-use crate::native::project_graph::file_map::{FileData, FileMap};
-use crate::native::project_graph::{ProjectGraph, ProjectGraphExternalNode};
-use crate::native::types::FileData as WorkspaceFileData;
-use crate::native::workspace::types::ProjectFiles;
+use crate::project_graph::configuration::source_maps::SourceMap;
+use crate::project_graph::configuration::target_merging::merge_metadata;
+use crate::types::FileData as WorkspaceFileData;
+use crate::workspace::types::ProjectFiles;
 use builder::{GraphBuilder, restore_cached_deps};
 use cache::{
     CacheInputs, CachedFileData, FileMapCache, create_file_map_cache, extract_cached_file_data,
     hash_external_nodes, should_recompute_whole_graph,
 };
 use normalize::{Projects, normalize_project_nodes, workspace_validity_error};
+use nx_ipc::relayed::Relayed;
+use nx_ipc::value::DaemonValue;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::config::project::ProjectConfiguration;
+use nx_project_graph::file_map::{FileData, FileMap};
+use nx_project_graph::{ProjectGraph, ProjectGraphExternalNode};
 
 /// A source-map key a `createMetadata` merge attributed to a plugin.
 pub type SourceMapKey = String;

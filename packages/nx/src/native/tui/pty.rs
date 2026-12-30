@@ -3,7 +3,7 @@ use super::scroll_momentum::{ScrollDirection, ScrollMomentum};
 use super::strings::display_width;
 use super::terminal_parser::TerminalParser;
 use super::utils::normalize_newlines;
-use crate::native::pseudo_terminal::pseudo_terminal::{MasterArc, resize_master};
+use crate::pseudo_terminal::pseudo_terminal::{MasterArc, resize_master};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEventKind};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use std::{
@@ -1405,7 +1405,7 @@ mod tests {
         cols: u16,
     ) -> (PtyInstance, MasterArc, std::sync::MutexGuard<'static, ()>) {
         // Same lock as the pty fd accounting test: both run in one process.
-        let real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+        let real_pty = crate::pseudo_terminal::pseudo_terminal::lock_real_pty();
         let pair = portable_pty::NativePtySystem::default()
             .openpty(portable_pty::PtySize {
                 rows,

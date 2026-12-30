@@ -1,4 +1,4 @@
-use crate::native::utils::normalize_trait::Normalize;
+use crate::utils::normalize_trait::Normalize;
 use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::path::{Component, Path, PathBuf};

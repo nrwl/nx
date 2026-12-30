@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::invocation_ancestors::{self, serialize_invocation_ancestors};
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::types::Task;
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::types::Task;
 use nx_dotenv::{DotEnvFiles, EnvVars, ROOT_DOT_ENV_FILES, Signature};
 
 /// The host's `process.env` when the run started
@@ -24,7 +24,7 @@ impl ProcessEnv {
 }
 
 /// `readEnv`: on Windows, also a name spelled in another case
-pub(in crate::native::tasks::orchestrator) fn read_env<'e>(
+pub(in crate::tasks::orchestrator) fn read_env<'e>(
     env: &'e HashMap<String, String>,
     name: &str,
     windows: bool,
@@ -365,8 +365,8 @@ impl TaskEnvs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::tasks::types::TaskTarget;
-    use crate::native::workspace::ignored_dotenv::is_dotenv_path;
+    use crate::tasks::types::TaskTarget;
+    use crate::workspace::ignored_dotenv::is_dotenv_path;
 
     fn target(
         project_root: Option<&str>,

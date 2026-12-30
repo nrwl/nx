@@ -12,9 +12,9 @@ use dashmap::DashMap;
 use super::entries::{Below, Negation, Positive};
 use super::file_map::PathIndex;
 use super::scope::ProjectScope;
-use crate::native::glob::{expand_literal_braces, normalize_glob};
-use crate::native::types::FileData;
-use crate::native::walker::PathPredicate;
+use crate::glob::{expand_literal_braces, normalize_glob};
+use crate::types::FileData;
+use crate::walker::PathPredicate;
 
 /// Expansion per `files:{project}:[...]` instruction, scoped to one `hash_plans`
 /// call: a group is listed or walked afresh for the next one.
@@ -32,7 +32,7 @@ pub(crate) type ListDirectory<'a> =
 #[cfg(test)]
 fn disk_files(workspace_root: &Path) -> ListDirectory<'_> {
     Box::new(move |dir, accept, skip| {
-        crate::native::walker::read_directory(workspace_root, dir, accept, skip)
+        crate::walker::read_directory(workspace_root, dir, accept, skip)
     })
 }
 

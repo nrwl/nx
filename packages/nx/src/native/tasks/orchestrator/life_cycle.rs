@@ -3,7 +3,7 @@
 
 use super::host::warn_on_failure;
 use super::*;
-use crate::native::tasks::life_cycles::LifeCycleSet;
+use crate::tasks::life_cycles::LifeCycleSet;
 use serde::Serialize;
 
 pub type Hook<'a> = LocalBoxFuture<'a, anyhow::Result<()>>;

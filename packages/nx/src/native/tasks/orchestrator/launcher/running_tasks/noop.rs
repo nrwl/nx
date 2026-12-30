@@ -1,9 +1,9 @@
 //! `NoopChildProcess`: a task whose result is known before anything starts
 
 use super::TaskLauncher;
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::command_planning::JsError;
-use crate::native::tasks::orchestrator::host::RunOutcome;
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::command_planning::JsError;
+use crate::tasks::orchestrator::host::RunOutcome;
 
 impl TaskLauncher {
     /// `nx:noop`
@@ -17,7 +17,7 @@ impl TaskLauncher {
     /// `runCommands`' `NoopChildProcess`, which `runTask` gives a pane
     pub(super) fn run_no_commands(&self, task: TaskIdx) -> RunOutcome {
         if let Some(tui) = &self.config.tui {
-            tui.register_running_plain_task(self.id(task));
+            tui.register_running_task_with_empty_parser(self.id(task));
         }
         Self::run_noop()
     }

@@ -78,7 +78,7 @@ impl Orchestrator {
 
     /// Hashes `tasks` and fails on its own each that fails to hash, which
     /// skips its dependents. Resolves to the failed tasks' results.
-    pub(in crate::native::tasks::orchestrator) async fn hash_or_fail_each(
+    pub(in crate::tasks::orchestrator) async fn hash_or_fail_each(
         self: &Rc<Self>,
         tasks: &[TaskIdx],
         do_not_skip_cache: bool,

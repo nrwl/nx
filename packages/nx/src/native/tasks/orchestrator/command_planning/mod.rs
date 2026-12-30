@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use super::output::output_style::CommandStyle;
 use super::task_env::read_env;
-use crate::native::tasks::executor_options::{
+use crate::tasks::executor_options::{
     CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
 };
 use nx_dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
@@ -17,7 +17,7 @@ use tokens::{Scope, TokenError, parse_tokens, render_tokens};
 use yargs::{parse_args_string, parse_unparsed};
 
 mod plan;
-pub(in crate::native::tasks) mod tokens;
+pub(in crate::tasks) mod tokens;
 mod win32;
 mod yargs;
 

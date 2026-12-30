@@ -5,12 +5,12 @@ use std::rc::Rc;
 
 use super::parallel_tasks::non_zero_warning;
 use super::{RunningTask, Stream, TaskLauncher};
-use crate::native::profiler;
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::command_planning::CommandsPlan;
-use crate::native::tasks::orchestrator::host::RunOutcome;
-use crate::native::tasks::orchestrator::output::output_style::Prefixer;
-use crate::native::tasks::orchestrator::output::paint;
+use crate::profiler;
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::command_planning::CommandsPlan;
+use crate::tasks::orchestrator::host::RunOutcome;
+use crate::tasks::orchestrator::output::output_style::Prefixer;
+use crate::tasks::orchestrator::output::paint;
 use nx_child_process::plain_child;
 
 impl TaskLauncher {
@@ -28,7 +28,7 @@ impl TaskLauncher {
         // As `runTask` does for a `RunningNodeProcess`
         let pane = self.config.tui.as_ref().filter(|_| !pty);
         if let Some(tui) = pane {
-            tui.register_running_plain_task(id.clone());
+            tui.register_running_task_with_empty_parser(id.clone());
             self.append_warnings(&id, plan);
         }
         let pane = pane.map(|_| id.as_str());
@@ -58,7 +58,7 @@ impl TaskLauncher {
             // gave it a plain pane, pty or not
             if let Some(message) = &plan.env_error {
                 if let Some(tui) = self.config.tui.as_ref().filter(|_| pty) {
-                    tui.register_running_plain_task(id.clone());
+                    tui.register_running_task_with_empty_parser(id.clone());
                     self.append_warnings(&id, plan);
                 }
                 if let Some(tui) = &self.config.tui {

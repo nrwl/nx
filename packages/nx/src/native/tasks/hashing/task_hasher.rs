@@ -5,18 +5,18 @@ use std::sync::Arc;
 
 use hashbrown::HashSet;
 
-use crate::native::glob::{normalize_glob, partition_glob};
-use crate::native::{
+use crate::glob::{normalize_glob, partition_glob};
+use crate::{
     hasher::hash,
     project_graph::{hashing::HashingProjectGraph, utils::create_project_root_mappings},
     tasks::types::{HashInstruction, HashPlans, InstructionFlags, InstructionPool, flag},
-    types::{NapiDashMap, SharedStr, SharedStrMap},
+    types::{SharedStr, SharedStrMap},
 };
-use crate::native::{
+use crate::{
     project_graph::utils::ProjectRootMappings,
     tasks::hashing::hashers::{TrackedScopes, hash_cwd, hash_env, hash_runtime},
 };
-use crate::native::{
+use crate::{
     tasks::hashing::hashers::{
         DiskBatch, FilesExpansion, FilesExpansionCache, FolderStateCache, JsonHashResult,
         ProjectFileIndicesCache, ProjectFileSetCache, Source, TrackedBatch, WorkspaceFileIndex,
@@ -33,30 +33,23 @@ use crate::native::{
     workspace::types::ProjectFiles,
 };
 use dashmap::DashMap;
-use napi::bindgen_prelude::*;
 use once_cell::sync::OnceCell;
 use rayon::prelude::*;
 use tracing::{debug, trace, trace_span};
 
-/// NAPI-compatible struct for returning hash inputs to JavaScript
-#[napi(object)]
+/// What a task's hash read, by kind, each list sorted.
 #[derive(Debug, Default, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HashInputs {
-    /// Expanded file paths that were used as inputs
     pub files: Vec<String>,
-    /// Runtime commands
     pub runtime: Vec<String>,
-    /// Environment variable names
     pub environment: Vec<String>,
-    /// Dependent task outputs
     pub dep_outputs: Vec<String>,
-    /// External dependencies
     pub external: Vec<String>,
 }
 
 /// Internal builder that uses HashSet for O(1) deduplication during accumulation.
-/// Convert to HashInputs via `into()` when ready to return via NAPI.
+/// Convert to HashInputs via `into()` once accumulation is done.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct HashInputsBuilder {
     pub(crate) files: HashSet<String>,
@@ -138,35 +131,22 @@ impl From<HashInputsBuilder> for HashInputs {
     }
 }
 
-#[napi(object)]
 #[derive(Debug)]
 pub struct HashDetails {
     pub value: String,
     // Keys are indices into a shared table; values are shared Arcs. The same
     // input appears in many tasks, so retain the compact assembly entries
     // until conversion instead of materializing per-task key/value pairs.
-    #[napi(ts_type = "Record<string, string>")]
     pub details: SharedStrMap,
-    /// Structured inputs used for hashing (file patterns, env vars, etc.)
     pub inputs: HashInputs,
 }
 
-#[napi(object)]
 pub struct HasherOptions {
     pub selectively_hash_ts_config: bool,
 }
 
-/// Return type of `hash_plans`. Shares JS strings for pooled detail keys and
-/// values across tasks during a single conversion. The cache owns its Arcs
-/// and is cleared before the native call's handle scope ends.
-pub struct TaskHashes(pub NapiDashMap<String, HashDetails>);
-
-impl ToNapiValue for TaskHashes {
-    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
-        let _guard = SharedStr::install_handle_cache();
-        unsafe { NapiDashMap::to_napi_value(env, val.0) }
-    }
-}
+/// Each task's hash, by task id.
+pub struct TaskHashes(pub DashMap<String, HashDetails>);
 
 /// A hashing pass's hashes, and the error of each task that failed to hash
 pub struct SettledHashes {
@@ -192,20 +172,6 @@ impl SettledHashes {
             self.failed.insert(id.clone(), anyhow::anyhow!("{e}"));
         }
         self
-    }
-}
-
-impl ToNapiValue for SettledHashes {
-    unsafe fn to_napi_value(env: sys::napi_env, val: Self) -> napi::Result<sys::napi_value> {
-        let mut object = napi::bindgen_prelude::Object::new(&napi::Env::from(env))?;
-        object.set("hashes", val.hashes)?;
-        let errors: HashMap<String, String> = val
-            .failed
-            .into_iter()
-            .map(|(id, e)| (id, format!("{e:#}")))
-            .collect();
-        object.set("errors", errors)?;
-        unsafe { napi::bindgen_prelude::Object::to_napi_value(env, object) }
     }
 }
 
@@ -326,7 +292,6 @@ fn intern_value(interner: &DashMap<String, Arc<str>>, value: String) -> Arc<str>
 }
 
 /// Shares its state, caches included, with clones such as the native orchestrator's
-#[napi]
 #[derive(Clone)]
 pub struct TaskHasher {
     state: Arc<TaskHasherState>,
@@ -378,26 +343,18 @@ pub struct TaskHasherState {
     // living in the context's IgnoredIndex.
     workspace_file_index: WorkspaceFileIndex,
 }
-#[napi]
 impl TaskHasher {
-    #[napi(constructor)]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         workspace_root: String,
-        #[napi(ts_arg_type = "ExternalObject<HashingProjectGraph>")] project_graph: &External<
-            Arc<HashingProjectGraph>,
-        >,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<FileData>>>")]
-        project_file_map: &External<Arc<ProjectFiles>>,
-        #[napi(ts_arg_type = "ExternalObject<Array<FileData>>")] all_workspace_files: &External<
-            Arc<Vec<FileData>>,
-        >,
-        ts_config: Buffer,
+        project_graph: &Arc<HashingProjectGraph>,
+        project_file_map: &Arc<ProjectFiles>,
+        all_workspace_files: &Arc<Vec<FileData>>,
+        ts_config: Vec<u8>,
         ts_config_paths: HashMap<String, Vec<String>>,
         root_tsconfig_path: Option<String>,
         options: Option<HasherOptions>,
-        #[napi(ts_arg_type = "ExternalObject<IgnoredIndexReader>")] ignored_index: &External<
-            Arc<IgnoredIndexReader>,
-        >,
+        ignored_index: &Arc<IgnoredIndexReader>,
     ) -> Self {
         Self {
             state: Arc::new(TaskHasherState {
@@ -406,7 +363,7 @@ impl TaskHasher {
                 project_graph: Arc::clone(project_graph),
                 project_file_map: Arc::clone(project_file_map),
                 all_workspace_files: Arc::clone(all_workspace_files),
-                ts_config: ts_config.to_vec(),
+                ts_config: ts_config,
                 ts_config_paths,
                 root_tsconfig_path,
                 options,
@@ -419,7 +376,7 @@ impl TaskHasher {
                 tracked_values: Default::default(),
                 folder_state_cache: FolderStateCache::new(),
                 all_externals_hash: OnceCell::new(),
-                workspace_file_index: WorkspaceFileIndex::new(Arc::clone(&all_workspace_files)),
+                workspace_file_index: WorkspaceFileIndex::new(Arc::clone(all_workspace_files)),
             }),
         }
     }
@@ -675,17 +632,9 @@ impl TaskHasher {
         self.workspace_file_index.hash_of(path)
     }
 
-    /// Hash each task's instructions using the env map keyed by `task.id`.
-    /// Every task in `hash_plans` must have an entry in `per_task_envs` —
-    /// a missing id surfaces as an error rather than silently hashing
-    /// against an empty env. Callers that want to hash all tasks against
-    /// the same env should build `per_task_envs` by keying that env under
-    /// every task id.
-    #[napi(ts_return_type = "Record<string, HashDetails>")]
     pub fn hash_plans(
         &self,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-        hash_plans: &External<HashPlans>,
+        hash_plans: &HashPlans,
         per_task_envs: HashMap<String, HashMap<String, String>>,
         cwd: String,
         collect_task_inputs: Option<bool>,
@@ -721,17 +670,9 @@ impl TaskHasher {
         Ok(settled.with_plan_failures(hash_plans, None))
     }
 
-    /// Like `hash_plans`, but only for the plans the planner did not defer
-    /// (`HashPlans::deferred`: a task that reads another task's outputs, or a
-    /// disk-backed fileset whose directory contains, or sits inside, an
-    /// upstream task's output, or one that hashes its absolute cwd). The rest
-    /// are left out and hash where they run; their ids are absent from the
-    /// result and need no entry in `per_task_envs`.
-    #[napi(ts_return_type = "Record<string, HashDetails>")]
     pub fn hash_plans_upfront(
         &self,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-        hash_plans: &External<HashPlans>,
+        hash_plans: &HashPlans,
         per_task_envs: HashMap<String, HashMap<String, String>>,
         cwd: String,
         collect_task_inputs: Option<bool>,
@@ -792,14 +733,9 @@ impl TaskHasher {
         Ok(hashes)
     }
 
-    /// Hashes `task_ids` from plans built earlier, so a task the up-front batch
-    /// deferred needs no second planning pass. Ids without a plan are absent
-    /// from the result.
-    #[napi(ts_return_type = "Record<string, HashDetails>")]
     pub fn hash_plans_for(
         &self,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-        hash_plans: &External<HashPlans>,
+        hash_plans: &HashPlans,
         task_ids: Vec<String>,
         per_task_envs: HashMap<String, HashMap<String, String>>,
         cwd: String,
@@ -815,15 +751,11 @@ impl TaskHasher {
         .all()
     }
 
-    /// `hashPlansFor`, with each task that failed to plan or hash in `errors`
+    /// `hash_plans_for`, with each task that failed to plan or hash kept apart
     /// instead of failing the rest
-    #[napi(
-        ts_return_type = "{ hashes: Record<string, HashDetails>, errors: Record<string, string> }"
-    )]
     pub fn hash_plans_settled(
         &self,
-        #[napi(ts_arg_type = "ExternalObject<Record<string, Array<HashInstruction>>>")]
-        hash_plans: &External<HashPlans>,
+        hash_plans: &HashPlans,
         task_ids: Vec<String>,
         per_task_envs: HashMap<String, HashMap<String, String>>,
         cwd: String,
@@ -876,7 +808,7 @@ impl TaskHasher {
     {
         // Runtime inputs start processes, which only the JS thread can on WASM.
         #[cfg(target_arch = "wasm32")]
-        return crate::native::utils::serve_commands_while(|| {
+        return crate::utils::serve_commands_while(|| {
             self.hash_plans_in_pool(
                 hash_plans,
                 cwd,
@@ -934,7 +866,7 @@ impl TaskHasher {
 
         let hash_time = std::time::Instant::now();
 
-        let hashes: NapiDashMap<String, HashDetails> = NapiDashMap::new();
+        let hashes: DashMap<String, HashDetails> = DashMap::new();
         let cwd_path = std::path::Path::new(&cwd);
 
         let pool = &hash_plans.pool;
@@ -1587,7 +1519,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use crate::native::workspace::ignored_index::IgnoredIndex;
+    use crate::workspace::ignored_index::IgnoredIndex;
 
     fn hasher(workspace_root: &Path, ignored_index: IgnoredIndexReader) -> TaskHasher {
         hasher_tracking(workspace_root, ignored_index, &[])
@@ -1620,7 +1552,7 @@ mod tests {
             .map(|project| {
                 (
                     project.to_string(),
-                    crate::native::project_graph::hashing::Project {
+                    crate::project_graph::hashing::Project {
                         root: format!("libs/{project}"),
                         ..Default::default()
                     },
@@ -1690,7 +1622,7 @@ mod tests {
             .iter()
             .map(|(task, instructions)| (task.as_str(), instructions.clone()))
             .collect();
-        let plans = crate::native::test_utils::hash_plans(&entries);
+        let plans = crate::test_utils::hash_plans(&entries);
         plans.pool.intern(HashInstruction::ignored_files(vec![
             "dist/unread/**".to_string(),
         ]));
@@ -1753,7 +1685,7 @@ mod tests {
         }
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
         let hasher = hasher(temp.path(), reader);
-        let plans = crate::native::test_utils::hash_plans(plans);
+        let plans = crate::test_utils::hash_plans(plans);
         let env = HashMap::new();
         let hashes = hasher
             .hash_plans_impl(
@@ -1780,7 +1712,7 @@ mod tests {
 
     #[test]
     fn batched_disk_hashing_preserves_noncanonical_root_spelling() -> anyhow::Result<()> {
-        use crate::native::test_utils::hash_plans;
+        use crate::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -1850,8 +1782,8 @@ mod tests {
     #[test]
     fn a_watched_listing_does_not_answer_for_a_subdirectory_its_walk_skipped() -> anyhow::Result<()>
     {
-        use crate::native::test_utils::hash_plans;
-        use crate::native::workspace::ignored_index::Watch;
+        use crate::test_utils::hash_plans;
+        use crate::workspace::ignored_index::Watch;
 
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -1894,8 +1826,8 @@ mod tests {
 
     #[test]
     fn a_configured_cache_write_never_changes_an_up_front_hash() -> anyhow::Result<()> {
-        use crate::native::test_utils::hash_plans;
-        use crate::native::workspace::ignored_index::Watch;
+        use crate::test_utils::hash_plans;
+        use crate::workspace::ignored_index::Watch;
 
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -1911,20 +1843,20 @@ mod tests {
         let reader = Arc::new(IgnoredIndexReader::new(Arc::clone(&index), Arc::new(|| {})));
         let hasher = TaskHasher::new(
             root.to_string_lossy().into_owned(),
-            &External::new(Arc::new(HashingProjectGraph {
+            &Arc::new(HashingProjectGraph {
                 nodes: HashMap::new(),
                 dependencies: HashMap::new(),
                 external_nodes: HashMap::new(),
-            })),
-            &External::new(Arc::new(HashMap::new())),
-            &External::new(Arc::new(Vec::new())),
-            Vec::new().into(),
+            }),
+            &Arc::new(HashMap::new()),
+            &Arc::new(Vec::new()),
+            Vec::new(),
             HashMap::new(),
             None,
             Some(HasherOptions {
                 selectively_hash_ts_config: false,
             }),
-            &External::new(reader),
+            &reader,
         );
         let plans = hash_plans(&[(
             "task",
@@ -1962,8 +1894,8 @@ mod tests {
     #[test]
     fn watched_batches_reuse_listings_up_front_and_read_live_disk_after_tasks() -> anyhow::Result<()>
     {
-        use crate::native::test_utils::hash_plans;
-        use crate::native::workspace::ignored_index::Watch;
+        use crate::test_utils::hash_plans;
+        use crate::workspace::ignored_index::Watch;
 
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -2029,8 +1961,8 @@ mod tests {
 
     #[test]
     fn batched_hashes_and_inputs_observe_each_runs_file_policy() -> anyhow::Result<()> {
-        use crate::native::tasks::hashing::hashers::{hash_project_files, hash_workspace_files};
-        use crate::native::test_utils::hash_plans;
+        use crate::tasks::hashing::hashers::{hash_project_files, hash_workspace_files};
+        use crate::test_utils::hash_plans;
         use std::collections::BTreeSet;
         let temp = assert_fs::TempDir::new()?;
         let root = temp.path();
@@ -2379,7 +2311,7 @@ mod tests {
         }
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
         let hasher = hasher_tracking(temp.path(), reader, files);
-        let plans = crate::native::test_utils::hash_plans(&[("e2e:typecheck", plan)]);
+        let plans = crate::test_utils::hash_plans(&[("e2e:typecheck", plan)]);
         let env = HashMap::new();
         let hashes = hasher
             .hash_plans_impl(
@@ -2690,8 +2622,8 @@ mod tests {
 
     #[test]
     fn repeated_hash_plans_for_reuses_only_needed_tracked_indices() -> anyhow::Result<()> {
-        use crate::native::tasks::hashing::hashers::hash_project_files;
-        use crate::native::test_utils::hash_plans;
+        use crate::tasks::hashing::hashers::hash_project_files;
+        use crate::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
@@ -2713,12 +2645,12 @@ mod tests {
         let malformed = HashInstruction::ProjectFileSet("p0".into(), malformed_globs.clone());
         let mut malformed_batch = declared.clone();
         malformed_batch[0] = malformed.clone();
-        let plans = External::new(hash_plans(&[
+        let plans = hash_plans(&[
             ("declared", declared),
             ("indexed", indexed),
             ("malformed", vec![malformed]),
             ("malformed-batch", malformed_batch),
-        ]));
+        ]);
         let files: Vec<_> = paths.iter().map(|p| (p.as_str(), "hash")).collect();
         let hasher = hasher_tracking(temp.path(), reader, &files);
         let run = |task: &str| -> anyhow::Result<_> {
@@ -2770,7 +2702,7 @@ mod tests {
 
     #[test]
     fn repeated_hash_plans_reuse_tracked_values_by_pool_id() -> anyhow::Result<()> {
-        use crate::native::test_utils::hash_plans;
+        use crate::test_utils::hash_plans;
 
         let temp = assert_fs::TempDir::new()?;
         let reader = IgnoredIndexReader::new(Arc::new(IgnoredIndex::new(None)), Arc::new(|| {}));
@@ -2780,7 +2712,7 @@ mod tests {
                 HashInstruction::ProjectFileSet(format!("p{i}"), vec![format!("libs/p{i}/**/*.ts")])
             })
             .collect();
-        let plans = External::new(hash_plans(&[("task", plan)]));
+        let plans = hash_plans(&[("task", plan)]);
         let files: Vec<_> = paths.iter().map(|p| (p.as_str(), "hash")).collect();
         let hasher = hasher_tracking(temp.path(), reader, &files);
         let run = || -> anyhow::Result<_> {

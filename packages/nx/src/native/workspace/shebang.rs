@@ -1,4 +1,4 @@
-use crate::native::utils::path::escapes_workspace;
+use crate::utils::path::escapes_workspace;
 use rayon::prelude::*;
 use std::fs::File;
 use std::io::Read;
@@ -8,9 +8,6 @@ use std::path::{Path, PathBuf};
 /// directives that follow it.
 pub const HEADER_BYTES: usize = 512;
 
-/// A workspace file that starts with `#!`, with its header (see
-/// `read_shebang_header`).
-#[napi(object)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShebangFile {
     pub file: String,
@@ -21,7 +18,6 @@ pub struct ShebangFile {
 /// (see `read_shebang_header`), read in parallel and sorted by path. Files that
 /// cannot be read are left out, as are entries that `join` would follow out of
 /// the root (rooted, drive-prefixed, or climbing with `..`).
-#[napi]
 pub fn read_shebang_headers(workspace_root: PathBuf, files: Vec<String>) -> Vec<ShebangFile> {
     let mut found: Vec<ShebangFile> = files
         .into_par_iter()

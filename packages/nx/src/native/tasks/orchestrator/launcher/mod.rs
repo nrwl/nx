@@ -14,9 +14,9 @@ use futures::FutureExt;
 use futures::future::LocalBoxFuture;
 use tokio::sync::oneshot;
 
-use crate::native::metrics::collector::TaskProcessRegistrar;
-use crate::native::pseudo_terminal::process_killer::kill_process_tree_internal;
-use crate::native::tui::lifecycle::AppLifeCycle;
+use crate::metrics::collector::TaskProcessRegistrar;
+use crate::pseudo_terminal::process_killer::kill_process_tree_internal;
+use crate::tui::lifecycle::AppLifeCycle;
 
 use super::TaskStatic;
 use super::caching::LocalCache;
@@ -25,29 +25,27 @@ use super::command_planning::{CommandsPlan, TaskPlan};
 use super::host::{ForkJson, Host, HostCalls};
 use super::life_cycle::CompositeLifeCycle;
 use super::task_env::{ProcessEnv, TaskEnvs};
-use crate::native::project_graph::hashing::HashingProjectGraph;
-use crate::native::tasks::graph::{IndexedTaskGraph, PerTask, TaskIdx};
+use crate::project_graph::hashing::HashingProjectGraph;
+use crate::tasks::graph::{IndexedTaskGraph, PerTask, TaskIdx};
 use nx_dotenv::DotEnvFiles;
 
-mod log_matcher;
+pub(in crate::tasks::orchestrator) mod log_matcher;
 mod planning;
-pub(in crate::native::tasks::orchestrator) mod readiness;
+pub(in crate::tasks::orchestrator) mod readiness;
 mod running_tasks;
 use planning::SharedJson;
 #[cfg(test)]
-pub(in crate::native::tasks::orchestrator) use planning::UNPARSED_NOT_SPREAD;
-pub(in crate::native::tasks::orchestrator) use planning::{
+pub(in crate::tasks::orchestrator) use planning::UNPARSED_NOT_SPREAD;
+pub(in crate::tasks::orchestrator) use planning::{
     PlanSources, cannot_run_message, logged_command, printable_command,
 };
-pub use running_tasks::{BatchWorker, RunningTasksTable};
-pub(in crate::native::tasks::orchestrator) use running_tasks::{JsHandle, RunningTask};
+pub(in crate::tasks::orchestrator) use running_tasks::RunningTask;
+pub use running_tasks::{BatchWorker, JsHandle, RunningTasksTable};
 
 /// As `whenStdioClosed`: a descendant can hold the pipes open
-pub(in crate::native::tasks::orchestrator) const DRAIN_AFTER_EXIT: Duration =
-    Duration::from_secs(1);
+pub(in crate::tasks::orchestrator) const DRAIN_AFTER_EXIT: Duration = Duration::from_secs(1);
 /// Matches `RunningNodeProcess.kill`'s wait for the streams to close
-pub(in crate::native::tasks::orchestrator) const CLOSE_AFTER_KILL: Duration =
-    Duration::from_secs(1);
+pub(in crate::tasks::orchestrator) const CLOSE_AFTER_KILL: Duration = Duration::from_secs(1);
 
 /// Pids of the children running, for a synchronous kill on process exit, and
 /// whether each is a fork or batch worker, which `dispose` kills too
@@ -89,7 +87,7 @@ fn uses_pty(
 }
 
 /// What the launcher reads of the run's options
-pub(in crate::native::tasks::orchestrator) struct LaunchConfig {
+pub(in crate::tasks::orchestrator) struct LaunchConfig {
     pub pty_supported: bool,
     pub tui_enabled: bool,
     pub color_supported: bool,
@@ -115,22 +113,22 @@ pub(in crate::native::tasks::orchestrator) struct LaunchConfig {
 }
 
 /// Runs a future on the orchestrator's thread, awaited or not
-pub(in crate::native::tasks::orchestrator) type Spawn = Box<dyn Fn(LocalBoxFuture<'static, ()>)>;
+pub(in crate::tasks::orchestrator) type Spawn = Box<dyn Fn(LocalBoxFuture<'static, ()>)>;
 
 /// A task's plan, kept from its caller, and the command it logs first
-pub(in crate::native::tasks::orchestrator) struct PlannedLaunch {
+pub(in crate::tasks::orchestrator) struct PlannedLaunch {
     plan: TaskPlan,
     logged: Option<String>,
 }
 
 impl PlannedLaunch {
-    pub(in crate::native::tasks::orchestrator) fn logged_command(&self) -> Option<&str> {
+    pub(in crate::tasks::orchestrator) fn logged_command(&self) -> Option<&str> {
         self.logged.as_deref()
     }
 }
 
 /// Plans each task, starts its processes, reads their output and stops them
-pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
+pub(in crate::tasks::orchestrator) struct TaskLauncher {
     host: Rc<dyn Host>,
     life_cycles: Rc<CompositeLifeCycle>,
     graph: Arc<IndexedTaskGraph>,
@@ -152,7 +150,7 @@ pub(in crate::native::tasks::orchestrator) struct TaskLauncher {
 }
 
 impl TaskLauncher {
-    pub(in crate::native::tasks::orchestrator) fn new(
+    pub(in crate::tasks::orchestrator) fn new(
         host: Rc<dyn Host>,
         life_cycles: Rc<CompositeLifeCycle>,
         graph: Arc<IndexedTaskGraph>,
@@ -190,7 +188,7 @@ impl TaskLauncher {
         &self.config.live_pids
     }
 
-    pub(in crate::native::tasks::orchestrator) fn batch_pids(&self) -> Vec<u32> {
+    pub(in crate::tasks::orchestrator) fn batch_pids(&self) -> Vec<u32> {
         self.batch_pids.lock().unwrap().keys().copied().collect()
     }
 
@@ -214,7 +212,7 @@ impl TaskLauncher {
     /// `runCommands` builds the env inside its `try` for a lone pty command or
     /// parallel ones, so it throws the env's error, wrapped. Serial commands
     /// fail in their run instead
-    pub(in crate::native::tasks::orchestrator) fn throw_env_error(
+    pub(in crate::tasks::orchestrator) fn throw_env_error(
         &self,
         task: TaskIdx,
         plan: TaskPlan,
@@ -247,7 +245,7 @@ impl TaskLauncher {
     }
 
     /// Plans `task`, for `launch`
-    pub(in crate::native::tasks::orchestrator) async fn plan_launch(
+    pub(in crate::tasks::orchestrator) async fn plan_launch(
         self: &Rc<Self>,
         task: TaskIdx,
         hash: Option<&str>,
@@ -257,7 +255,7 @@ impl TaskLauncher {
         PlannedLaunch { plan, logged }
     }
 
-    pub(in crate::native::tasks::orchestrator) fn planned_warnings(
+    pub(in crate::tasks::orchestrator) fn planned_warnings(
         &self,
         planned: &PlannedLaunch,
     ) -> Vec<String> {
@@ -268,7 +266,7 @@ impl TaskLauncher {
 #[cfg(test)]
 mod tests {
     use super::{CommandsPlan, uses_pty};
-    use crate::native::tasks::orchestrator::output::output_style;
+    use crate::tasks::orchestrator::output::output_style;
 
     fn plan(commands: usize, parallel: bool) -> CommandsPlan {
         CommandsPlan {

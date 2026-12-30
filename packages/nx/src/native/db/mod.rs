@@ -7,9 +7,8 @@ pub mod repo_keys;
 #[cfg(any(target_arch = "wasm32", all(test, unix)))]
 mod wasm_lock;
 
-use crate::native::machine_id::get_machine_id;
-use crate::native::{db::connection::NxDbConnection, hasher::hash};
-use napi::bindgen_prelude::External;
+use crate::machine_id::get_machine_id;
+use crate::{db::connection::NxDbConnection, hasher::hash};
 use std::collections::HashMap;
 use std::fs::{create_dir_all, read_dir, remove_file};
 use std::mem;
@@ -36,20 +35,8 @@ pub fn shared_db_connection(
     Ok(connection)
 }
 
-#[napi]
-pub fn get_db_connection(
-    directory: String,
-    db_name: Option<String>,
-) -> anyhow::Result<External<Arc<Mutex<NxDbConnection>>>> {
-    Ok(External::new(shared_db_connection(
-        directory.into(),
-        db_name,
-    )?))
-}
-
 /// Closes every connection `getDbConnection` opened; SQLite checkpoints the WAL
 /// when the last connection to a file closes
-#[napi]
 pub fn close_db_connections() -> anyhow::Result<()> {
     let connections = mem::take(&mut *CONNECTIONS.lock().unwrap_or_else(|e| e.into_inner()));
     for connection in connections.into_values() {
@@ -58,12 +45,11 @@ pub fn close_db_connections() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[napi]
 pub fn connect_to_nx_db(
     cache_dir: PathBuf,
     db_name: Option<String>,
-) -> anyhow::Result<External<Arc<Mutex<NxDbConnection>>>> {
-    Ok(External::new(open_nx_db(&cache_dir, db_name)?))
+) -> anyhow::Result<Arc<Mutex<NxDbConnection>>> {
+    open_nx_db(&cache_dir, db_name)
 }
 
 fn open_nx_db(
@@ -97,7 +83,7 @@ fn open_nx_db(
         "This WASM build of Nx has no SQLite unix-dotfile VFS to wrap."
     );
 
-    trace_span!("process", id = crate::native::utils::process_id()).in_scope(|| {
+    trace_span!("process", id = crate::utils::process_id()).in_scope(|| {
         trace!("Creating connection to {:?}", db_path);
         let lock_file = initialize::create_lock_file(&db_path)?;
 
@@ -105,7 +91,7 @@ fn open_nx_db(
         wasm_lock::remove_stale_sqlite_lock(
             &db_path,
             lock_owner::holds_a_lock(),
-            crate::native::utils::process_is_alive,
+            crate::utils::process_is_alive,
         );
         let c = initialize::initialize_db(&db_path)
             .inspect_err(|_| initialize::unlock_file(&lock_file))?;
@@ -175,12 +161,7 @@ fn cleanup_stale_db_files(cache_dir: &Path, db_name: &str) {
     }
 }
 
-#[napi]
-pub fn close_db_connection(
-    #[napi(ts_arg_type = "ExternalObject<NxDbConnection>")] connection: &External<
-        Arc<Mutex<NxDbConnection>>,
-    >,
-) -> anyhow::Result<()> {
+pub fn close_db_connection(connection: &Mutex<NxDbConnection>) -> anyhow::Result<()> {
     let conn = mem::take(&mut *connection.lock().unwrap());
     conn.close()
 }

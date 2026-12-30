@@ -9,24 +9,18 @@ pub(crate) const DELETED: &str = "JsonPropertyDeleted";
 pub(crate) const ADDED: &str = "JsonPropertyAdded";
 pub(crate) const MODIFIED: &str = "JsonPropertyModified";
 
-#[napi(object)]
 pub struct JsonChangeValue {
     pub lhs: Option<Value>,
     pub rhs: Option<Value>,
 }
 
-/// One entry of `jsonDiff`'s result: `type` is a `JsonDiffType` value.
-#[napi(object)]
 pub struct JsonChange {
-    #[napi(js_name = "type")]
     pub kind: String,
     pub path: Vec<String>,
     pub value: JsonChangeValue,
 }
 
-/// `jsonDiff(JSON.parse(lhs), JSON.parse(rhs))`, or `null` when either side is
-/// not strict JSON, where `JSON.parse` would throw.
-#[napi]
+/// `None` when either side is not strict JSON.
 pub fn diff_json(lhs: String, rhs: String) -> Option<Vec<JsonChange>> {
     let parse = |text: &str| -> Option<Ordered> {
         serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;

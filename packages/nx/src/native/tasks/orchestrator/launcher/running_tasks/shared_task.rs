@@ -5,9 +5,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::native::tasks::graph::TaskIdx;
-use crate::native::tasks::orchestrator::Orchestrator;
-use crate::native::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
+use crate::tasks::graph::TaskIdx;
+use crate::tasks::orchestrator::Orchestrator;
+use crate::tasks::running_tasks_service::{RunningTasksService, TaskReadiness};
 
 /// The `running_tasks` table, through which nx processes share continuous tasks
 pub trait RunningTasksTable {
@@ -45,7 +45,7 @@ impl RunningTasksTable for RefCell<RunningTasksService> {
 
 impl Orchestrator {
     /// `SharedRunningTask`: it exits once its row is gone, or once detached
-    pub(in crate::native::tasks::orchestrator) async fn watch_shared_task(
+    pub(in crate::tasks::orchestrator) async fn watch_shared_task(
         self: &Rc<Self>,
         task: TaskIdx,
     ) -> anyhow::Result<()> {
@@ -81,7 +81,7 @@ impl Orchestrator {
 
     /// `SharedRunningTask.kill`: the owner keeps running it. Its exit is
     /// handled after this returns, as JS's exit callbacks are.
-    pub(in crate::native::tasks::orchestrator) fn detach_shared_task(
+    pub(in crate::tasks::orchestrator) fn detach_shared_task(
         self: &Rc<Self>,
         task: TaskIdx,
     ) -> bool {
@@ -117,7 +117,7 @@ impl Orchestrator {
         }
     }
 
-    pub(in crate::native::tasks::orchestrator) fn running_elsewhere(
+    pub(in crate::tasks::orchestrator) fn running_elsewhere(
         &self,
         id: &str,
     ) -> anyhow::Result<bool> {
@@ -127,16 +127,13 @@ impl Orchestrator {
         Ok(!running_tasks.running(&[id.to_string()])?.is_empty())
     }
 
-    pub(in crate::native::tasks::orchestrator) fn claim_running(
-        &self,
-        id: &str,
-    ) -> anyhow::Result<()> {
+    pub(in crate::tasks::orchestrator) fn claim_running(&self, id: &str) -> anyhow::Result<()> {
         self.running_tasks
             .as_ref()
             .map_or(Ok(()), |running_tasks| running_tasks.claim(id))
     }
 
-    pub(in crate::native::tasks::orchestrator) fn release_running(&self, id: &str) {
+    pub(in crate::tasks::orchestrator) fn release_running(&self, id: &str) {
         if let Some(Err(e)) = self
             .running_tasks
             .as_ref()

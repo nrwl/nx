@@ -61,7 +61,7 @@ fn ready_when_ends_the_task_once_its_text_is_printed() {
 
 #[test]
 fn dispose_kills_forks_but_not_what_a_ready_when_leaves_running() {
-    use crate::native::tasks::orchestrator::kill_live_pids;
+    use crate::tasks::orchestrator::kill_live_pids;
     let tasks = [("par-ready-stays", NONE)];
     let (_, o) = orchestrator(
         FakeHost::default(),
@@ -183,7 +183,7 @@ fn the_ready_when_warning_is_prefixed_too() {
 
 #[test]
 fn what_the_tui_shows_of_a_task_reaches_its_summary() {
-    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let _real_pty = crate::pseudo_terminal::pseudo_terminal::lock_real_pty();
     for pty in [false, true] {
         let shown = shown_in_summary("serial-ok", pty);
         assert!(
@@ -194,24 +194,24 @@ fn what_the_tui_shows_of_a_task_reaches_its_summary() {
 }
 
 fn shown_in_summary(id: &str, pty: bool) -> String {
-    use crate::native::tui::lifecycle::{TuiCliArgs, TuiConfig};
-    let summary =
-        crate::native::tasks::orchestrator::output::tui_summary::SummaryStatuses::default();
+    use crate::tui::config::{TuiCliArgs, TuiConfig};
+    let summary = crate::tasks::orchestrator::output::tui_summary::SummaryStatuses::default();
     let marks = summary.clone();
     let tui = super::super::tui::create(
         super::super::tui::TuiOptions {
             project_names: vec![],
-            cli_args: TuiCliArgs {
-                targets: None,
-                tui_auto_exit: None,
-            },
-            config: TuiConfig {
-                auto_exit: None,
-                suppress_hints: None,
-            },
+            targets: vec![],
+            config: TuiConfig::new(
+                None,
+                None,
+                &TuiCliArgs {
+                    targets: vec![],
+                    tui_auto_exit: None,
+                },
+            ),
             cloud: false,
         },
-        crate::native::tasks::types::TaskGraph {
+        crate::tasks::types::TaskGraph {
             roots: vec![],
             tasks: Default::default(),
             dependencies: Default::default(),
@@ -299,7 +299,7 @@ fn what_a_command_leaves_is_still_read_once_the_orchestrator_is_disposed() {
         // As `dispose` closes the jobs
         let (jobs, closed) = tokio::sync::mpsc::unbounded_channel();
         drop(jobs);
-        crate::native::tasks::orchestrator::napi::serve_jobs(Rc::clone(&o), closed).await;
+        crate::tasks::orchestrator::jobs::serve_jobs(Rc::clone(&o), closed).await;
     });
     let late = calls_of(&host, "writeTaskOutput");
     assert!(late.iter().any(|c| c["chunk"] == "late\n"), "{late:#?}");
@@ -321,7 +321,7 @@ fn a_ready_when_command_is_still_read_once_the_orchestrator_is_disposed() {
         o.run_loops(1, 0).await.unwrap();
         let (jobs, closed) = tokio::sync::mpsc::unbounded_channel();
         drop(jobs);
-        crate::native::tasks::orchestrator::napi::serve_jobs(Rc::clone(&o), closed).await;
+        crate::tasks::orchestrator::jobs::serve_jobs(Rc::clone(&o), closed).await;
     });
     let written = calls_of(&host, "writeTaskOutput");
     let later = written
@@ -332,7 +332,7 @@ fn a_ready_when_command_is_still_read_once_the_orchestrator_is_disposed() {
 
 #[test]
 fn a_pty_child_left_running_at_dispose_is_forgotten_once_it_exits() {
-    let _real_pty = crate::native::pseudo_terminal::pseudo_terminal::lock_real_pty();
+    let _real_pty = crate::pseudo_terminal::pseudo_terminal::lock_real_pty();
     let (_, o) = orchestrator_with(
         FakeHost::default(),
         Arc::default(),
@@ -349,7 +349,7 @@ fn a_pty_child_left_running_at_dispose_is_forgotten_once_it_exits() {
         assert!(!o.config.live_pids.lock().unwrap().is_empty());
         let (jobs, closed) = tokio::sync::mpsc::unbounded_channel();
         drop(jobs);
-        crate::native::tasks::orchestrator::napi::serve_jobs(Rc::clone(&o), closed).await;
+        crate::tasks::orchestrator::jobs::serve_jobs(Rc::clone(&o), closed).await;
     });
     // Else the exit hook would kill its pid, which the pty already freed
     assert!(o.config.live_pids.lock().unwrap().is_empty());

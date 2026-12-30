@@ -2,54 +2,35 @@ use indexmap::IndexMap;
 use std::fmt::Formatter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::{collections::HashMap, fmt, ptr};
+use std::{collections::HashMap, fmt};
 
-use crate::native::config::project::TaskUltracacheSettings;
-use crate::native::glob::partition_glob;
+use crate::glob::partition_glob;
 use dashmap::DashMap;
-use napi::{
-    bindgen_prelude::{ToNapiValue, check_status},
-    sys,
-};
+use nx_project_graph::config::project::TaskUltracacheSettings;
 
 /// A representation of the invocation of an Executor
-#[napi(object)]
 #[derive(Default, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
-    /// Unique ID
     pub id: String,
-    /// Details about which project, target, and configuration to run.
     pub target: TaskTarget,
-    /// Overrides for the configured options of the target
-    #[napi(ts_type = "Record<string, unknown>")]
     pub overrides: serde_json::Value,
-    /// The outputs the task may produce
     pub outputs: Vec<String>,
-    /// Root of the project the task belongs to
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_root: Option<String>,
-    /// Hash of the task which is used for caching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
-    /// Details about the composition of the hash
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash_details: Option<TaskHashDetails>,
-    /// Unix timestamp of when a Batch Task starts
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_time: Option<i64>,
-    /// Unix timestamp of when a Batch Task ends
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_time: Option<i64>,
-    /// Determines if a given task should be cacheable.
     pub cache: bool,
-    /// Determines if a given task should be parallelizable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallelism: Option<bool>,
-    /// This denotes if the task runs continuously
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuous: Option<bool>,
-    /// The target's Ultracache settings, if declared
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ultracache: Option<TaskUltracacheSettings>,
 }
@@ -96,30 +77,21 @@ impl Task {
 }
 
 /// Details about the composition of a task's hash
-#[napi(object)]
 #[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskHashDetails {
-    /// Command of the task
     pub command: String,
-    /// Hashes of inputs used in the hash
     pub nodes: HashMap<String, String>,
-    /// Hashes of implicit dependencies which are included in the hash
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit_deps: Option<HashMap<String, String>>,
-    /// Hash of the runtime environment which the task was executed
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<HashMap<String, String>>,
 }
 
-#[napi(object)]
 #[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskTarget {
-    /// The project for which the task belongs to
     pub project: String,
-    /// The target name which the task should invoke
     pub target: String,
-    /// The configuration of the target which the task invokes
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<String>,
 }
@@ -131,17 +103,10 @@ fn exit_code<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i32, D
 }
 
 /// The result of a completed Task.
-///
-/// Task timing information (start and end timestamps) is available
-/// on the Task object itself via `Task.startTime` and `Task.endTime`.
-#[napi(object)]
 #[derive(Default, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskResult {
     pub task: Task,
-    #[napi(
-        ts_type = "'success' | 'failure' | 'skipped' | 'stopped' | 'local-cache-kept-existing' | 'local-cache' | 'remote-cache'"
-    )]
     pub status: String,
     #[serde(deserialize_with = "exit_code")]
     pub code: i32,
@@ -151,33 +116,25 @@ pub struct TaskResult {
 
 // Nx Cloud decodes this shape by `TASK_GRAPH_FORMAT` in `nx-cloud-internals.ts`; bump it when the shape changes.
 /// An edge from a task to one of the tasks it depends on
-#[napi(object)]
 #[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGraphEdge {
-    /// ID of the task depended on
     pub id: String,
-    /// What the dependent waits for on a continuous dependency. Defaults to `started`.
-    #[napi(ts_type = "'started' | 'ready'")]
+    /// `started` or `ready`; `started` when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_for: Option<String>,
     /// `false` on a continuous dependency whose inputs the dependent does not hash
-    #[napi(ts_type = "false")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<bool>,
 }
 
 // Nx Cloud decodes this shape by `TASK_GRAPH_FORMAT` in `nx-cloud-internals.ts`; bump it when the shape changes.
 /// Graph of Tasks to be executed
-#[napi(object)]
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGraph {
-    /// IDs of Tasks which do not have any dependencies and are thus ready to execute immediately
     pub roots: Vec<String>,
-    /// Map of Task IDs to Tasks
     pub tasks: IndexMap<String, Task>,
-    /// Map of Task IDs to the edges to tasks which the task depends on
     pub dependencies: HashMap<String, Vec<TaskGraphEdge>>,
     pub continuous_dependencies: HashMap<String, Vec<TaskGraphEdge>>,
 }
@@ -408,9 +365,7 @@ impl HashInstruction {
     /// The folder state under `root`, a project root as the project graph
     /// spells it: no trailing `/`, and `.` for the workspace root.
     pub fn folder_state(root: &str) -> Self {
-        HashInstruction::FolderState(crate::native::project_graph::utils::normalize_project_root(
-            root,
-        ))
+        HashInstruction::FolderState(crate::project_graph::utils::normalize_project_root(root))
     }
 
     /// An `IgnoredFileSet` that no project scopes.
@@ -474,31 +429,6 @@ impl HashInstruction {
             }
             _ => self.to_string(),
         }
-    }
-}
-
-impl ToNapiValue for HashInstruction {
-    unsafe fn to_napi_value(
-        env: napi::sys::napi_env,
-        val: Self,
-    ) -> napi::Result<napi::sys::napi_value> {
-        let mut ptr = ptr::null_mut();
-
-        let val = val.to_string();
-
-        check_status!(
-            unsafe {
-                sys::napi_create_string_utf8(
-                    env,
-                    val.as_ptr() as *const _,
-                    val.len() as isize,
-                    &mut ptr,
-                )
-            },
-            "Failed to convert rust `String` into napi `string`"
-        )?;
-
-        Ok(ptr)
     }
 }
 

@@ -2,7 +2,7 @@ use itertools::Itertools;
 use regex::Regex;
 use std::sync::LazyLock;
 
-use crate::native::glob::glob_transform::partition_glob;
+use crate::glob::glob_transform::partition_glob;
 
 const ALLOWED_WORKSPACE_ROOT_OUTPUT_PREFIXES: [&str; 2] = ["!{workspaceRoot}", "{workspaceRoot}"];
 
@@ -13,7 +13,6 @@ fn is_missing_prefix(output: &str) -> bool {
     !OUTPUT_PREFIX_RE.is_match(output)
 }
 
-#[napi]
 pub fn validate_outputs(outputs: Vec<String>) -> anyhow::Result<()> {
     let outputs_len = outputs.len();
     let mut missing_prefix = Vec::with_capacity(outputs_len);
@@ -55,7 +54,6 @@ pub fn validate_outputs(outputs: Vec<String>) -> anyhow::Result<()> {
     Err(anyhow::anyhow!(error_message))
 }
 
-#[napi]
 pub fn get_transformable_outputs(outputs: Vec<String>) -> Vec<String> {
     outputs
         .into_iter()

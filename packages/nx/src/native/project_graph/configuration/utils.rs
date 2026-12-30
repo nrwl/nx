@@ -10,8 +10,8 @@ use super::source_maps::{
     SourceInformation, SourceMap, TARGET_DEFAULTS_PLUGIN_NAME, read_array_item_source_info,
     read_object_property_source_info,
 };
-pub use super::value::is_object;
-use super::value::{Object, Value, is_integer_like, js_insert, same_value};
+pub use nx_project_graph::value::is_object;
+use nx_project_graph::value::{Object, Value, is_integer_like, is_truthy, js_insert, same_value};
 
 pub const NX_SPREAD_TOKEN: &str = "...";
 
@@ -347,18 +347,6 @@ pub fn write_top_level_source_map(ctx: Option<&mut SourceMapContext<'_>>) {
     }
 }
 
-/// JS truthiness.
-pub fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => *n != 0.0 && !n.is_nan(),
-        Value::BigInt { words, .. } => words.iter().any(|w| *w != 0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 /// `Object.keys(value)` for a value that is not null: an array's and a
 /// string's indexes, an object's own keys, and nothing for other primitives.
 pub fn own_keys(value: &Value) -> Vec<String> {
@@ -392,94 +380,6 @@ fn array_index(key: &str) -> Option<usize> {
     } else {
         None
     }
-}
-
-/// JS `String(value)` for a primitive; `None` stands for `undefined`.
-pub fn js_to_string(value: Option<&Value>) -> String {
-    match value {
-        None => "undefined".to_string(),
-        Some(Value::Null) => "null".to_string(),
-        Some(Value::Bool(b)) => b.to_string(),
-        Some(Value::Number(n)) => js_number_to_string(*n),
-        Some(Value::BigInt { negative, words }) => bigint_to_string(*negative, words),
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| match item {
-                Value::Null => String::new(),
-                item => js_to_string(Some(item)),
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Value::Object(_)) => "[object Object]".to_string(),
-    }
-}
-
-/// `Number.prototype.toString()`.
-pub fn js_number_to_string(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
-    }
-    if n == 0.0 {
-        return "0".to_string();
-    }
-    let sign = if n < 0.0 { "-" } else { "" };
-    // `{:e}` is the shortest round-trip form, `d.ddde<exp>`.
-    let exp_form = format!("{:e}", n.abs());
-    let (mantissa, exponent) = exp_form.split_once('e').expect("`{:e}` has an exponent");
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let point = exponent
-        .parse::<i32>()
-        .expect("`{:e}` exponent is an integer")
-        + 1;
-
-    let body = if k <= point && point <= 21 {
-        format!("{digits}{}", "0".repeat((point - k) as usize))
-    } else if 0 < point && point <= 21 {
-        format!(
-            "{}.{}",
-            &digits[..point as usize],
-            &digits[point as usize..]
-        )
-    } else if -6 < point && point <= 0 {
-        format!("0.{}{digits}", "0".repeat((-point) as usize))
-    } else {
-        let exp = point - 1;
-        let exp_sign = if exp < 0 { '-' } else { '+' };
-        let (first, rest) = digits.split_at(1);
-        if rest.is_empty() {
-            format!("{first}e{exp_sign}{}", exp.abs())
-        } else {
-            format!("{first}.{rest}e{exp_sign}{}", exp.abs())
-        }
-    };
-    format!("{sign}{body}")
-}
-
-fn bigint_to_string(negative: bool, words: &[u64]) -> String {
-    let mut words: Vec<u64> = words.to_vec();
-    let mut digits = Vec::new();
-    while words.iter().any(|w| *w != 0) {
-        let mut remainder: u128 = 0;
-        for word in words.iter_mut().rev() {
-            let current = (remainder << 64) | *word as u128;
-            *word = (current / 10) as u64;
-            remainder = current % 10;
-        }
-        digits.push(b'0' + remainder as u8);
-    }
-    if digits.is_empty() {
-        return "0".to_string();
-    }
-    if negative {
-        digits.push(b'-');
-    }
-    digits.reverse();
-    String::from_utf8(digits).expect("decimal digits are ASCII")
 }
 
 #[cfg(test)]
@@ -878,22 +778,5 @@ mod tests {
                 .map(|value| own_keys(&value)),
             Some(vec!["a".to_string(), "...".to_string(), "b".to_string()])
         );
-    }
-
-    #[test]
-    fn formats_numbers_like_js() {
-        for (n, expected) in [
-            (1.0, "1"),
-            (-1.5, "-1.5"),
-            (1e21, "1e+21"),
-            (123456789012345680000.0, "123456789012345680000"),
-            (1e-7, "1e-7"),
-            (0.000001, "0.000001"),
-            (1.25e-10, "1.25e-10"),
-            (-0.0, "0"),
-        ] {
-            assert_eq!(js_number_to_string(n), expected);
-        }
-        assert_eq!(bigint_to_string(true, &[0, 1]), "-18446744073709551616");
     }
 }

@@ -1,6 +1,5 @@
 use std::cmp::Ordering;
 
-#[napi(object)]
 #[derive(Clone, Debug)]
 pub struct FileData {
     pub file: String,

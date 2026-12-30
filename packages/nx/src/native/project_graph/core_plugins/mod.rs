@@ -2,7 +2,6 @@
 //! build calls them directly, and JS calls them through
 //! `createNodesWithNativeCorePlugin`.
 
-mod napi;
 mod package_json;
 mod project_json;
 
@@ -16,12 +15,11 @@ use std::sync::Arc;
 use super::assemble::PluginFailure;
 use super::configuration::create_nodes::{NodesPlugin, PluginCreateNodesResults};
 use super::configuration::target_normalization::json_to_value;
-use super::configuration::value::{Object, Value, js_insert};
-use crate::native::config::nx_json::NxJsonConfiguration;
-use crate::native::ipc::message_pack;
-use crate::native::plugins::public_api::CreateNodesResult;
+use crate::plugins::public_api::CreateNodesResult;
+use nx_ipc::message_pack;
+use nx_project_graph::config::nx_json::NxJsonConfiguration;
+use nx_project_graph::value::{Object, Value, js_insert};
 
-pub use napi::*;
 pub use package_json::PackageJsonEnvironment;
 
 /// What a core plugin reads besides its config files.

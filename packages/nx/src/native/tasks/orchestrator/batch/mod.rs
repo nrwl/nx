@@ -12,11 +12,11 @@ use futures::future::LocalBoxFuture;
 use super::host::{TaskResult, TaskStatus};
 use super::output::Entry;
 use super::{Orchestrator, SharedUnit};
-use crate::native::tasks::batch_graph::BatchGraph;
-use crate::native::tasks::graph::TaskIdx;
+use crate::tasks::batch_graph::BatchGraph;
+use crate::tasks::graph::TaskIdx;
 
 pub(super) mod output;
-use crate::native::tui::lifecycle::{BatchInfo, BatchStatus};
+use crate::tui::lifecycle::{BatchInfo, BatchStatus};
 
 #[derive(Default)]
 struct BatchState {
@@ -82,7 +82,7 @@ impl Orchestrator {
                 executor_name: batch.executor_name.clone(),
                 task_ids,
             };
-            tui.register_running_batch(batch.id.clone(), info)?;
+            tui.register_running_batch(batch.id.clone(), info);
         }
 
         // Each wave restores or runs what it can; what is held back goes again
@@ -129,7 +129,7 @@ impl Orchestrator {
                 true => BatchStatus::Failure,
                 false => BatchStatus::Success,
             };
-            tui.set_batch_status(batch.id.clone(), status)?;
+            tui.set_batch_status(batch.id.clone(), status);
         }
         Ok(results)
     }
@@ -350,7 +350,7 @@ impl Orchestrator {
     }
 
     /// `runBatch`: forks the batch's worker and renders what it reports
-    pub(in crate::native::tasks::orchestrator) async fn run_batch_worker(
+    pub(in crate::tasks::orchestrator) async fn run_batch_worker(
         self: &Rc<Self>,
         batch: &BatchGraph,
     ) -> anyhow::Result<Vec<TaskResult>> {
@@ -381,7 +381,7 @@ impl Orchestrator {
     }
 
     #[cfg(test)]
-    pub(in crate::native::tasks::orchestrator) async fn fork_batch_worker(
+    pub(in crate::tasks::orchestrator) async fn fork_batch_worker(
         self: &Rc<Self>,
         batch: &BatchGraph,
         fork: super::host::BatchFork,

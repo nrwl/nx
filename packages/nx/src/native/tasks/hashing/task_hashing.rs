@@ -2,17 +2,15 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::Value;
 
-use crate::native::daemon::client::DaemonClient;
-use crate::native::daemon::messages::{
-    DaemonRequest, SharedTaskEnvs, UltracacheConfigurationVersion,
-};
-use crate::native::ipc::value::DaemonValue;
-pub use crate::native::tasks::details::HashedTask as DetailsRow;
-use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
-use crate::native::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
-use crate::native::tasks::types::TaskGraph;
-use crate::native::ultracache::UltracacheConfigurations;
+use crate::daemon::client::DaemonClient;
+use crate::daemon::messages::{DaemonRequest, SharedTaskEnvs, UltracacheConfigurationVersion};
+pub use crate::tasks::details::HashedTask as DetailsRow;
+use crate::tasks::details::TaskDetails;
+use crate::tasks::hashing::hash_planner::HashPlanner;
+use crate::tasks::hashing::task_hasher::{HashDetails, HashInputs, TaskHasher};
+use crate::tasks::types::TaskGraph;
+use crate::ultracache::UltracacheConfigurations;
+use nx_ipc::value::DaemonValue;
 
 /// A task's hash as `TaskHasherImpl` returns it: before its command is folded
 /// in, unless `command` is set
@@ -93,6 +91,8 @@ impl TaskHashing for NativeHasher {
 /// `DaemonBasedTaskHasher.hashTasks` through the native daemon client
 pub struct DaemonHasher {
     pub client: DaemonClient,
+    /// The multi-thread runtime the client's connection belongs to
+    pub runtime: tokio::runtime::Handle,
     pub runner_options: DaemonValue,
     /// `pruneTaskGraph(fullTaskGraph)`, which every request sends
     pub task_graph: DaemonValue,
@@ -160,10 +160,10 @@ impl TaskHashing for DaemonHasher {
             collect_inputs: Some(collect_inputs),
             ultracache_configurations_version: self.ultracache_configurations_version.clone(),
         };
-        // The client's socket belongs to napi's runtime
+        // The client's socket belongs to that runtime
         let client = self.client.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
-        napi::bindgen_prelude::spawn(async move {
+        self.runtime.spawn(async move {
             let _ = tx.send(
                 client
                     .request::<Vec<DaemonSettledHash>>(request, None)
@@ -244,7 +244,7 @@ fn partial_hash(hash: &HashDetails, collect_inputs: bool) -> PartialHash {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::types::{SharedStr, SharedStrMap};
+    use crate::types::{SharedStr, SharedStrMap};
     use serde_json::json;
 
     fn details() -> HashDetails {

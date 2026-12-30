@@ -6,7 +6,7 @@ use anyhow::Result;
 use super::entries::FileSet;
 use super::expansion::{Source, expand_entries};
 use super::scope::ProjectScope;
-use crate::native::types::FileData;
+use crate::types::FileData;
 
 /// Positions into a file map in path order, so an exact path or a directory's
 /// contents are found by binary search rather than by scanning every file.
@@ -85,7 +85,7 @@ pub(crate) fn fold_files<'f>(files: impl Iterator<Item = &'f FileData>) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::glob::{build_glob_set, fileset_patterns, partition_glob};
+    use crate::glob::{build_glob_set, fileset_patterns, partition_glob};
 
     fn files(paths: &[&str]) -> Vec<FileData> {
         paths

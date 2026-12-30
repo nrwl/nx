@@ -77,7 +77,7 @@ pub struct OrchestratorConfig {
     /// Children this thread spawned, shared with the JS thread's exit hook
     pub live_pids: LivePids,
     /// The TUI, for pty tasks spawned here
-    pub tui: Option<crate::native::tui::lifecycle::AppLifeCycle>,
+    pub tui: Option<crate::tui::lifecycle::AppLifeCycle>,
     /// `process.execPath`
     pub exec_path: String,
     /// `forkedNodeArgv(cli)`, through `fork.js` on Windows, which forked

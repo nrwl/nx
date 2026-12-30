@@ -1,6 +1,7 @@
 //! The other fakes: a cache, hashing, remote cache, running tasks, TUI and daemon
 
 use super::*;
+use crate::tasks::orchestrator::RemoteCacheError;
 
 impl LocalCache for FakeCache {
     fn cache_directory(&self) -> String {
@@ -223,10 +224,13 @@ impl RemoteCache for FakeRemote {
         &self,
         hash: String,
         cache_directory: String,
-    ) -> LocalBoxFuture<'static, napi::Result<Option<CachedResult>>> {
+    ) -> LocalBoxFuture<'static, Result<Option<CachedResult>, RemoteCacheError>> {
         self.retrieves.borrow_mut().push(hash.clone());
         let result = match self.retrieve_failure {
-            Some(status) => Err(napi::Error::new(status, "the server is down")),
+            Some(fatal) => Err(RemoteCacheError {
+                fatal,
+                message: "the server is down".into(),
+            }),
             None => Ok(self.hits.get(&hash).map(|(code, output)| CachedResult {
                 code: *code,
                 terminal_output: Some(output.clone()),
@@ -243,15 +247,14 @@ impl RemoteCache for FakeRemote {
         _cache_directory: String,
         _terminal_output: String,
         _code: u32,
-    ) -> LocalBoxFuture<'static, napi::Result<bool>> {
+    ) -> LocalBoxFuture<'static, Result<bool, RemoteCacheError>> {
         if let Some(events) = &self.events {
             events.lock().unwrap().push(format!("store {hash}"));
         }
         let rejected = self.rejected.contains(&hash.as_str());
         self.stores.borrow_mut().push(hash);
         if rejected {
-            let unauthorized =
-                napi::Error::new(napi::Status::InvalidArg, "Unauthorized: bad token");
+            let unauthorized = RemoteCacheError::fatal("Unauthorized: bad token");
             return futures::future::ready(Err(unauthorized)).boxed_local();
         }
         let failures = self.store_failures.get();
@@ -267,7 +270,7 @@ impl RemoteCache for FakeRemote {
             tokio::time::sleep(delay).await;
             storing.set(storing.get() - 1);
             if failures > 0 {
-                return Err(napi::Error::from_reason("the server is busy"));
+                return Err(RemoteCacheError::recoverable("the server is busy"));
             }
             Ok(true)
         }
@@ -308,7 +311,7 @@ impl LifeCycle for FakeTui {
     fn end_command<'a>(
         &'a self,
         _batch_logs: &'a [(String, String)],
-        _ended: &'a mut Option<crate::native::tasks::life_cycles::CommandEnd>,
+        _ended: &'a mut Option<crate::tasks::life_cycles::CommandEnd>,
     ) -> Hook<'a> {
         async move {
             if self.0.tui {
