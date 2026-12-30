@@ -3935,6 +3935,25 @@ describe('createTaskGraph', () => {
       expect(warnSpy).not.toHaveBeenCalled();
     });
 
+    it('should stop warning at the first task that fails', () => {
+      const graph = graphWithDependsOn([
+        'missing-project:before',
+        'bad',
+        'missing-project:after',
+      ]);
+      graph.nodes.app1.data.targets.bad = {
+        executor: 'nx:run-commands',
+        outputs: ['dist/no-prefix'],
+      };
+
+      expect(() => buildApp1(graph)).toThrow(
+        'The following outputs are invalid'
+      );
+      expect(warnSpy.mock.calls).toEqual([
+        [warning('"missing-project:before"')],
+      ]);
+    });
+
     it('should leave the project graph entries untouched', () => {
       const graph = graphWithDependsOn([{ target: 'codegen' }]);
 
@@ -3946,6 +3965,28 @@ describe('createTaskGraph', () => {
       ]);
       expect(warnSpy).not.toHaveBeenCalled();
     });
+  });
+
+  it('should throw for a dependsOn string whose only colon is inside quotes', () => {
+    const graph: ProjectGraph = {
+      nodes: {
+        app1: {
+          name: 'app1',
+          type: 'app',
+          data: {
+            root: 'app1-root',
+            targets: {
+              build: { executor: 'nx:run-commands', dependsOn: ['"a:b"'] },
+            },
+          },
+        },
+      },
+      dependencies: { app1: [] },
+    };
+
+    expect(() =>
+      createTaskGraph(graph, {}, ['app1'], ['build'], null, {})
+    ).toThrow();
   });
 
   it('should handle dependsOn targets whose names contain glob characters', () => {

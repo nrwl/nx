@@ -224,9 +224,14 @@ export function toRustProjectGraph(
         nonAtomizedTarget: stringOrUndefined(
           targetConfig.metadata?.nonAtomizedTarget
         ),
+        dependsOn: JSON.stringify(targetConfig.dependsOn),
+        cache: targetConfig.cache,
+        continuous: targetConfig.continuous,
+        ultracache: JSON.stringify(targetConfig.ultracache),
       };
     }
     nodes[projectName] = {
+      name: stringOrUndefined(projectNode.data.name),
       root: projectNode.data.root,
       namedInputs: projectNode.data.namedInputs,
       targets,

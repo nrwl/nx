@@ -10,11 +10,11 @@ pub(in crate::native::tasks) enum Node {
 }
 
 pub(in crate::native::tasks) struct Token {
-    raw: String,
-    parts: Vec<Part>,
+    pub raw: String,
+    pub parts: Vec<Part>,
 }
 
-enum Part {
+pub(in crate::native::tasks) enum Part {
     Reference { name: String, path: Option<String> },
     Literal(Vec<Node>),
 }
@@ -33,6 +33,10 @@ pub(in crate::native::tasks) trait Scope {
     ) -> Result<Option<String>, Self::Error>;
     /// What a token renders as when none of its references is set
     fn no_value(&self, token: &str) -> Result<String, Self::Error>;
+    /// Whether `env.` can be a reference, as a JS scope with an `env` allows
+    fn reads_env(&self) -> bool {
+        true
+    }
 }
 
 /// Deeper fallbacks would overflow this thread's stack, where JS throws a
@@ -161,7 +165,7 @@ fn parse_reference(source: &str, scope: &impl Scope, first: bool) -> Option<Part
         None => (source, None),
     };
     let is_reference = if name == "env" {
-        path.is_some_and(is_env_name) && (!first || scope.is_token(name, path))
+        scope.reads_env() && path.is_some_and(is_env_name) && (!first || scope.is_token(name, path))
     } else {
         scope.is_token(name, path)
     };

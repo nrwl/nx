@@ -84,6 +84,49 @@ writeFileSync('dist/' + project + '/out.txt', project);`
     checkFilesExist('dist/a/out.txt', 'dist/b/out.txt');
   });
 
+  it('should build the task graph in Rust under NX_NATIVE_EXPERIMENT', () => {
+    updateFile(
+      'tools/mark.js',
+      `require('fs').appendFileSync('marks.log', process.argv[2] + '\\n');`
+    );
+    updateFile(
+      'libs/graph/project.json',
+      JSON.stringify({
+        name: 'graph',
+        implicitDependencies: ['middle'],
+        targets: {
+          'pre-one': { command: 'node tools/mark.js pre-one' },
+          'pre-two': { command: 'node tools/mark.js pre-two' },
+          all: {
+            command: 'node tools/mark.js all',
+            dependsOn: ['pre-*', '^prepare'],
+          },
+        },
+      })
+    );
+    // `middle` has no `prepare`, so the task graph reaches `leaf` through it
+    updateFile(
+      'libs/middle/project.json',
+      JSON.stringify({ name: 'middle', implicitDependencies: ['leaf'] })
+    );
+    updateFile(
+      'libs/leaf/project.json',
+      JSON.stringify({
+        name: 'leaf',
+        targets: { prepare: { command: 'node tools/mark.js leaf' } },
+      })
+    );
+
+    const output = runOnWasm('run graph:all', {
+      NX_NATIVE_EXPERIMENT: 'true',
+      NX_NATIVE_LOGGING: 'nx::native::tasks::task_graph=trace',
+    });
+    expect(output).toContain('task graph built: 4 tasks');
+    const marks = readFile('marks.log').split('\n').filter(Boolean);
+    expect(marks.slice(0, -1).sort()).toEqual(['leaf', 'pre-one', 'pre-two']);
+    expect(marks.at(-1)).toBe('all');
+  });
+
   it('should hash runtime inputs', () => {
     updateFile(
       'tools/runtime.js',

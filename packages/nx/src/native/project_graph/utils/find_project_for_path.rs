@@ -37,14 +37,15 @@ mod test {
     use crate::native::project_graph::utils::{
         create_project_root_mappings, find_project_for_path,
     };
-    use std::collections::HashMap;
+    use indexmap::IndexMap;
 
     #[test]
     fn should_find_the_project_given_a_file_within_its_src_root() {
-        let project_root_mapping = create_project_root_mappings(&HashMap::from([
+        let project_root_mapping = create_project_root_mappings(&IndexMap::from([
             (
                 "demo-app".into(),
                 Project {
+                    name: None,
                     target_groups: None,
                     tags: None,
                     targets: Default::default(),
@@ -55,6 +56,7 @@ mod test {
             (
                 "ui".into(),
                 Project {
+                    name: None,
                     target_groups: None,
                     tags: None,
                     targets: Default::default(),
@@ -65,6 +67,7 @@ mod test {
             (
                 "core".into(),
                 Project {
+                    name: None,
                     target_groups: None,
                     tags: None,
                     targets: Default::default(),
@@ -75,6 +78,7 @@ mod test {
             (
                 "standalone".into(),
                 Project {
+                    name: None,
                     target_groups: None,
                     tags: None,
                     targets: Default::default(),
@@ -104,6 +108,7 @@ mod test {
 
     fn project(root: &str) -> Project {
         Project {
+            name: None,
             target_groups: None,
             tags: None,
             targets: Default::default(),
@@ -115,14 +120,15 @@ mod test {
     /// An empty root is the workspace root, which the walk ends on as `.`.
     #[test]
     fn should_find_a_project_whose_root_is_empty() {
-        let mappings = create_project_root_mappings(&HashMap::from([("root".into(), project(""))]));
+        let mappings =
+            create_project_root_mappings(&IndexMap::from([("root".into(), project(""))]));
         assert_eq!(find_project_for_path("README.md", &mappings), Some("root"));
     }
 
     #[test]
     fn should_find_a_project_whose_root_ends_in_a_slash() {
         let mappings =
-            create_project_root_mappings(&HashMap::from([("ui".into(), project("libs/ui/"))]));
+            create_project_root_mappings(&IndexMap::from([("ui".into(), project("libs/ui/"))]));
         assert_eq!(
             find_project_for_path("libs/ui/src/index.ts", &mappings),
             Some("ui")

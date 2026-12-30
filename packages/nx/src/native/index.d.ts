@@ -890,6 +890,8 @@ export declare const enum BatchStatus {
   Failure = 'Failure',
 }
 
+export declare function buildTaskGraph(projectGraph: ExternalObject<HashingProjectGraph>, request: TaskGraphRequest): TaskGraphResult
+
 /** What `put` copied into the cache. */
 export interface CachedOutputs {
   /** The output entries that exist, as `expand_outputs` finds them. */
@@ -1486,6 +1488,7 @@ export interface HasherOptions {
 export declare function hashFile(file: string): string | null
 
 export interface HashingProjectGraph {
+  /** In the graph's order, which orders the task graph */
   nodes: Record<string, Project>
   dependencies: Record<string, Array<string>>
   externalNodes: Record<string, ExternalNode>
@@ -2134,9 +2137,12 @@ export interface ProcessMetrics {
 }
 
 export interface Project {
+  /** `name` in the project's configuration, which `{projectName}` reads in a task's overrides */
+  name?: string
   root: string
   namedInputs?: Record<string, Array<import('../config/workspace-json-project-json').InputDefinition | string>>
   tags?: Array<string>
+  /** In the order the project lists them, which orders the task graph */
   targets: Record<string, Target>
   /** `metadata.targetGroups`' values, for the task orchestrator */
   targetGroups?: Array<Array<string>>
@@ -2429,6 +2435,12 @@ export interface Target {
   readyWhen?: { url: string; timeout?: number; interval?: number } | { port: number | string; host?: string; timeout?: number; interval?: number } | { command: string; timeout?: number; interval?: number } | { logMatches: string | Array<string>; timeout?: number; interval?: number } | { signal: true; timeout?: number } | null
   /** `metadata.nonAtomizedTarget`, for the task orchestrator */
   nonAtomizedTarget?: string
+  /** `dependsOn` as JSON, for the task graph */
+  dependsOn?: string
+  cache?: boolean
+  continuous?: boolean
+  /** `ultracache` as JSON, for the task graph */
+  ultracache?: string
 }
 
 /** A representation of the invocation of an Executor */
@@ -2504,6 +2516,51 @@ export interface TaskGraphEdge {
  * change afterwards, as `pruneTaskGraph` already assumes.
  */
 export declare function taskGraphReference(taskGraph: TaskGraph): ExternalObject<TaskGraph>
+
+export interface TaskGraphRequest {
+  projectNames: Array<string>
+  targets: Array<string>
+  configuration?: string
+  /** The overrides as JSON */
+  overrides: string
+  /** `dependsOn` by target name, for targets that set none, as JSON */
+  extraTargetDependencies?: string
+  excludeTaskDependencies: boolean
+  /** Whether to return the overrides each `dependsOn` edge gives its task */
+  recordDependencyOverrides: boolean
+  /**
+   * The targets minimatch expands each `dependsOn` target pattern to, as
+   * JSON. Sent when a call answers `needsTargetPatterns`.
+   */
+  targetPatterns?: string
+  /**
+   * Each project's configuration by project name, as JSON. Sent when a
+   * call answers `needsProjectData`.
+   */
+  projectData?: string
+}
+
+export interface TaskGraphResult {
+  /** `TaskGraph` as JSON */
+  taskGraph?: string
+  /** `DependencyOverrides` as JSON */
+  dependencyOverrides?: string
+  /** In the order JS prints them, up to `error` */
+  warnings: Array<TaskGraphWarning>
+  error?: string
+  /**
+   * Target patterns of `dependsOn` that only minimatch can expand, and
+   * whose targets were not sent
+   */
+  needsTargetPatterns: Array<string>
+  /** A token reads project configuration that was not sent */
+  needsProjectData: boolean
+}
+
+export interface TaskGraphWarning {
+  title: string
+  bodyLines: Array<string>
+}
 
 /** Details about the composition of a task's hash */
 export interface TaskHashDetails {

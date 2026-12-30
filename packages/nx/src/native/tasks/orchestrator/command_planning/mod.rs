@@ -10,14 +10,14 @@ use super::task_env::read_env;
 use crate::native::tasks::executor_options::{
     CombineError, ExecutorOptions, RUN_COMMANDS_SCHEMA, combine_options_for_executor,
 };
+use crate::native::tasks::tokens::{Scope, TokenError, parse_tokens, render_tokens};
+use crate::native::tasks::utils::posix_normalize as normalize;
 use nx_dotenv::{DotEnvError, DotEnvFiles, WithUndefined};
 use nx_js_value::strict_equals;
 use nx_js_value::{JsObject, JsValue, is_js_whitespace};
-use tokens::{Scope, TokenError, parse_tokens, render_tokens};
 use yargs::{parse_args_string, parse_unparsed};
 
 mod plan;
-pub(in crate::native::tasks) mod tokens;
 mod win32;
 mod yargs;
 
@@ -372,34 +372,6 @@ fn command_from(value: &JsValue) -> Result<Command, String> {
         }
         _ => Err("A command is neither a string nor an object".into()),
     }
-}
-
-/// `path.posix.normalize`
-fn normalize(path: &str) -> String {
-    if path.is_empty() {
-        return ".".into();
-    }
-    let absolute = path.starts_with('/');
-    let mut segments: Vec<&str> = vec![];
-    for segment in path.split('/') {
-        match segment {
-            "" | "." => {}
-            ".." if segments.last().is_some_and(|s| *s != "..") => {
-                segments.pop();
-            }
-            ".." if !absolute => segments.push(".."),
-            ".." => {}
-            segment => segments.push(segment),
-        }
-    }
-    let mut out = segments.join("/");
-    if out.is_empty() && !absolute {
-        out = ".".into();
-    }
-    if !out.is_empty() && path.ends_with('/') {
-        out.push('/');
-    }
-    if absolute { format!("/{out}") } else { out }
 }
 
 /// `getReadyWhen`'s env for a run-commands server: `processEnv` over the

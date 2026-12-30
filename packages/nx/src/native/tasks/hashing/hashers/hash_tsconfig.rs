@@ -48,6 +48,7 @@ mod test {
     use crate::native::project_graph::utils::create_project_root_mappings;
 
     use super::*;
+    use indexmap::IndexMap;
 
     #[test]
     fn test_remove_other_project_paths() {
@@ -122,7 +123,7 @@ mod test {
     }
 
     fn create_test_project_root_mappings() -> HashMap<String, String> {
-        create_project_root_mappings(&HashMap::from([
+        create_project_root_mappings(&IndexMap::from([
             (
                 "project1".into(),
                 Project {

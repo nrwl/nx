@@ -1,6 +1,7 @@
 import { ProjectGraph, ProjectGraphProjectNode } from '../config/project-graph';
 import {
   expandDependencyConfigSyntaxSugar,
+  expandWildcardTargetConfiguration,
   getDependsOnEntries,
   getOutputs,
   type NormalizedTargetDependencyConfig,
@@ -18,6 +19,12 @@ import { TargetDependencies } from '../config/nx-json';
 import { output } from '../utils/output';
 import { TargetDependencyConfig } from '../config/workspace-json-project-json';
 import { AcyclicGraph, stronglyConnectedComponents } from './task-graph-utils';
+import {
+  buildTaskGraph as buildNativeTaskGraph,
+  nativeExperimentEnabled,
+  type TaskGraphRequest,
+} from '../native';
+import { transformProjectGraphForRust } from '../native/transform-objects';
 
 const DUMMY_TASK_TARGET = '__nx_dummy_task__';
 
@@ -45,14 +52,7 @@ export class ProcessTasks {
     private readonly projectGraph: ProjectGraph,
     private readonly recordDependencyOverrides = false
   ) {
-    const allTargetNames = new Set<string>();
-    for (const projectName in projectGraph.nodes) {
-      const project = projectGraph.nodes[projectName];
-      for (const targetName in project.data.targets ?? {}) {
-        allTargetNames.add(targetName);
-      }
-    }
-    this.allTargetNames = Array.from(allTargetNames);
+    this.allTargetNames = allTargetNamesOf(projectGraph);
   }
 
   processTasks(
@@ -488,6 +488,17 @@ export class ProcessTasks {
   }
 }
 
+function allTargetNamesOf(projectGraph: ProjectGraph): string[] {
+  const allTargetNames = new Set<string>();
+  for (const projectName in projectGraph.nodes) {
+    const project = projectGraph.nodes[projectName];
+    for (const targetName in project.data.targets ?? {}) {
+      allTargetNames.add(targetName);
+    }
+  }
+  return Array.from(allTargetNames);
+}
+
 export function createTaskGraph(
   projectGraph: ProjectGraph,
   extraTargetDependencies: TargetDependencies,
@@ -497,6 +508,19 @@ export function createTaskGraph(
   overrides: Record<string, unknown>,
   excludeTaskDependencies: boolean = false
 ): TaskGraph {
+  const native = nativeTaskGraph(
+    projectGraph,
+    extraTargetDependencies,
+    projectNames,
+    targets,
+    configuration,
+    overrides,
+    excludeTaskDependencies,
+    false
+  );
+  if (native) {
+    return native.taskGraph;
+  }
   return buildTaskGraph(
     new ProcessTasks(extraTargetDependencies, projectGraph),
     projectNames,
@@ -517,6 +541,19 @@ export function createTaskGraphWithDependencyOverrides(
   overrides: Record<string, unknown>,
   excludeTaskDependencies: boolean = false
 ): { taskGraph: TaskGraph; dependencyOverrides: DependencyOverrides } {
+  const native = nativeTaskGraph(
+    projectGraph,
+    extraTargetDependencies,
+    projectNames,
+    targets,
+    configuration,
+    overrides,
+    excludeTaskDependencies,
+    true
+  );
+  if (native) {
+    return native;
+  }
   const p = new ProcessTasks(extraTargetDependencies, projectGraph, true);
   const taskGraph = buildTaskGraph(
     p,
@@ -527,6 +564,117 @@ export function createTaskGraphWithDependencyOverrides(
     excludeTaskDependencies
   );
   return { taskGraph, dependencyOverrides: p.dependencyOverrides };
+}
+
+/**
+ * The task graph built in Rust, under `NX_NATIVE_EXPERIMENT=true`. Undefined
+ * when the overrides hold a value JSON cannot carry to Rust.
+ */
+function nativeTaskGraph(
+  projectGraph: ProjectGraph,
+  extraTargetDependencies: TargetDependencies,
+  projectNames: string[],
+  targets: string[],
+  configuration: string | undefined,
+  overrides: Record<string, unknown>,
+  excludeTaskDependencies: boolean,
+  recordDependencyOverrides: boolean
+):
+  | { taskGraph: TaskGraph; dependencyOverrides: DependencyOverrides }
+  | undefined {
+  if (
+    !nativeExperimentEnabled() ||
+    Array.isArray(overrides) ||
+    typeof overrides !== 'object' ||
+    !isJsonValue(overrides)
+  ) {
+    return undefined;
+  }
+  const graph = transformProjectGraphForRust(projectGraph);
+  const request: TaskGraphRequest = {
+    projectNames,
+    targets,
+    configuration: configuration ?? undefined,
+    overrides: JSON.stringify(overrides),
+    extraTargetDependencies: JSON.stringify(extraTargetDependencies),
+    excludeTaskDependencies,
+    recordDependencyOverrides,
+  };
+  let allTargetNames: string[] | undefined;
+  const targetPatterns: Record<string, string[]> = {};
+  let result = buildNativeTaskGraph(graph, request);
+  // Rust asks for what only JS can answer: minimatch decides which targets a
+  // pattern matches, and a legacy `{project.x}` token reads a project's configuration
+  while (result.needsTargetPatterns.length || result.needsProjectData) {
+    if (
+      result.needsTargetPatterns.some((t) =>
+        Object.hasOwn(targetPatterns, t)
+      ) ||
+      (result.needsProjectData && request.projectData !== undefined)
+    ) {
+      throw new Error(
+        'The Rust task graph builder asked for data it was already given.'
+      );
+    }
+    for (const target of result.needsTargetPatterns) {
+      allTargetNames ??= allTargetNamesOf(projectGraph);
+      targetPatterns[target] = expandWildcardTargetConfiguration(
+        { target, projects: [] },
+        allTargetNames
+      ).map((config) => config.target);
+    }
+    request.targetPatterns = JSON.stringify(targetPatterns);
+    if (result.needsProjectData) {
+      const projectData: Record<string, unknown> = {};
+      for (const name in projectGraph.nodes) {
+        projectData[name] = projectGraph.nodes[name].data;
+      }
+      request.projectData = JSON.stringify(projectData);
+    }
+    result = buildNativeTaskGraph(graph, request);
+  }
+  for (const warning of result.warnings) {
+    output.warn(warning);
+  }
+  if (result.error !== undefined) {
+    throw new Error(result.error);
+  }
+  const taskGraph: TaskGraph = JSON.parse(result.taskGraph!);
+  for (const id in taskGraph.tasks) {
+    // JSON drops the keys the JS builder sets to undefined
+    const task = taskGraph.tasks[id];
+    task.target.configuration ??= undefined;
+    task.ultracache ??= undefined;
+  }
+  return {
+    taskGraph,
+    dependencyOverrides:
+      result.dependencyOverrides && JSON.parse(result.dependencyOverrides),
+  };
+}
+
+/** Whether `value` is the same after `JSON.parse(JSON.stringify(value))` */
+function isJsonValue(value: unknown): boolean {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && !Object.is(value, -0);
+  }
+  if (value === null || typeof value !== 'object') {
+    return value === null || ['string', 'boolean'].includes(typeof value);
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (!(i in value) || !isJsonValue(value[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return (
+    (prototype === Object.prototype || prototype === null) &&
+    Object.getOwnPropertySymbols(value).length === 0 &&
+    Object.values(value).every(isJsonValue)
+  );
 }
 
 /**

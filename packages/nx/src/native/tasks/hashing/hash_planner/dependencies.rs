@@ -652,6 +652,7 @@ mod tests {
     use crate::native::tasks::hashing::plan::InstructionIdSet;
     use crate::native::test_utils::edges_to;
     use crate::native::types::NxJson;
+    use indexmap::IndexMap;
     use napi::bindgen_prelude::External;
 
     fn mixed_cycle_planner(with_outputs: bool) -> HashPlanner {
@@ -689,7 +690,7 @@ mod tests {
                                 vec![InputEntry::Named("{projectRoot}/spec".into())].into(),
                             ),
                         ])),
-                        targets: HashMap::from([(
+                        targets: IndexMap::from([(
                             "build".into(),
                             Target {
                                 inputs: Some(
@@ -1054,7 +1055,7 @@ mod tests {
                         name.clone(),
                         Project {
                             root: name.clone(),
-                            targets: HashMap::from([("build".to_string(), Target::default())]),
+                            targets: IndexMap::from([("build".to_string(), Target::default())]),
                             ..Default::default()
                         },
                     )
@@ -1140,11 +1141,11 @@ mod tests {
             dependencies.insert(dep.clone(), shared.clone());
         }
         let graph = HashingProjectGraph {
-            nodes: HashMap::from([(
+            nodes: IndexMap::from([(
                 "app".to_string(),
                 Project {
                     root: "app".to_string(),
-                    targets: HashMap::from([(
+                    targets: IndexMap::from([(
                         "build".to_string(),
                         Target {
                             executor: Some("@nx/js:build".to_string()),
@@ -1205,10 +1206,10 @@ mod tests {
         let lib = |i: usize| format!("lib-{i}");
         let project = |root: String| Project {
             root,
-            targets: HashMap::from([("build".to_string(), Target::default())]),
+            targets: IndexMap::from([("build".to_string(), Target::default())]),
             ..Default::default()
         };
-        let mut nodes: HashMap<String, Project> =
+        let mut nodes: IndexMap<String, Project> =
             (0..chain).map(|i| (lib(i), project(lib(i)))).collect();
         let mut dependencies = HashMap::new();
         for i in 0..chain {

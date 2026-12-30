@@ -15,6 +15,10 @@ fn is_missing_prefix(output: &str) -> bool {
 
 #[napi]
 pub fn validate_outputs(outputs: Vec<String>) -> anyhow::Result<()> {
+    validate(&outputs)
+}
+
+pub fn validate(outputs: &[String]) -> anyhow::Result<()> {
     let outputs_len = outputs.len();
     let mut missing_prefix = Vec::with_capacity(outputs_len);
     let mut workspace_globs = Vec::with_capacity(outputs_len);

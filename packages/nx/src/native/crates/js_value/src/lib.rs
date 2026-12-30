@@ -316,7 +316,8 @@ pub fn number_to_string(n: f64) -> String {
     }
 }
 
-fn write_string(s: &str, out: &mut String) {
+/// `JSON.stringify(s)`, appended to `out`
+pub fn write_string(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {

@@ -31,10 +31,10 @@ fn finds_the_env_owner_target_as_get_owner_target_for_task_does() {
         ..Default::default()
     };
     let graph = HashingProjectGraph {
-        nodes: HashMap::from([(
+        nodes: IndexMap::from([(
             "app".to_string(),
             Project {
-                targets: HashMap::from([
+                targets: IndexMap::from([
                     ("e2e-ci--a".into(), target(None)),
                     ("e2e-ci--b".into(), target(Some("e2e"))),
                     ("other".into(), target(None)),
@@ -59,10 +59,10 @@ fn finds_the_env_owner_target_as_get_owner_target_for_task_does() {
 #[test]
 fn reads_a_log_probe_as_pipe_output_capture_does() {
     let graph = |ready_when: serde_json::Value| HashingProjectGraph {
-        nodes: HashMap::from([(
+        nodes: IndexMap::from([(
             "app".to_string(),
             Project {
-                targets: HashMap::from([(
+                targets: IndexMap::from([(
                     "serve".into(),
                     Target {
                         ready_when: Some(ready_when),
@@ -301,10 +301,10 @@ fn reads_readiness_from_the_full_graph() {
         ..Default::default()
     };
     let project_graph = HashingProjectGraph {
-        nodes: HashMap::from([(
+        nodes: IndexMap::from([(
             "app".to_string(),
             Project {
-                targets: HashMap::from([
+                targets: IndexMap::from([
                     (
                         "signal".into(),
                         target(Some(serde_json::json!({ "signal": true }))),

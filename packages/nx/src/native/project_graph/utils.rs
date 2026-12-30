@@ -1,4 +1,5 @@
 use crate::native::project_graph::hashing::Project;
+use indexmap::IndexMap;
 use std::collections::HashMap;
 
 mod dependents;
@@ -10,7 +11,7 @@ pub type ProjectRootMappings = HashMap<String, String>;
 
 /// Normalized project root -> project name, as `createProjectRootMappings` in
 /// `project-graph/utils/find-project-for-path.ts` builds it.
-pub fn create_project_root_mappings(nodes: &HashMap<String, Project>) -> ProjectRootMappings {
+pub fn create_project_root_mappings(nodes: &IndexMap<String, Project>) -> ProjectRootMappings {
     nodes
         .iter()
         .map(|(project_name, node)| (normalize_project_root(&node.root), project_name.clone()))
