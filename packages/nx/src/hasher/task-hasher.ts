@@ -281,8 +281,8 @@ let keptInRust: TaskHasher | undefined;
 
 /**
  * Has Rust keep `hasher`'s hashing, where its driver and orchestrator run.
- * For `createTaskHasher` alone: a hasher made any other way, as the daemon
- * and Nx Cloud make theirs, must not replace the run's.
+ * For `createTaskHasher` alone: a hasher made with `new`, as the daemon and
+ * Nx Cloud's hasher adapter make theirs, must not replace the run's.
  */
 export function keepHashingInRust<
   T extends InProcessTaskHasher | DaemonBasedTaskHasher,
