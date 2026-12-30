@@ -111,12 +111,6 @@ export function areAllVersionPlanProjectsFiltered(
   );
 }
 
-/**
- * Checks if any version plan affects at least one of the projects being released.
- *
- * @param releaseGroups - All configured release groups, with their version plans already resolved
- * @param releaseGroupToFilteredProjects - Map of release groups to their filtered projects
- */
 export function hasVersionPlanForFilteredProjects(
   releaseGroups: ReleaseGroupWithName[],
   releaseGroupToFilteredProjects: Map<ReleaseGroupWithName, Set<string>>
