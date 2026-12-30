@@ -13,6 +13,6 @@
 
 Get to green PRs in half the time. Nx optimizes your builds, scales your CI, and fixes failed PRs. Built for developers and AI agents.
 
-This package is an [Express plugin for Nx](https://nx.dev/express/overview).
+This package is an [Express plugin for Nx](https://nx.dev/nx-api/express).
 
 {{content}}
