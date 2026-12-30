@@ -8,6 +8,20 @@ vi.mock('fs', async () => {
   };
 });
 vi.mock('child_process');
+const home = vi.hoisted(() => ({
+  missing: false,
+  underSharedTmp: false,
+}));
+vi.mock('./nx-tmp-dir', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./nx-tmp-dir')>();
+  return {
+    ...actual,
+    get NX_HOME_TMP_DIR() {
+      return home.missing ? undefined : actual.NX_HOME_TMP_DIR;
+    },
+    homeDirIsDistinctFromSharedTmp: () => !home.underSharedTmp,
+  };
+});
 
 import * as fs from 'fs';
 import {
@@ -39,7 +53,7 @@ for (const name of ['exec', 'execFile'] as const) {
     );
   }
 }
-import { tmpdir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { parse } from 'yaml';
 
 import * as configModule from '../config/configuration';
@@ -403,9 +417,31 @@ describe('package-manager', () => {
           cwd: '/workspace',
           encoding: 'utf-8',
           windowsHide: true,
+          env: expect.objectContaining({
+            PNPM_CONFIG_STORE_DIR: join(homedir(), '.cache/nx-pnpm-store'),
+          }),
         })
       );
     });
+
+    it.each(['missing', 'underSharedTmp'] as const)(
+      'should leave the pnpm store alone when the home directory is unusable (%s)',
+      (reason) => {
+        home[reason] = true;
+        try {
+          vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+          const execSync = vi
+            .spyOn(childProcess, 'execSync')
+            .mockReturnValue('11.2.2');
+
+          getPackageManagerVersion('pnpm', '/workspace');
+
+          expect(execSync.mock.lastCall?.[1]?.env).toBeUndefined();
+        } finally {
+          home[reason] = false;
+        }
+      }
+    );
 
     it('should detect pnpm package manager version from package.json packageManager', () => {
       vi.spyOn(fs, 'existsSync').mockReturnValueOnce(true);

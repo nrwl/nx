@@ -1,6 +1,6 @@
 import type { Mock } from 'vitest';
 import { getPruneTargets } from './create-targets';
-import { PNPM_MAJOR_RUNTIME_INPUT } from '@nx/js/internal';
+import { PNPM_MAJOR_RUNTIME_INPUT, PNPM_VERSION_INPUTS } from '@nx/js/internal';
 
 vi.mock('@nx/devkit', async () => ({
   ...(await vi.importActual<any>('@nx/devkit')),
@@ -91,6 +91,29 @@ describe('getPruneTargets', () => {
       PNPM_MAJOR_RUNTIME_INPUT,
     ]);
   });
+
+  it('hashes the full pnpm version for copy-workspace-modules on pnpm', () => {
+    (detectPackageManager as Mock).mockReturnValue('pnpm');
+
+    const targets = getPruneTargets('build', 'dist/my-app');
+
+    expect(targets['copy-workspace-modules'].inputs).toEqual([
+      'default',
+      '^default',
+      ...PNPM_VERSION_INPUTS,
+    ]);
+  });
+
+  it.each(['npm', 'yarn', 'bun'])(
+    'keeps the default inputs for copy-workspace-modules on %s',
+    (packageManager) => {
+      (detectPackageManager as Mock).mockReturnValue(packageManager);
+
+      const targets = getPruneTargets('build', 'dist/my-app');
+
+      expect(targets['copy-workspace-modules'].inputs).toBeUndefined();
+    }
+  );
 
   it.each(['bun.lock', 'bun.lockb'])(
     'declares the text bun.lock, the patches and local_path_modules outputs and hashes the root package.json on Bun (%s)',

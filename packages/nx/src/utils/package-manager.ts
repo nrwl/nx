@@ -558,8 +558,16 @@ function getVersionProbe(packageManager: PackageManager, cwd: string) {
       windowsHide: true,
       // Store discovery creates temporary workspace files even for --version.
       env:
-        packageManager === 'pnpm'
-          ? { ...process.env, PNPM_CONFIG_STORE_DIR: tmpdir() }
+        packageManager === 'pnpm' &&
+        NX_HOME_TMP_DIR &&
+        homeDirIsDistinctFromSharedTmp()
+          ? {
+              ...process.env,
+              PNPM_CONFIG_STORE_DIR: join(
+                dirname(NX_HOME_TMP_DIR),
+                '.cache/nx-pnpm-store'
+              ),
+            }
           : undefined,
     },
   };

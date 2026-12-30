@@ -213,10 +213,9 @@ describe('js:prune-lockfile executor', () => {
         `${nodeapp}/dist/local_path_modules/vendor/dir-dep-t/package.json`,
         `${nodeapp}/dist/local_path_modules/vendor/linked-lib-t/package.json`
       );
-      // The copied module's manifest keeps its vendored paths resolvable: pnpm
-      // reads a file: spec relative to the package dir (up to the shipped
-      // location under local_path_modules/) but a link: spec relative to the
-      // install root.
+      // The copied module's manifest keeps its vendored paths resolvable: both
+      // specs go up from the package dir to the shipped location under
+      // local_path_modules/.
       const copiedManifest = JSON.parse(
         readFile(
           `${nodeapp}/dist/workspace_modules/@${scope}/${nodelib}/package.json`
@@ -226,7 +225,7 @@ describe('js:prune-lockfile executor', () => {
         'file:../../../local_path_modules/vendor/dir-dep-t'
       );
       expect(copiedManifest.dependencies['linked-lib-t']).toBe(
-        'link:local_path_modules/vendor/linked-lib-t'
+        'link:../../../local_path_modules/vendor/linked-lib-t'
       );
 
       // Executing the linked target from its shipped location proves its
