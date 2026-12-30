@@ -263,6 +263,9 @@ describe('@nx/storybook/plugin', () => {
                     "dependsOn": [
                       "build-deps",
                     ],
+                    "readyWhen": {
+                      "signal": true,
+                    },
                   },
                 },
               },
@@ -406,6 +409,9 @@ export default config;
                     "dependsOn": [
                       "build-deps",
                     ],
+                    "readyWhen": {
+                      "signal": true,
+                    },
                   },
                 },
               },
@@ -689,6 +695,9 @@ export default config;
                     "dependsOn": [
                       "build-deps",
                     ],
+                    "readyWhen": {
+                      "signal": true,
+                    },
                   },
                 },
               },

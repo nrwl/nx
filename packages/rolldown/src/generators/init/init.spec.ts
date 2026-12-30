@@ -21,7 +21,11 @@ describe('rolldownInitGenerator', () => {
     });
     expect(readNxJson(tree).plugins).toContainEqual({
       plugin: '@nx/rolldown/plugin',
-      options: { buildTargetName: 'build' },
+      options: {
+        buildTargetName: 'build',
+        buildDepsTargetName: 'build-deps',
+        watchDepsTargetName: 'watch-deps',
+      },
     });
     expect(readNxJson(tree).plugins).toContainEqual({
       plugin: '@nx/js/typescript',

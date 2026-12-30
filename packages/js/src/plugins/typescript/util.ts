@@ -55,6 +55,7 @@ export function addBuildAndWatchDepsTargets(
     targets[options.watchDepsTargetName ?? 'watch-deps'] = {
       continuous: true,
       dependsOn: [buildDepsTargetName],
+      readyWhen: { signal: true },
       command: `${pmc.exec} nx watch --projects ${projectName} --includeDependencies -- ${pmc.exec} nx ${buildDepsTargetName} ${projectName}`,
     };
   }

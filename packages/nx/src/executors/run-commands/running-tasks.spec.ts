@@ -284,6 +284,21 @@ describe('run-commands completion', () => {
     await task.getResults();
   });
 
+  it.each([false, true])(
+    'prints no non-zero warning for a command Nx killed (parallel: %s)',
+    async (parallel) => {
+      const task = await start({ parallel });
+      const killed = task.kill('SIGTERM');
+      mockSpawned.exit(143);
+      mockSpawned.emit('close', 143, null);
+      await killed;
+
+      const { code, terminalOutput } = await task.getResults();
+      expect(code).not.toBe(0);
+      expect(terminalOutput).not.toContain('non-zero status code');
+    }
+  );
+
   it('sends no signal to a command that has already exited', async () => {
     const task = await start({ parallel: false });
     mockSpawned.exit(1);

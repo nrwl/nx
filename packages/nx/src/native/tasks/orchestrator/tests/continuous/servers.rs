@@ -38,6 +38,69 @@ fn a_continuous_dependency_runs_here_until_nothing_needs_it() {
 }
 
 #[test]
+fn only_a_continuous_dependency_is_told_it_is_one() {
+    let workspace = tempfile::tempdir().unwrap();
+    let output = |dependencies: &[&str]| {
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+            continuous_dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
+            run_commands_options: HashMap::from([(
+                "serve".to_string(),
+                r#"{ "overrides": {}, "options": { "command": "echo serving=$NX_CONTINUOUS_DEPENDENCY; sleep 30" } }"#.to_string(),
+            )]),
+            ..Default::default()
+        };
+        let host = run_on(
+            host,
+            Arc::default(),
+            false,
+            false,
+            &[("serve", NONE), ("slow", &["~serve"])],
+            2,
+            false,
+        );
+        kept(&host, "serve").unwrap()
+    };
+    let on = output(&["serve"]);
+    assert!(on.contains("serving=true\n"), "{on:?}");
+    assert!(output(&[]).contains("serving=\n"));
+}
+
+#[test]
+fn a_server_nx_stops_gets_no_non_zero_warning() {
+    let workspace = tempfile::tempdir().unwrap();
+    for options in [
+        r#"{ "command": "echo serving; sleep 30" }"#,
+        r#"{ "commands": ["echo serving; sleep 30", "sleep 30"], "parallel": true }"#,
+        // Only the command that settles first reports its output
+        r#"{ "commands": ["echo serving; sleep 30", "echo serving; sleep 30"], "parallel": true, "readyWhen": "never" }"#,
+    ] {
+        let host = FakeHost {
+            workspace: Some(workspace.path().into()),
+            process_env: vars(&[("PATH", "/usr/bin:/bin")]),
+            run_commands_options: HashMap::from([(
+                "serve".to_string(),
+                format!(r#"{{ "overrides": {{}}, "options": {options} }}"#),
+            )]),
+            ..Default::default()
+        };
+        let host = run_on(
+            host,
+            Arc::default(),
+            false,
+            false,
+            &[("serve", NONE), ("slow", &["~serve"])],
+            2,
+            false,
+        );
+        let output = kept(&host, "serve").unwrap();
+        assert!(output.contains("serving\n"), "{output:?}");
+        assert!(!output.contains("non-zero status code"), "{output:?}");
+    }
+}
+
+#[test]
 fn the_end_of_a_run_waits_for_a_killed_server_to_leave_its_output() {
     let cache = Arc::new(FakeCache {
         keep_delay: Duration::from_millis(300),

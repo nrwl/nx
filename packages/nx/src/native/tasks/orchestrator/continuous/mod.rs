@@ -302,9 +302,12 @@ impl Orchestrator {
                 .await
                 .map_err(ReadinessError::Other)?;
             self.readiness.wait_for_producers(task).await?;
-            let url_env = self.readiness.ready_url_env(task);
+            let mut env = self.readiness.ready_url_env(task);
+            if self.config.continuous_dependencies.contains(&id) {
+                env.insert("NX_CONTINUOUS_DEPENDENCY".into(), "true".into());
+            }
             self.launcher
-                .resolve_launch(task, self.hash(task).as_deref(), launch, url_env)
+                .resolve_launch(task, self.hash(task).as_deref(), launch, env)
                 .await
                 .map_err(ReadinessError::Other)
         }

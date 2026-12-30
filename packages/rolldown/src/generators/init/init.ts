@@ -34,7 +34,19 @@ export async function rolldownInitGenerator(tree: Tree, schema: Schema) {
     await createProjectGraphAsync(),
     '@nx/rolldown/plugin',
     createNodesV2,
-    { buildTargetName: ['build', 'rolldown:build', 'rolldown-build'] },
+    {
+      buildTargetName: ['build', 'rolldown:build', 'rolldown-build'],
+      buildDepsTargetName: [
+        'build-deps',
+        'rolldown:build-deps',
+        'rolldown-build-deps',
+      ],
+      watchDepsTargetName: [
+        'watch-deps',
+        'rolldown:watch-deps',
+        'rolldown-watch-deps',
+      ],
+    },
     schema.updatePackageScripts ?? false
   );
   await ensureTypescriptPlugin(tree, schema.updatePackageScripts);

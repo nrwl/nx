@@ -110,6 +110,8 @@ pub(super) struct Readiness<'a> {
     pub(super) ready_producers: HashMap<String, Vec<String>>,
     /// On an agent the waiter may run in another process
     pub(super) waited_producers: HashSet<String>,
+    /// `isContinuousDependency`: an agent may start the dependent elsewhere
+    pub(super) continuous_dependencies: HashSet<String>,
     /// `getReadyDependencies`
     pub(super) probed_producers: HashMap<String, Vec<String>>,
     /// Producers a task here waits on whose check may report a URL
@@ -135,10 +137,13 @@ impl<'a> Readiness<'a> {
             project_graph,
             ready_producers: HashMap::new(),
             waited_producers: HashSet::new(),
+            continuous_dependencies: HashSet::new(),
             probed_producers: HashMap::new(),
             ready_url_producers: HashSet::new(),
         };
         for (task, edges) in full_tasks {
+            this.continuous_dependencies
+                .extend(edges.iter().map(|e| e.id.clone()));
             // `getReadyProducerIds`
             let producers: Vec<String> = edges
                 .iter()

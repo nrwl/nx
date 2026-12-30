@@ -16,7 +16,10 @@ import {
   type TargetConfiguration,
 } from '@nx/devkit';
 import { getLockFileName } from '@nx/js';
-import { TS_SOLUTION_SETUP_TSCONFIG_INPUT } from '@nx/js/internal';
+import {
+  addBuildAndWatchDepsTargets,
+  TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+} from '@nx/js/internal';
 import { existsSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -28,6 +31,8 @@ type ConfigExport = Awaited<
 
 export interface RolldownPluginOptions {
   buildTargetName?: string;
+  buildDepsTargetName?: string;
+  watchDepsTargetName?: string;
 }
 
 type RolldownTargets = Record<string, TargetConfiguration>;
@@ -107,7 +112,7 @@ async function buildRolldownTargets(
   const configs = await loadRolldownConfig(absoluteConfigPath);
   const namedInputs = getNamedInputs(projectRoot, context);
 
-  return {
+  const targets: RolldownTargets = {
     [options.buildTargetName]: {
       command: `rolldown -c ${basename(configFilePath)}`,
       options: { cwd: projectRoot },
@@ -138,6 +143,14 @@ async function buildRolldownTargets(
       },
     },
   };
+  addBuildAndWatchDepsTargets(
+    context.workspaceRoot,
+    projectRoot,
+    targets,
+    options,
+    pmc
+  );
+  return targets;
 }
 
 async function loadRolldownConfig(
@@ -218,5 +231,7 @@ function normalizeOptions(
 ): Required<RolldownPluginOptions> {
   return {
     buildTargetName: options?.buildTargetName ?? 'build',
+    buildDepsTargetName: options?.buildDepsTargetName ?? 'build-deps',
+    watchDepsTargetName: options?.watchDepsTargetName ?? 'watch-deps',
   };
 }

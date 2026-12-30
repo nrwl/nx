@@ -62,12 +62,13 @@ describe('invocation tracking env vars', () => {
     ).toBe(`123,${process.pid}`);
   });
 
-  it('drops the readiness variables an outer Nx run set for its own task', () => {
+  it('drops the variables an outer Nx run set for its own task', () => {
     const task = makeTask('workspace', 'dev');
     const outer = {
       NX_READY_SIGNAL_SOCKET: '/tmp/outer.sock',
       NX_READY_SIGNAL_TASK: 'outer:serve',
       NX_READY_URL: 'http://localhost:4200/',
+      NX_CONTINUOUS_DEPENDENCY: 'true',
       KEPT: 'yes',
     };
 
@@ -83,6 +84,7 @@ describe('invocation tracking env vars', () => {
     expect(env).not.toHaveProperty('NX_READY_SIGNAL_SOCKET');
     expect(env).not.toHaveProperty('NX_READY_SIGNAL_TASK');
     expect(env).not.toHaveProperty('NX_READY_URL');
+    expect(env).not.toHaveProperty('NX_CONTINUOUS_DEPENDENCY');
     expect(env.KEPT).toBe('yes');
   });
 
