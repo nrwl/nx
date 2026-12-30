@@ -12,8 +12,8 @@ import {
   ExternalNode,
   ExternalObject,
   HashPlanner,
-  keepDaemonHashing,
-  keepDaemonHashingOverDaemonGraph,
+  setGlobalDaemonTaskHasher,
+  setGlobalDaemonTaskHasherOverDaemonGraph,
   Project,
   prepareProjectGraphForHashing,
   projectGraphForHashing,
@@ -76,24 +76,24 @@ export function transformProjectGraphForRust(
 }
 
 /**
- * `keepDaemonHashing` with a planner over `graph`. Over the native daemon client's
+ * `setGlobalDaemonTaskHasher` with a planner over `graph`. Over the native daemon client's
  * copy Rust makes it when first read, so a graph still building is not waited on here.
  */
-export function keepDaemonHashingOverGraph(
+export function setGlobalDaemonTaskHasherOverGraph(
   hashing: DaemonHashing,
   nxJson: NxJsonConfiguration,
   graph: ProjectGraph
 ): void {
   const handle = fromDaemon.get(graph);
   if (handle) {
-    keepDaemonHashingOverDaemonGraph(
+    setGlobalDaemonTaskHasherOverDaemonGraph(
       hashing,
       nxJson,
       handle,
       executorProjects(graph)
     );
   } else {
-    keepDaemonHashing(
+    setGlobalDaemonTaskHasher(
       hashing,
       new HashPlanner(nxJson, transformProjectGraphForRust(graph))
     );

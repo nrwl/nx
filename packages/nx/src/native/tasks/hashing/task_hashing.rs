@@ -103,9 +103,9 @@ pub struct DaemonHashing {
     pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
 }
 
-/// How this process hashes its tasks, as the hasher JS made last would
+/// The task hasher of this process's run: the one `createTaskHasher` made last
 #[derive(Clone)]
-pub(crate) enum ProcessHashing {
+pub(crate) enum GlobalTaskHasher {
     /// `InProcessTaskHasher`'s hasher, and the configurations its planner plans from
     InProcess {
         hasher: TaskHasher,
@@ -123,7 +123,7 @@ type MadePlanner = Result<HashPlanner, String>;
 /// Runs when the planner is first read: its graph may still be building off the JS thread
 type MakePlanner = Box<dyn FnOnce() -> MadePlanner + Send>;
 
-impl ProcessHashing {
+impl GlobalTaskHasher {
     pub(crate) fn planner(&self) -> napi::Result<&HashPlanner> {
         match self {
             Self::InProcess { hasher, .. } => Ok(hasher.planner()),
@@ -135,32 +135,32 @@ impl ProcessHashing {
     }
 }
 
-static PROCESS_HASHING: Mutex<Option<ProcessHashing>> = Mutex::new(None);
+static GLOBAL_TASK_HASHER: Mutex<Option<GlobalTaskHasher>> = Mutex::new(None);
 
-/// Keeps `InProcessTaskHasher`'s hashing, for Rust that hashes without being handed it
+/// Makes `InProcessTaskHasher`'s hasher the global one, for Rust that hashes without being handed it
 #[napi]
-pub fn keep_in_process_hashing(
+pub fn set_global_in_process_task_hasher(
     hasher: &TaskHasher,
     ultracache_configurations: Option<&UltracacheConfigurations>,
 ) {
-    *PROCESS_HASHING.lock() = Some(ProcessHashing::InProcess {
+    *GLOBAL_TASK_HASHER.lock() = Some(GlobalTaskHasher::InProcess {
         hasher: hasher.clone(),
         ultracache_configurations: ultracache_configurations
             .map(|configurations| Arc::new(configurations.reopened())),
     });
 }
 
-/// Keeps `DaemonBasedTaskHasher`'s hashing, for Rust that asks the daemon without being handed it
+/// Makes `DaemonBasedTaskHasher` the global one, for Rust that asks the daemon without being handed it
 #[napi]
-pub fn keep_daemon_hashing(hashing: DaemonHashing, planner: &HashPlanner) {
+pub fn set_global_daemon_task_hasher(hashing: DaemonHashing, planner: &HashPlanner) {
     let planner = planner.clone();
-    keep_through_daemon(hashing, Box::new(move || Ok(planner)));
+    set_through_daemon(hashing, Box::new(move || Ok(planner)));
 }
 
-/// `keep_daemon_hashing` over the native client's graph. The planner is made when
+/// `set_global_daemon_task_hasher` over the native client's graph. The planner is made when
 /// first read, so a graph still building off the JS thread is not waited on here.
 #[napi]
-pub fn keep_daemon_hashing_over_daemon_graph(
+pub fn set_global_daemon_task_hasher_over_daemon_graph(
     hashing: DaemonHashing,
     nx_json: NxJson,
     graph: &External<DaemonProjectGraph>,
@@ -168,20 +168,20 @@ pub fn keep_daemon_hashing_over_daemon_graph(
 ) {
     let build_graph = graph.hashing_graph_builder(executor_projects);
     let make_planner = move || Ok(HashPlanner::new(nx_json, &External::new(build_graph()?)));
-    keep_through_daemon(hashing, Box::new(make_planner));
+    set_through_daemon(hashing, Box::new(make_planner));
 }
 
-fn keep_through_daemon(request: DaemonHashing, make_planner: MakePlanner) {
-    *PROCESS_HASHING.lock() = Some(ProcessHashing::ThroughDaemon {
+fn set_through_daemon(request: DaemonHashing, make_planner: MakePlanner) {
+    *GLOBAL_TASK_HASHER.lock() = Some(GlobalTaskHasher::ThroughDaemon {
         request,
         planner: Arc::new(LazyLock::new(make_planner)),
     });
 }
 
-/// The hashing JS kept last
-pub(crate) fn process_hashing() -> napi::Result<ProcessHashing> {
-    let kept = PROCESS_HASHING.lock().clone();
-    kept.ok_or_else(|| napi::Error::from_reason("This process has not kept its hasher's hashing"))
+/// The task hasher JS set last
+pub(crate) fn global_task_hasher() -> napi::Result<GlobalTaskHasher> {
+    let set = GLOBAL_TASK_HASHER.lock().clone();
+    set.ok_or_else(|| napi::Error::from_reason("This process has not set its global task hasher"))
 }
 
 /// `DaemonBasedTaskHasher.hashTasks` through the native daemon client
@@ -352,9 +352,9 @@ mod tests {
         HashPlanner::new(nx_json, &External::new(Arc::new(graph)))
     }
 
-    // The only test that keeps hashing: a second one would race this over the slot
+    // The only test that sets the global task hasher: a second one would race this over it
     #[test]
-    fn rust_reads_the_hashing_js_kept_last_and_makes_its_planner_when_first_read() {
+    fn rust_reads_the_task_hasher_js_set_last_and_makes_its_planner_when_first_read() {
         let version = |commit: &str| {
             Some(UltracacheConfigurationVersion {
                 commit: commit.into(),
@@ -365,7 +365,7 @@ mod tests {
             runner_options: DaemonValue::default(),
             ultracache_configurations_version: version(commit),
         };
-        let projects = |hashing: &ProcessHashing| {
+        let projects = |hashing: &GlobalTaskHasher| {
             let planner = hashing.planner().ok().expect("no planner was made");
             planner
                 .project_graph()
@@ -374,27 +374,27 @@ mod tests {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        keep_daemon_hashing(hashing_of("earlier"), &planner_of("earlier"));
+        set_global_daemon_task_hasher(hashing_of("earlier"), &planner_of("earlier"));
         static MADE: AtomicUsize = AtomicUsize::new(0);
         let make_planner = || {
             MADE.fetch_add(1, Ordering::SeqCst);
             Ok(planner_of("last"))
         };
-        keep_through_daemon(hashing_of("last"), Box::new(make_planner));
+        set_through_daemon(hashing_of("last"), Box::new(make_planner));
 
-        let kept = process_hashing().unwrap();
+        let global = global_task_hasher().unwrap();
         assert_eq!(MADE.load(Ordering::SeqCst), 0);
-        assert_eq!(projects(&kept), ["last"]);
-        assert_eq!(projects(&process_hashing().unwrap()), ["last"]);
+        assert_eq!(projects(&global), ["last"]);
+        assert_eq!(projects(&global_task_hasher().unwrap()), ["last"]);
         assert_eq!(MADE.load(Ordering::SeqCst), 1);
-        let ProcessHashing::ThroughDaemon { request, .. } = kept else {
-            panic!("Rust kept no daemon hashing");
+        let GlobalTaskHasher::ThroughDaemon { request, .. } = global else {
+            panic!("The global task hasher is not the daemon's");
         };
         assert_eq!(request.ultracache_configurations_version, version("last"));
 
         let no_graph = || Err("The daemon sent no projectGraph".to_string());
-        keep_through_daemon(hashing_of("no graph"), Box::new(no_graph));
-        let error = process_hashing().unwrap().planner().err().unwrap();
+        set_through_daemon(hashing_of("no graph"), Box::new(no_graph));
+        let error = global_task_hasher().unwrap().planner().err().unwrap();
         assert_eq!(error.reason, "The daemon sent no projectGraph");
     }
 

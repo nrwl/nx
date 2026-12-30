@@ -1561,18 +1561,6 @@ export interface JsonChangeValue {
   rhs?: any
 }
 
-/** Keeps `DaemonBasedTaskHasher`'s hashing, for Rust that asks the daemon without being handed it */
-export declare function keepDaemonHashing(hashing: DaemonHashing, planner: HashPlanner): void
-
-/**
- * `keep_daemon_hashing` over the native client's graph. The planner is made when
- * first read, so a graph still building off the JS thread is not waited on here.
- */
-export declare function keepDaemonHashingOverDaemonGraph(hashing: DaemonHashing, nxJson: NxJson, graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
-
-/** Keeps `InProcessTaskHasher`'s hashing, for Rust that hashes without being handed it */
-export declare function keepInProcessHashing(hasher: TaskHasher, ultracacheConfigurations?: UltracacheConfigurations | undefined | null): void
-
 export declare function killProcessesLeftRunning(): void
 
 /**
@@ -2234,6 +2222,18 @@ export interface SelectAffectedTasksResponse {
   taskSelection: import('../tasks-runner/run-command').TaskSelection
   explanation?: import('../project-graph/affected/affected-reasons').InternedExplanation
 }
+
+/** Makes `DaemonBasedTaskHasher` the global one, for Rust that asks the daemon without being handed it */
+export declare function setGlobalDaemonTaskHasher(hashing: DaemonHashing, planner: HashPlanner): void
+
+/**
+ * `set_global_daemon_task_hasher` over the native client's graph. The planner is made when
+ * first read, so a graph still building off the JS thread is not waited on here.
+ */
+export declare function setGlobalDaemonTaskHasherOverDaemonGraph(hashing: DaemonHashing, nxJson: NxJson, graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
+
+/** Makes `InProcessTaskHasher`'s hasher the global one, for Rust that hashes without being handed it */
+export declare function setGlobalInProcessTaskHasher(hasher: TaskHasher, ultracacheConfigurations?: UltracacheConfigurations | undefined | null): void
 
 export interface SetNxConsolePreferenceAndInstallResponse {
   installed: boolean

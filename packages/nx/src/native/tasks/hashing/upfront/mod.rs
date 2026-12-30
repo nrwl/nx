@@ -15,10 +15,10 @@ use std::sync::Arc;
 use napi::Env;
 use napi::bindgen_prelude::{ClassInstance, Either, External, PromiseRaw};
 
-use crate::native::daemon::napi::process_daemon_client;
+use crate::native::daemon::napi::global_daemon_client;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::task_hashing::{ProcessHashing, process_hashing};
+use crate::native::tasks::hashing::task_hashing::{GlobalTaskHasher, global_task_hasher};
 use crate::native::tasks::task_env::{ProcessEnv, TaskEnvBuilder};
 use crate::native::tasks::task_io::has_task_input_subscribers;
 use crate::native::tasks::types::{Task, TaskGraph};
@@ -66,8 +66,8 @@ pub fn hash_tasks_upfront<'env>(
     deferral_configurations: Option<ClassInstance<'_, UltracacheConfigurations>>,
     task_details: Option<ClassInstance<'_, TaskDetails>>,
 ) -> napi::Result<Either<Upfront<UpfrontHashes>, PromiseRaw<'env, DaemonAnswer>>> {
-    let hashing = process_hashing()?;
-    let planner = hashing.planner()?;
+    let task_hasher = global_task_hasher()?;
+    let planner = task_hasher.planner()?;
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
     let candidates = candidates(
         &tasks,
@@ -82,8 +82,8 @@ pub fn hash_tasks_upfront<'env>(
     );
     let envs = CandidateEnvs::build(&candidates, planner.project_graph(), &builder)?;
     let collect_inputs = has_task_input_subscribers();
-    match &hashing {
-        ProcessHashing::InProcess {
+    match &task_hasher {
+        GlobalTaskHasher::InProcess {
             hasher,
             ultracache_configurations,
         } => {
@@ -102,7 +102,7 @@ pub fn hash_tasks_upfront<'env>(
             let upfront = hashing.hash(&candidates, task_graph, &envs, &options.overrides)?;
             Ok(Either::A(upfront))
         }
-        ProcessHashing::ThroughDaemon {
+        GlobalTaskHasher::ThroughDaemon {
             request: daemon, ..
         } => {
             let task_graph = options.daemon_task_graph.ok_or_else(|| {
@@ -111,7 +111,7 @@ pub fn hash_tasks_upfront<'env>(
                 )
             })?;
             let hashing = ThroughDaemon {
-                client: process_daemon_client()?,
+                client: global_daemon_client()?,
                 request: HashingRequest {
                     runner_options: daemon.runner_options.clone(),
                     task_graph,
