@@ -41,7 +41,7 @@ export interface FileMapCache {
   typescriptResolvable?: boolean;
   catalogsHash?: string;
   dependencyInputsHash?: string;
-  /** Plugin dependencies with no `sourceFile`, so no entry in `fileMap`. */
+  /** Dependencies with no `sourceFile`, from the plugin that can be skipped. */
   dependenciesWithoutFile?: RawProjectGraphDependency[];
 }
 
@@ -483,6 +483,21 @@ export function extractCachedFileData(
     filesToProcess,
     cachedFileData,
   };
+}
+
+/** Whether a file has dependencies that `cachedFileData` has none for. */
+export function hasNewFileDependencies(
+  { nonProjectFiles, projectFileMap }: FileMap,
+  cachedFileData: CachedFileData
+): boolean {
+  const isNew = (file: FileData, cached: Record<string, FileData>) =>
+    !!file.deps && !cached?.[file.file]?.deps;
+  return (
+    nonProjectFiles.some((f) => isNew(f, cachedFileData.nonProjectFiles)) ||
+    Object.entries(projectFileMap).some(([project, files]) =>
+      files.some((f) => isNew(f, cachedFileData.projectFileMap[project]))
+    )
+  );
 }
 
 /** Whether no file was added, changed or removed since `cache` was written. */

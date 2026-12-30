@@ -13,6 +13,7 @@ import { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { hashArray, hashFile, hashObject } from '../hasher/file-hasher';
 import { NxWorkspaceFilesExternals } from '../native';
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
+import { JS_PLUGIN_NAME } from '../plugins/js/plugin-name';
 import {
   getRootTsConfigPath,
   isTypeScriptResolvable,
@@ -41,6 +42,7 @@ import {
   createProjectFileMapCache,
   extractCachedFileData,
   FileMapCache,
+  hasNewFileDependencies,
   hasSameFiles,
   shouldRecomputeWholeGraph,
 } from './nx-deps-cache';
@@ -151,7 +153,7 @@ export async function buildProjectGraphUsingProjectFileMap(
   const lockFileHash = await hashWithWorkspaceContext(workspaceRoot, LOCKFILES);
   const typescriptResolvable = isTypeScriptResolvable();
   const catalogsHash = hashCatalogDefinitions();
-  // Plugins can take these from outside the files that `filesToProcess` covers.
+  // The JS plugin is given these besides the files, so it runs when one changed.
   const dependencyInputsHash = hashArray([
     JSON.stringify([projectRootMap, nxJson, rootTsConfig]),
   ]);
@@ -212,7 +214,9 @@ export async function buildProjectGraphUsingProjectFileMap(
     projectGraph = built.projectGraph;
     // The same object, which tells `writeCache` that there is nothing to write.
     projectFileMapCache =
-      unchangedDependencies && fileMapCache
+      unchangedDependencies &&
+      fileMapCache &&
+      !hasNewFileDependencies(fileMap, cachedFileData)
         ? fileMapCache
         : createProjectFileMapCache(
             nxJson,
@@ -291,11 +295,6 @@ async function buildProjectGraphUsingContext(
   await normalizeProjectNodes(ctx, builder);
   const initProjectGraph = builder.getUpdatedProjectGraph();
 
-  if (unchangedDependencies) {
-    // The skipped plugins do not add these, and createMetadata reads them.
-    restoreFileDependencies(ctx.fileMap, cachedFileData);
-  }
-
   let updatedGraph;
   let dependenciesWithoutFile: RawProjectGraphDependency[] = [];
   let error: AggregateProjectGraphError | undefined;
@@ -306,6 +305,7 @@ async function buildProjectGraphUsingContext(
         initProjectGraph,
         plugins,
         sourceMap,
+        cachedFileData,
         unchangedDependencies
       ));
   } catch (e) {
@@ -355,12 +355,12 @@ function restoreFileDependencies(
 }
 
 /**
- * Whether the plugin's `createDependencies` can be skipped when nothing it is
- * given changed. A `createMetadata` can read state that it leaves behind, and
- * without a `createNodes` there is no open session to release.
+ * Whether the plugin's `createDependencies` can be skipped when no file or
+ * setting changed. The JS plugin then returns only lockfile dependencies. Other
+ * plugins can read the environment or files that Nx does not watch.
  */
 function canSkipDependencies(plugin: LoadedNxPlugin): boolean {
-  return !!plugin.createNodes && !plugin.createMetadata;
+  return plugin.name === JS_PLUGIN_NAME;
 }
 
 function createContext(
@@ -385,6 +385,7 @@ async function updateProjectGraphWithPlugins(
   initProjectGraph: ProjectGraph,
   plugins: LoadedNxPlugin[],
   sourceMap: ConfigurationSourceMaps,
+  cachedFileData: CachedFileData,
   unchangedDependencies: RawProjectGraphDependency[] | undefined
 ): Promise<{
   graph: ProjectGraph;
@@ -494,6 +495,10 @@ async function updateProjectGraphWithPlugins(
         })
       );
     }
+  }
+  if (unchangedDependencies) {
+    // The skipped plugin does not add these, and createMetadata reads them.
+    restoreFileDependencies(context.fileMap, cachedFileData);
   }
   performance.mark('createDependencies:end');
   performance.measure(

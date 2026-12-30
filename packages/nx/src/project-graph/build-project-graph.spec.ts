@@ -8,6 +8,7 @@ import {
   getFileMap,
   hydrateFileMap,
 } from './build-project-graph';
+import { JS_PLUGIN_NAME } from '../plugins/js/plugin-name';
 import type { FileMapCache } from './nx-deps-cache';
 import type { NxPlugin } from './plugins';
 import { LoadedNxPlugin } from './plugins/loaded-nx-plugin';
@@ -187,10 +188,11 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
       },
       { source: 'b', target: 'c', type: 'implicit' as const },
     ]);
+    /** Stands in for the only plugin whose `createDependencies` is skipped. */
     const createPlugin = (hooks: Partial<NxPlugin> = {}) => {
       const plugin = new LoadedNxPlugin(
         {
-          name: 'plugin',
+          name: JS_PLUGIN_NAME,
           createNodes: ['**/x.ts', () => []],
           createDependencies,
           ...hooks,
@@ -277,20 +279,95 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
       expect(createDependencies).toHaveBeenCalledTimes(1);
     });
 
-    it.each<[string, Partial<NxPlugin>]>([
-      ['has createMetadata', { createMetadata: () => ({}) }],
-      ['has no createNodes', { createNodes: undefined }],
-    ])('calls createDependencies of a plugin that %s', async (_, hooks) => {
-      const plugins = [createPlugin(hooks)];
-      const first = await build(null, { plugins });
-      const second = await build(first.cache, { plugins });
-      expect(createDependencies).toHaveBeenCalledTimes(1);
-      expect(plugins[0].notifyPhaseAborted).not.toHaveBeenCalled();
-      expect(second.dependencies).toEqual(first.dependencies);
+    it.each([
+      ['nx.json', '{"namedInputs":{"default":[]}}'],
+      ['tsconfig.base.json', '{"compilerOptions":{"paths":{}}}'],
+    ])(
+      'calls createDependencies when only %s changed',
+      async (file, content) => {
+        const tempFs = new TempFs('build-project-graph-settings');
+        try {
+          await tempFs.createFiles({
+            'nx.json': '{}',
+            'package.json': '{}',
+            'tsconfig.base.json': '{"compilerOptions":{}}',
+          });
+          const { cache } = await build(null);
+          await build(cache);
+          expect(createDependencies).not.toHaveBeenCalled();
+
+          tempFs.createFileSync(file, content);
+          await build(cache);
+          expect(createDependencies).toHaveBeenCalledTimes(1);
+        } finally {
+          tempFs.cleanup();
+        }
+      }
+    );
+
+    describe('for any other plugin', () => {
+      let target: string;
+      let sourceFile: string | undefined;
+      let seen: FileMap;
+      const other = () =>
+        createPlugin({
+          name: 'other',
+          createDependencies: (_, { fileMap }) => {
+            seen = structuredClone(fileMap);
+            const type = sourceFile ? 'static' : 'implicit';
+            return [{ source: 'a', target, type, sourceFile }] as any;
+          },
+        });
+      beforeEach(() => {
+        target = 'b';
+        sourceFile = undefined;
+      });
+
+      it('picks up what it reads from outside the workspace files', async () => {
+        const plugins = [other()];
+        const first = await build(null, { plugins });
+        expect(first.dependencies.a[0].target).toBe('b');
+
+        target = 'c';
+        const second = await build(first.cache, { plugins });
+        expect(second.dependencies.a).toEqual([
+          { source: 'a', target: 'c', type: 'implicit' },
+        ]);
+        expect(plugins[0].notifyPhaseAborted).not.toHaveBeenCalled();
+
+        target = 'b';
+        const third = await build(second.cache, { plugins });
+        expect(third.dependencies.a[0].target).toBe('b');
+      });
+
+      it('gives it the files without the dependencies of the last build', async () => {
+        const plugins = [createPlugin(), other()];
+        const first = await build(null, { plugins });
+        expect(seen).toEqual(files());
+        const second = await build(first.cache, { plugins });
+        expect(seen).toEqual(files());
+        expect(second.dependencies).toEqual(first.dependencies);
+      });
+
+      it('saves the file map again only when a file gained a dependency', async () => {
+        const plugins = [createPlugin(), other()];
+        const first = await build(null, { plugins });
+        expect((await build(first.cache, { plugins })).reusedCache).toBe(true);
+
+        sourceFile = 'a/y.ts';
+        const second = await build(first.cache, { plugins });
+        expect(second.reusedCache).toBe(false);
+        expect(second.cache.fileMap.projectFileMap.a[1].deps).toEqual(['b']);
+        expect((await build(second.cache, { plugins })).reusedCache).toBe(true);
+      });
     });
 
     it('gives createMetadata the dependencies of the skipped plugins', async () => {
-      const createMetadata = vi.fn((_graph: ProjectGraph) => ({}));
+      const seen: ProjectGraph['dependencies'][] = [];
+      const createMetadata = (graph: ProjectGraph) => {
+        seen.push(structuredClone(graph.dependencies));
+        return {};
+      };
       const plugins = [
         createPlugin(),
         new LoadedNxPlugin({ name: 'metadata', createMetadata }, 'metadata'),
@@ -298,8 +375,8 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
       const first = await build(null, { plugins });
       await build(first.cache, { plugins });
       expect(createDependencies).not.toHaveBeenCalled();
-      const [[before], [after]] = createMetadata.mock.calls;
-      expect(after.dependencies).toEqual(before.dependencies);
+      expect(seen[0].a).toHaveLength(1);
+      expect(seen[1]).toEqual(seen[0]);
     });
   });
 });
