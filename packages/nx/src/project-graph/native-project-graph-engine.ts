@@ -138,7 +138,7 @@ export async function setNativeProjectGraphWorkerEnv(
   );
 }
 
-/** Stops the engine's plugin workers, for a process that is shutting down. */
+/** Stops the engine and its plugin workers; the next use configures another. */
 export function disposeNativeProjectGraphEngine(): void {
   configured?.disposeProjectGraph();
   configured = undefined;

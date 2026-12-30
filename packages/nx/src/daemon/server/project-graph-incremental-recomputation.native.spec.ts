@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { TempFs } from '../../internal-testing-utils/temp-fs';
@@ -172,4 +172,171 @@ describe('daemon recomputation through the workspace context engine', () => {
       expect(served.error).toBe(recomputesInTs ? loadFailure : refused);
     }
   );
+
+  const nativeBuild = (root: string, errors: Error[] = []) => ({
+    projectGraph: {
+      nodes: { [root]: { name: root, type: 'lib', data: { root } } },
+      dependencies: {},
+      externalNodes: {},
+    },
+    sourceMaps: {},
+    output: {},
+    rustReferences: null,
+    projectFileMapCache: {},
+    errors,
+  });
+
+  // Serves whatever `nextGraph` resolves with; an invalidation bumps the
+  // generation, as the engine's does.
+  async function daemonWithEngine(
+    nextGraph: () => Promise<{ revision: number; build: unknown }>
+  ) {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify({}),
+      'package.json': JSON.stringify({ name: 'root' }),
+    });
+    vi.resetModules();
+    const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+
+    let generation = 1;
+    const invalidate = vi.fn(() => {
+      generation++;
+    });
+    const dispose = vi.fn();
+    const graphFile: { path?: string } = {};
+    vi.doMock('../../native', async () => ({
+      ...(await vi.importActual('../../native')),
+      serializeNativeGraph: () => ({ projectGraph: '{}', sourceMaps: '{}' }),
+    }));
+    vi.doMock('../../project-graph/nx-deps-cache', async () => {
+      const actual = await vi.importActual<
+        typeof import('../../project-graph/nx-deps-cache')
+      >('../../project-graph/nx-deps-cache');
+      graphFile.path = actual.nxProjectGraph;
+      return {
+        ...actual,
+        writeNativeCache: async () => {
+          mkdirSync(dirname(actual.nxProjectGraph), { recursive: true });
+          writeFileSync(actual.nxProjectGraph, '{}');
+        },
+      };
+    });
+    vi.doMock('../../project-graph/native-project-graph-engine', () => ({
+      usesNativeProjectGraphEngine: () => true,
+      leavesEngineForTs: () => false,
+      disposeNativeProjectGraphEngine: dispose,
+      invalidateNativeProjectGraph: invalidate,
+      watchProjectGraphWithEngine: async () => ({
+        projectGraphGeneration: () => generation,
+      }),
+      currentProjectGraphFromEngine: nextGraph,
+    }));
+    const { getCachedSerializedProjectGraphPromise } =
+      await import('./project-graph-incremental-recomputation');
+    return {
+      request: getCachedSerializedProjectGraphPromise,
+      invalidate,
+      dispose,
+      graphFile,
+    };
+  }
+
+  it.each([
+    {
+      failure: 'a build with errors',
+      fail: async () => ({
+        revision: 1,
+        build: nativeBuild('a', [new Error('module missing')]),
+      }),
+    },
+    {
+      failure: 'a rejection',
+      fail: async () => {
+        throw new Error('module missing');
+      },
+    },
+  ])('rebuilds for the request after $failure', async ({ fail }) => {
+    let nextGraph: () => Promise<{ revision: number; build: unknown }> = fail;
+    const { request, invalidate } = await daemonWithEngine(() => nextGraph());
+
+    const failed = await request();
+    // The failure itself starts no rebuild, which could repeat for ever.
+    expect(invalidate).not.toHaveBeenCalled();
+    nextGraph = async () => ({ revision: 2, build: nativeBuild('a') });
+    const served = await request();
+    await request();
+
+    expect(failed.error).toBeTruthy();
+    expect(served.error).toBeNull();
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves from the new engine when a reset disposes the one a request waits on', async () => {
+    let rejectWaiting: (error: Error) => void;
+    const answers = [
+      async () => ({ revision: 7, build: nativeBuild('a') }),
+      () =>
+        new Promise<never>((_, reject) => {
+          rejectWaiting = reject;
+        }),
+      async () => ({ revision: 1, build: nativeBuild('b') }),
+    ];
+    const { request, dispose, graphFile, invalidate } = await daemonWithEngine(
+      () => answers.shift()!()
+    );
+    await request();
+    await vi.waitFor(() => expect(existsSync(graphFile.path!)).toBe(true));
+
+    const waiting = request();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    dispose.mockImplementation(() =>
+      rejectWaiting(new Error('The project graph engine was disposed'))
+    );
+    // A deleted graph cache resets the daemon's state.
+    rmSync(graphFile.path!);
+    const afterReset = await request();
+    const waited = await waiting;
+
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(waited.error).toBeNull();
+    expect(waited.projectGraph).toEqual(nativeBuild('b').projectGraph);
+    expect(afterReset.projectGraph).toEqual(waited.projectGraph);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it('rebuilds a graph that a dotenv edit under one of its new roots may postdate', async () => {
+    let release: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let revision = 0;
+    const { request, invalidate } = await daemonWithEngine(async () => {
+      await gate;
+      return { revision: ++revision, build: nativeBuild('libs/new') };
+    });
+    const { queuePendingDotEnvEvents, hasPendingDotEnvEvidence } =
+      await import('./dotenv-graph-changes');
+
+    const waiting = request();
+    queuePendingDotEnvEvents(['libs/new/.env.local'], 0);
+    release!();
+    const served = await waiting;
+
+    expect(served.error).toBeNull();
+    expect(revision).toBe(2);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(hasPendingDotEnvEvidence(0)).toBe(false);
+  });
+
+  it('keeps a graph whose roots own no queued dotenv edit', async () => {
+    const { request, invalidate } = await daemonWithEngine(async () => ({
+      revision: 1,
+      build: nativeBuild('libs/new'),
+    }));
+    const { queuePendingDotEnvEvents } = await import('./dotenv-graph-changes');
+    queuePendingDotEnvEvents(['tmp/other/.env.local'], 0);
+
+    await request();
+
+    expect(invalidate).not.toHaveBeenCalled();
+  });
 });

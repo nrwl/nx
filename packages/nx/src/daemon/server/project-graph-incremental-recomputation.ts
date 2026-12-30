@@ -278,6 +278,7 @@ export async function getCachedSerializedProjectGraphPromise(
     if (usesNativeProjectGraphEngine()) {
       await flushPendingWorkspaceChanges();
       await resetInternalStateIfNxDepsMissing();
+      retryFailedEngineBuild();
       const served = await serveEngineGraph();
       if (!served.error || !leaveEngine(served.error)) {
         return served;
@@ -864,6 +865,19 @@ let engineServed:
   | { revision: number; result: SerializedProjectGraph }
   | undefined;
 
+/** Whether the last graph the engine served was an error. */
+let engineFailed = false;
+
+/**
+ * Rebuilds for a request that follows a failure, whose cause may have gone
+ * without a file changing. Per request: a retry on failure would never end.
+ */
+function retryFailedEngineBuild() {
+  if (!engineFailed) return;
+  engineFailed = false;
+  invalidateNativeProjectGraph();
+}
+
 function onEngineStatus({ status, generation, error }: ProjectGraphStatus) {
   serverLogger.watcherLog(
     `Project graph ${status} (generation ${generation})${
@@ -880,13 +894,13 @@ function onEngineStatus({ status, generation, error }: ProjectGraphStatus) {
  * A serve in flight, shared by callers that want the same generation.
  * `waiting` holds until the engine hands it a revision.
  */
-let engineServing:
-  | {
-      generation: number;
-      promise: Promise<SerializedProjectGraph>;
-      waiting: boolean;
-    }
-  | undefined;
+interface EngineServing {
+  generation: number;
+  promise: Promise<SerializedProjectGraph>;
+  waiting: boolean;
+}
+
+let engineServing: EngineServing | undefined;
 
 /**
  * Serves the workspace context's graph for the files as of now, committing
@@ -896,7 +910,7 @@ async function serveEngineGraph(): Promise<SerializedProjectGraph> {
   const context = await watchProjectGraphWithEngine(nxFileMap, onEngineStatus);
   const generation = context.projectGraphGeneration();
   if (engineServing?.generation !== generation) {
-    const serving = {
+    const serving: EngineServing = {
       generation,
       waiting: true,
       promise: undefined as unknown as Promise<SerializedProjectGraph>,
@@ -919,6 +933,7 @@ function leaveEngine(error: Error): boolean {
   }
   engineServed = undefined;
   engineServing = undefined;
+  engineFailed = false;
   fileMapWithFiles = undefined;
   currentProjectFileMapCache = undefined;
   currentProjectGraph = undefined;
@@ -928,13 +943,21 @@ function leaveEngine(error: Error): boolean {
 
 async function serveEngineRevision(
   context: WorkspaceContext,
-  serving: { waiting: boolean }
+  serving: EngineServing
 ): Promise<SerializedProjectGraph> {
+  const generation = resetGeneration;
+  const serveAgain = () => {
+    // Joining the serve this call belongs to would wait on itself.
+    if (engineServing === serving) engineServing = undefined;
+    return serveEngineGraph();
+  };
   try {
     const { revision, build } = await currentProjectGraphFromEngine(
       context,
       engineServed?.revision
     );
+    // A reset replaced the engine, whose revisions start over.
+    if (generation !== resetGeneration) return serveAgain();
     serving.waiting = false;
     if (!build) {
       // A reset can drop the served revision while this call waits.
@@ -948,7 +971,12 @@ async function serveEngineRevision(
         : serializeEngineBuild(build);
     }
     const result = serializeEngineBuild(build);
+    if (!result.error && hasUnreadDotEnvEdit(build.projectGraph)) {
+      invalidateNativeProjectGraph();
+      return serveAgain();
+    }
     engineServed = { revision, result };
+    engineFailed = !!result.error;
     fileMapWithFiles = {
       fileMap: undefined,
       rustReferences: build.rustReferences,
@@ -966,8 +994,25 @@ async function serveEngineRevision(
     }
     return result;
   } catch (e) {
+    // A reset disposes the engine under the callers waiting on it.
+    if (generation !== resetGeneration) return serveAgain();
+    engineFailed = true;
     return errorResult(coerceToError(e));
   }
+}
+
+/**
+ * Whether a dotenv edit was queued that `projectGraph` may have been built
+ * without: one no earlier graph had a project root for, or one to a tracked
+ * file. The engine takes no recomputation generation, so any queued edit
+ * counts, at the cost of one more build when the graph did read it.
+ */
+function hasUnreadDotEnvEdit(projectGraph: ProjectGraph): boolean {
+  const { invalidating, overflowed } = drainPendingDotEnvEvents(
+    projectGraph,
+    0
+  );
+  return overflowed || invalidating.length > 0;
 }
 
 function serializeEngineBuild(build: NativeGraphBuild): SerializedProjectGraph {
@@ -1139,6 +1184,9 @@ async function createAndSerializeProjectGraph({
   }
 }
 
+// Bumped by every reset, so a serve can tell its engine was replaced.
+let resetGeneration = 0;
+
 let cacheDirectoryMayHaveMoved = false;
 // The cache folder the daemon's workspace context was built to skip.
 let contextCacheDirectory = cacheDirectoryForWorkspace(workspaceRoot);
@@ -1170,8 +1218,10 @@ async function resetInternalState() {
   cachedSerializedProjectGraphPromise = undefined;
   // The context is replaced below, and its engine with it.
   disposeNativeProjectGraphEngine();
+  resetGeneration++;
   engineServed = undefined;
   engineServing = undefined;
+  engineFailed = false;
   servedGraphState = null;
   servedGraphCandidate = null;
   fileMapWithFiles = undefined;
