@@ -230,6 +230,26 @@ function guardStreamStall(source: Readable, timeout?: number): Readable {
   return out;
 }
 
+let defaultAndSystemCa: string[] | null | undefined;
+
+// Null when tls.getCACertificates is missing (Node < 22.15.0 / 23.10.0) or the
+// OS trusts nothing Node does not already
+function getDefaultAndSystemCa(): string[] | null {
+  if (defaultAndSystemCa === undefined) {
+    const { getCACertificates } = require('tls');
+    if (typeof getCACertificates !== 'function') {
+      defaultAndSystemCa = null;
+    } else {
+      const defaults: string[] = getCACertificates('default');
+      // A custom `ca` replaces Node's defaults rather than extending them
+      const merged = new Set([...defaults, ...getCACertificates('system')]);
+      defaultAndSystemCa = merged.size > defaults.length ? [...merged] : null;
+    }
+  }
+  return defaultAndSystemCa;
+}
+
+let caAgent: any;
 let envProxyAgent: any;
 
 function resolveFetch(): { fetchImpl: typeof fetch; dispatcher?: any } {
@@ -240,10 +260,26 @@ function resolveFetch(): { fetchImpl: typeof fetch; dispatcher?: any } {
     process.env.http_proxy || process.env.HTTP_PROXY || allProxy;
   const httpsProxy =
     process.env.https_proxy || process.env.HTTPS_PROXY || allProxy;
-  if (httpProxy || httpsProxy) {
-    const undici = require('undici');
-    envProxyAgent ??= new undici.EnvHttpProxyAgent({ httpProxy, httpsProxy });
-    return { fetchImpl: undici.fetch, dispatcher: envProxyAgent };
+  const useProxy = !!(httpProxy || httpsProxy);
+  const ca = getDefaultAndSystemCa();
+  if (!useProxy && !ca) {
+    return { fetchImpl: fetch };
   }
-  return { fetchImpl: fetch };
+  // System CAs are scoped to these dispatchers rather than set process-wide
+  const tls = ca ? { ca } : undefined;
+  const undici = require('undici');
+  if (!useProxy) {
+    caAgent ??= new undici.Agent({ connect: tls });
+    return { fetchImpl: undici.fetch, dispatcher: caAgent };
+  }
+  // `connect` covers NO_PROXY hosts, `requestTls` origins tunneled through the
+  // proxy and `proxyTls` an HTTPS proxy itself
+  envProxyAgent ??= new undici.EnvHttpProxyAgent({
+    httpProxy,
+    httpsProxy,
+    connect: tls,
+    requestTls: tls,
+    proxyTls: tls,
+  });
+  return { fetchImpl: undici.fetch, dispatcher: envProxyAgent };
 }
