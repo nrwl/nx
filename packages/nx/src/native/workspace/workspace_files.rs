@@ -3,12 +3,43 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use napi::bindgen_prelude::External;
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::Mutex;
 use rayon::prelude::*;
 use tracing::trace;
 
 use crate::native::types::FileData;
 use crate::native::workspace::ignored_index::IgnoredIndexReader;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::native::workspace::types::ProjectFiles;
 use crate::native::workspace::types::{FileLocation, NxWorkspaceFiles, NxWorkspaceFilesExternals};
+
+/// The files this process grouped by project last, as JS holds them in `NxWorkspaceFilesExternals`
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub(crate) struct GlobalWorkspaceFiles {
+    pub project_files: Arc<ProjectFiles>,
+    pub all_workspace_files: Arc<Vec<FileData>>,
+    pub ignored_index: Arc<IgnoredIndexReader>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static GLOBAL_WORKSPACE_FILES: Mutex<Option<GlobalWorkspaceFiles>> = Mutex::new(None);
+
+/// None for a workspace with no files, which has nothing to hash from
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn set_global_workspace_files(files: Option<&NxWorkspaceFilesExternals>) {
+    *GLOBAL_WORKSPACE_FILES.lock() = files.map(|files| GlobalWorkspaceFiles {
+        project_files: Arc::clone(&files.project_files),
+        all_workspace_files: Arc::clone(&files.all_workspace_files),
+        ignored_index: Arc::clone(&files.ignored_index),
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn global_workspace_files() -> Option<GlobalWorkspaceFiles> {
+    GLOBAL_WORKSPACE_FILES.lock().clone()
+}
 
 pub(super) fn get_files(
     project_root_map: HashMap<String, String>,

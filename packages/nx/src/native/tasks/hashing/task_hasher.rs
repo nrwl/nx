@@ -433,6 +433,17 @@ impl TaskHasher {
         &self.planner
     }
 
+    #[cfg(test)]
+    pub(crate) fn project_graph(&self) -> &Arc<HashingProjectGraph> {
+        &self.project_graph
+    }
+
+    /// For JS that plans with the planner of a hasher Rust built
+    #[napi(getter, js_name = "planner")]
+    pub fn planner_for_js(&self) -> HashPlanner {
+        self.planner.clone()
+    }
+
     /// Hands the index the directories the plans read from disk: the literal
     /// prefix of every disk-backed glob, and every declared output root.
     /// The index remembers hashes under all of them and lists the ones

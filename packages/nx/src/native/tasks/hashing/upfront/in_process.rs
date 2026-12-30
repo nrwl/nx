@@ -9,7 +9,7 @@ use crate::native::tasks::task_io::has_task_input_subscribers;
 use crate::native::tasks::types::{Task, TaskGraph};
 use crate::native::ultracache::UltracacheConfigurations;
 
-/// `InProcessTaskHasher.hashTasksUpfront` with JS's hasher and planner, sharing their caches
+/// `InProcessTaskHasher.hashTasksUpfront` with the hasher and planner it hashes with, sharing their caches
 pub(super) struct InProcess<'a> {
     pub hasher: &'a TaskHasher,
     /// The hasher's, which the planner plans from as `NativeTaskHasherImpl.plan` does

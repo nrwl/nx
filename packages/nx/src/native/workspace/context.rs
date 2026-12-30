@@ -1647,12 +1647,14 @@ impl WorkspaceContext {
         &self,
         project_root_map: HashMap<String, String>,
     ) -> anyhow::Result<NxWorkspaceFiles> {
-        workspace_files::get_files(
+        let files = workspace_files::get_files(
             project_root_map,
             self.current_files(),
             Arc::new(self.reader()),
-        )
-        .map_err(anyhow::Error::from)
+        )?;
+        #[cfg(not(target_arch = "wasm32"))]
+        workspace_files::set_global_workspace_files(files.external_references.as_ref());
+        Ok(files)
     }
 
     #[cfg(test)]
@@ -1889,17 +1891,21 @@ impl WorkspaceContext {
             .map(|(file, hash)| FileData { file, hash })
             .collect::<Vec<_>>();
 
+        let file_map = FileMap {
+            project_file_map: project_files_map.clone(),
+            non_project_files: non_project_files.clone(),
+        };
+        let external_references = NxWorkspaceFilesExternals {
+            project_files: External::new(Arc::new(project_files_map)),
+            global_files: External::new(Arc::new(non_project_files)),
+            all_workspace_files: External::new(Arc::new(self.current_files())),
+            ignored_index: External::new(Arc::new(self.reader())),
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        workspace_files::set_global_workspace_files(Some(&external_references));
         UpdatedWorkspaceFiles {
-            file_map: FileMap {
-                project_file_map: project_files_map.clone(),
-                non_project_files: non_project_files.clone(),
-            },
-            external_references: NxWorkspaceFilesExternals {
-                project_files: External::new(Arc::new(project_files_map)),
-                global_files: External::new(Arc::new(non_project_files)),
-                all_workspace_files: External::new(Arc::new(self.current_files())),
-                ignored_index: External::new(Arc::new(self.reader())),
-            },
+            file_map,
+            external_references,
         }
     }
 
@@ -2137,6 +2143,44 @@ mod tests {
             .into_iter()
             .map(|f| (f.file, f.hash))
             .collect()
+    }
+
+    // The only test that groups a context's files: another would race this over the global ones
+    #[test]
+    fn the_files_grouped_last_are_the_global_workspace_files() {
+        use crate::native::workspace::workspace_files::global_workspace_files;
+        let root = workspace_with(&["libs/lib/a.ts", "root.ts"]);
+        let cache = TempDir::new().unwrap();
+        let ctx = context(&root, &cache);
+        let roots = || HashMap::from([("libs/lib".to_string(), "lib".to_string())]);
+        let is_global = |grouped: &NxWorkspaceFilesExternals| {
+            let global = global_workspace_files().unwrap();
+            Arc::ptr_eq(&global.project_files, &grouped.project_files)
+                && Arc::ptr_eq(&global.all_workspace_files, &grouped.all_workspace_files)
+                && Arc::ptr_eq(&global.ignored_index, &grouped.ignored_index)
+        };
+
+        let grouped = ctx.get_workspace_files(roots()).unwrap();
+        let grouped = grouped.external_references.unwrap();
+        assert_eq!(grouped.project_files["lib"].len(), 1);
+        assert!(is_global(&grouped));
+
+        let updated = ctx.update_project_files(
+            roots(),
+            &grouped.project_files,
+            &grouped.global_files,
+            HashMap::new(),
+            Vec::new(),
+        );
+        assert!(!is_global(&grouped));
+        assert!(is_global(&updated.external_references));
+
+        let empty = TempDir::new().unwrap();
+        let no_files = context(&empty, &TempDir::new().unwrap())
+            .get_workspace_files(HashMap::new())
+            .unwrap();
+        assert!(no_files.external_references.is_none());
+        assert!(global_workspace_files().is_none());
     }
 
     fn names_of(ctx: &WorkspaceContext) -> Vec<String> {

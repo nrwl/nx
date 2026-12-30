@@ -2,14 +2,14 @@ import type { ProjectGraph } from '../config/project-graph';
 import { transferProjectGraph } from './index';
 import {
   adoptDaemonProjectGraph,
-  setGlobalDaemonTaskHasherOverGraph,
+  buildGlobalTaskHasherOverGraph,
   toRustProjectGraph,
   transformProjectGraphForRust,
 } from './transform-objects';
 
 const native = vi.hoisted(() => ({
-  setGlobalDaemonTaskHasher: vi.fn(),
-  setGlobalDaemonTaskHasherOverDaemonGraph: vi.fn(),
+  buildGlobalTaskHasher: vi.fn(),
+  buildGlobalTaskHasherOverDaemonGraph: vi.fn(),
   projectGraphForHashing: vi.fn(),
 }));
 vi.mock('./index', async (importOriginal) => ({
@@ -17,9 +17,14 @@ vi.mock('./index', async (importOriginal) => ({
   ...native,
 }));
 
-describe('setGlobalDaemonTaskHasherOverGraph', () => {
-  const hashing = { runnerOptions: null };
-  const nxJson = { namedInputs: { default: ['{projectRoot}/**/*'] } };
+describe('buildGlobalTaskHasherOverGraph', () => {
+  const options = {
+    workspaceRoot: '/root',
+    nxJson: { namedInputs: { default: ['{projectRoot}/**/*'] } },
+    runnerOptions: null,
+    selectivelyHashTsConfig: false,
+  };
+  const readRootTsConfig = vi.fn();
   const graph = () =>
     ({
       nodes: {
@@ -40,31 +45,50 @@ describe('setGlobalDaemonTaskHasherOverGraph', () => {
   it("should leave the daemon's graph for Rust to read, without waiting for it", () => {
     const fromDaemon = graph();
     const handle = {} as any;
+    const configurations = {} as any;
+    const planner = {} as any;
+    const built = {};
     adoptDaemonProjectGraph(fromDaemon, handle);
+    native.buildGlobalTaskHasherOverDaemonGraph.mockReturnValue(built);
 
-    setGlobalDaemonTaskHasherOverGraph(hashing, nxJson, fromDaemon);
-
-    expect(native.setGlobalDaemonTaskHasherOverDaemonGraph.mock.calls).toEqual([
-      [hashing, nxJson, handle, {}],
-    ]);
     expect(
-      native.setGlobalDaemonTaskHasherOverDaemonGraph.mock.calls[0][2]
-    ).toBe(handle);
+      buildGlobalTaskHasherOverGraph(
+        options,
+        fromDaemon,
+        readRootTsConfig,
+        configurations,
+        planner
+      )
+    ).toBe(built);
+
+    const [call] = native.buildGlobalTaskHasherOverDaemonGraph.mock.calls;
+    expect(call).toEqual([
+      options,
+      handle,
+      {},
+      readRootTsConfig,
+      configurations,
+      planner,
+    ]);
+    expect(call[1]).toBe(handle);
     expect(native.projectGraphForHashing).not.toHaveBeenCalled();
-    expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();
+    expect(native.buildGlobalTaskHasher).not.toHaveBeenCalled();
+    expect(readRootTsConfig).not.toHaveBeenCalled();
   });
 
   it('should hand Rust a graph it copies from JS', () => {
     const fromJs = graph();
+    native.buildGlobalTaskHasher.mockReturnValue(null);
 
-    setGlobalDaemonTaskHasherOverGraph(hashing, nxJson, fromJs);
-
-    const [call] = native.setGlobalDaemonTaskHasher.mock.calls;
-    expect(call.slice(0, 2)).toEqual([hashing, nxJson]);
-    expect(call[2]).toBe(transformProjectGraphForRust(fromJs));
     expect(
-      native.setGlobalDaemonTaskHasherOverDaemonGraph
-    ).not.toHaveBeenCalled();
+      buildGlobalTaskHasherOverGraph(options, fromJs, readRootTsConfig)
+    ).toBeNull();
+
+    const [call] = native.buildGlobalTaskHasher.mock.calls;
+    expect(call[0]).toBe(options);
+    expect(call[1]).toBe(transformProjectGraphForRust(fromJs));
+    expect(call.slice(2)).toEqual([readRootTsConfig, undefined, undefined]);
+    expect(native.buildGlobalTaskHasherOverDaemonGraph).not.toHaveBeenCalled();
   });
 });
 

@@ -1,54 +1,37 @@
+import { workspaceRoot } from '../utils/workspace-root';
+import { readRootTsConfig } from './native-task-hasher-impl';
 import {
+  createGlobalTaskHasher,
   DaemonBasedTaskHasher,
   expandNamedInput,
   expandSingleProjectInputs,
   filterUsingGlobPatterns,
   forwardsTo,
   InProcessTaskHasher,
-  setGlobalTaskHasher,
   globalTaskHasherKind,
   splitInputsIntoSelfAndDependencies,
   type TaskHasher,
 } from './task-hasher';
 
-const native = vi.hoisted(() => ({
-  experiment: true,
-  setGlobalInProcessTaskHasher: vi.fn(),
-  setGlobalDaemonTaskHasher: vi.fn(),
-}));
-vi.mock('../native', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../native')>()),
-  nativeExperimentEnabled: () => native.experiment,
-  setGlobalInProcessTaskHasher: native.setGlobalInProcessTaskHasher,
-}));
+const native = vi.hoisted(() => ({ buildGlobalTaskHasher: vi.fn() }));
 vi.mock('../native/transform-objects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../native/transform-objects')>()),
-  setGlobalDaemonTaskHasherOverGraph: native.setGlobalDaemonTaskHasher,
+  buildGlobalTaskHasherOverGraph: native.buildGlobalTaskHasher,
 }));
 vi.mock('./native-task-hasher-impl', () => ({
-  NativeTaskHasherImpl: class {
-    hasher = 'hasher';
+  NativeTaskHasherImpl: class {},
+  BuiltNativeTaskHasherImpl: class {
+    constructor(readonly hasher: unknown) {}
   },
+  readRootTsConfig: () => {},
 }));
 
 describe('TaskHasher', () => {
-  describe('globalTaskHasherKind', () => {
-    const version = { commit: 'c', fetchedAt: 1 };
-    const inProcess = (ultracacheConfigurations?: object) =>
-      new InProcessTaskHasher(
-        {} as any,
-        {},
-        {} as any,
-        {},
-        undefined,
-        ultracacheConfigurations as any
-      );
-    const throughDaemon = (nativeBinding?: () => unknown) =>
-      new DaemonBasedTaskHasher(
-        { nativeBinding } as any,
-        { runner: 'options' },
-        version
-      );
+  describe('createGlobalTaskHasher', () => {
+    const configurations = { commit: 'c', resolution: { fetchedAt: 1 } } as any;
+    const builtInRust = {} as any;
+    const daemonClient = (nativeBinding?: () => unknown) =>
+      ({ nativeBinding, hashTasks: vi.fn() }) as any;
     const forwarder = (): TaskHasher => ({
       hashTask: vi.fn(),
       hashTasks: vi.fn(),
@@ -56,82 +39,129 @@ describe('TaskHasher', () => {
     });
     const projectGraph = { version: 'the run graph' } as any;
     const nxJson = { namedInputs: { default: [] } };
-    const setGlobal = <T extends InProcessTaskHasher | DaemonBasedTaskHasher>(
-      hasher: T
-    ) => setGlobalTaskHasher(hasher, projectGraph, nxJson);
+    /** `picked` is the hasher Rust built in this process, or null where it picked the daemon's */
+    const createGlobal = (
+      picked: object | null,
+      client = daemonClient(() => ({}))
+    ) => {
+      native.buildGlobalTaskHasher.mockReturnValueOnce(picked);
+      return createGlobalTaskHasher(client, projectGraph, nxJson);
+    };
 
     beforeEach(() => {
-      native.experiment = true;
-      native.setGlobalInProcessTaskHasher.mockClear();
-      native.setGlobalDaemonTaskHasher.mockClear();
+      native.buildGlobalTaskHasher.mockReset();
     });
 
-    it("should hand Rust the in-process hasher's hasher and configurations", () => {
-      const configurations = { commit: 'c' };
+    it('should have Rust build its hasher from the run, and hash through the one it built', () => {
+      const planner = {} as any;
+      const runnerOptions = { selectivelyHashTsConfig: true };
+      native.buildGlobalTaskHasher.mockReturnValueOnce(builtInRust);
 
-      expect(globalTaskHasherKind(setGlobal(inProcess()))).toEqual({
-        through: 'process',
-        plansFromUltracache: false,
-      });
-      expect(
-        globalTaskHasherKind(setGlobal(inProcess(configurations)))
-      ).toEqual({
+      const hasher = createGlobalTaskHasher(
+        daemonClient(),
+        projectGraph,
+        nxJson,
+        runnerOptions,
+        configurations,
+        { planner } as any
+      );
+
+      expect(native.buildGlobalTaskHasher.mock.calls).toEqual([
+        [
+          {
+            workspaceRoot,
+            nxJson,
+            runnerOptions,
+            selectivelyHashTsConfig: true,
+          },
+          projectGraph,
+          readRootTsConfig,
+          configurations,
+          planner,
+        ],
+      ]);
+      expect(hasher).toBeInstanceOf(InProcessTaskHasher);
+      expect((hasher as any).taskHasher.hasher).toBe(builtInRust);
+      expect(globalTaskHasherKind(hasher)).toEqual({
         through: 'process',
         plansFromUltracache: true,
       });
-      expect(native.setGlobalInProcessTaskHasher.mock.calls).toEqual([
-        ['hasher', undefined],
-        ['hasher', configurations],
+    });
+
+    it('should hand Rust null for no runner options, as the daemon is sent', () => {
+      createGlobal(builtInRust);
+
+      expect(native.buildGlobalTaskHasher.mock.calls[0]).toEqual([
+        {
+          workspaceRoot,
+          nxJson,
+          runnerOptions: null,
+          selectivelyHashTsConfig: false,
+        },
+        projectGraph,
+        readRootTsConfig,
+        undefined,
+        undefined,
       ]);
     });
 
-    it("should hand Rust what the daemon hasher's requests send, and a planner over the run's graph", () => {
-      expect(
-        globalTaskHasherKind(setGlobal(throughDaemon(() => ({}))))
-      ).toEqual({
-        through: 'daemon',
-      });
-      expect(native.setGlobalDaemonTaskHasher.mock.calls).toEqual([
-        [
-          {
-            runnerOptions: { runner: 'options' },
-            ultracacheConfigurationsVersion: version,
-          },
-          nxJson,
-          projectGraph,
-        ],
-      ]);
+    it("should hash through the daemon where Rust picked it, with the run's options and configurations version", async () => {
+      const client = daemonClient(() => ({}));
+      native.buildGlobalTaskHasher.mockReturnValueOnce(null);
+
+      const hasher = createGlobalTaskHasher(
+        client,
+        projectGraph,
+        nxJson,
+        { runner: 'options' },
+        configurations
+      );
+      await hasher.hashTasks([], {} as any, {});
+
+      expect(hasher).toBeInstanceOf(DaemonBasedTaskHasher);
+      expect(globalTaskHasherKind(hasher)).toEqual({ through: 'daemon' });
+      const [sent] = client.hashTasks.mock.calls;
+      expect(sent[0]).toEqual({ runner: 'options' });
+      expect(sent[6]).toEqual({ commit: 'c', fetchedAt: 1 });
     });
 
     it('should see through a wrapper that only forwards', () => {
       expect(
-        globalTaskHasherKind(forwardsTo(forwarder(), setGlobal(inProcess())))
+        globalTaskHasherKind(forwardsTo(forwarder(), createGlobal(builtInRust)))
       ).toEqual({ through: 'process', plansFromUltracache: false });
       expect(
-        globalTaskHasherKind(
-          forwardsTo(forwarder(), setGlobal(throughDaemon(() => ({}))))
-        )
+        globalTaskHasherKind(forwardsTo(forwarder(), createGlobal(null)))
       ).toEqual({ through: 'daemon' });
     });
 
     it('should leave a hasher to JS once a later one is the global task hasher', () => {
-      const earlier = setGlobal(inProcess());
-      const later = setGlobal(throughDaemon(() => ({})));
+      const earlier = createGlobal(builtInRust);
+      const later = createGlobal(null);
 
       expect(globalTaskHasherKind(earlier)).toBeNull();
       expect(globalTaskHasherKind(forwardsTo(forwarder(), earlier))).toBeNull();
       expect(globalTaskHasherKind(later)).toEqual({ through: 'daemon' });
     });
 
-    it('should not let a hasher Rust was never handed replace the global one', () => {
-      const global = setGlobal(inProcess());
-      native.setGlobalInProcessTaskHasher.mockClear();
+    it('should not let a hasher made with `new` replace the global one', () => {
+      const global = createGlobal(builtInRust);
+      native.buildGlobalTaskHasher.mockClear();
 
-      expect(globalTaskHasherKind(inProcess())).toBeNull();
-      expect(globalTaskHasherKind(throughDaemon(() => ({})))).toBeNull();
+      expect(
+        globalTaskHasherKind(
+          new InProcessTaskHasher({} as any, {}, {} as any, {})
+        )
+      ).toBeNull();
+      expect(
+        globalTaskHasherKind(
+          new DaemonBasedTaskHasher(
+            daemonClient(() => ({})),
+            {}
+          )
+        )
+      ).toBeNull();
       expect(globalTaskHasherKind(forwarder())).toBeNull();
-      expect(native.setGlobalInProcessTaskHasher).not.toHaveBeenCalled();
-      expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();
+      expect(native.buildGlobalTaskHasher).not.toHaveBeenCalled();
       expect(globalTaskHasherKind(global)).toEqual({
         through: 'process',
         plansFromUltracache: false,
@@ -139,18 +169,9 @@ describe('TaskHasher', () => {
     });
 
     it('should leave a daemon client that is not native to JS', () => {
-      expect(globalTaskHasherKind(setGlobal(throughDaemon()))).toBeNull();
-    });
-
-    it('should set no global task hasher where Rust does not hash', () => {
-      native.experiment = false;
-
-      expect(globalTaskHasherKind(setGlobal(inProcess()))).toBeNull();
       expect(
-        globalTaskHasherKind(setGlobal(throughDaemon(() => ({}))))
+        globalTaskHasherKind(createGlobal(null, daemonClient()))
       ).toBeNull();
-      expect(native.setGlobalInProcessTaskHasher).not.toHaveBeenCalled();
-      expect(native.setGlobalDaemonTaskHasher).not.toHaveBeenCalled();
     });
   });
 

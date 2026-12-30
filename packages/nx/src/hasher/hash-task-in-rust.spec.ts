@@ -10,6 +10,7 @@ import { expandTaskEnvs } from '../daemon/message-types/task-envs';
 import { serializeWithFallback } from '../daemon/socket-utils';
 import { TempFs } from '../internal-testing-utils/temp-fs';
 import {
+  daemonEnablement,
   type NxWorkspaceFilesExternals,
   NxTaskHistory,
   TaskDetails,
@@ -32,9 +33,9 @@ import {
   upfrontHashesOf,
 } from './hash-task';
 import {
+  createGlobalTaskHasher,
   DaemonBasedTaskHasher,
   InProcessTaskHasher,
-  setGlobalTaskHasher,
 } from './task-hasher';
 
 vi.mock('../tasks-runner/utils', async (importOriginal) => ({
@@ -156,6 +157,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
   beforeAll(async () => {
     for (const name of [
       ...Object.keys(env),
+      'NX_DAEMON',
       'NX_NATIVE_EXPERIMENT',
       'NX_WORKSPACE_DATA_DIRECTORY',
     ]) {
@@ -251,6 +253,8 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
         'apps/app': 'app',
       })
     ).rustReferences;
+    // Set once the files are read in this process. The drivers send every env, so it stays put.
+    process.env.NX_DAEMON = 'true';
     await startDaemon();
   });
 
@@ -293,6 +297,35 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     );
   }
 
+  /**
+   * What `createTaskHasher` returns: for the Rust driver, the hasher over the
+   * one Rust builds from the daemon decision and the workspace files it read
+   */
+  function hasherFor(driver: Driver, hashing: Hashing) {
+    const runnerOptions = hashing === 'daemon' ? { parallel: 3 } : {};
+    if (driver === 'rust') {
+      // With NX_DAEMON on, only a version mismatch turns the daemon off
+      daemonEnablement(tempFs.tempDir, {
+        versionMismatch: hashing !== 'daemon',
+        useDaemonProcess: undefined,
+      });
+      return createGlobalTaskHasher(
+        daemonClient,
+        projectGraph,
+        nxJson,
+        runnerOptions
+      );
+    }
+    return hashing === 'daemon'
+      ? new DaemonBasedTaskHasher(daemonClient, runnerOptions)
+      : new InProcessTaskHasher(
+          projectGraph,
+          nxJson,
+          rustReferences,
+          runnerOptions
+        );
+  }
+
   async function hash(
     driver: Driver,
     hashing: Hashing,
@@ -317,13 +350,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     inputsSeen.length = 0;
     daemonRequests.length = 0;
     const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
-      setGlobalTaskHasher(
-        hashing === 'daemon'
-          ? new DaemonBasedTaskHasher(daemonClient, { parallel: 3 })
-          : new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {}),
-        projectGraph,
-        nxJson
-      ),
+      hasherFor(driver, hashing),
       projectGraph,
       taskGraph,
       nxJson,
@@ -572,11 +599,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     binding.isWasm = true;
 
     const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
-      setGlobalTaskHasher(
-        new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {}),
-        projectGraph,
-        nxJson
-      ),
+      new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {}),
       projectGraph,
       taskGraph,
       nxJson,
@@ -598,10 +621,8 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       {}
     );
     process.env.NX_NATIVE_EXPERIMENT = 'true';
-    const hasher = () =>
-      new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {});
-    const earlier = setGlobalTaskHasher(hasher(), projectGraph, nxJson);
-    setGlobalTaskHasher(hasher(), projectGraph, nxJson);
+    const earlier = hasherFor('rust', 'in-process');
+    hasherFor('rust', 'in-process');
     const callsBefore = { ...rustDriver };
 
     const deferred = await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
@@ -617,7 +638,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
     expect(Object.values(taskGraph.tasks).some((task) => task.hash)).toBe(true);
   });
 
-  it('should still hash in Rust after a hasher is made that Rust is not handed', async () => {
+  it('should still hash in Rust after a hasher is made that Rust did not build', async () => {
     const taskGraph = createTaskGraph(
       projectGraph,
       {},
@@ -627,10 +648,8 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       {}
     );
     process.env.NX_NATIVE_EXPERIMENT = 'true';
-    const hasher = () =>
-      new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {});
-    const global = setGlobalTaskHasher(hasher(), projectGraph, nxJson);
-    hasher();
+    const global = hasherFor('rust', 'in-process');
+    new InProcessTaskHasher(projectGraph, nxJson, rustReferences, {});
     const callsBefore = { ...rustDriver };
 
     await hashTasksThatDoNotDependOnOutputsOfOtherTasks(

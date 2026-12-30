@@ -8,17 +8,21 @@ import {
 } from '../project-graph/plugins/local-plugin-project';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
-  type DaemonHashing,
+  buildGlobalTaskHasher,
+  buildGlobalTaskHasherOverDaemonGraph,
   ExternalNode,
   ExternalObject,
-  setGlobalDaemonTaskHasher,
-  setGlobalDaemonTaskHasherOverDaemonGraph,
+  type GlobalTaskHasherOptions,
+  type HashPlanner,
   Project,
   prepareProjectGraphForHashing,
   projectGraphForHashing,
+  type RootTsConfig,
   Target,
+  type TaskHasher,
   HashingProjectGraph,
   transferProjectGraph,
+  type UltracacheConfigurations,
 } from './index';
 
 /**
@@ -75,29 +79,33 @@ export function transformProjectGraphForRust(
 }
 
 /**
- * `setGlobalDaemonTaskHasher` with `graph`. Rust reads the native daemon client's copy
- * when it first needs it, so a graph still building is not waited on here.
+ * `buildGlobalTaskHasher` over `graph`. Where the daemon hashes, Rust reads the native daemon
+ * client's copy when it first needs it, so a graph still building is not waited on here.
  */
-export function setGlobalDaemonTaskHasherOverGraph(
-  hashing: DaemonHashing,
-  nxJson: NxJsonConfiguration,
-  graph: ProjectGraph
-): void {
+export function buildGlobalTaskHasherOverGraph(
+  options: GlobalTaskHasherOptions,
+  graph: ProjectGraph,
+  readRootTsConfig: () => RootTsConfig,
+  ultracacheConfigurations?: UltracacheConfigurations,
+  planner?: HashPlanner
+): TaskHasher | null {
   const handle = fromDaemon.get(graph);
-  if (handle) {
-    setGlobalDaemonTaskHasherOverDaemonGraph(
-      hashing,
-      nxJson,
-      handle,
-      executorProjects(graph)
-    );
-  } else {
-    setGlobalDaemonTaskHasher(
-      hashing,
-      nxJson,
-      transformProjectGraphForRust(graph)
-    );
-  }
+  return handle
+    ? buildGlobalTaskHasherOverDaemonGraph(
+        options,
+        handle,
+        executorProjects(graph),
+        readRootTsConfig,
+        ultracacheConfigurations,
+        planner
+      )
+    : buildGlobalTaskHasher(
+        options,
+        transformProjectGraphForRust(graph),
+        readRootTsConfig,
+        ultracacheConfigurations,
+        planner
+      );
 }
 
 const executorProjectsOf = new WeakMap<ProjectGraph, Record<string, string>>();

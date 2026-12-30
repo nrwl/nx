@@ -473,6 +473,8 @@ export declare class TaskDetails {
 /** Shares its state, caches included, with clones such as the native orchestrator's */
 export declare class TaskHasher {
   constructor(workspaceRoot: string, projectGraph: ExternalObject<HashingProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>, planner: HashPlanner)
+  /** For JS that plans with the planner of a hasher Rust built */
+  get planner(): HashPlanner
   /**
    * Hash each task's instructions using the env map keyed by `task.id`.
    * Every task in `hash_plans` must have an entry in `per_task_envs` —
@@ -850,6 +852,18 @@ export declare const enum BatchStatus {
   Failure = 'Failure',
 }
 
+/**
+ * Builds the global task hasher, for Rust that hashes without being handed one. Returns the
+ * in-process hasher for JS to hash with too, or nothing where the daemon hashes.
+ */
+export declare function buildGlobalTaskHasher(options: GlobalTaskHasherOptions, projectGraph: ExternalObject<HashingProjectGraph>, readRootTsConfig: () => RootTsConfig, ultracacheConfigurations?: UltracacheConfigurations | undefined | null, planner?: HashPlanner | undefined | null): TaskHasher | null
+
+/**
+ * `build_global_task_hasher` over the native client's graph. Where the daemon hashes it is
+ * read when first needed, so a graph still building off the JS thread is not waited on here.
+ */
+export declare function buildGlobalTaskHasherOverDaemonGraph(options: GlobalTaskHasherOptions, graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>, readRootTsConfig: () => RootTsConfig, ultracacheConfigurations?: UltracacheConfigurations | undefined | null, planner?: HashPlanner | undefined | null): TaskHasher | null
+
 /** What `put` copied into the cache. */
 export interface CachedOutputs {
   /** The output entries that exist, as `expand_outputs` finds them. */
@@ -1051,12 +1065,6 @@ export interface DaemonErrorDetails {
   tail?: string
   /** The error the daemon answered with. */
   daemonError?: unknown
-}
-
-/** What every daemon hashing request sends, as `DaemonBasedTaskHasher` would */
-export interface DaemonHashing {
-  runnerOptions: any
-  ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
 /**
@@ -1397,6 +1405,14 @@ export declare function getUltracacheDeferredTaskIds(configurations: UltracacheC
 
 /** The eligibility report, for the run summary and the skipped task report. */
 export declare function getUltracacheReport(configurations: UltracacheConfigurations, tasks: Record<string, TaskUltracacheSettings | null>, options?: UltracacheEligibilityOptions | undefined | null): UltracacheReport
+
+/** What JS knows of the run that the global task hasher is built from */
+export interface GlobalTaskHasherOptions {
+  workspaceRoot: string
+  nxJson: NxJson
+  runnerOptions: any
+  selectivelyHashTsConfig: boolean
+}
 
 /**
  * Group information - union of different process group types
@@ -2178,6 +2194,13 @@ export declare function resolvePluginSocketPath(workspaceRoot: string, id: strin
 
 export declare function restoreTerminal(): void
 
+/** The root tsconfig. `contents` is hashed, so it is JS's serialization, without its `paths`. */
+export interface RootTsConfig {
+  contents: Buffer
+  paths: Record<string, Array<string>>
+  path?: string
+}
+
 export declare const enum RunMode {
   RunOne = 0,
   RunMany = 1,
@@ -2222,18 +2245,6 @@ export interface SelectAffectedTasksResponse {
   taskSelection: import('../tasks-runner/run-command').TaskSelection
   explanation?: import('../project-graph/affected/affected-reasons').InternedExplanation
 }
-
-/** Makes `DaemonBasedTaskHasher` the global one, for Rust that asks the daemon without being handed it */
-export declare function setGlobalDaemonTaskHasher(hashing: DaemonHashing, nxJson: NxJson, projectGraph: ExternalObject<HashingProjectGraph>): void
-
-/**
- * `set_global_daemon_task_hasher` over the native client's graph. It is read when first
- * needed, so a graph still building off the JS thread is not waited on here.
- */
-export declare function setGlobalDaemonTaskHasherOverDaemonGraph(hashing: DaemonHashing, nxJson: NxJson, graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>): void
-
-/** Makes `InProcessTaskHasher`'s hasher the global one, for Rust that hashes without being handed it */
-export declare function setGlobalInProcessTaskHasher(hasher: TaskHasher, ultracacheConfigurations?: UltracacheConfigurations | undefined | null): void
 
 export interface SetNxConsolePreferenceAndInstallResponse {
   installed: boolean

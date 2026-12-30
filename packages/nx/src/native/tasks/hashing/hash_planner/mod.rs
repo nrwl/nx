@@ -133,7 +133,7 @@ impl HashPlanner {
     }
 
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) fn project_graph(&self) -> &HashingProjectGraph {
+    pub(crate) fn project_graph(&self) -> &Arc<HashingProjectGraph> {
         &self.project_graph
     }
 

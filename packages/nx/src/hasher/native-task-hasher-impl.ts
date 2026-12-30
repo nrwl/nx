@@ -2,19 +2,15 @@ import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
 import {
-  ExternalObject,
-  FileData,
-  HasherOptions,
   hashArray,
   HashPlanner,
   UltracacheConfigurations,
-  HashingProjectGraph,
   NxWorkspaceFilesExternals,
   TaskHasher,
   taskGraphReference,
   hasTaskInputSubscribers,
 } from '../native';
-import type { IgnoredIndexReader } from '../native';
+import type { RootTsConfig } from '../native';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import type { TaskPlanningContext } from './task-planning-context';
 import { getRootTsConfigPath } from '../plugins/js/utils/typescript';
@@ -23,14 +19,27 @@ import { readJsonFile } from '../utils/fileutils';
 import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import { PartialHash, SettledHashes, TaskHasherImpl } from './task-hasher';
 
-export class NativeTaskHasherImpl implements TaskHasherImpl {
-  hasher: TaskHasher;
-  planner: HashPlanner;
-  projectGraphRef: ExternalObject<HashingProjectGraph>;
-  allWorkspaceFilesRef: ExternalObject<FileData[]>;
-  projectFileMapRef: ExternalObject<Record<string, FileData[]>>;
-  ignoredIndexRef: ExternalObject<IgnoredIndexReader>;
-  options: HasherOptions | undefined;
+/** The root tsconfig for a Rust hasher, which hashes these bytes: JS serializes them */
+export function readRootTsConfig(): RootTsConfig {
+  let tsconfig: { compilerOptions?: import('typescript').CompilerOptions } = {};
+  let paths = {};
+  const path = getRootTsConfigPath();
+  if (path) {
+    tsconfig = readJsonFile(path);
+    paths = tsconfig.compilerOptions?.paths ?? {};
+    if (tsconfig.compilerOptions?.paths) {
+      delete tsconfig.compilerOptions.paths;
+    }
+  }
+  return {
+    contents: Buffer.from(JSON.stringify(tsconfig)),
+    paths,
+    path: path ?? undefined,
+  };
+}
+
+/** Plans and hashes through a Rust hasher that is already built */
+export class BuiltNativeTaskHasherImpl implements TaskHasherImpl {
   /**
    * Plans of the last up-front batch and the task graph they were built for.
    * The tasks that batch deferred hash from them later without planning again.
@@ -42,49 +51,10 @@ export class NativeTaskHasherImpl implements TaskHasherImpl {
   } | null = null;
 
   constructor(
-    workspaceRoot: string,
-    nxJson: NxJsonConfiguration,
+    public hasher: TaskHasher,
     private readonly projectGraph: ProjectGraph,
-    externals: NxWorkspaceFilesExternals,
-    options: { selectivelyHashTsConfig: boolean },
-    planningContext?: TaskPlanningContext
-  ) {
-    // A shared planner was built over its ref, so the two stay paired.
-    this.projectGraphRef =
-      planningContext?.projectGraphRef ??
-      transformProjectGraphForRust(projectGraph);
-
-    this.allWorkspaceFilesRef = externals.allWorkspaceFiles;
-    this.projectFileMapRef = externals.projectFiles;
-    this.ignoredIndexRef = externals.ignoredIndex;
-
-    let tsconfig: { compilerOptions?: import('typescript').CompilerOptions } =
-      {};
-    let paths = {};
-    let rootTsConfigPath = getRootTsConfigPath();
-    if (rootTsConfigPath) {
-      tsconfig = readJsonFile(rootTsConfigPath);
-      paths = tsconfig.compilerOptions?.paths ?? {};
-      if (tsconfig.compilerOptions?.paths) {
-        delete tsconfig.compilerOptions.paths;
-      }
-    }
-
-    this.planner =
-      planningContext?.planner ?? new HashPlanner(nxJson, this.projectGraphRef);
-    this.hasher = new TaskHasher(
-      workspaceRoot,
-      this.projectGraphRef,
-      this.projectFileMapRef,
-      this.allWorkspaceFilesRef,
-      Buffer.from(JSON.stringify(tsconfig)),
-      paths,
-      rootTsConfigPath,
-      options,
-      this.ignoredIndexRef,
-      this.planner
-    );
-  }
+    public planner: HashPlanner = hasher.planner
+  ) {}
 
   async hashTask(
     task: Task,
@@ -341,4 +311,40 @@ function taskGraphFingerprint(
     );
   }
   return hashArray(parts);
+}
+
+/** `BuiltNativeTaskHasherImpl` over a hasher it builds from the workspace files JS holds */
+export class NativeTaskHasherImpl extends BuiltNativeTaskHasherImpl {
+  constructor(
+    workspaceRoot: string,
+    nxJson: NxJsonConfiguration,
+    projectGraph: ProjectGraph,
+    externals: NxWorkspaceFilesExternals,
+    options: { selectivelyHashTsConfig: boolean },
+    planningContext?: TaskPlanningContext
+  ) {
+    // A shared planner was built over its ref, so the two stay paired.
+    const projectGraphRef =
+      planningContext?.projectGraphRef ??
+      transformProjectGraphForRust(projectGraph);
+    const tsConfig = readRootTsConfig();
+    const planner =
+      planningContext?.planner ?? new HashPlanner(nxJson, projectGraphRef);
+    super(
+      new TaskHasher(
+        workspaceRoot,
+        projectGraphRef,
+        externals.projectFiles,
+        externals.allWorkspaceFiles,
+        tsConfig.contents,
+        tsConfig.paths,
+        tsConfig.path,
+        options,
+        externals.ignoredIndex,
+        planner
+      ),
+      projectGraph,
+      planner
+    );
+  }
 }
