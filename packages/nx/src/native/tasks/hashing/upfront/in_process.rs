@@ -5,7 +5,6 @@ use super::handoff::{Upfront, UpfrontHashing};
 use super::results::{UpfrontHash, UpfrontHashDetails, UpfrontHashes, details_row};
 use crate::native::hasher::hash_array;
 use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
 use crate::native::tasks::hashing::task_hasher::TaskHasher;
 use crate::native::tasks::types::{Task, TaskGraph};
 use crate::native::ultracache::UltracacheConfigurations;
@@ -13,7 +12,6 @@ use crate::native::ultracache::UltracacheConfigurations;
 /// `InProcessTaskHasher.hashTasksUpfront` with JS's hasher and planner, sharing their caches
 pub(super) struct InProcess<'a> {
     pub hasher: &'a TaskHasher,
-    pub planner: &'a HashPlanner,
     /// The hasher's, which the planner plans from as `NativeTaskHasherImpl.plan` does
     pub configurations: Option<&'a UltracacheConfigurations>,
     /// `ultracacheEligibilityOptions`' `customHasherTaskIds`
@@ -34,7 +32,7 @@ impl InProcess<'_> {
         overrides: &HashMap<String, String>,
     ) -> anyhow::Result<Upfront<UpfrontHashes>> {
         let ids = candidates.iter().map(|task| task.id.as_str()).collect();
-        let plans = self.planner.get_plans_internal(
+        let plans = self.hasher.planner().get_plans_internal(
             ids,
             task_graph,
             self.configurations,

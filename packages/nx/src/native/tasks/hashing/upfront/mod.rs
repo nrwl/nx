@@ -62,7 +62,7 @@ pub struct UpfrontHashingOptions {
 #[allow(clippy::too_many_arguments)]
 pub fn hash_tasks_upfront<'env>(
     env: &'env Env,
-    // For the daemon's hasher, which keeps none. The in-process hasher's is kept with it.
+    // For the daemon's hasher, which has none. The in-process hasher holds its own.
     planner: Option<&HashPlanner>,
     #[napi(ts_arg_type = "ExternalObject<TaskGraph>")] task_graph: &External<TaskGraph>,
     options: UpfrontHashingOptions,
@@ -72,7 +72,7 @@ pub fn hash_tasks_upfront<'env>(
 ) -> napi::Result<Either<Upfront<UpfrontHashes>, PromiseRaw<'env, DaemonAnswer>>> {
     let hashing = process_hashing()?;
     let planner = match (&hashing, planner) {
-        (ProcessHashing::InProcess { planner, .. }, _) => planner,
+        (ProcessHashing::InProcess { hasher, .. }, _) => hasher.planner(),
         (ProcessHashing::ThroughDaemon(_), Some(planner)) => planner,
         (ProcessHashing::ThroughDaemon(_), None) => {
             return Err(napi::Error::from_reason(
@@ -98,11 +98,9 @@ pub fn hash_tasks_upfront<'env>(
         ProcessHashing::InProcess {
             hasher,
             ultracache_configurations,
-            ..
         } => {
             let hashing = InProcess {
                 hasher,
-                planner,
                 configurations: ultracache_configurations.as_deref(),
                 custom_hasher_task_ids: options
                     .plan_custom_hasher_task_ids

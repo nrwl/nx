@@ -441,13 +441,11 @@ impl TaskOrchestrator {
             (
                 Some(ProcessHashing::InProcess {
                     hasher,
-                    planner,
                     ultracache_configurations,
                 }),
                 ..,
             ) => Some(Arc::new(NativeHasher {
                 hasher,
-                planner,
                 graph: full_graph.clone(),
                 cwd: cwd.to_string_lossy().into_owned(),
                 ultracache_configurations: ultracache_configurations
