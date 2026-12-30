@@ -5,6 +5,7 @@ import {
   filterUsingGlobPatterns,
   forwardsTo,
   InProcessTaskHasher,
+  keepHashingInRust,
   rustHashingOf,
   splitInputsIntoSelfAndDependencies,
   type TaskHasher,
@@ -61,14 +62,13 @@ describe('TaskHasher', () => {
     it("should hand Rust the in-process hasher's hasher, planner and configurations", () => {
       const configurations = { commit: 'c' };
 
-      expect(rustHashingOf(inProcess())).toEqual({
+      expect(rustHashingOf(keepHashingInRust(inProcess()))).toEqual({
         through: 'process',
         plansFromUltracache: false,
       });
-      expect(rustHashingOf(inProcess(configurations))).toEqual({
-        through: 'process',
-        plansFromUltracache: true,
-      });
+      expect(
+        rustHashingOf(keepHashingInRust(inProcess(configurations)))
+      ).toEqual({ through: 'process', plansFromUltracache: true });
       expect(native.keepInProcessHashing.mock.calls).toEqual([
         ['hasher', 'planner', undefined],
         ['hasher', 'planner', configurations],
@@ -76,9 +76,9 @@ describe('TaskHasher', () => {
     });
 
     it("should hand Rust what the daemon hasher's requests send", () => {
-      expect(rustHashingOf(throughDaemon(() => ({})))).toEqual({
-        through: 'daemon',
-      });
+      expect(
+        rustHashingOf(keepHashingInRust(throughDaemon(() => ({}))))
+      ).toEqual({ through: 'daemon' });
       expect(native.keepDaemonHashing.mock.calls).toEqual([
         [
           {
@@ -90,52 +90,51 @@ describe('TaskHasher', () => {
     });
 
     it('should see through a wrapper that only forwards', () => {
-      expect(rustHashingOf(forwardsTo(forwarder(), inProcess()))).toEqual({
-        through: 'process',
-        plansFromUltracache: false,
-      });
+      expect(
+        rustHashingOf(forwardsTo(forwarder(), keepHashingInRust(inProcess())))
+      ).toEqual({ through: 'process', plansFromUltracache: false });
       expect(
         rustHashingOf(
-          forwardsTo(
-            forwarder(),
-            throughDaemon(() => ({}))
-          )
+          forwardsTo(forwarder(), keepHashingInRust(throughDaemon(() => ({}))))
         )
       ).toEqual({ through: 'daemon' });
     });
 
     it('should leave a hasher to JS once Rust keeps a later one', () => {
-      const earlier = inProcess();
-      const later = throughDaemon(() => ({}));
+      const earlier = keepHashingInRust(inProcess());
+      const later = keepHashingInRust(throughDaemon(() => ({})));
 
       expect(rustHashingOf(earlier)).toBeNull();
       expect(rustHashingOf(forwardsTo(forwarder(), earlier))).toBeNull();
       expect(rustHashingOf(later)).toEqual({ through: 'daemon' });
     });
 
-    it('should leave other hashers and daemon clients to JS', () => {
-      class CustomInProcess extends InProcessTaskHasher {}
-      class CustomDaemon extends DaemonBasedTaskHasher {}
+    it('should not let a hasher Rust was never handed replace the kept one', () => {
+      const kept = keepHashingInRust(inProcess());
+      native.keepInProcessHashing.mockClear();
 
+      expect(rustHashingOf(inProcess())).toBeNull();
+      expect(rustHashingOf(throughDaemon(() => ({})))).toBeNull();
       expect(rustHashingOf(forwarder())).toBeNull();
-      expect(
-        rustHashingOf(new CustomInProcess({} as any, {}, {} as any, {}))
-      ).toBeNull();
-      expect(
-        rustHashingOf(
-          new CustomDaemon({ nativeBinding: () => ({}) } as any, {})
-        )
-      ).toBeNull();
       expect(native.keepInProcessHashing).not.toHaveBeenCalled();
       expect(native.keepDaemonHashing).not.toHaveBeenCalled();
-      expect(rustHashingOf(throughDaemon())).toBeNull();
+      expect(rustHashingOf(kept)).toEqual({
+        through: 'process',
+        plansFromUltracache: false,
+      });
+    });
+
+    it('should leave a daemon client that is not native to JS', () => {
+      expect(rustHashingOf(keepHashingInRust(throughDaemon()))).toBeNull();
     });
 
     it('should keep nothing in Rust where Rust does not hash', () => {
       native.experiment = false;
 
-      expect(rustHashingOf(inProcess())).toBeNull();
-      expect(rustHashingOf(throughDaemon(() => ({})))).toBeNull();
+      expect(rustHashingOf(keepHashingInRust(inProcess()))).toBeNull();
+      expect(
+        rustHashingOf(keepHashingInRust(throughDaemon(() => ({}))))
+      ).toBeNull();
       expect(native.keepInProcessHashing).not.toHaveBeenCalled();
       expect(native.keepDaemonHashing).not.toHaveBeenCalled();
     });

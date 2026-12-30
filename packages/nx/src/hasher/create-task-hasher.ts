@@ -7,6 +7,7 @@ import { getFileMap } from '../project-graph/build-project-graph';
 import {
   DaemonBasedTaskHasher,
   InProcessTaskHasher,
+  keepHashingInRust,
   TaskHasher,
 } from './task-hasher';
 
@@ -23,25 +24,29 @@ export function createTaskHasher(
   planningContext?: TaskPlanningContext
 ): TaskHasher {
   if (daemonClient.enabled()) {
-    return new DaemonBasedTaskHasher(
-      daemonClient,
-      runnerOptions,
-      ultracacheConfigurations
-        ? {
-            commit: ultracacheConfigurations.commit,
-            fetchedAt: ultracacheConfigurations.resolution.fetchedAt,
-          }
-        : undefined
+    return keepHashingInRust(
+      new DaemonBasedTaskHasher(
+        daemonClient,
+        runnerOptions,
+        ultracacheConfigurations
+          ? {
+              commit: ultracacheConfigurations.commit,
+              fetchedAt: ultracacheConfigurations.resolution.fetchedAt,
+            }
+          : undefined
+      )
     );
   } else {
     const { rustReferences } = getFileMap();
-    return new InProcessTaskHasher(
-      projectGraph,
-      nxJson,
-      rustReferences,
-      runnerOptions,
-      planningContext,
-      ultracacheConfigurations
+    return keepHashingInRust(
+      new InProcessTaskHasher(
+        projectGraph,
+        nxJson,
+        rustReferences,
+        runnerOptions,
+        planningContext,
+        ultracacheConfigurations
+      )
     );
   }
 }
