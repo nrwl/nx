@@ -219,7 +219,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let host = HashMap::from([("HOST".to_string(), "1".to_string())]);
         let builder = TaskEnvBuilder::new(root.path().into(), ProcessEnv(Arc::new(host)));
-        EnvsOfTasksToPlan::build(tasks, &graph_of_roots(&[("app", "apps/app")]), &builder).unwrap()
+        EnvsOfTasksToPlan::build(tasks, &graph_of_roots(&[("app", "apps/app")]), &builder)
     }
 
     #[test]

@@ -70,7 +70,7 @@ pub fn hash_tasks_upfront<'env>(
     let task_hasher = global_task_hasher()?;
     let (project_graph, nx_json) = task_hasher.workspace()?;
     let tasks = requested(task_graph, options.task_ids.as_deref())?;
-    let tasks_to_plan = tasks_to_plan(
+    let mut tasks_to_plan = tasks_to_plan(
         &tasks,
         task_graph,
         project_graph,
@@ -81,7 +81,8 @@ pub fn hash_tasks_upfront<'env>(
     // Taken, not copied: nothing below reads the env off the options
     let process_env = ProcessEnv(Arc::new(mem::take(&mut options.env)));
     let builder = TaskEnvBuilder::new(PathBuf::from(&options.workspace_root), process_env);
-    let envs = EnvsOfTasksToPlan::build(&tasks_to_plan, project_graph, &builder)?;
+    let envs = EnvsOfTasksToPlan::build(&tasks_to_plan, project_graph, &builder);
+    tasks_to_plan.retain(|task| envs.of(&task.id).is_some());
     match &task_hasher {
         GlobalTaskHasher::InProcess {
             hasher,

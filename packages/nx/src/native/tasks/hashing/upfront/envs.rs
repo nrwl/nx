@@ -6,7 +6,9 @@ use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::task_env::{DotEnvTarget, EnvsReadUpfront, TaskEnv, TaskEnvBuilder};
 use crate::native::tasks::types::Task;
 
-/// `getTaskSpecificEnv` of each task to plan, with equal envs held as one map
+/// `getTaskSpecificEnv` of each task to plan, with equal envs held as one map.
+/// It has none for a task whose env could not be built: the run builds that
+/// env again and fails that task alone.
 pub(super) struct EnvsOfTasksToPlan {
     envs: Vec<Arc<TaskEnv>>,
     /// Each of `envs` as one map, which hashing reads
@@ -19,7 +21,7 @@ impl EnvsOfTasksToPlan {
         tasks_to_plan: &[&Task],
         project_graph: &HashingProjectGraph,
         builder: &TaskEnvBuilder,
-    ) -> anyhow::Result<Self> {
+    ) -> Self {
         let (mut envs, mut maps) = (vec![], vec![]);
         let mut map_of = HashMap::with_capacity(tasks_to_plan.len());
         let mut seen = HashMap::new();
@@ -27,7 +29,9 @@ impl EnvsOfTasksToPlan {
             let owner = project_graph
                 .env_owner_target(task)
                 .map(|(target, non_atomized)| (target, Some(non_atomized)));
-            let env = builder.task_env(&DotEnvTarget::new(task, owner.as_ref()))?;
+            let Ok(env) = builder.task_env(&DotEnvTarget::new(task, owner.as_ref())) else {
+                continue;
+            };
             let index = *seen.entry(env.identity()).or_insert_with(|| {
                 maps.push(env.shared_map());
                 envs.push(Arc::new(env));
@@ -35,7 +39,7 @@ impl EnvsOfTasksToPlan {
             });
             map_of.insert(task.id.clone(), index);
         }
-        Ok(Self { envs, maps, map_of })
+        Self { envs, maps, map_of }
     }
 
     /// The env of each task to plan, for the run to start it with
@@ -85,7 +89,7 @@ mod tests {
         let builder = TaskEnvBuilder::new(root.path().into(), ProcessEnv(Arc::new(host)));
         let tasks: Vec<&Task> = graph.tasks.values().collect();
         let projects = graph_of_roots(&[("app", "apps/app"), ("lib", "libs/lib")]);
-        let envs = EnvsOfTasksToPlan::build(&tasks, &projects, &builder).unwrap();
+        let envs = EnvsOfTasksToPlan::build(&tasks, &projects, &builder);
 
         assert_eq!(envs.maps.len(), 2);
         assert!(std::ptr::eq(
@@ -101,5 +105,30 @@ mod tests {
         assert_eq!(by_task.len(), 3);
         assert_eq!(by_task["app:build"].var("ONLY_BUILD"), Some("1"));
         assert!(Arc::ptr_eq(&by_task["app:test"], &by_task["lib:test"]));
+    }
+
+    #[test]
+    fn a_task_whose_env_cannot_be_built_is_the_only_one_without_an_env() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("apps/app")).unwrap();
+        std::fs::write(root.path().join("apps/app/.env"), "A=1").unwrap();
+        std::fs::write(root.path().join("apps/app/.env.vault"), "").unwrap();
+        let mut graph = task_graph(&[("app:build", &[]), ("lib:build", &[])], &[]);
+        for task in graph.tasks.values_mut() {
+            let project = &task.target.project;
+            task.project_root = Some(format!("{}s/{project}", &project[..3]));
+        }
+        let host = HashMap::from([
+            ("NX_LOAD_DOT_ENV_FILES".to_string(), "true".to_string()),
+            ("DOTENV_KEY".to_string(), "k".to_string()),
+        ]);
+        let builder = TaskEnvBuilder::new(root.path().into(), ProcessEnv(Arc::new(host)));
+        let tasks: Vec<&Task> = graph.tasks.values().collect();
+        let projects = graph_of_roots(&[("app", "apps/app"), ("lib", "libs/lib")]);
+        let envs = EnvsOfTasksToPlan::build(&tasks, &projects, &builder);
+
+        assert!(envs.of("app:build").is_none());
+        assert_eq!(envs.of("lib:build").unwrap()["DOTENV_KEY"], "k");
+        assert!(envs.by_task().0.keys().eq(["lib:build"]));
     }
 }

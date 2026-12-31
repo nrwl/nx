@@ -176,6 +176,7 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       'apps/app/.env': 'FROM_PROJECT_ENV=project\nIN_ROOT_AND_PROJECT=project',
       'apps/app/.env.envy': 'FROM_TARGET_ENV=target',
       'apps/app/.env.e2e': 'FROM_OWNER_ENV=owner',
+      'apps/app/.env.lint': 'FROM_LINT_ENV=$LINT_VALUE',
       'apps/app/.env.production': 'FROM_CONFIGURATION_ENV=configuration',
     });
     const outputsOf = (project: string) => [`{workspaceRoot}/dist/${project}`];
@@ -584,6 +585,24 @@ describe('hashTasksThatDoNotDependOnOutputsOfOtherTasks in Rust', () => {
       expect(deferred).toEqual(['app:typecheck']);
       expect(recorded).toEqual(['app:build']);
       expect(hashes['lib:build'].hash).toBeUndefined();
+    });
+
+    // Not compared with the JS driver, which expands this value forever
+    it('should leave only the task whose env cannot be built to hash at run time', async () => {
+      const args = { targets: allTargets };
+      const plain = await hash('rust', hashing, args);
+      expect(plain.hashes['app:lint'].hash).toEqual(expect.any(String));
+
+      process.env.LINT_VALUE = '$&';
+      const rust = await hash('rust', hashing, args).finally(
+        () => delete process.env.LINT_VALUE
+      );
+
+      expect(rust.deferred).toEqual([...plain.deferred, 'app:lint'].sort());
+      expect(Object.fromEntries(hashValues(rust))).toEqual({
+        ...Object.fromEntries(hashValues(plain)),
+        'app:lint': undefined,
+      });
     });
   });
 
