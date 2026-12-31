@@ -1,5 +1,5 @@
 import type { Mock } from 'vitest';
-import { checkWithOxfmt } from './oxfmt';
+import { checkWithOxfmt, writeWithOxfmt } from './oxfmt';
 
 // `nx format:check` gates CI on this function's verdict, and the branches that
 // matter most are the ones e2e cannot reach: a formatter that was killed, could
@@ -8,13 +8,24 @@ import { checkWithOxfmt } from './oxfmt';
 vi.mock('node:child_process', async () => ({
   ...require('node:child_process'),
   execFile: vi.fn(),
+  execFileSync: vi.fn(),
 }));
 
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+
+it('runs writeWithOxfmt with the Node executable running Nx', () => {
+  writeWithOxfmt(['.']);
+
+  expect(execFileSync).toHaveBeenCalledWith(
+    process.execPath,
+    expect.arrayContaining(['--write']),
+    expect.anything()
+  );
+});
 
 describe('checkWithOxfmt', () => {
   function respondWith(error: unknown, stdout = '', stderr = '') {
-    (execFile as Mock).mockImplementation(
+    (execFile as unknown as Mock).mockImplementation(
       (_cmd: string, _args: string[], _opts: unknown, callback: Function) => {
         callback(error, stdout, stderr);
         return {};
@@ -23,7 +34,7 @@ describe('checkWithOxfmt', () => {
   }
 
   afterEach(() => {
-    (execFile as Mock).mockReset();
+    (execFile as unknown as Mock).mockReset();
   });
 
   it('reports nothing to fix when oxfmt exits 0', async () => {
@@ -73,7 +84,7 @@ describe('checkWithOxfmt', () => {
     await checkWithOxfmt(['.']);
 
     expect(execFile).toHaveBeenCalledWith(
-      'node',
+      process.execPath,
       expect.arrayContaining([
         '--no-error-on-unmatched-pattern',
         '--list-different',
