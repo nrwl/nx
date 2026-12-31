@@ -34,6 +34,7 @@ type NestCliConfig = {
   compilerOptions?: {
     tsConfigPath?: string;
     builder?: string | { type?: string; options?: { configPath?: string } };
+    webpack?: boolean;
   };
 };
 
@@ -111,7 +112,7 @@ function createNodesInternal(
   if (!targetsCache.has(hashKey)) {
     targetsCache.set(
       hashKey,
-      buildNestTargets(projectRoot, tsConfig, options, context)
+      buildNestTargets(projectRoot, nestCliConfig, tsConfig, options, context)
     );
   }
 
@@ -130,16 +131,15 @@ function createNodesInternal(
 
 function buildNestTargets(
   projectRoot: string,
+  nestCliConfig: NestCliConfig,
   tsConfig: ResolvedTsConfig,
   options: NestPluginOptions,
   context: CreateNodesContext
 ): Record<string, TargetConfiguration> {
   const namedInputs = getNamedInputs(projectRoot, context);
-  const buildOutputs = normalizeOutputPath(
-    tsConfig.outDir,
-    projectRoot,
-    context.workspaceRoot
-  );
+  const buildOutputs = usesBundler(nestCliConfig)
+    ? joinPathFragments('{projectRoot}', 'dist')
+    : normalizeOutputPath(tsConfig.outDir, projectRoot, context.workspaceRoot);
 
   return {
     [options.buildTargetName]: {
@@ -184,6 +184,16 @@ function getBuildInputs(
     TS_SOLUTION_SETUP_TSCONFIG_INPUT,
     ...tsConfig.inputs,
   ];
+}
+
+// The Nest CLI never sets `output.path` for webpack or rspack, so both write
+// to their own default, `dist` in the project root, whatever `outDir` says.
+function usesBundler(nestCliConfig: NestCliConfig): boolean {
+  const { builder, webpack } = nestCliConfig.compilerOptions ?? {};
+  const builderType = typeof builder === 'object' ? builder?.type : builder;
+  return (
+    webpack === true || builderType === 'webpack' || builderType === 'rspack'
+  );
 }
 
 function getProjectRootFromConfigFilePath(configFilePath: string): string {

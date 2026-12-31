@@ -268,6 +268,28 @@ describe('@nx/nest/plugin', () => {
     expect(project.targets.build.outputs).toEqual(['{projectRoot}/out-ci']);
   });
 
+  it.each([
+    ['a webpack builder', { builder: 'webpack' }],
+    ['a webpack builder object', { builder: { type: 'webpack' } }],
+    ['the webpack flag', { webpack: true }],
+    ['an rspack builder', { builder: 'rspack' }],
+  ])(
+    'build target uses the bundler default dist folder for %s',
+    async (_, compilerOptions) => {
+      await tempFs.createFiles(
+        createNestProjectFiles(
+          'apps/api',
+          { compilerOptions },
+          { 'tsconfig.build.json': { compilerOptions: { outDir: 'build' } } }
+        )
+      );
+
+      const project = await createProject('apps/api/nest-cli.json');
+
+      expect(project.targets.build.outputs).toEqual(['{projectRoot}/dist']);
+    }
+  );
+
   it('build target follows an outDir inherited through extends', async () => {
     await tempFs.createFiles(
       createNestProjectFiles(
