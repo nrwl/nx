@@ -83,18 +83,24 @@ async function getFilesAddedInCommitRange(
   try {
     // Use git log to get version plan files added within the commit range
     // --name-only shows just the file paths
+    // --relative makes them relative to the workspace root, which can be below the git root
     // --diff-filter=A shows only added files
     // -- .nx/version-plans/ limits to only files in that directory
     // Note: Git pathspecs always use forward slashes, even on Windows
-    const stdout = await execCommand('git', [
-      'log',
-      `${fromSHA}..${toSHA}`,
-      '--diff-filter=A',
-      '--name-only',
-      '--pretty=format:',
-      '--',
-      '.nx/version-plans/',
-    ]);
+    const stdout = await execCommand(
+      'git',
+      [
+        'log',
+        `${fromSHA}..${toSHA}`,
+        '--diff-filter=A',
+        '--name-only',
+        '--relative',
+        '--pretty=format:',
+        '--',
+        '.nx/version-plans/',
+      ],
+      { cwd: workspaceRoot }
+    );
 
     // Parse the output to get unique file paths
     const files = stdout
