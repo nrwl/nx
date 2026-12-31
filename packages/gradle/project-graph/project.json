@@ -17,7 +17,7 @@
       "dependsOn": ["publish-staging"]
     },
     "maven": {
-      "command": "npx ts-node publish-maven.ts --deploymentZipPath=build/deployment.zip",
+      "command": "npx tsx publish-maven.ts --deploymentZipPath=build/deployment.zip",
       "options": {
         "cwd": "{projectRoot}"
       },

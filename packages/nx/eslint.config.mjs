@@ -96,12 +96,12 @@ export default [
             '@nx/nx-linux-arm-gnueabihf',
             '@nx/nx-win32-arm64-msvc',
             '@nx/nx-freebsd-x64',
-            '@nx/powerpack-license',
-            '@nx/key',
             '@nx/powerpack-conformance',
             '@nx/conformance',
             '@nx/docker',
             '@napi-rs/wasm-runtime',
+            '@emnapi/core',
+            '@emnapi/runtime',
             'enhanced-resolve',
           ],
         },
@@ -112,6 +112,11 @@ export default [
     },
   },
   {
-    ignores: ['**/__fixtures__/**/*', 'dist', 'native-packages/**/*'],
+    ignores: [
+      '**/__fixtures__/**/*',
+      'dist',
+      'native-packages/**/*',
+      'src/native/crates/*/fixtures/**/*',
+    ],
   },
 ];

@@ -16,9 +16,12 @@ import {
   findEslintFile,
   inspectTypedLinting,
   isEslintConfigSupported,
+  lintConfigHasOverride,
   replaceOverridesInLintConfig,
+  updateOverrideInLintConfig,
   useFlatConfig,
 } from '@nx/eslint/internal';
+import { UnitTestRunner } from '../../utils/test-runners';
 import { addAngularEsLintDependencies } from './lib/add-angular-eslint-dependencies';
 import { isBuildableLibraryProject } from './lib/buildable-project';
 import type { AddLintingGeneratorSchema } from './schema';
@@ -180,6 +183,10 @@ export async function addLintingGenerator(
           : []),
       ]);
     }
+
+    if (options.unitTestRunner === UnitTestRunner.VitestAnalog) {
+      ignoreVitestAnalogFilesInDependencyChecks(tree, options.projectRoot);
+    }
   }
 
   if (!options.skipPackageJson) {
@@ -192,6 +199,35 @@ export async function addLintingGenerator(
   }
 
   return runTasksInSerial(...tasks);
+}
+
+// The vitest-analog vite.config and test setup only run tests, so their
+// imports are not dependencies of the built package.
+function ignoreVitestAnalogFilesInDependencyChecks(
+  tree: Tree,
+  projectRoot: string
+) {
+  const hasDependencyChecks = (o: { rules?: Record<string, unknown> }) =>
+    !!o.rules?.['@nx/dependency-checks'];
+  if (!lintConfigHasOverride(tree, projectRoot, hasDependencyChecks)) {
+    return;
+  }
+  updateOverrideInLintConfig(tree, projectRoot, hasDependencyChecks, (o) => {
+    const rules: Record<string, unknown> = o.rules!;
+    const rule = rules['@nx/dependency-checks'];
+    const [severity, ruleOptions = {}] = (
+      Array.isArray(rule) ? rule : [rule]
+    ) as [unknown, { ignoredFiles?: string[] }?];
+    ruleOptions.ignoredFiles = Array.from(
+      new Set([
+        ...(ruleOptions.ignoredFiles ?? []),
+        '{projectRoot}/vite.config.{js,ts,mjs,mts}',
+        '{projectRoot}/src/test-setup.ts',
+      ])
+    );
+    rules['@nx/dependency-checks'] = [severity, ruleOptions];
+    return o;
+  });
 }
 
 export default addLintingGenerator;

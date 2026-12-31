@@ -27,6 +27,13 @@ static COPY_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
         .expect("failed to build the copy thread pool")
 });
 
+/// Runs `f` on the copy pool. A batch of restores must start there: one on
+/// another pool steals more restores while it waits on this one, and nests
+/// them until its stack overflows
+pub fn in_copy_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    COPY_POOL.install(f)
+}
+
 #[napi]
 pub fn remove(src: String) -> anyhow::Result<()> {
     fs_extra::remove_items(&[src]).map_err(|err| match err.kind {
@@ -299,10 +306,11 @@ pub fn copy_outputs_into_workspace(
     Ok((size, written))
 }
 
-/// The first link under `outputs_path` whose target does not stay strictly
-/// inside the root of the declared output it sits under. A glob's root is its
-/// literal directory; with only negated outputs it is `outputs_path` itself.
-pub(crate) fn find_link_leaving_output(
+/// The first link under a declared output in `outputs_path` whose target does
+/// not stay strictly inside the workspace `outputs_path` mirrors, or an output
+/// root that is itself a link. A glob's root is its literal directory; with
+/// only negated outputs it is `outputs_path` itself.
+pub(crate) fn find_link_leaving_workspace(
     outputs_path: &Path,
     outputs: &[String],
 ) -> io::Result<Option<PathBuf>> {
@@ -317,11 +325,19 @@ pub(crate) fn find_link_leaving_output(
         roots.push(String::new());
     }
     for root in roots {
+        let depth =
+            Path::new(&root)
+                .components()
+                .fold(0usize, |depth, component| match component {
+                    Component::Normal(_) => depth + 1,
+                    Component::ParentDir => depth.saturating_sub(1),
+                    _ => depth,
+                });
         let root: PathBuf = outputs_path.join(root).components().collect();
         match fs::symlink_metadata(&root) {
             Ok(meta) if meta.file_type().is_symlink() => return Ok(Some(root)),
             Ok(meta) if meta.file_type().is_dir() => {
-                if let Some(link) = find_link_leaving_dir(&root, 0)? {
+                if let Some(link) = find_link_leaving_workspace_below(&root, depth)? {
                     return Ok(Some(link));
                 }
             }
@@ -333,17 +349,17 @@ pub(crate) fn find_link_leaving_output(
     Ok(None)
 }
 
-/// `dir` sits `depth` real directories below its output root.
-fn find_link_leaving_dir(dir: &Path, depth: usize) -> io::Result<Option<PathBuf>> {
+/// `dir` sits `depth` directories below the workspace root.
+fn find_link_leaving_workspace_below(dir: &Path, depth: usize) -> io::Result<Option<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let ty = entry.file_type()?;
         if ty.is_symlink() {
-            if !link_target_stays_inside(depth, &fs::read_link(entry.path())?) {
+            if !link_target_stays_in_workspace(depth, &fs::read_link(entry.path())?) {
                 return Ok(Some(entry.path()));
             }
         } else if ty.is_dir()
-            && let Some(link) = find_link_leaving_dir(&entry.path(), depth + 1)?
+            && let Some(link) = find_link_leaving_workspace_below(&entry.path(), depth + 1)?
         {
             return Ok(Some(link));
         }
@@ -351,10 +367,10 @@ fn find_link_leaving_dir(dir: &Path, depth: usize) -> io::Result<Option<PathBuf>
     Ok(None)
 }
 
-/// Whether `target`, read from a link `depth` directories below an output
-/// root, resolves strictly inside that root. A `..` after a named component
-/// is refused, because that component may itself be a link.
-fn link_target_stays_inside(mut depth: usize, target: &Path) -> bool {
+/// Whether `target`, read from a link `depth` directories below the workspace
+/// root, resolves strictly inside the workspace. A `..` after a named
+/// component is refused, because that component may itself be a link.
+fn link_target_stays_in_workspace(mut depth: usize, target: &Path) -> bool {
     let mut named = false;
     for component in target.components() {
         match component {
@@ -392,9 +408,11 @@ fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<(
     std::os::unix::fs::symlink(original, link)
 }
 
+// The stable route to WASI's symlink; `std::os::wasi::fs::symlink_path` is nightly-only.
 #[cfg(target_os = "wasi")]
+#[allow(deprecated)]
 fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<()> {
-    std::os::wasi::fs::symlink_path(original, link)
+    std::fs::soft_link(original, link)
 }
 
 /// Removes an existing symlink at `path` if one exists.

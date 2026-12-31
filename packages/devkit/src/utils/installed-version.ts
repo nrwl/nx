@@ -1,5 +1,10 @@
 import { readModulePackageJson } from 'nx/src/devkit-internals';
-import { readJson, type Tree } from 'nx/src/devkit-exports';
+import {
+  type ProjectGraph,
+  readJson,
+  type Tree,
+  workspaceRoot,
+} from 'nx/src/devkit-exports';
 import { clean, coerce } from 'semver';
 import { getDependencyVersionFromPackageJson } from './package-json';
 
@@ -34,6 +39,32 @@ export function getInstalledPackageVersion(
 }
 
 /**
+ * Returns the version of a package that the project graph records: the bare
+ * `npm:<name>` node's, else that of the copy resolved from `root` when the
+ * graph has a node for its version. A package with several versions can have
+ * only versioned nodes. With pnpm's isolated layout, a package the root doesn't
+ * declare is in the root's `node_modules` only when a hoist pattern puts it
+ * there.
+ *
+ * Returns `null` when neither gives a version.
+ */
+export function getInstalledPackageVersionFromGraph(
+  projectGraph: ProjectGraph,
+  packageName: string,
+  root = workspaceRoot
+): string | null {
+  const bareNode = projectGraph.externalNodes?.[`npm:${packageName}`];
+  if (bareNode) {
+    return bareNode.data.version;
+  }
+  const installedVersion = getInstalledPackageVersion(packageName, [root]);
+  return installedVersion &&
+    projectGraph.externalNodes?.[`npm:${packageName}@${installedVersion}`]
+    ? installedVersion
+    : null;
+}
+
+/**
  * Returns the declared version of a package as read from the workspace's
  * `package.json`, normalized to a plain semver string (range markers
  * stripped) suitable for arithmetic comparisons (e.g. `lt(v, '1.37.0')`).
@@ -42,15 +73,19 @@ export function getInstalledPackageVersion(
  * the cleaned `latestKnownVersion` if provided; otherwise returns `null`.
  *
  * Use this from generator-time contexts where node_modules is not assumed
- * to be present. Executor / runtime code should use
- * `getInstalledPackageVersion` instead.
+ * to be present. Given a workspace root instead of a tree, it reads that
+ * workspace's `package.json` on disk. Executor / runtime code that needs the
+ * installed version should use `getInstalledPackageVersion` instead.
  */
 export function getDeclaredPackageVersion(
-  tree: Tree,
+  treeOrRoot: Tree | string,
   packageName: string,
   latestKnownVersion?: string
 ): string | null {
-  const declared = getDependencyVersionFromPackageJson(tree, packageName);
+  const declared =
+    typeof treeOrRoot === 'string'
+      ? getDependencyVersionFromPackageJson(packageName, treeOrRoot)
+      : getDependencyVersionFromPackageJson(treeOrRoot, packageName);
   if (declared && !isNonSemverDistTag(declared)) {
     const normalized = normalizeSemver(declared);
     if (normalized) return normalized;

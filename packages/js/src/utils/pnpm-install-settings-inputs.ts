@@ -52,6 +52,20 @@ export const PNPM_INSTALL_SETTINGS_INPUTS: (
   | { runtime: string }
 )[] = [...PNPM_INSTALL_SETTINGS_FILE_INPUTS, PNPM_MAJOR_RUNTIME_INPUT];
 
+/**
+ * The sources of the pnpm version that decides how `@nx/js:copy-workspace-modules`
+ * writes a `link:` dependency. The boundaries sit inside a major, so
+ * {@link PNPM_MAJOR_RUNTIME_INPUT} is too coarse here.
+ */
+export const PNPM_VERSION_INPUTS: (JsonInput | { runtime: string })[] = [
+  { json: '{workspaceRoot}/package.json', fields: ['packageManager'] },
+  {
+    // Nx hashes stderr too, and pnpm can print machine-specific warnings there.
+    // The store dir keeps pnpm from writing temporary files to the workspace.
+    runtime: `node -e "try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').homedir()+'/.cache/nx-pnpm-store'}}).toString().trim())}catch{console.log('pnpm unavailable')}"`,
+  },
+];
+
 export function pnpmInstallSettingsInputsForInferredTarget(
   includePnpmMajorRuntimeInput: boolean
 ): (string | JsonInput | { runtime: string })[] {

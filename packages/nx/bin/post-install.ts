@@ -2,7 +2,7 @@ import { buildProjectGraphAndSourceMapsWithoutDaemon } from '../src/project-grap
 import { workspaceRoot } from '../src/utils/workspace-root';
 import { fileExists } from '../src/utils/fileutils';
 import { join } from 'path';
-import { daemonClient } from '../src/daemon/client/client';
+import { daemonClient } from '../src/daemon/client';
 import { assertSupportedPlatform } from '../src/native/assert-supported-platform';
 import { verifyOrUpdateNxCloudClient } from '../src/nx-cloud/update-manager';
 import { getCloudOptions } from '../src/nx-cloud/utilities/get-cloud-options';

@@ -1,6 +1,7 @@
 import { CreateNodesResultArray, CreateNodes, hashArray } from '@nx/devkit';
-import { calculateHashesForCreateNodes, hashObject } from '@nx/devkit/internal';
-import { dirname, relative } from 'path';
+import { hashObject, hashWithWorkspaceContext } from '@nx/devkit/internal';
+import { relative } from 'path';
+import { nxVersion } from '../utils/versions';
 import { DEFAULT_OPTIONS, MavenPluginOptions } from './types';
 import { runMavenAnalysis } from './maven-analyzer';
 import {
@@ -9,6 +10,17 @@ import {
   setCurrentMavenData,
   writeMavenCache,
 } from './maven-data-cache';
+
+// The workspace files the analyzer reads. Poms can have any name when referenced
+// by `<relativePath>` or `<module>`, and test classes are discovered from Java
+// sources in configurable directories.
+const ANALYSIS_INPUTS = [
+  '**/*.xml',
+  '**/*.java',
+  '.mvn/**/*',
+  'mvnw',
+  'mvnw.cmd',
+];
 
 /**
  * Maven plugin that analyzes Maven projects and returns configurations
@@ -41,15 +53,11 @@ export const createNodes: CreateNodes<MavenPluginOptions> = [
     const cachePath = getCachePath(context.workspaceRoot, optionsHash);
     const mavenCache = readMavenCache(cachePath);
 
-    // Calculate hashes for all pom.xml directories
-    const projectRoots = configFiles.map((file) => dirname(file));
-    const hashes = await calculateHashesForCreateNodes(
-      projectRoots,
-      opts,
-      context
-    );
-    // Combine all hashes into a single hash for the cache key
-    const hash = hashArray(hashes);
+    const hash = hashArray([
+      await hashWithWorkspaceContext(context.workspaceRoot, ANALYSIS_INPUTS),
+      optionsHash,
+      nxVersion,
+    ]);
 
     try {
       // Try to get cached data first (skip cache if in verbose mode)

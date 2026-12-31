@@ -1,11 +1,18 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '../../config/project-graph';
 import { EventType, hashFile, type WatchEvent } from '../../native';
+import { fileExists } from '../../utils/fileutils';
 import { workspaceRoot } from '../../utils/workspace-root';
 
 // Last-seen content hash per dotenv file, so a byte-identical rewrite (an editor
 // save that changes nothing) does not invalidate the graph cache.
 const dotEnvFileHashes = new Map<string, string>();
+
+// Dotenv paths already reported as something other than a regular file, such as
+// a named pipe. Outlives the hashes: on macOS a recomputation that reads a pipe
+// triggers another event for it, and reporting that one would loop.
+const reportedNonRegularFiles = new Set<string>();
 
 // getEnvPathsForTask loads `.env`, `.env.local`, `.local.env` and the
 // target-scoped `.env.<id>[.local]` / `.<id>[.local].env` variants. The `<id>`
@@ -42,14 +49,15 @@ export interface DotEnvChangeClassification {
  * computation is adding), so the caller queues it for replay against the next
  * graph a computation is about to serve rather than dropping it.
  *
- * Known limitation: a `.nxignore`d dotenv file never reaches this watcher (the
- * native watcher applies `.nxignore` even with `use_ignore: false`), so a warm
- * edit of one does not invalidate the graph. The cold path still resolves it:
+ * Known limitation: an edit to a `.nxignore`d dotenv file is not reported until
+ * the workspace is next walked again (the native watcher applies `.nxignore`
+ * even with `use_ignore: false`), so a warm edit of one does not invalidate the
+ * graph right away. The cold path still resolves it:
  * getGraphTimeDotEnvForTask reads dotenv from disk directly.
  */
 export function classifyDotEnvChanges(
   changeEvents: WatchEvent[],
-  projectGraph: ProjectGraph | undefined
+  projectGraph: ProjectGraph | null | undefined
 ): DotEnvChangeClassification {
   // Outputs batches rarely touch dotenv files, so the O(projects) roots set is
   // only built once a path clears this superset-of-dotenv-names check.
@@ -66,6 +74,14 @@ export function classifyDotEnvChanges(
 
   for (const event of candidates) {
     const { path, type } = event;
+    const nonRegular = type !== EventType.delete && isNonRegularFile(path);
+    if (!nonRegular) {
+      reportedNonRegularFiles.delete(path);
+    } else if (reportedNonRegularFiles.has(path)) {
+      continue;
+    } else {
+      reportedNonRegularFiles.add(path);
+    }
     if (!isDotEnvUnderRoot(path, roots)) {
       // A recorded hash stops being proof the graph observed the current
       // content once an event for the path cannot be classified: the pending
@@ -85,11 +101,12 @@ export function classifyDotEnvChanges(
       continue;
     }
 
-    const hash = hashFile(join(workspaceRoot, path));
+    // Reading a named pipe waits for a writer.
+    const hash = nonRegular ? null : hashFile(join(workspaceRoot, path));
     if (hash !== null && dotEnvFileHashes.get(path) === hash) {
       continue;
     }
-    // hashFile returns null on a vanished/unreadable file; when we cannot prove
+    // The hash is null for a vanished/unreadable file; when we cannot prove
     // the content is unchanged, report the path rather than risk a stale graph.
     if (hash !== null) {
       dotEnvFileHashes.set(path, hash);
@@ -100,6 +117,11 @@ export function classifyDotEnvChanges(
   }
 
   return { invalidating, unclassified };
+}
+
+function isNonRegularFile(path: string): boolean {
+  const fullPath = join(workspaceRoot, path);
+  return existsSync(fullPath) && !fileExists(fullPath);
 }
 
 // Superset of the names both regexes accept: a prefixed name's first segment
@@ -117,7 +139,7 @@ function mayBeDotEnvPath(path: string): boolean {
 }
 
 function graphTimeDotEnvRoots(
-  projectGraph: ProjectGraph | undefined
+  projectGraph: ProjectGraph | null | undefined
 ): Set<string> {
   const roots = new Set<string>(['.']);
   if (projectGraph) {
@@ -220,7 +242,7 @@ export function queuePendingDotEnvEvents(
  * cannot prove which side of that computation's file read the edit landed on.
  */
 export function drainPendingDotEnvEvents(
-  projectGraph: ProjectGraph | undefined,
+  projectGraph: ProjectGraph | null | undefined,
   sinceGeneration: number
 ): { invalidating: string[]; overflowed: boolean } {
   const entries = Array.from(pendingDotEnvEvents.entries());
@@ -282,7 +304,7 @@ export function hasPendingDotEnvEvidence(sinceGeneration: number): boolean {
  * queued for that computation's drain.
  */
 export function hasRelevantPendingDotEnvEvidence(
-  projectGraph: ProjectGraph | undefined,
+  projectGraph: ProjectGraph | null | undefined,
   sinceGeneration: number
 ): boolean {
   if (

@@ -1,7 +1,8 @@
 import { applyChangesToString, ChangeType, Tree } from '@nx/devkit';
 import { ensureTypescript } from '../../utilities/typescript';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 /**
  * Insert a statement after the last import statement in a file
@@ -13,6 +14,9 @@ export function insertStatement(tree: Tree, path: string, statement: string) {
   const { createSourceFile, isImportDeclaration, ScriptTarget } = tsModule;
 
   const contents = tree.read(path, 'utf-8');
+  if (contents === null) {
+    throw new Error(`Cannot find ${path}`);
+  }
 
   const sourceFile = createSourceFile(path, contents, ScriptTarget.ESNext);
 

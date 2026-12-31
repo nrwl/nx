@@ -1,7 +1,7 @@
 import {
   formatFiles,
   generateFiles,
-  getProjects,
+  readProjectConfiguration,
   joinPathFragments,
   normalizePath,
   Tree,
@@ -16,8 +16,9 @@ import {
 import { getComponentPropDefaults } from '../../utils/component-props';
 import { getUiFramework } from '../../utils/framework';
 import { join } from 'path';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export interface CreateComponentStoriesFileSchema {
   project: string;
@@ -39,7 +40,7 @@ export function createComponentStoriesFile(
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const proj = getProjects(host).get(project);
+  const proj = readProjectConfiguration(host, project);
 
   const componentFilePath = joinPathFragments(
     getProjectSourceRoot(proj, host),
@@ -117,8 +118,8 @@ export function findPropsAndGenerateFile(
   cmpDeclaration: ts.Node,
   componentDirectory: string,
   name: string,
-  interactionTests: boolean,
-  uiFramework: string,
+  interactionTests: boolean | undefined,
+  uiFramework: string | undefined,
   isPlainJs: boolean,
   fromNodeArray?: boolean
 ) {

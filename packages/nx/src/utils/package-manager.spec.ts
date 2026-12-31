@@ -8,6 +8,20 @@ vi.mock('fs', async () => {
   };
 });
 vi.mock('child_process');
+const home = vi.hoisted(() => ({
+  missing: false,
+  underSharedTmp: false,
+}));
+vi.mock('./nx-tmp-dir', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./nx-tmp-dir')>();
+  return {
+    ...actual,
+    get NX_HOME_TMP_DIR() {
+      return home.missing ? undefined : actual.NX_HOME_TMP_DIR;
+    },
+    homeDirIsDistinctFromSharedTmp: () => !home.underSharedTmp,
+  };
+});
 
 import * as fs from 'fs';
 import {
@@ -39,7 +53,7 @@ for (const name of ['exec', 'execFile'] as const) {
     );
   }
 }
-import { tmpdir } from 'os';
+import { homedir, tmpdir } from 'os';
 import { parse } from 'yaml';
 
 import * as configModule from '../config/configuration';
@@ -332,6 +346,43 @@ describe('package-manager', () => {
     afterEach(() => {
       vi.restoreAllMocks();
       vi.clearAllMocks();
+      delete process.env.FSTRACE_OUT;
+      delete process.env.NX_PLUGIN_WORKER_PACKAGE_MANAGER;
+    });
+
+    describe('in a traced plugin worker', () => {
+      beforeEach(() => {
+        vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+        process.env.NX_PLUGIN_WORKER_PACKAGE_MANAGER = JSON.stringify({
+          directory: '/workspace',
+          value: { name: 'pnpm', version: '9.9.9' },
+        });
+      });
+
+      it("should use the host's version without starting a process", () => {
+        process.env.FSTRACE_OUT = '/tmp/worker.log';
+        const execSync = vi.spyOn(childProcess, 'execSync');
+
+        expect(getPackageManagerVersion('pnpm', '/workspace')).toEqual('9.9.9');
+        expect(execSync).not.toHaveBeenCalled();
+      });
+
+      it('should read the version of another package manager itself', () => {
+        process.env.FSTRACE_OUT = '/tmp/worker.log';
+        vi.spyOn(childProcess, 'execSync').mockReturnValue('1.22.10');
+
+        expect(getPackageManagerVersion('yarn', '/workspace')).toEqual(
+          '1.22.10'
+        );
+      });
+
+      it("should ignore the host's version in a process that is not traced", () => {
+        vi.spyOn(childProcess, 'execSync').mockReturnValue('10.0.0');
+
+        expect(getPackageManagerVersion('pnpm', '/workspace')).toEqual(
+          '10.0.0'
+        );
+      });
     });
 
     it('should detect package manager from --version', () => {
@@ -366,9 +417,31 @@ describe('package-manager', () => {
           cwd: '/workspace',
           encoding: 'utf-8',
           windowsHide: true,
+          env: expect.objectContaining({
+            PNPM_CONFIG_STORE_DIR: join(homedir(), '.cache/nx-pnpm-store'),
+          }),
         })
       );
     });
+
+    it.each(['missing', 'underSharedTmp'] as const)(
+      'should leave the pnpm store alone when the home directory is unusable (%s)',
+      (reason) => {
+        home[reason] = true;
+        try {
+          vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+          const execSync = vi
+            .spyOn(childProcess, 'execSync')
+            .mockReturnValue('11.2.2');
+
+          getPackageManagerVersion('pnpm', '/workspace');
+
+          expect(execSync.mock.lastCall?.[1]?.env).toBeUndefined();
+        } finally {
+          home[reason] = false;
+        }
+      }
+    );
 
     it('should detect pnpm package manager version from package.json packageManager', () => {
       vi.spyOn(fs, 'existsSync').mockReturnValueOnce(true);
@@ -692,6 +765,34 @@ describe('package-manager', () => {
               ]
             }"
           `);
+      });
+
+      it('should keep the other keys of object-form workspaces', () => {
+        writeFileSync(
+          join(tempWorkspace, 'package.json'),
+          JSON.stringify({
+            workspaces: {
+              packages: ['test'],
+              nohoist: ['**/react-native'],
+              catalog: { react: '^18.0.0' },
+            },
+          })
+        );
+        addPackagePathToWorkspaces(
+          'packages/app',
+          packageManager as PackageManager,
+          ['test'],
+          tempWorkspace
+        );
+        expect(
+          JSON.parse(readFileSync(join(tempWorkspace, 'package.json'), 'utf-8'))
+        ).toEqual({
+          workspaces: {
+            packages: ['test', 'packages/app'],
+            nohoist: ['**/react-native'],
+            catalog: { react: '^18.0.0' },
+          },
+        });
       });
 
       it('should not add if package path is already in existing workspaces', () => {

@@ -6,6 +6,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -83,6 +84,7 @@
     "supportsOptionalMigrations": true
   },
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "generators": "./generators.json",
   "dependencies": {
     "@nx/devkit": "workspace:*",

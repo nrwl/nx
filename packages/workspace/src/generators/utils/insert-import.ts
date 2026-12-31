@@ -2,8 +2,9 @@ import { insertStatement } from './insert-statement';
 import { applyChangesToString, ChangeType, Tree } from '@nx/devkit';
 import type { NamedImports } from 'typescript';
 import { ensureTypescript } from '../../utilities/typescript';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export function insertImport(
   tree: Tree,
@@ -23,6 +24,9 @@ export function insertImport(
   } = tsModule;
 
   const contents = tree.read(path, 'utf-8');
+  if (contents === null) {
+    throw new Error(`Cannot find ${path}`);
+  }
 
   const sourceFile = createSourceFile(path, contents, ScriptTarget.ESNext);
 
@@ -35,7 +39,7 @@ export function insertImport(
         .getText(sourceFile)
         .replace(/['"`]/g, '')
         .trim() === modulePath &&
-      statement.importClause.namedBindings &&
+      statement.importClause?.namedBindings &&
       isNamedImports(statement.importClause.namedBindings)
   );
   if (!existingImport) {
@@ -45,7 +49,7 @@ export function insertImport(
 
   // TODO: Also check if the namedImport already exists
   const namedImports = existingImport.importClause
-    .namedBindings as NamedImports;
+    ?.namedBindings as NamedImports;
 
   const index = namedImports.getEnd() - 1;
 

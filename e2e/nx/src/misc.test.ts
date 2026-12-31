@@ -3,10 +3,12 @@ import {
   checkFilesDoNotExist,
   cleanupProject,
   createNonNxProjectDirectory,
+  ensureDefined,
   e2eCwd,
   getPackageManagerCommand,
   getPublishedVersion,
   getSelectedPackageManager,
+  getStrippedEnvironmentVariables,
   isNotWindows,
   killProcessAndPorts,
   newProject,
@@ -24,12 +26,13 @@ import {
   updateFile,
   updateJson,
 } from '@nx/e2e-utils';
-import { renameSync, writeFileSync } from 'fs';
+import { existsSync, renameSync, writeFileSync } from 'fs';
+import type { IncomingMessage, ServerResponse } from 'http';
 import { ensureDirSync } from 'fs-extra';
 import * as path from 'path';
 import { major } from 'semver';
 import { join } from 'path';
-import { angularDevkitVersion } from '@nx/angular/src/utils/versions';
+import { angularDevkitVersion } from '@nx/angular/internal';
 
 describe('Nx Commands', () => {
   beforeAll(() =>
@@ -79,13 +82,19 @@ describe('Nx Commands', () => {
       runCLI(`generate @nx/web:app apps/${app1} --tags e2etag`);
       runCLI(`generate @nx/web:app apps/${app2}`);
 
-      const s = runCLI('show projects').split('\n');
+      const rootProject = readJson('package.json').name;
+      const s = runCLI('show projects').trim().split('\n');
 
-      expect(s.length).toEqual(5);
-      expect(s).toContain(app1);
-      expect(s).toContain(app2);
-      expect(s).toContain(`${app1}-e2e`);
-      expect(s).toContain(`${app2}-e2e`);
+      expect(s).toEqual(
+        expect.arrayContaining([
+          app1,
+          app2,
+          `${app1}-e2e`,
+          `${app2}-e2e`,
+          rootProject,
+        ])
+      );
+      expect(s).toHaveLength(5);
 
       const withTag = JSON.parse(runCLI('show projects -p tag:e2etag --json'));
       expect(withTag).toEqual([app1]);
@@ -107,15 +116,16 @@ describe('Nx Commands', () => {
       const project: ProjectConfiguration = JSON.parse(
         runCLI(`show project ${app} --json`)
       );
-      expect(project.targets.build).toBeDefined();
-      expect(project.targets.lint).toBeDefined();
+      const targets = ensureDefined(project.targets, 'project targets');
+      expect(targets.build).toBeDefined();
+      expect(targets.lint).toBeDefined();
     });
 
     it('should open project details view', async () => {
       const app = uniq('myapp');
       runCLI(`generate @nx/web:app apps/${app}`);
-      let url: string;
-      let port: number;
+      let url: string | undefined;
+      let port: number | undefined;
       const childProcess = await runCommandUntil(
         `show project ${app} --web --open=false`,
         (output) => {
@@ -124,7 +134,7 @@ describe('Nx Commands', () => {
           if (output.includes('Project graph started at http://')) {
             const match = /https?:\/\/[\d.]+:(?<port>\d+)/.exec(output);
             if (match) {
-              port = parseInt(match.groups.port);
+              port = parseInt(match[1]);
               url = match[0];
               return true;
             }
@@ -133,9 +143,12 @@ describe('Nx Commands', () => {
         }
       );
       // Check that url is alive
-      const response = await fetch(url);
+      const response = await fetch(ensureDefined(url, 'project graph url'));
       expect(response.status).toEqual(200);
-      await killProcessAndPorts(childProcess.pid, port);
+      await killProcessAndPorts(
+        childProcess.pid,
+        ensureDefined(port, 'project graph port')
+      );
     }, 700000);
 
     describe('show target', () => {
@@ -420,10 +433,12 @@ describe('Nx Commands', () => {
       const http = require('http');
 
       // Create a server that occupies the default port 4211
-      const blockingServer = http.createServer((req, res) => {
-        res.writeHead(200, { 'Content-Type': 'text/plain' });
-        res.end('blocking server');
-      });
+      const blockingServer = http.createServer(
+        (req: IncomingMessage, res: ServerResponse) => {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('blocking server');
+        }
+      );
 
       await new Promise<void>((resolve) => {
         blockingServer.listen(4211, '127.0.0.1', () => {
@@ -432,8 +447,8 @@ describe('Nx Commands', () => {
         });
       });
 
-      let url: string;
-      let port: number;
+      let url: string | undefined;
+      let port: number | undefined;
       let foundAlternativePort = false;
 
       try {
@@ -449,7 +464,7 @@ describe('Nx Commands', () => {
             if (output.includes('Project graph started at http://')) {
               const match = /https?:\/\/[\d.]+:(?<port>\d+)/.exec(output);
               if (match) {
-                port = parseInt(match.groups.port);
+                port = parseInt(match[1]);
                 url = match[0];
                 return true;
               }
@@ -464,10 +479,13 @@ describe('Nx Commands', () => {
         expect(port).toBeGreaterThan(4211);
 
         // Check that url is alive
-        const response = await fetch(url);
+        const response = await fetch(ensureDefined(url, 'project graph url'));
         expect(response.status).toEqual(200);
 
-        await killProcessAndPorts(childProcess.pid, port);
+        await killProcessAndPorts(
+          childProcess.pid,
+          ensureDefined(port, 'project graph port')
+        );
       } finally {
         // Clean up the blocking server
         blockingServer.close();
@@ -503,7 +521,7 @@ describe('Nx Commands', () => {
 
       if (require('fs').existsSync(pnpmDir)) {
         const entries = readdirSync(pnpmDir);
-        const nextEntries = entries.filter((entry) =>
+        const nextEntries = entries.filter((entry: string) =>
           entry.includes('nx+next@')
         );
 
@@ -594,7 +612,7 @@ describe('Nx Commands', () => {
       expect(Array.isArray(parsed.localWorkspacePlugins)).toBe(true);
 
       const workspacePlugin = parsed.installedPlugins.find(
-        (p) => p.name === '@nx/workspace'
+        (p: { name: string }) => p.name === '@nx/workspace'
       );
       expect(workspacePlugin).toBeDefined();
       expect(workspacePlugin.path).toBeDefined();
@@ -682,7 +700,7 @@ describe('Nx Commands', () => {
     it('should check libs and apps specific files', async () => {
       if (isNotWindows()) {
         const stdout = runCLI(
-          `format:check --files="libs/${mylib}/index.ts,package.json" --libs-and-apps`,
+          `format:check --files="libs/${mylib}/index.ts" --libs-and-apps`,
           { silenceError: true }
         );
         expect(stdout).toContain(path.normalize(`libs/${mylib}/index.ts`));
@@ -690,6 +708,19 @@ describe('Nx Commands', () => {
           path.normalize(`libs/${mylib}/src/${mylib}.spec.ts`)
         );
         expect(stdout).not.toContain(path.normalize(`README.md`)); // It will be contained only in case of exception, that we fallback to all
+
+        // package.json affects every project, the workspace root project included, so README.md is checked here even without a fallback.
+        // The lib file shows the command didn't fail, and the missing message shows it didn't fall back to all files.
+        const withPackageJson = runCLI(
+          `format:check --files="libs/${mylib}/index.ts,package.json" --libs-and-apps`,
+          { silenceError: true, redirectStderr: true }
+        );
+        expect(withPackageJson).toContain(
+          path.normalize(`libs/${mylib}/index.ts`)
+        );
+        expect(withPackageJson).not.toContain(
+          'Defaulting to all files pattern'
+        );
       }
     }, 90000);
 
@@ -786,6 +817,81 @@ describe('Nx Commands', () => {
       }
     }, 300000);
   });
+
+  it('should report graph errors to a process waiting on another graph build', async () => {
+    const started = 'slow-graph-plugin.started';
+    const originalNxJson = readFile('nx.json');
+    updateFile(
+      'tools/slow-graph-plugin.js',
+      `
+      const { readFileSync, writeFileSync } = require('fs');
+      const { join } = require('path');
+      exports.createNodesV2 = [
+        'slow-graph-plugin.json',
+        async (files, _options, context) => {
+          writeFileSync(join(context.workspaceRoot, '${started}'), '');
+          await new Promise((resolve) => setTimeout(resolve, 10_000));
+          for (const file of files) {
+            try {
+              JSON.parse(readFileSync(join(context.workspaceRoot, file), 'utf-8'));
+            } catch (e) {
+              throw new Error(\`\${file} is not valid JSON: \${e.message}\`);
+            }
+          }
+          return [];
+        },
+      ];
+      `
+    );
+    updateFile('slow-graph-plugin.json', '{ "name": ');
+    updateJson('nx.json', (json) => {
+      json.plugins = [...(json.plugins ?? []), './tools/slow-graph-plugin.js'];
+      return json;
+    });
+    const env = {
+      ...getStrippedEnvironmentVariables(),
+      NX_ISOLATE_PLUGINS: 'false',
+    };
+
+    try {
+      const builder = runCLIAsync('show projects', {
+        daemon: false,
+        silenceError: true,
+        env,
+      });
+      const deadline = Date.now() + 120_000;
+      while (!existsSync(tmpProjPath(started))) {
+        if (Date.now() > deadline) {
+          throw new Error(`The slow plugin never wrote ${started}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const waiter = runCLIAsync('show projects', {
+        daemon: false,
+        silenceError: true,
+        verbose: true,
+        env,
+      });
+
+      const [built, waited] = await Promise.all([builder, waiter]);
+
+      expect(built.combinedOutput).toContain(
+        'slow-graph-plugin.json is not valid JSON'
+      );
+      expect(waited.combinedOutput).toContain(
+        'Waiting for graph construction in another process to complete'
+      );
+      expect(waited.combinedOutput).toContain(
+        'slow-graph-plugin.json is not valid JSON'
+      );
+      expect(waited.combinedOutput).not.toMatch(/^\s*undefined\s*$/m);
+    } finally {
+      updateFile('nx.json', originalNxJson);
+      removeFile('tools/slow-graph-plugin.js');
+      removeFile('slow-graph-plugin.json');
+      removeFile(started);
+    }
+  }, 300_000);
 
   it('should show help if no command provided', () => {
     const output = runCLI('', { silenceError: true });
@@ -973,9 +1079,12 @@ describe('migrate', () => {
       '9.0.0'
     );
     const nxJson: NxJsonConfiguration = readJson(`nx.json`);
-    expect(nxJson.installation.plugins['migrate-child-package']).toEqual(
-      '9.0.0'
-    );
+    expect(
+      ensureDefined(
+        nxJson.installation?.plugins,
+        'nx.json installation plugins'
+      )['migrate-child-package']
+    ).toEqual('9.0.0');
     // should keep new line on package
     const packageContent = readFile('package.json');
     console.log('[DEBUG]: Package contents', packageContent);
@@ -1485,7 +1594,7 @@ describe('global installation', () => {
   // but is easier to cleanup and doesn't mess with the users PC if running tests locally.
   const globalsPath = path.join(e2eCwd, 'globals', 'node_modules', '.bin');
 
-  let oldPath: string;
+  let oldPath: string | undefined;
 
   beforeAll(() => {
     ensureDirSync(globalsPath);
@@ -1534,7 +1643,7 @@ describe('global installation', () => {
         'node_modules/nx/dist/bin/nx.js',
         `console.log('local install');`
       );
-      let output: string;
+      let output: string | undefined;
       expect(() => {
         output = runCommand(`nx show projects`);
       }).not.toThrow();
@@ -1560,7 +1669,7 @@ describe('global installation', () => {
         json.version = localVersion;
         return json;
       });
-      let output: string;
+      let output: string | undefined;
       expect(() => {
         output = runCommand(`nx --version`);
       }).not.toThrow();
@@ -1576,7 +1685,7 @@ describe('global installation', () => {
         json.version = localVersion;
         return json;
       });
-      let output: string;
+      let output: string | undefined;
       expect(() => {
         output = runCommand(`nx report`);
       }).not.toThrow();
@@ -1598,7 +1707,7 @@ describe('global installation', () => {
     });
 
     it('--version should report global version and local not found', () => {
-      let output: string;
+      let output: string | undefined;
       expect(() => {
         output = runCommand(`nx --version`);
       }).not.toThrow();

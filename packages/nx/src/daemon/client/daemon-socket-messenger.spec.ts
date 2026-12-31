@@ -14,7 +14,7 @@ describe('DaemonSocketMessenger', () => {
       write: (data: Buffer) => writes.push(data),
     } as unknown as Socket;
 
-    vi.stubEnv('NX_USE_V8_SERIALIZER', String(format === 'v8'));
+    vi.stubEnv('NX_USE_BINARY_SERIALIZER', String(format === 'v8'));
     try {
       new DaemonSocketMessenger(socket).sendMessage({ type: 'PING' });
     } finally {

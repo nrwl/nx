@@ -20,7 +20,7 @@
 {
   "devDependencies": {
     "@nx/conformance": "24.1.0",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.27.0"
   }
 }
 ```

@@ -68,7 +68,7 @@ export function createJavaScriptTransformer(
         transformer.transformData(
           filename,
           await readFile(filename, 'utf8'),
-          skipLinker,
+          skipLinker ?? false,
           sideEffects
         ),
       close: transformer.close.bind(transformer),
@@ -109,8 +109,6 @@ export function createJavaScriptTransformer(
   };
 }
 
-// `@angular/build` 20 does not export `Cache`, so it may only be referenced
-// at runtime on the 22.2 path.
 function createSkippableCache(
   cache: Cache<Uint8Array>,
   skipCache: AsyncLocalStorage<boolean>

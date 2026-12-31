@@ -2,8 +2,9 @@ import Module = require('module');
 import { output } from '../../utils/output';
 import { resolveConformanceCommandObject } from './command-object';
 
+const resolveInstalledPackage = vi.hoisted(() => vi.fn());
 vi.mock('../../utils/installation-directory', () => ({
-  resolveInstalledPackage: (specifier: string) => specifier,
+  resolveInstalledPackage,
 }));
 
 describe('resolveConformanceCommandObject', () => {
@@ -29,8 +30,36 @@ describe('resolveConformanceCommandObject', () => {
     return error.mock.calls[0][0];
   }
 
+  beforeEach(() => {
+    resolveInstalledPackage.mockImplementation(
+      (specifier: string) => specifier
+    );
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('should not load the plugin until the command runs', () => {
+    const load = vi.fn(() => ({
+      yargsConformanceCommand: { command: 'conformance', handler: vi.fn() },
+    }));
+    loadConformanceAs(load);
+
+    const command = resolveConformanceCommandObject('conformance');
+
+    expect(command.describe).toBe(
+      'Run configured conformance rules and their fix generators.'
+    );
+    expect(load).not.toHaveBeenCalled();
+
+    command.handler({} as any);
+    command.handler({} as any);
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(
+      load.mock.results[0].value.yargsConformanceCommand.handler
+    ).toHaveBeenCalledTimes(2);
   });
 
   it('should wrap the plugin builder with the verbose option', () => {
@@ -56,7 +85,7 @@ describe('resolveConformanceCommandObject', () => {
   });
 
   it('should ask to install the plugin when @nx/conformance is missing', () => {
-    loadConformanceAs(() => {
+    resolveInstalledPackage.mockImplementation(() => {
       throw Object.assign(new Error(`Cannot find module '@nx/conformance'`), {
         code: 'MODULE_NOT_FOUND',
       });
@@ -64,6 +93,7 @@ describe('resolveConformanceCommandObject', () => {
 
     const command = resolveConformanceCommandObject('conformance');
 
+    expect(command.describe).toBe(false);
     expect(runHandler(command).title).toBe(
       'nx conformance requires the @nx/conformance plugin'
     );

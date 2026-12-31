@@ -1,0 +1,12 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/webpack/plugin",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/webpack.config.{js,ts,mjs,cjs}"
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { joinPathFragments, NxJsonConfiguration } from '@nx/devkit';
+import { joinPathFragments } from '@nx/devkit';
 import {
   normalizePerformanceReport,
   cleanupProject,
@@ -15,6 +15,7 @@ import {
   updateJson,
 } from '@nx/e2e-utils';
 import { execSync } from 'child_process';
+import { updateNxJson } from './update-nx-json';
 
 expect.addSnapshotSerializer({
   serialize(str: string) {
@@ -119,7 +120,7 @@ describe('nx release - independent projects', () => {
       /**
        * Configure independent releases in the most minimal way possible.
        */
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -301,7 +302,7 @@ describe('nx release - independent projects', () => {
       `);
 
       // Enable git commit and tag operations for the version command via config
-      updateJson('nx.json', (json) => {
+      updateNxJson(tmpProjPath('nx.json'), (json) => {
         return {
           ...json,
           release: {
@@ -426,7 +427,7 @@ describe('nx release - independent projects', () => {
 
   describe('changelog', () => {
     beforeEach(() => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -596,13 +597,13 @@ describe('nx release - independent projects', () => {
       expect(runCommand(`git rev-parse HEAD`).trim()).toEqual(updatedHeadSHA);
 
       // Disable git commit and tag operations for the changelog command via config
-      updateJson<NxJsonConfiguration>('nx.json', (json) => {
+      updateNxJson(tmpProjPath('nx.json'), (json) => {
         return {
           ...json,
           release: {
             ...json.release,
             changelog: {
-              ...json.release.changelog,
+              ...json.release?.changelog,
               git: {
                 commit: false,
                 tag: false,
@@ -635,7 +636,7 @@ describe('nx release - independent projects', () => {
 
   describe('publish', () => {
     beforeEach(() => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -800,7 +801,7 @@ describe('nx release - independent projects', () => {
     });
 
     it('should only run the publish task for the filtered projects within the group when updateDependents=auto', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -933,7 +934,7 @@ describe('nx release - independent projects', () => {
     });
 
     it('should only run the publish task for the filtered projects and projects across groups when updateDependents=always', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1109,7 +1110,7 @@ describe('nx release - independent projects', () => {
 
   describe('release command', () => {
     it('should allow versioning projects independently', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1135,22 +1136,19 @@ describe('nx release - independent projects', () => {
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.2\.1 written`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.4\.1 written`, 'g'))
-          .length
-      ).toEqual(2);
+      ).toHaveLength(2);
 
       expect(
         releaseOutput.match(new RegExp(`New version 1\.6\.1 written`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
-        releaseOutput.match(new RegExp(`Generating an entry in `, 'g')).length
-      ).toEqual(3);
+        releaseOutput.match(new RegExp(`Generating an entry in `, 'g'))
+      ).toHaveLength(3);
 
       expect(
         releaseOutput.match(
@@ -1158,12 +1156,12 @@ describe('nx release - independent projects', () => {
             `Successfully ran target nx-release-publish for 3 projects`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
     });
 
     it('should allow versioning projects independently with conventional commits', async () => {
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1221,21 +1219,21 @@ describe('nx release - independent projects', () => {
             `Resolved the specifier as "minor" using git history and the conventional commits standard`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(
           new RegExp(
             `New version 1\\.4\\.0 written to manifest: my-pkg-1\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(
           new RegExp(`- \\*\\*${pkg1}:\\*\\* new feature 1`, 'g')
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
 
       expect(
         releaseOutput.match(
@@ -1243,8 +1241,8 @@ describe('nx release - independent projects', () => {
             `New version 1\\.5\\.1 written to manifest: my-pkg-2\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(2);
+        )
+      ).toHaveLength(2);
 
       expect(
         releaseOutput.match(
@@ -1252,24 +1250,23 @@ describe('nx release - independent projects', () => {
             `Resolved the specifier as "patch" using git history and the conventional commits standard`,
             'g'
           )
-        ).length
-      ).toEqual(2);
+        )
+      ).toHaveLength(2);
       expect(
         releaseOutput.match(
           new RegExp(
             `New version 1\\.8\\.1 written to manifest: my-pkg-3\\d*`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
       expect(
         releaseOutput.match(new RegExp(`- \\*\\*${pkg3}:\\*\\* new fix 3`, 'g'))
-          .length
-      ).toEqual(1);
+      ).toHaveLength(1);
 
       expect(
-        releaseOutput.match(new RegExp(`Generating an entry in `, 'g')).length
-      ).toEqual(3);
+        releaseOutput.match(new RegExp(`Generating an entry in `, 'g'))
+      ).toHaveLength(3);
 
       expect(
         releaseOutput.match(
@@ -1277,13 +1274,13 @@ describe('nx release - independent projects', () => {
             `Successfully ran target nx-release-publish for 3 projects`,
             'g'
           )
-        ).length
-      ).toEqual(1);
+        )
+      ).toHaveLength(1);
     });
 
     it('should include dependent projects in the commit message when using --projects filter with updateDependents', async () => {
       // pkg2 depends on pkg3 (set up in beforeAll)
-      updateJson('nx.json', () => {
+      updateNxJson(tmpProjPath('nx.json'), () => {
         return {
           release: {
             projectsRelationship: 'independent',
@@ -1319,8 +1316,8 @@ describe('nx release - independent projects', () => {
             `New version 999\\.9\\.9-dependent-commit-test\\.1 written`,
             'g'
           )
-        ).length
-      ).toBeGreaterThanOrEqual(1);
+        )
+      ).not.toBeNull();
 
       // pkg2 should also be versioned (dependent of pkg3)
       expect(releaseOutput).toContain(

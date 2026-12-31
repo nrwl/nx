@@ -74,7 +74,7 @@ mockCjsModule(import.meta.url, './run', {
   releaseRunToHandOff: (...args: unknown[]) => mockReleaseRunToHandOff(...args),
 });
 
-vi.mock('../../daemon/client/client', () => ({
+vi.mock('../../daemon/client', () => ({
   daemonClient: {
     stop: vi.fn().mockResolvedValue(undefined),
     enabled: () => false,

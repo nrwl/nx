@@ -203,13 +203,13 @@ describe('renderRunbook', () => {
     const runbook = renderRunbook(buildContext());
 
     expect(runbook).toContain(
-      'Claude Code: session permission grants propagate'
+      'Claude Code and Grok Build: session permission grants propagate'
     );
     expect(runbook).toContain('Codex: subagents inherit the live sandbox');
     expect(runbook).toContain(
-      "Copilot CLI: subagents get this session's tool permission rules"
+      "Copilot CLI and Antigravity CLI: subagents get this session's permission"
     );
-    expect(runbook).toContain('tell a subagent not');
+    expect(runbook).toContain('subagent not to run any `nx migrate` command');
     // Run-scoped, not a wildcard: a grant configured from this line must not
     // reach another run's handoffs.
     expect(runbook).toContain('.nx/migrate-runs/run-1/handoffs/**');

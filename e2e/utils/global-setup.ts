@@ -60,6 +60,10 @@ export default async function (globalConfig: Config.ConfigGlobals) {
     // pnpm 11's minimumReleaseAge policy rejects packages published < 24h
     // ago; everything e2e installs was just published to the local registry.
     process.env.pnpm_config_minimum_release_age = '0';
+    // pnpm 12 checks every lockfile entry against the registry's metadata on
+    // each install and `pnpm exec`; third-party reads go to npmjs, so that was
+    // hundreds of round trips per command.
+    process.env.pnpm_config_trust_lockfile = 'true';
     // e2e installs plugin packages directly (no generator records allowBuilds
     // decisions for their transitive deps), and pnpm 11 re-checks the whole
     // workspace strictly on every implicit deps check (`pnpm exec nx ...`),
@@ -109,9 +113,10 @@ export default async function (globalConfig: Config.ConfigGlobals) {
     process.env.NX_SKIP_PROVENANCE_CHECK = 'true';
 
     // Workspace installs would unzip the Cypress binary into the user's cache
-    // with no lock, and two unzips at once can clear it mid-unzip. Suites that
-    // run Cypress get it from `ensureCypressInstallation`, which locks first
-    // and installs from the developer's binary source saved here.
+    // with no lock, and two unzips at once can clear it mid-unzip. Suites pass
+    // the saved value (`cypressTaskEnv`) on calls that run Cypress, so the
+    // workspace's locked cypress-install task installs from the developer's
+    // binary source.
     const cypressInstallBinary = process.env.CYPRESS_INSTALL_BINARY;
     // Cypress trims and dequotes the value before comparing it to `0`.
     if (

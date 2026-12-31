@@ -10,14 +10,14 @@ import { buildExplicitPackageJsonDependencies } from './explicit-package-json-de
 import { buildExplicitTypeScriptDependencies } from './explicit-project-dependencies';
 import { TargetProjectLocator } from './target-project-locator';
 
-export function buildExplicitDependencies(
+export async function buildExplicitDependencies(
   jsPluginConfig: {
     analyzeSourceFiles?: boolean;
     analyzePackageJson?: boolean;
   },
   ctx: CreateDependenciesContext,
   installedLocalPathNodes?: Record<string, Record<string, string>>
-): RawProjectGraphDependency[] {
+): Promise<RawProjectGraphDependency[]> {
   if (totalNumberOfFilesToProcess(ctx) === 0) return [];
 
   let dependencies: RawProjectGraphDependency[] = [];
@@ -25,11 +25,10 @@ export function buildExplicitDependencies(
   // TODO: TargetProjectLocator is a public API, so we can't change the shape of it
   // We should eventually let it accept Record<string, ProjectConfiguration> s.t. we
   // don't have to reshape the CreateDependenciesContext here.
-  const nodes: Record<string, ProjectGraphProjectNode> = {};
+  const nodes: Record<string, Omit<ProjectGraphProjectNode, 'type'>> = {};
   Object.keys(ctx.projects).forEach((key) => {
     nodes[key] = {
       name: key,
-      type: null,
       data: ctx.projects[key],
     };
   });
@@ -51,7 +50,7 @@ export function buildExplicitDependencies(
       );
     }
     dependencies = dependencies.concat(
-      buildExplicitTypeScriptDependencies(ctx, targetProjectLocator)
+      await buildExplicitTypeScriptDependencies(ctx, targetProjectLocator)
     );
   }
   if (

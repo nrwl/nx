@@ -41,7 +41,7 @@
     },
     "i18nDuplicateTranslation": {
       "type": "string",
-      "description": "How to handle duplicate translations. _Note: this is only available in Angular 20.0.0 and above._",
+      "description": "How to handle duplicate translations.",
       "enum": ["error", "warning", "ignore"]
     }
   },

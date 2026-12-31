@@ -1,8 +1,7 @@
 use anyhow::Result;
 
 use rusqlite::{
-    Connection, DatabaseName, Error, OptionalExtension, Params, Row, Statement, ToSql,
-    TransactionBehavior,
+    Connection, Error, OptionalExtension, Params, Row, Statement, ToSql, TransactionBehavior,
 };
 use std::thread;
 use std::time::Duration;
@@ -22,7 +21,7 @@ const RETRY_DELAY: u64 = 25;
 ///
 /// Using a macro inlines the retry operation where it was called, and the lifetime issues are avoided
 macro_rules! retry_db_operation_when_busy {
-    ($operation:expr) => {{
+    ($conn:expr, $operation:expr) => {{
         let connection = 'retry: {
             for i in 1..MAX_RETRIES {
                 match $operation {
@@ -31,6 +30,12 @@ macro_rules! retry_db_operation_when_busy {
                         if err.code == rusqlite::ErrorCode::DatabaseBusy =>
                     {
                         trace!("Database busy. Retrying {} of {}", i, MAX_RETRIES);
+                        #[cfg(target_arch = "wasm32")]
+                        if let Some(db_path) = $conn.path() {
+                            super::wasm_lock::remove_stale_sqlite_lock_when_busy(
+                                std::path::Path::new(db_path),
+                            );
+                        }
                         let sleep = Duration::from_millis(RETRY_DELAY * 2_u64.pow(i));
                         let max_sleep = Duration::from_secs(12);
                         if (sleep >= max_sleep) {
@@ -43,10 +48,7 @@ macro_rules! retry_db_operation_when_busy {
                 };
             }
             break 'retry Err(Error::SqliteFailure(
-                rusqlite::ffi::Error {
-                    code: rusqlite::ErrorCode::DatabaseBusy,
-                    extended_code: 0,
-                },
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
                 Some("Database busy. Retried maximum number of times.".to_string()),
             ));
         };
@@ -64,7 +66,7 @@ impl NxDbConnection {
 
     pub fn execute<P: Params + Clone>(&self, sql: &str, params: P) -> Result<usize> {
         if let Some(conn) = &self.conn {
-            retry_db_operation_when_busy!(conn.execute(sql, params.clone()))
+            retry_db_operation_when_busy!(conn, conn.execute(sql, params.clone()))
                 .map_err(|e| anyhow::anyhow!("DB execute error: \"{}\", {:?}", sql, e))
         } else {
             anyhow::bail!("No database connection available")
@@ -73,7 +75,7 @@ impl NxDbConnection {
 
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
         if let Some(conn) = &self.conn {
-            retry_db_operation_when_busy!(conn.execute_batch(sql))
+            retry_db_operation_when_busy!(conn, conn.execute_batch(sql))
                 .map_err(|e| anyhow::anyhow!("DB execute batch error: \"{}\", {:?}", sql, e))
         } else {
             anyhow::bail!("No database connection available")
@@ -82,7 +84,7 @@ impl NxDbConnection {
 
     pub fn prepare(&self, sql: &str) -> Result<Statement<'_>> {
         if let Some(conn) = &self.conn {
-            retry_db_operation_when_busy!(conn.prepare(sql))
+            retry_db_operation_when_busy!(conn, conn.prepare(sql))
                 .map_err(|e| anyhow::anyhow!("DB prepare error: \"{}\", {:?}", sql, e))
         } else {
             anyhow::bail!("No database connection available")
@@ -113,11 +115,14 @@ impl NxDbConnection {
         transaction_operation: impl Fn(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T> {
         if let Some(conn) = self.conn.as_mut() {
-            retry_db_operation_when_busy!(conn.transaction_with_behavior(behavior).and_then(|tx| {
-                let result = transaction_operation(&tx)?;
-                tx.commit()?;
-                Ok(result)
-            }))
+            retry_db_operation_when_busy!(
+                conn,
+                conn.transaction_with_behavior(behavior).and_then(|tx| {
+                    let result = transaction_operation(&tx)?;
+                    tx.commit()?;
+                    Ok(result)
+                })
+            )
             .map_err(|e| anyhow::anyhow!("DB transaction error: {:?}", e))
         } else {
             anyhow::bail!("No database connection available")
@@ -130,8 +135,11 @@ impl NxDbConnection {
         F: FnOnce(&Row<'_>) -> rusqlite::Result<T> + Clone,
     {
         if let Some(conn) = &self.conn {
-            retry_db_operation_when_busy!(conn.query_row(sql, params.clone(), f.clone()).optional())
-                .map_err(|e| anyhow::anyhow!("DB query error: \"{}\", {:?}", sql, e))
+            retry_db_operation_when_busy!(
+                conn,
+                conn.query_row(sql, params.clone(), f.clone()).optional()
+            )
+            .map_err(|e| anyhow::anyhow!("DB query error: \"{}\", {:?}", sql, e))
         } else {
             anyhow::bail!("No database connection available")
         }
@@ -148,7 +156,7 @@ impl NxDbConnection {
         F: FnMut(&Row<'_>) -> rusqlite::Result<T> + Clone,
     {
         if let Some(conn) = &self.conn {
-            retry_db_operation_when_busy!({
+            retry_db_operation_when_busy!(conn, {
                 let mut stmt = conn.prepare(sql)?;
                 stmt.query_map(params.clone(), f.clone())?
                     .collect::<rusqlite::Result<Vec<T>>>()
@@ -171,7 +179,7 @@ impl NxDbConnection {
 
     pub fn pragma_update<V>(
         &self,
-        schema_name: Option<DatabaseName<'_>>,
+        schema_name: Option<&str>,
         pragma_name: &str,
         pragma_value: V,
     ) -> Result<()>
@@ -179,20 +187,19 @@ impl NxDbConnection {
         V: ToSql + Clone,
     {
         if let Some(conn) = &self.conn {
-            retry_db_operation_when_busy!(conn.pragma_update(
-                schema_name,
-                pragma_name,
-                pragma_value.clone()
-            ))
+            retry_db_operation_when_busy!(
+                conn,
+                conn.pragma_update(schema_name, pragma_name, pragma_value.clone())
+            )
             .map_err(|e| anyhow::anyhow!("DB pragma update error: {:?}", e))
         } else {
             anyhow::bail!("No database connection available")
         }
     }
 
-    pub fn busy_handler(&self, callback: Option<fn(i32) -> bool>) -> Result<()> {
-        if let Some(conn) = &self.conn {
-            retry_db_operation_when_busy!(conn.busy_handler(callback))
+    pub fn busy_handler(&mut self, callback: Option<fn(i32) -> bool>) -> Result<()> {
+        if let Some(conn) = &mut self.conn {
+            retry_db_operation_when_busy!(conn, conn.busy_handler(callback))
                 .map_err(|e| anyhow::anyhow!("DB busy handler error: {:?}", e))
         } else {
             anyhow::bail!("No database connection available")

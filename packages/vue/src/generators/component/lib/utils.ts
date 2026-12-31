@@ -1,4 +1,7 @@
-import { determineArtifactNameAndDirectoryOptions } from '@nx/devkit/internal';
+import {
+  determineArtifactNameAndDirectoryOptions,
+  type TypescriptAst,
+} from '@nx/devkit/internal';
 import {
   applyChangesToString,
   getProjects,
@@ -11,7 +14,7 @@ import { parse, relative, dirname } from 'path';
 import { ensureTypescript, getProjectType } from '@nx/js/internal';
 import { NormalizedSchema, ComponentGeneratorSchema } from '../schema';
 import { addImport } from '../../../utils/ast-utils';
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export async function normalizeOptions(
   host: Tree,
@@ -31,6 +34,9 @@ export async function normalizeOptions(
   let { className } = names(fileName);
   const componentFileName = fileName;
   const project = getProjects(host).get(projectName);
+  if (!project) {
+    throw new Error(`Cannot find project "${projectName}"`);
+  }
   const { root, sourceRoot: projectSourceRoot, projectType } = project;
 
   if (
@@ -62,6 +68,9 @@ export function addExportsToBarrel(host: Tree, options: NormalizedSchema) {
   }
   const workspace = getProjects(host);
   const proj = workspace.get(options.projectName);
+  if (!proj) {
+    throw new Error(`Cannot find project "${options.projectName}"`);
+  }
   const isApp =
     getProjectType(host, proj.root, proj.projectType) === 'application';
 

@@ -97,9 +97,16 @@ export async function resolveAgentic(
   const selected = await selectAgent(
     identified.agents,
     explicitId,
-    isInteractive,
     identified.rejected
   );
+
+  const versionWarning = identified.versionWarnings.get(selected.id);
+  if (versionWarning !== undefined) {
+    output.warn({
+      title: `Launching ${selected.displayName} without checking its release.`,
+      bodyLines: [`  - ${selected.binary}: ${versionWarning}`],
+    });
+  }
 
   if (persist === true) {
     persistAgenticChoice(true);
@@ -187,17 +194,6 @@ async function resolveFlag(
     return { enabled: false };
   }
   return firePromptForAgentic(input.migrations, detected);
-}
-
-function requireInteractiveOrAbort(isInteractive: boolean): void {
-  if (isInteractive) return;
-  output.error({
-    title: 'The agentic flow needs an interactive terminal.',
-    bodyLines: [
-      'Re-run in an interactive terminal, or pass `--agentic=false` to skip the agentic flow.',
-    ],
-  });
-  throw new Error('Agentic flow requires an interactive terminal.');
 }
 
 function warnAgenticInteractiveOnly(): void {
@@ -325,6 +321,7 @@ function persistAgenticChoice(value: boolean | AgentId): void {
 
 interface IdentifiedAgents {
   agents: DetectedInstalledAgent[];
+  versionWarnings: Map<AgentId, string>;
   rejected: {
     agent: DetectedInstalledAgent;
     binaries: RejectedAgentBinary[];
@@ -339,10 +336,14 @@ async function keepIdentifiedAgents(
   explicitId: AgentId | undefined
 ): Promise<IdentifiedAgents> {
   const rejected: IdentifiedAgents['rejected'] = [];
+  const versionWarnings: IdentifiedAgents['versionWarnings'] = new Map();
   const identify = async (agent: DetectedInstalledAgent) => {
     const definition = AGENT_DEFINITIONS.find((d) => d.id === agent.id)!;
     const identity = await confirmAgentIdentity(definition, agent);
     if (identity.kind === 'confirmed') {
+      if (identity.versionWarning !== undefined) {
+        versionWarnings.set(agent.id, identity.versionWarning);
+      }
       return identity.agent;
     }
     rejected.push({ agent, binaries: identity.binaries });
@@ -353,7 +354,7 @@ async function keepIdentifiedAgents(
   if (requested) {
     const agent = await identify(requested);
     if (agent) {
-      return { agents: [agent], rejected };
+      return { agents: [agent], versionWarnings, rejected };
     }
   }
   const agents: DetectedInstalledAgent[] = [];
@@ -366,7 +367,7 @@ async function keepIdentifiedAgents(
       agents.push(agent);
     }
   }
-  return { agents, rejected };
+  return { agents, versionWarnings, rejected };
 }
 
 function rejectedBinaryLines({
@@ -382,7 +383,6 @@ function rejectedBinaryLines({
 async function selectAgent(
   detected: DetectedInstalledAgent[],
   explicitId: AgentId | undefined,
-  isInteractive: boolean,
   rejected: IdentifiedAgents['rejected']
 ): Promise<DetectedInstalledAgent> {
   if (explicitId) {
@@ -433,14 +433,13 @@ async function selectAgent(
     throw new Error('No installed AI agent available.');
   }
 
-  // Only unsupported releases: the other rejections are another product or
-  // output nx can't read, and would warn on every run.
+  // Another product's binary would warn on every run.
   for (const { agent, binaries } of rejected) {
-    const unsupported = binaries.filter((b) => b.unsupported);
-    if (agent.id !== explicitId && unsupported.length > 0) {
+    const agentBinaries = binaries.filter((b) => !b.anotherProduct);
+    if (agent.id !== explicitId && agentBinaries.length > 0) {
       output.warn({
         title: `${agent.displayName} could not be used.`,
-        bodyLines: rejectedBinaryLines({ agent, binaries: unsupported }),
+        bodyLines: rejectedBinaryLines({ agent, binaries: agentBinaries }),
       });
     }
   }
@@ -452,10 +451,6 @@ async function selectAgent(
     });
     return only;
   }
-
-  // 2+ detected. The picker only fires interactively. We've already required
-  // a TTY before resolving an enabled state, so this is defense-in-depth.
-  requireInteractiveOrAbort(isInteractive);
 
   // Blank line keeps the prompt from gluing to the preceding output.
   console.log();

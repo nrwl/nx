@@ -9,10 +9,36 @@ vi.mock('../../../utils/ab-testing', async () => ({
   recordStat: vi.fn(),
 }));
 
+vi.mock(
+  '../../../nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud',
+  async () => ({
+    ...(await vi.importActual(
+      '../../../nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud'
+    )),
+    connectToNxCloud: vi.fn(),
+  })
+);
+
+vi.mock('../../../config/configuration', async () => ({
+  ...(await vi.importActual('../../../config/configuration')),
+  readNxJson: vi.fn(() => ({})),
+}));
+
+vi.mock('../../../utils/git-utils', async () => ({
+  ...(await vi.importActual('../../../utils/git-utils')),
+  getVcsRemoteInfo: vi.fn(() => null),
+}));
+
 import { autocomplete } from '@clack/prompts';
 import { withEnvironmentVariables } from '../../../internal-testing-utils/with-environment';
+import { connectToNxCloud } from '../../../nx-cloud/generators/connect-to-nx-cloud/connect-to-nx-cloud';
+import { createNxCloudLoginRequiredError } from '../../../nx-cloud/utilities/nx-cloud-login-error';
+import { recordStat } from '../../../utils/ab-testing';
+import { output } from '../../../utils/output';
 import {
   connectExistingRepoToNxCloudPrompt,
+  connectToNxCloudWithPrompt,
+  exitOnNxCloudLoginError,
   onlyDefaultRunnerIsUsed,
 } from './connect-to-nx-cloud';
 
@@ -195,5 +221,91 @@ describe('nxCloudPrompt option mapping', () => {
     const { validate } = mockAutocomplete.mock.calls[0][0];
     expect(validate(undefined)).toEqual(expect.any(String));
     expect(validate('skip')).toBeUndefined();
+  });
+});
+
+describe('exitOnNxCloudLoginError', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('prints the login error and exits with 1', () => {
+    const error = createNxCloudLoginRequiredError(
+      'https://cloud.example.com',
+      'npx nx@latest connect'
+    );
+    const outputError = vi.spyOn(output, 'error').mockImplementation(() => {});
+    const exit = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as never);
+
+    exitOnNxCloudLoginError(error);
+
+    expect(outputError).toHaveBeenCalledWith({
+      title: error.title,
+      bodyLines: error.bodyLines,
+    });
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it('returns without printing or exiting for other errors', () => {
+    const outputError = vi.spyOn(output, 'error').mockImplementation(() => {});
+    const exit = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as never);
+
+    exitOnNxCloudLoginError(new Error('boom'));
+
+    expect(outputError).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+});
+
+describe('connectToNxCloudWithPrompt', () => {
+  const mockAutocomplete = autocomplete as unknown as Mock;
+  const mockConnectToNxCloud = connectToNxCloud as unknown as Mock;
+  const mockRecordStat = recordStat as unknown as Mock;
+
+  beforeEach(() => {
+    mockAutocomplete.mockReset();
+    mockConnectToNxCloud.mockReset();
+    mockRecordStat.mockReset();
+    vi.stubEnv('NX_CLOUD_ACCESS_TOKEN', '');
+    vi.stubEnv('NX_CLOUD_AUTH_TOKEN', '');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('warns and records the prompt as not using cloud when login is required', async () => {
+    const error = createNxCloudLoginRequiredError(
+      'https://cloud.example.com',
+      'npx nx@latest connect'
+    );
+    mockAutocomplete.mockResolvedValueOnce('yes');
+    mockConnectToNxCloud.mockRejectedValueOnce(error);
+    const warn = vi.spyOn(output, 'warn').mockImplementation(() => {});
+
+    await expect(connectToNxCloudWithPrompt('migrate')).resolves.toBe(
+      undefined
+    );
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ title: error.title })
+    );
+    expect(mockRecordStat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: 'migrate',
+        useCloud: false,
+        meta: expect.objectContaining({ type: 'complete', nxCloudArg: 'yes' }),
+      })
+    );
+  });
+
+  it('rethrows errors that are not login errors', async () => {
+    mockAutocomplete.mockResolvedValueOnce('yes');
+    mockConnectToNxCloud.mockRejectedValueOnce(new Error('boom'));
+
+    await expect(connectToNxCloudWithPrompt('migrate')).rejects.toThrow('boom');
   });
 });

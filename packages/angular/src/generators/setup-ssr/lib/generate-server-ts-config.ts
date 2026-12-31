@@ -7,10 +7,9 @@ import {
   updateJson,
   type Tree,
 } from '@nx/devkit';
-import { ensureTypescript } from '@nx/js/internal';
+import { tsEnums } from '@nx/devkit/internal';
 import { join } from 'path';
 import { readCompilerOptionsFromTsConfig } from '../../utils/tsconfig-utils';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
 import type { NormalizedGeneratorOptions } from '../schema';
 import { SERVER_APP_CONFIG_FILE } from './constants';
 
@@ -19,6 +18,9 @@ export function setServerTsConfigOptionsForSingleProgramBuild(
   options: NormalizedGeneratorOptions
 ) {
   const { targets } = readProjectConfiguration(tree, options.project);
+  if (!targets) {
+    throw new Error(`The "${options.project}" project has no targets.`);
+  }
   const tsConfigPath = targets.build.options.tsConfig;
 
   updateJson(tree, tsConfigPath, (json) => {
@@ -47,21 +49,12 @@ export function generateTsConfigServerJsonForBrowserBuilder(
 ) {
   const project = readProjectConfiguration(tree, options.project);
 
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
-
   const packageJson = readJson(tree, 'package.json');
   const hasLocalizePackage =
     !!packageJson.dependencies?.['@angular/localize'] ||
     !!packageJson.devDependencies?.['@angular/localize'];
 
-  const pathToFiles = join(
-    __dirname,
-    '..',
-    'files',
-    'v20+',
-    'server-builder',
-    'root'
-  );
+  const pathToFiles = join(__dirname, '..', 'files', 'server-builder', 'root');
 
   generateFiles(tree, pathToFiles, project.root, {
     ...options,
@@ -91,32 +84,23 @@ export function generateTsConfigServerJsonForBrowserBuilder(
     json.exclude = Array.from(exclude);
     return json;
   });
-  if (angularMajorVersion >= 21) {
-    // remove module and moduleResolution from tsconfig.server.json
-    updateJson(tree, tsconfigServerPath, (json) => {
-      delete json.compilerOptions.module;
-      delete json.compilerOptions.moduleResolution;
-      return json;
-    });
 
-    // read the parsed compiler options from tsconfig.server.json
-    const compilerOptions = readCompilerOptionsFromTsConfig(
-      tree,
-      tsconfigServerPath
-    );
+  // read the parsed compiler options from tsconfig.server.json
+  const compilerOptions = readCompilerOptionsFromTsConfig(
+    tree,
+    tsconfigServerPath
+  );
 
-    const ts = ensureTypescript();
-    if (
-      compilerOptions.module === ts.ModuleKind.Preserve &&
-      compilerOptions.moduleResolution === ts.ModuleResolutionKind.Bundler
-    ) {
-      return;
-    }
-
-    updateJson(tree, tsconfigServerPath, (json) => {
-      json.compilerOptions.module = 'preserve';
-      json.compilerOptions.moduleResolution = 'bundler';
-      return json;
-    });
+  if (
+    compilerOptions.module === tsEnums.ModuleKind.Preserve &&
+    compilerOptions.moduleResolution === tsEnums.ModuleResolutionKind.Bundler
+  ) {
+    return;
   }
+
+  updateJson(tree, tsconfigServerPath, (json) => {
+    json.compilerOptions.module = 'preserve';
+    json.compilerOptions.moduleResolution = 'bundler';
+    return json;
+  });
 }

@@ -48,7 +48,10 @@ export async function getServerConfig(
   ssrDevServer?: AngularSsrDevServer
 ): Promise<Configuration> {
   const isDevServer = isServeMode();
-  const { root } = normalizedOptions;
+  const { root, server } = normalizedOptions;
+  if (!server) {
+    throw new Error('A server build requires the "server" option.');
+  }
 
   const angularSSRInstalled = isPackageInstalled(root, '@angular/ssr');
   if (
@@ -72,7 +75,7 @@ export async function getServerConfig(
   const engineWiring: EngineWiringOptions | undefined =
     angularSSRInstalled && !i18n.shouldInline
       ? {
-          mainServerEntry: resolve(root, normalizedOptions.server),
+          mainServerEntry: resolve(root, server),
           baseHref: normalizedOptions.baseHref ?? '/',
           locale: i18n.hasDefinedSourceLocale ? i18n.sourceLocale : undefined,
           inlineCriticalCss:
@@ -289,9 +292,9 @@ function devServerDisablesHostCheck(
   return !!devServer.disableHostCheck || devServer.allowedHosts === true;
 }
 
-// Host validation exists from @angular/ssr 20.3.17 / 21.1.5 / 21.2.0, but
-// the engine can only skip it from 20.3.25 / 21.2.1
-// (`ɵdisableAllowedHostsCheck`): in between, no mechanism disables the check.
+// Host validation exists from @angular/ssr 21.1.5 / 21.2.0, but the engine can
+// only skip it from 21.2.1 (`ɵdisableAllowedHostsCheck`): in between, no
+// mechanism disables the check.
 function warnIfEngineHostCheckNotDisableable(root: string): void {
   const version = getInstalledPackageVersionFromRoot(root, '@angular/ssr');
   if (!version) {
@@ -301,12 +304,11 @@ function warnIfEngineHostCheckNotDisableable(root: string): void {
     .split('.')
     .map((part) => parseInt(part, 10));
   const cannotDisable =
-    (major === 20 && minor === 3 && patch >= 17 && patch < 25) ||
     (major === 21 && minor === 1 && patch >= 5) ||
     (major === 21 && minor === 2 && patch === 0);
   if (cannotDisable) {
     console.warn(
-      `The dev-server host check is disabled, but the installed "@angular/ssr" version (${version}) cannot disable the application engine host validation. Requests from hosts other than the dev-server host, the local hosts, those listed in "devServer.allowedHosts" and, when using AngularNodeAppEngine, those in "NG_ALLOWED_HOSTS" are rejected with a 400 response. Upgrade "@angular/ssr" to version 21.2.1 or greater, or 20.3.25 or greater within 20.3, to fully disable the check.`
+      `The dev-server host check is disabled, but the installed "@angular/ssr" version (${version}) cannot disable the application engine host validation. Requests from hosts other than the dev-server host, the local hosts, those listed in "devServer.allowedHosts" and, when using AngularNodeAppEngine, those in "NG_ALLOWED_HOSTS" are rejected with a 400 response. Upgrade "@angular/ssr" to version 21.2.1 or greater to fully disable the check.`
     );
   }
 }

@@ -39,6 +39,9 @@ You can also disable telemetry at any time by setting `analytics` to `false` in 
 }
 ```
 
+Set `DO_NOT_TRACK=1` to disable telemetry without editing `nx.json`, even when `analytics` is `true`.
+The daemon reads this environment variable at startup, so run `nx reset` after changing it.
+
 In CI environments, Nx does not prompt for telemetry. Telemetry only runs in CI if `analytics` is explicitly set to `true` in `nx.json`.
 
 ## How to re-enable

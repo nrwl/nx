@@ -14,7 +14,7 @@ use tracing::{debug, trace};
 use super::dependency_closure::walk_dependencies;
 use super::plan_ids::referenced_ids;
 use crate::native::glob::{normalize_glob, parse_glob, partition_glob};
-use crate::native::tasks::hashers::{Positive, ProjectScope};
+use crate::native::tasks::hashing::hashers::{Positive, ProjectScope};
 use crate::native::tasks::types::{HashInstruction, HashPlans, TaskGraph};
 
 /// Consumer task id -> the upstream task ids whose declared outputs it reads.
@@ -61,7 +61,19 @@ fn producers_by_consumer(
         .plans
         .par_iter()
         .map_init(HashSet::new, |seen, (consumer, plan)| {
-            let producers = producers_read_by(consumer, plan, reads, patterns_of, task_graph, seen);
+            let producers = producers_read_by(
+                consumer,
+                &plan
+                    .only(
+                        crate::native::tasks::hashing::plan::kind::DISK
+                            | crate::native::tasks::hashing::plan::kind::OUTPUT,
+                    )
+                    .ids(),
+                reads,
+                patterns_of,
+                task_graph,
+                seen,
+            );
             (!producers.is_empty()).then(|| (consumer.clone(), producers))
         })
         .flatten()
@@ -541,28 +553,33 @@ mod tests {
     /// instead of silently unlinking every producer.
     #[test]
     fn a_planned_task_output_still_names_its_producer() {
-        use crate::native::project_graph::types::{Project, ProjectGraph, Target};
-        use crate::native::tasks::hash_planner::HashPlanner;
-        use crate::native::types::{DepsOutputsInput, NxJson};
-        use napi::bindgen_prelude::{Either9, External};
+        use crate::native::config::project::{InputDefinition, InputEntry};
+        use crate::native::project_graph::hashing::{HashingProjectGraph, Project, Target};
+        use crate::native::tasks::hashing::hash_planner::HashPlanner;
+        use crate::native::types::NxJson;
+        use napi::bindgen_prelude::External;
 
         let target = |reads_outputs: bool| Target {
             executor: None,
             inputs: reads_outputs.then(|| {
-                vec![Either9::G(DepsOutputsInput {
-                    dependent_tasks_output_files: "**/*.js".into(),
-                    transitive: Some(false),
-                })]
+                vec![InputEntry::Definition(
+                    InputDefinition::DependentTasksOutputFiles {
+                        dependent_tasks_output_files: "**/*.js".into(),
+                        transitive: Some(false),
+                    },
+                )]
+                .into()
             }),
             ..Default::default()
         };
         let project = |root: &str, reads_outputs: bool| Project {
+            target_groups: None,
             root: root.into(),
             named_inputs: None,
             tags: None,
             targets: HashMap::from([("build".to_string(), target(reads_outputs))]),
         };
-        let graph = ProjectGraph {
+        let graph = HashingProjectGraph {
             nodes: HashMap::from([
                 ("app".to_string(), project("apps/app", true)),
                 ("ui".to_string(), project("libs/ui", false)),
@@ -583,15 +600,18 @@ mod tests {
                     (ui.id.clone(), vec![]),
                 ]),
                 continuous_dependencies: HashMap::new(),
-                tasks: HashMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
+                tasks: indexmap::IndexMap::from([(app.id.clone(), app), (ui.id.clone(), ui)]),
             }
         };
         let planner = HashPlanner::new(
-            NxJson { named_inputs: None },
+            NxJson {
+                named_inputs: None,
+                max_cache_size: None,
+            },
             &External::new(Arc::new(graph)),
         );
         let plans = planner
-            .get_plans_internal(vec!["app:build", "ui:build"], graph_of_tasks(), None, &[])
+            .get_plans_internal(vec!["app:build", "ui:build"], &graph_of_tasks(), None, &[])
             .unwrap();
         let e = compute_dependent_output_edges(&plans, &graph_of_tasks());
         assert_eq!(e["app:build"], strings(&["ui:build"]));

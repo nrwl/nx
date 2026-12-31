@@ -333,6 +333,83 @@ describe('releaseChangelog', () => {
   });
 
   describe('workspace changelog', () => {
+    it('should warn that independent projects do not support a workspace changelog when only versionData is passed', async () => {
+      releaseGroup.projectsRelationship = 'independent';
+      const releaseChangelog = createAPI(
+        {
+          projectsRelationship: 'independent',
+          changelog: {
+            workspaceChangelog: {
+              file: false,
+            },
+          },
+        },
+        true
+      );
+
+      const result = await releaseChangelog({
+        versionData: {
+          'pkg-a': {
+            currentVersion: '0.0.0',
+            newVersion: '1.0.0',
+            dependentProjects: [],
+          },
+        },
+        forceChangelogGeneration: true,
+        gitCommit: false,
+        gitTag: false,
+        gitPush: false,
+        stageChanges: false,
+        releaseGraph,
+      } as Parameters<ReturnType<typeof createAPI>>[0]);
+
+      expect(result.workspaceChangelog).toBeUndefined();
+      expect(output.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: expect.stringContaining(
+            'you have configured an independent projects relationship'
+          ),
+        })
+      );
+    });
+
+    it('should warn that the workspace changelog is skipped when only versionData is passed', async () => {
+      releaseGroup.projectsRelationship = 'fixed';
+      const releaseChangelog = createAPI(
+        {
+          changelog: {
+            workspaceChangelog: {
+              file: false,
+            },
+          },
+        },
+        true
+      );
+
+      const result = await releaseChangelog({
+        versionData: {
+          'pkg-a': {
+            currentVersion: '0.0.0',
+            newVersion: '1.0.0',
+            dependentProjects: [],
+          },
+        },
+        forceChangelogGeneration: true,
+        gitCommit: false,
+        gitTag: false,
+        gitPush: false,
+        stageChanges: false,
+        releaseGraph,
+      } as Parameters<ReturnType<typeof createAPI>>[0]);
+
+      expect(result.workspaceChangelog).toBeUndefined();
+      expect(output.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: expect.stringContaining('no workspace version was provided'),
+        })
+      );
+    });
+
     it('should not require a previous workspace tag when the workspace changelog is disabled', async () => {
       // Each release group is tagged with its own releaseTag.pattern, so no tag matches the
       // workspace-level pattern and there is no workspace "from" ref to resolve

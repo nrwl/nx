@@ -15,7 +15,10 @@ import {
 } from '../client/daemon-environment';
 import { serverLogger } from '../logger';
 import { handleClientEnv, _setEnvForwardTimeoutMs } from './handle-client-env';
-import { invalidateGraphCache } from './project-graph-incremental-recomputation';
+import {
+  invalidateGraphCache,
+  noteCacheDirectoryMayHaveMoved,
+} from './project-graph-incremental-recomputation';
 
 vi.mock('../client/daemon-environment', async (importOriginal) => {
   const actual =
@@ -42,6 +45,7 @@ vi.mock('../../project-graph/plugins/get-plugins', () => ({
 }));
 vi.mock('./project-graph-incremental-recomputation', () => ({
   invalidateGraphCache: vi.fn(),
+  noteCacheDirectoryMayHaveMoved: vi.fn(),
 }));
 vi.mock('../logger', () => ({
   serverLogger: { log: vi.fn() },
@@ -60,6 +64,15 @@ describe('handleClientEnv', () => {
     });
     (getPluginsIfLoadedOrLoading as Mock).mockReturnValue(undefined);
     (daemonHostsPluginsInProcess as Mock).mockReturnValue(false);
+  });
+
+  it('marks the cache folder for a check only when NX_CACHE_DIRECTORY changed', async () => {
+    await handleClientEnv(env);
+    expect(noteCacheDirectoryMayHaveMoved).not.toHaveBeenCalled();
+
+    (applyDaemonEnvFromClient as Mock).mockReturnValue(['NX_CACHE_DIRECTORY']);
+    await handleClientEnv({ NX_CACHE_DIRECTORY: 'tmp/nx-cache' });
+    expect(noteCacheDirectoryMayHaveMoved).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the cached graph when only the Yarn Berry runtime folder rotated', async () => {
@@ -92,6 +105,28 @@ describe('handleClientEnv', () => {
     expect(serverLogger.log).toHaveBeenCalledWith(
       expect.stringContaining('graph identity is unchanged')
     );
+  });
+
+  it('keeps the cached graph when a package manager launched the next client', async () => {
+    const editorEnv = { PATH: '/usr/bin' };
+    (getAppliedDaemonClientEnv as Mock).mockReturnValue({
+      sequence: 1,
+      env: editorEnv,
+    });
+    (applyDaemonEnvFromClient as Mock).mockReturnValue(['PATH', 'NODE']);
+    const setWorkerEnv = vi.fn().mockResolvedValue(undefined);
+    (getPluginsIfLoadedOrLoading as Mock).mockReturnValue(
+      Promise.resolve([{ name: 'a', setWorkerEnv }])
+    );
+    const pnpmEnv = {
+      PATH: ['/ws/node_modules/.bin', '/usr/bin'].join(delimiter),
+      NODE: '/usr/local/bin/node',
+    };
+
+    await handleClientEnv(pnpmEnv);
+
+    expect(setWorkerEnv).toHaveBeenCalledWith(pnpmEnv);
+    expect(invalidateGraphCache).not.toHaveBeenCalled();
   });
 
   it('discards the cached graph for a client change a config write already matches', async () => {

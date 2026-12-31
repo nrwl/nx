@@ -6,6 +6,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "executors.json",
     "generators.json"
@@ -77,6 +78,7 @@
   },
   "generators": "./generators.json",
   "executors": "./executors.json",
+  "nx-plugins": "./nx-plugin.json",
   "exports": {
     ".": {
       "@nx/nx-source": "./src/index.ts",
@@ -162,7 +164,6 @@
     "@nx/devkit": "workspace:*",
     "@nx/js": "workspace:*",
     "@nx/web": "workspace:*",
-    "@phenomnomnominal/tsquery": "catalog:typescript",
     "autoprefixer": "catalog:css",
     "browserslist": "^4.26.0",
     "css-loader": "^7.1.4",

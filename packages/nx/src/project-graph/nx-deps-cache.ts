@@ -19,6 +19,7 @@ import {
   writeJsonFile,
 } from '../utils/fileutils';
 import { logger } from '../utils/logger';
+import { createSerializableError } from '../utils/serializable-error';
 import { nxVersion } from '../utils/versions';
 import {
   ProjectGraphError,
@@ -217,7 +218,7 @@ export function createProjectFileMapCache(
 let lastWrittenCacheMtimeMs: number | undefined;
 
 export function writeCache(
-  cache: FileMapCache,
+  cache: FileMapCache | null,
   projectGraph: ProjectGraph,
   sourceMaps: ConfigurationSourceMaps,
   errors: ProjectGraphErrorTypes[],
@@ -240,7 +241,7 @@ export function writeCache(
     try {
       writeJsonFile(tmpProjectGraphPath, {
         ...projectGraph,
-        errors,
+        errors: errors.map(createSerializableError),
         computedAt,
       });
       renameSync(tmpProjectGraphPath, nxProjectGraph);
@@ -251,7 +252,7 @@ export function writeCache(
       // only write the file map if there are no errors
       // if there were errors, the errors make the filemap invalid
       // TODO: We should be able to keep the valid part of the filemap if the errors being thrown told us which parts of the filemap were invalid
-      if (errors.length === 0) {
+      if (errors.length === 0 && cache) {
         writeJsonFile(tmpFileMapPath, cache);
         renameSync(tmpFileMapPath, nxFileMap);
       }

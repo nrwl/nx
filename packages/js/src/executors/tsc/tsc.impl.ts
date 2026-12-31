@@ -1,4 +1,3 @@
-import * as ts from 'typescript';
 import {
   ExecutorContext,
   isDaemonEnabled,
@@ -6,6 +5,7 @@ import {
   output,
   readJsonFile,
 } from '@nx/devkit';
+import { tsEnums } from '@nx/devkit/internal';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import type { TypeScriptCompilationOptions } from '../../utils/typescript/compilation';
@@ -33,7 +33,7 @@ export function determineModuleFormatFromTsConfig(
   // NodeNext is context-dependent - check package.json type field
   // NodeNext outputs ESM only when package.json has "type": "module"
   // Otherwise it outputs CJS (when "type": "commonjs" or no type field)
-  if (tsConfig.options.module === ts.ModuleKind.NodeNext) {
+  if (tsConfig.options.module === tsEnums.ModuleKind.NodeNext) {
     if (projectRoot && workspaceRoot) {
       const packageJsonPath = join(workspaceRoot, projectRoot, 'package.json');
       if (existsSync(packageJsonPath)) {
@@ -52,10 +52,10 @@ export function determineModuleFormatFromTsConfig(
   }
 
   if (
-    tsConfig.options.module === ts.ModuleKind.ES2015 ||
-    tsConfig.options.module === ts.ModuleKind.ES2020 ||
-    tsConfig.options.module === ts.ModuleKind.ES2022 ||
-    tsConfig.options.module === ts.ModuleKind.ESNext
+    tsConfig.options.module === tsEnums.ModuleKind.ES2015 ||
+    tsConfig.options.module === tsEnums.ModuleKind.ES2020 ||
+    tsConfig.options.module === tsEnums.ModuleKind.ES2022 ||
+    tsConfig.options.module === tsEnums.ModuleKind.ESNext
   ) {
     return 'esm';
   } else {
@@ -67,6 +67,9 @@ export function createTypeScriptCompilationOptions(
   normalizedOptions: NormalizedExecutorOptions,
   context: ExecutorContext
 ): TypeScriptCompilationOptions {
+  if (!context.projectName) {
+    throw new Error('The tsc executor requires a project name.');
+  }
   return {
     outputPath: joinPathFragments(normalizedOptions.outputPath),
     projectName: context.projectName,
@@ -79,9 +82,9 @@ export function createTypeScriptCompilationOptions(
     tsConfig: normalizedOptions.tsConfig.replace(/\\/g, '/'),
     watch: normalizedOptions.watch,
     deleteOutputPath: normalizedOptions.clean,
-    getCustomTransformers: getCustomTrasformersFactory(
-      normalizedOptions.transformers
-    ),
+    getCustomTransformers: normalizedOptions.transformers?.length
+      ? getCustomTrasformersFactory(normalizedOptions.transformers)
+      : undefined,
   };
 }
 
@@ -89,8 +92,12 @@ export async function* tscExecutor(
   _options: ExecutorOptions,
   context: ExecutorContext
 ) {
+  const projectName = context.projectName;
+  if (!projectName) {
+    throw new Error('The tsc executor requires a project name.');
+  }
   const { sourceRoot, root } =
-    context.projectsConfigurations.projects[context.projectName];
+    context.projectsConfigurations.projects[projectName];
   const options = normalizeOptions(_options, context.root, sourceRoot, root);
 
   const { projectRoot, tmpTsConfig, target, dependencies } = checkDependencies(
@@ -106,7 +113,9 @@ export async function* tscExecutor(
     HelperDependency.tsc,
     options.tsConfig,
     dependencies,
-    context.projectGraph
+    context.projectGraph,
+    false,
+    join(context.root, root)
   );
 
   if (tsLibDependency) {
@@ -168,7 +177,7 @@ export async function* tscExecutor(
     let disposePackageJsonChanges: undefined | (() => void);
     if (options.generatePackageJson) {
       disposePackageJsonChanges = await watchForSingleFileChanges(
-        context.projectName,
+        projectName,
         options.projectRoot,
         'package.json',
         () =>

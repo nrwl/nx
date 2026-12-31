@@ -573,8 +573,8 @@ describe('resolveAgentic', () => {
 
     it.each([
       [
-        'warns about an unsupported release',
-        true,
+        'warns about a binary of the agent',
+        false,
         [
           [
             {
@@ -586,10 +586,10 @@ describe('resolveAgentic', () => {
           ],
         ],
       ],
-      ['stays quiet about another product', false, []],
+      ['stays quiet about another product', true, []],
     ])(
       '%s it skips while another agent runs',
-      async (_label, unsupported, warnings) => {
+      async (_label, anotherProduct, warnings) => {
         mockConfirm.mockImplementation(async (_definition, agent) =>
           agent.id === 'opencode'
             ? {
@@ -598,7 +598,7 @@ describe('resolveAgentic', () => {
                   {
                     binary: agent.binary,
                     reason: 'update OpenCode',
-                    unsupported,
+                    anotherProduct,
                   },
                 ],
               }
@@ -617,6 +617,51 @@ describe('resolveAgentic', () => {
         expect(result).toMatchObject({
           kind: 'enabled',
           selectedAgent: { id: 'claude-code' },
+        });
+        expect(mockOutputWarn.mock.calls).toEqual(warnings);
+      }
+    );
+
+    it.each([
+      [
+        'claude-code',
+        [
+          [
+            {
+              title: 'Launching Claude Code without checking its release.',
+              bodyLines: [
+                '  - /usr/local/bin/claude-code: `--version` printed "dev", which has no version nx can read; nx needs Claude Code 1.0.49 or later',
+              ],
+            },
+          ],
+        ],
+      ],
+      ['codex', []],
+    ])(
+      'warns about an unchecked release only when the user picks it (picked %s)',
+      async (picked, warnings) => {
+        mockConfirm.mockImplementation(async (_definition, agent) => ({
+          kind: 'confirmed',
+          agent,
+          versionWarning:
+            agent.id === 'claude-code'
+              ? '`--version` printed "dev", which has no version nx can read; nx needs Claude Code 1.0.49 or later'
+              : undefined,
+        }));
+        mockDetect.mockResolvedValue([
+          detected('claude-code'),
+          detected('codex'),
+        ]);
+        mockPrompt.mockResolvedValueOnce(picked);
+
+        const result = await resolveAgentic({
+          agentic: true,
+          migrations: [{ prompt: 'x.md' }],
+        });
+
+        expect(result).toMatchObject({
+          kind: 'enabled',
+          selectedAgent: { id: picked },
         });
         expect(mockOutputWarn.mock.calls).toEqual(warnings);
       }

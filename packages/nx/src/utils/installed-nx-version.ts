@@ -25,11 +25,24 @@ function readInstalledPackageJson(
 ): InstalledNxPackageJson | null {
   try {
     return readJsonFile<InstalledNxPackageJson>(
-      resolveWithoutCachePollution(
-        `${packageName}/package.json`,
-        getNxRequirePaths(workspaceRoot)
-      )
+      resolveInstalledPackageJson(packageName)
     );
+  } catch {
+    return null;
+  }
+}
+
+function resolveInstalledPackageJson(packageName: string): string {
+  return resolveWithoutCachePollution(
+    `${packageName}/package.json`,
+    getNxRequirePaths(workspaceRoot)
+  );
+}
+
+/** Where the workspace's installed `nx` package.json is, or `null` if none. */
+export function resolveInstalledNxPackageJson(): string | null {
+  try {
+    return resolveInstalledPackageJson('nx');
   } catch {
     return null;
   }

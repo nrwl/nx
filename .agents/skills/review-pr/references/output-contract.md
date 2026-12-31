@@ -55,9 +55,6 @@ Then come `## Review draft` and `## Prior reviews`. Below those it keeps:
   neither can open a record section;
 - failures and limitations.
 
-The private review records whether optional Polygraph context was not needed, unavailable, unmatched,
-or read, plus any disposition effect. This status never appears in the draft.
-
 On a re-review the helper moves the previous draft to the top of `## Prior reviews` under
 `### attempt <N-1> - head_sha=<SHA> - <DATE>`, preserves `## Author follow-ups (not for the PR)`
 and `## Posted` verbatim, and copies the complete previous record to
@@ -173,7 +170,7 @@ internal deliberation.
 - Mention validation only when the author must use a non-standard procedure to establish correctness.
 - Omit generic scope summaries, strengths, process narration, draft disclaimers, internal metadata,
   raw probe flags, and schema labels. Never mention the review harness, seeded test inputs, snapshots,
-  lanes, the sandbox, or private Polygraph context. When attribution matters, state base and HEAD
+  lanes, the sandbox, or private context. When attribution matters, state base and HEAD
   behavior directly.
 - Remove dead prose, repeated conclusions, generic praise, and closing text that only restates the
   reviewed HEAD.

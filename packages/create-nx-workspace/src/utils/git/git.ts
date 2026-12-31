@@ -1,4 +1,11 @@
 import { execSync } from 'child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  getPackageManagerCommand,
+  type PackageManager,
+} from '../package-manager';
+import { join } from 'node:path';
 import { deduceDefaultBase } from './default-base';
 import { output } from '../output';
 import { execAndWait } from '../child-process-utils';
@@ -216,6 +223,74 @@ ${options.connectUrl}
     }
     await execAndWait(`git commit -m "${message}"`, directory);
   }
+}
+
+export async function hasGitRemote(directory: string): Promise<boolean> {
+  // Never connect a workspace created in a subdirectory to the parent repo.
+  if (!existsSync(join(directory, '.git'))) return false;
+  try {
+    const { stdout } = await execAndWait('git remote', directory, true);
+    return !!stdout.trim();
+  } catch {
+    return false;
+  }
+}
+
+/** Publish the connection only on the branch just pushed by gh repo create. */
+export async function pushNxCloudId(
+  directory: string,
+  defaultBase: string,
+  formatWith?: PackageManager
+) {
+  const git = (command: string) =>
+    execAndWait(`git ${command}`, directory, true, GH_PUSH_TIMEOUT_MS);
+  const { stdout: branch } = await git('branch --show-current');
+  const { stdout: commits } = await git('rev-parse HEAD @{upstream}');
+  const [head, upstream] = commits.trim().split(/\s+/);
+  if (branch.trim() !== defaultBase || !head || head !== upstream) {
+    throw new Error(
+      'The branch changed during onboarding. Check git status before pushing.'
+    );
+  }
+  const original = JSON.parse((await git('show HEAD:nx.json')).stdout);
+  const updated = JSON.parse(readFileSync(join(directory, 'nx.json'), 'utf-8'));
+  if (typeof updated.nxCloudId !== 'string' || !updated.nxCloudId) {
+    throw new Error('Onboarding did not write nxCloudId to nx.json.');
+  }
+  if (isDeepStrictEqual(original, updated)) return;
+  const expected = { ...original, nxCloudId: updated.nxCloudId };
+  if (updated.nxCloudUrl) expected.nxCloudUrl = updated.nxCloudUrl;
+  if (!isDeepStrictEqual(expected, updated)) {
+    throw new Error(
+      'nx.json has other changes. Review them before committing.'
+    );
+  }
+  if (formatWith) {
+    try {
+      const { exec } = getPackageManagerCommand(formatWith);
+      await execAndWait(
+        `${exec} nx format:write --files=nx.json`,
+        directory,
+        true
+      );
+    } catch {
+      output.warn({ title: 'Could not format nx.json.' });
+    }
+    if (
+      !isDeepStrictEqual(
+        expected,
+        JSON.parse(readFileSync(join(directory, 'nx.json'), 'utf-8'))
+      )
+    ) {
+      throw new Error(
+        'nx.json changed while formatting. Review it before committing.'
+      );
+    }
+  }
+  await git('diff --cached --quiet -- nx.json');
+  await git('commit --only -m "chore: connect to Nx Cloud" -- nx.json');
+  await git('push origin HEAD');
+  output.success({ title: `Pushed nxCloudId to ${defaultBase}.` });
 }
 
 export async function pushToGitHub(

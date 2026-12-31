@@ -4,6 +4,7 @@ import {
   getLatestGitTagForPattern,
   gitPush,
   parseConventionalCommitsMessage,
+  parseGitCommit,
   parseVersionPlanCommit,
   sanitizeProjectNameForGitTag,
 } from './git';
@@ -37,6 +38,9 @@ my-lib-5@1.1.1
 my-lib-5@1.1.0-alpha.3
 my-lib-5@1.1.0-alpha.2
 my-lib-5@1.1.0
+my-lib-6@1.0.0-feature-x-develop.1
+my-lib-6@1.0.0-develop.0
+my-lib-6@0.9.0
 lib-only-pre-release@1.2.4-beta.1
 lib-only-pre-release@1.2.4-beta.1+build.1
 my-group@1.5.0
@@ -82,6 +86,50 @@ describe('git utils', () => {
         breaking: true,
       });
     });
+
+    it.each([
+      [
+        'fix(js): type of readJson(): T',
+        {
+          type: 'fix',
+          scope: 'js',
+          description: 'type of readJson(): T',
+          breaking: false,
+        },
+      ],
+      [
+        'feat(core)!: drop foo(): bar',
+        {
+          type: 'feat',
+          scope: 'core',
+          description: 'drop foo(): bar',
+          breaking: true,
+        },
+      ],
+      [
+        'feat(core): support run(x)!: y',
+        {
+          type: 'feat',
+          scope: 'core',
+          description: 'support run(x)!: y',
+          breaking: false,
+        },
+      ],
+      [
+        'docs(nxdev): Revert "docs(nxdev): flavors banner"',
+        {
+          type: 'docs',
+          scope: 'nxdev',
+          description: 'Revert "docs(nxdev): flavors banner"',
+          breaking: false,
+        },
+      ],
+    ])(
+      'should end the scope at the first closing parenthesis in "%s"',
+      (message, result) => {
+        expect(parseConventionalCommitsMessage(message)).toEqual(result);
+      }
+    );
 
     it('should classify a non-conventional message as invalid', () => {
       expect(
@@ -240,6 +288,22 @@ Fixes #36014`,
       `);
     });
 
+    it.each(['my_group/my.project', 'Group/sub.group/project_1'])(
+      'should match a GitLab merge request in %s',
+      (project) => {
+        const references = extractReferencesFromCommit({
+          message: "Merge branch 'feature' into 'main'",
+          body: `See merge request ${project}!12`,
+          shortHash: 'abc123',
+          author: { name: 'Test Author', email: 'test@example.com' },
+        });
+        expect(references).toContainEqual({
+          type: 'pull-request',
+          value: '!12',
+        });
+      }
+    );
+
     it('should match GitLab style merge request references', () => {
       const references = extractReferencesFromCommit({
         message: "Merge branch 'mr-to-fix-issue' into 'main'",
@@ -313,6 +377,22 @@ Co-authored-by: Jim <Jimbo> Doe <jim@example.com>`)
         author,
         { name: 'John Doe', email: 'john@example.com' },
       ]);
+    });
+  });
+
+  describe('parseGitCommit', () => {
+    it.each([
+      ['BREAKING CHANGE: the old api is gone', true],
+      ['BREAKING-CHANGE: the old api is gone', true],
+      ['Refs: #123', false],
+    ])('should read the footer "%s" as breaking: %s', (footer, isBreaking) => {
+      const commit = parseGitCommit({
+        message: 'feat(lib): drop the old api',
+        body: `Some context.\n\n${footer}\n"\n\nM\tlibs/lib/src/index.ts\n`,
+        shortHash: 'abc123',
+        author: { name: 'Test Author', email: 'test@example.com' },
+      });
+      expect(commit?.isBreaking).toBe(isBreaking);
     });
   });
 
@@ -604,6 +684,13 @@ Co-authored-by: Jim <Jimbo> Doe <jim@example.com>`)
           expectedTag: 'my-lib-5@1.1.1',
           expectedVersion: '1.1.1',
           preid: 'alpha',
+        },
+        {
+          pattern: '{projectName}@{version}',
+          projectName: 'my-lib-6',
+          expectedTag: 'my-lib-6@1.0.0-develop.0',
+          expectedVersion: '1.0.0-develop.0',
+          preid: 'develop',
         },
       ];
 

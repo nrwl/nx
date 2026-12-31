@@ -8,7 +8,7 @@ import {
   getComponentType,
   getModuleTypeSeparator,
 } from '../../utils/artifact-types';
-import { getInstalledAngularVersionInfo } from '../../utils/version-utils';
+import { supportsLibraryBuilder } from '../../utils/version-utils';
 import type { Schema } from '../schema';
 import type { NormalizedSchema } from './normalized-schema';
 import { normalizeLinterOption } from '@nx/js/internal';
@@ -55,14 +55,11 @@ export async function normalizeOptions(
   const moduleTypeSeparator = getModuleTypeSeparator(host);
   const modulePath = `${projectRoot}/src/lib/${fileName}${moduleTypeSeparator}module.ts`;
 
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(host);
   const unitTestRunner =
     options.unitTestRunner ??
-    (angularMajorVersion >= 21 && (options.buildable || options.publishable)
+    (options.buildable || options.publishable
       ? UnitTestRunner.VitestAngular
-      : angularMajorVersion >= 21
-        ? UnitTestRunner.VitestAnalog
-        : UnitTestRunner.Jest);
+      : UnitTestRunner.VitestAnalog);
 
   const ngCliSchematicLibRoot = projectName;
   const allNormalizedOptions = {
@@ -84,6 +81,11 @@ export async function normalizeOptions(
       names(projectNames.projectSimpleName).className
     }Component`,
     moduleTypeSeparator,
+    useLibraryBuilder:
+      !!(options.buildable || options.publishable) &&
+      supportsLibraryBuilder(host, {
+        skipPackageJson: options.skipPackageJson,
+      }),
   };
 
   const {

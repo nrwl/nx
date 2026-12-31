@@ -4,6 +4,11 @@ vi.mock('./workspace-id', async () => ({
   generateWorkspaceId: vi.fn(),
 }));
 
+vi.mock('./shared-data-roots', async () => ({
+  ...(await vi.importActual('./shared-data-roots')),
+  recordSharedDataRoot: vi.fn(),
+}));
+
 vi.mock('./owned-private-dir', async () => {
   const actual = await vi.importActual('./owned-private-dir');
   return {
@@ -30,18 +35,18 @@ vi.mock('../config/nx-json', async () => ({
 }));
 
 import { createHash } from 'crypto';
-import { dirname, join } from 'path';
+import { basename, dirname, join } from 'path';
 import { unlinkSync, writeFileSync } from 'fs';
 import { readNxJson } from '../config/nx-json';
 import {
   resetSharedRootCacheForTesting,
   resolveSharedDataLocation,
   sharedDataDirectory,
-  type SharedDataKind,
   sharedUserDataDir,
 } from './cache-directory';
 import { NX_HOME_TMP_DIR, NX_TMP_DIR } from './nx-tmp-dir';
 import { canonicalDir, ensureOwnedPrivateDir } from './owned-private-dir';
+import { recordSharedDataRoot, type SharedDataKind } from './shared-data-roots';
 import { generateWorkspaceId } from './workspace-id';
 
 const mockEnsureOwnedPrivateDir = ensureOwnedPrivateDir as MockedFunction<
@@ -149,7 +154,7 @@ describe('shared data location', () => {
     // Pinned literally rather than derived, so a change to the layout has to
     // be made here on purpose. `~/.nx/<id>/<segment>` and not
     // `~/.nx/<segment>/<id>`: one workspace's shared data is one directory,
-    // which is also what lets a future sweep reclaim it in a single unlink.
+    // which is also what lets `nx reset` reclaim it in a single unlink.
     // The DB's segment is `databases`, not `workspace-data`: only the DB moves
     // out of the checkout, so it is named for what it holds.
     const id = createHash('sha256')
@@ -163,6 +168,28 @@ describe('shared data location', () => {
     expect(sharedUserDirFor('/worktree', 'workspace-data')).toBe(
       join(NX_HOME_TMP_DIR, id, 'databases')
     );
+  });
+
+  it('records each checkout under the shared directory it uses', () => {
+    resolveSharedDataLocation('/worktree');
+    resolveSharedDataLocation('/worktree');
+
+    expect(recordSharedDataRoot).toHaveBeenCalledTimes(1);
+    const sharedDir = dirname(sharedDirFor(WORKSPACE_ID, 'cache'));
+    expect(recordSharedDataRoot).toHaveBeenCalledWith(
+      dirname(sharedDir),
+      basename(sharedDir),
+      '/worktree',
+      expect.any(Function)
+    );
+  });
+
+  it('records no checkout that keeps its own copy', () => {
+    process.env.NX_CACHE_DIRECTORY = '/elsewhere';
+
+    resolveSharedDataLocation('/worktree');
+
+    expect(recordSharedDataRoot).not.toHaveBeenCalled();
   });
 
   it('keeps cache and workspace-data apart', () => {

@@ -1203,6 +1203,79 @@ describe('pending dotenv replay before serving a graph', () => {
     expect(persisted).not.toContain('PORT=4200');
   });
 
+  // The watch never reports an `.nxignore`d file, so only the re-walk inside
+  // the request finds this edit. Its event reaches JS on a later turn.
+  it('recomputes in the request whose re-walk finds a changed dotenv file', async () => {
+    fs.createFilesSync({
+      'nx.json': JSON.stringify({}),
+      'package.json': JSON.stringify({ name: 'root' }),
+      '.nxignore': '.env.e2e\n',
+      'libs/foo/project.json': JSON.stringify({
+        name: 'foo',
+        root: 'libs/foo',
+      }),
+      'libs/foo/.env.e2e': 'PORT=4200\n',
+    });
+
+    vi.resetModules();
+    vi.doUnmock('../../project-graph/plugins/get-plugins');
+    const { setWorkspaceRoot } = await import('../../utils/workspace-root');
+    setWorkspaceRoot(fs.tempDir);
+
+    vi.doMock(
+      '../../project-graph/utils/retrieve-workspace-files',
+      async () => {
+        const actual = (await vi.importActual(
+          '../../project-graph/utils/retrieve-workspace-files'
+        )) as any;
+        return {
+          ...actual,
+          retrieveProjectConfigurations: async (...args: unknown[]) => {
+            const result = await actual.retrieveProjectConfigurations(...args);
+            const env = readFileSync(
+              join(fs.tempDir, 'libs/foo/.env.e2e'),
+              'utf-8'
+            ).trim();
+            result.projects['libs/foo'].tags = [`env:${env}`];
+            return result;
+          },
+        };
+      }
+    );
+
+    const { getCachedSerializedProjectGraphPromise } =
+      await import('./project-graph-incremental-recomputation');
+    const { handleWatchEvents } = await import('./handle-watch-events');
+    const {
+      setupWorkspaceContext,
+      stopWatchingWorkspaceContext,
+      subscribeToWatchEvents,
+    } = await import('../../utils/workspace-context');
+
+    const context = setupWorkspaceContext(fs.tempDir, { watch: true });
+    try {
+      subscribeToWatchEvents(fs.tempDir, handleWatchEvents);
+      const first = await getCachedSerializedProjectGraphPromise();
+      expect(first.projectGraph.nodes.foo.data.tags).toEqual(['env:PORT=4200']);
+
+      writeFileSync(join(fs.tempDir, 'libs/foo/.env.e2e'), 'PORT=4201\n');
+      // Stands in for a settle that finds the watch dropped events.
+      const settle = context.settle.bind(context);
+      context.settle = () => {
+        context.rescanAndDiff();
+        return settle();
+      };
+
+      const second = await getCachedSerializedProjectGraphPromise();
+      expect(second.error).toBeNull();
+      expect(second.projectGraph.nodes.foo.data.tags).toEqual([
+        'env:PORT=4201',
+      ]);
+    } finally {
+      stopWatchingWorkspaceContext();
+    }
+  });
+
   // The reuse-triggered successor can read intermediate bytes the watcher
   // never reports separately. The content hash recorded when the queued edit
   // was classified must be dropped before that successor starts: kept, a

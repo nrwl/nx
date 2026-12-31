@@ -491,7 +491,14 @@
             },
             {
               "type": "string",
-              "enum": ["claude-code", "codex", "opencode", "copilot"]
+              "enum": [
+                "claude-code",
+                "codex",
+                "opencode",
+                "copilot",
+                "antigravity",
+                "grok"
+              ]
             }
           ],
           "description": "Default for the agentic flow used by `nx migrate --run-migrations`. Equivalent to the `--agentic` flag. `false` never uses the agentic flow, `true` uses it and resolves the installed agent, and an agent id uses that agent. If Nx can't find or use the requested agent, it warns and selects from the other usable agents, and exits with an error when none is usable. A non-interactive run skips the agentic flow with a warning."
@@ -1258,7 +1265,12 @@
             "includeUnstableFiles": {
               "type": "boolean",
               "default": true,
-              "description": "Also hash recorded reads of unstable files: files that `.gitignore` or `.nxignore` exclude, such as the outputs of a dependency task. If the recording read a dependency's outputs, the task is hashed only after that dependency runs. Set it to `false` to hash only reads of stable files."
+              "description": "Hash recorded reads of files that `.gitignore` or `.nxignore` exclude, such as dependency outputs. When enabled, Nx waits for dependencies whose outputs the task read before hashing it. Set this to `false` to hash only recorded reads of tracked files. If omitted, Nx uses the value in the task's Ultracache recording or `true` if the recording omits it too."
+            },
+            "excludeFolderStateHash": {
+              "type": "boolean",
+              "default": false,
+              "description": "Never hash the folder state of the task's project (which kinds of files each of its folders holds) beside its Ultracache configuration, even when Nx Cloud turns that on for the workspace. Use it for projects where files come and go without changing what the task does. Set it in `targetDefaults` or on every target of a project to opt the whole project out."
             },
             "ignoreReads": {
               "type": "array",

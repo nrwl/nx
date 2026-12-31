@@ -16,7 +16,12 @@ import {
   type DirRefusal,
   ensureOwnedPrivateDir,
 } from './owned-private-dir';
-import { generateWorkspaceId } from './workspace-id';
+import {
+  recordSharedDataRoot,
+  SHARED_SEGMENT,
+  type SharedDataKind,
+} from './shared-data-roots';
+import { generateWorkspaceId, type RepoKeyStore } from './workspace-id';
 import { workspaceRoot } from './workspace-root';
 
 const S_ISVTX = 0o1000;
@@ -141,7 +146,7 @@ function absolutePath(root: string, path: string): string {
   }
 }
 
-function cacheDirectory(root: string, cacheDirectory: string) {
+function cacheDirectory(root: string, cacheDirectory: string | undefined) {
   const cacheDirFromEnv = process.env.NX_CACHE_DIRECTORY;
   if (cacheDirFromEnv) {
     cacheDirectory = cacheDirFromEnv;
@@ -203,19 +208,6 @@ export function readCacheDirectoryProperty(root: string): string | undefined {
   }
 }
 
-/** The data a repository's checkouts share, each in its own directory. */
-export type SharedDataKind = 'cache' | 'workspace-data';
-
-/**
- * The directory each kind gets under the shared root. `workspace-data` is the
- * checkout-local name and stays that way in a checkout; what moves to the shared
- * root is only the DB, so it is named for what it holds.
- */
-const SHARED_SEGMENT: Record<SharedDataKind, string> = {
-  cache: 'cache',
-  'workspace-data': 'databases',
-};
-
 const SHARED_DATA_KINDS = Object.keys(SHARED_SEGMENT) as SharedDataKind[];
 
 /** Memoizes the verdict below, per repository. */
@@ -236,12 +228,12 @@ export function resetSharedRootCacheForTesting() {
  * run whose cache relocated while its DB did not takes a cache hit on artifacts
  * it never wrote. One answer serves both.
  */
-function establishUserRoot(workspaceId: string): DirRefusal | undefined {
+function establishUserRoot(dirName: string): DirRefusal | undefined {
   if (!NX_HOME_TMP_DIR || !homeDirIsDistinctFromSharedTmp()) {
     return { kind: 'not-a-directory', dir: NX_HOME_TMP_DIR ?? '~/.nx' };
   }
 
-  const repoRoot = join(NX_HOME_TMP_DIR, sharedDirName(workspaceId));
+  const repoRoot = join(NX_HOME_TMP_DIR, dirName);
   const required = [
     NX_HOME_TMP_DIR,
     repoRoot,
@@ -308,9 +300,10 @@ function shareableLocation(workspaceId: string): SharedDataLocation {
     return cached;
   }
 
-  const location: SharedDataLocation = establishUserRoot(workspaceId)
+  const dirName = sharedDirName(workspaceId);
+  const location: SharedDataLocation = establishUserRoot(dirName)
     ? { share: 'none' }
-    : { share: 'user', dirName: sharedDirName(workspaceId) };
+    : { share: 'user', dirName };
 
   sharedRootUsable.set(workspaceId, location);
   return location;
@@ -363,18 +356,51 @@ const resolvedLocations = new Map<string, SharedDataLocation>();
  * shallow clone with no remote. Those keep their own copy.
  */
 function workspaceIdFor(root: string): string | null {
-  if (!workspaceIds.has(root)) {
-    let id: string | null = null;
-    try {
-      // `readNxJson` throws on malformed `nx.json`, which must not take the
-      // process down: this runs at module scope and there is a better error
-      // waiting further in. `generateWorkspaceId` swallows its own git
-      // failures.
-      id = generateWorkspaceId(root, readNxJson(root));
-    } catch {}
-    workspaceIds.set(root, id);
+  const cached = workspaceIds.get(root);
+  if (cached !== undefined) {
+    return cached;
   }
-  return workspaceIds.get(root);
+  let id: string | null = null;
+  try {
+    // `readNxJson` throws on malformed `nx.json`, which must not take the
+    // process down: this runs at module scope and there is a better error
+    // waiting further in. `generateWorkspaceId` swallows its own git
+    // failures.
+    id = generateWorkspaceId(root, readNxJson(root), () =>
+      openLocalRepoKeyStore(root)
+    );
+  } catch {}
+  workspaceIds.set(root, id);
+  return id;
+}
+
+/**
+ * Names the DB in a checkout's own workspace data. It leaves out the machine,
+ * so the DB still applies where CI restores that directory.
+ */
+export const LOCAL_DB_NAME = 'workspace';
+
+/**
+ * The checkout's own DB, which never depends on the repo key: the shared one's
+ * location is derived from it. `null` where the native DB is unavailable.
+ */
+function openLocalRepoKeyStore(root: string): RepoKeyStore | null {
+  try {
+    const native: typeof import('../native') = require('../native');
+    const db = native.connectToNxDb(
+      workspaceDataDirectoryForWorkspace(root),
+      LOCAL_DB_NAME
+    );
+    const keys = new native.RepoKeys(db);
+    return {
+      get: (workspaceRoot, fingerprint) => keys.get(workspaceRoot, fingerprint),
+      record: (workspaceRoot, fingerprint, repoKey) =>
+        keys.record(workspaceRoot, fingerprint, repoKey),
+      close: () => native.closeDbConnection(db),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -407,6 +433,15 @@ export function resolveSharedDataLocation(root: string): SharedDataLocation {
   if (location === undefined) {
     location = computeSharedDataLocation(root);
     resolvedLocations.set(root, location);
+    if (location.share === 'user' && NX_HOME_TMP_DIR) {
+      const { dirName } = location;
+      recordSharedDataRoot(
+        NX_HOME_TMP_DIR,
+        dirName,
+        root,
+        () => !establishUserRoot(dirName)
+      );
+    }
   }
   return location;
 }
@@ -444,6 +479,11 @@ export function sharedUserDataDir(
   dirName: string,
   kind: SharedDataKind
 ): string {
+  if (!NX_HOME_TMP_DIR) {
+    throw new Error(
+      'Cannot resolve the shared data directory without a home directory.'
+    );
+  }
   return join(NX_HOME_TMP_DIR, dirName, SHARED_SEGMENT[kind]);
 }
 

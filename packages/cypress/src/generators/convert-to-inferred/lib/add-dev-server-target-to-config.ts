@@ -1,6 +1,14 @@
 import type { Tree } from '@nx/devkit';
-import { query } from '@phenomnomnominal/tsquery';
+import { tsquery } from '@nx/devkit/internal';
 import { parseSourceFile } from '../../../utils/migrations';
+
+function readConfigFile(tree: Tree, configFilePath: string): string {
+  const configFileContents = tree.read(configFilePath, 'utf-8');
+  if (configFileContents === null) {
+    throw new Error(`Cannot read ${configFilePath}.`);
+  }
+  return configFileContents;
+}
 
 /**
  * Add or update the webServerCommands and ciWebServerCommand options in the Cypress Config
@@ -18,17 +26,20 @@ export function addDevServerTargetToConfig(
   webServerCommands: Record<string, string>,
   ciDevServerTarget?: string
 ) {
-  let configFileContents = tree.read(configFilePath, 'utf-8');
+  let configFileContents = readConfigFile(tree, configFilePath);
 
   let sourceFile = parseSourceFile(configFilePath, configFileContents);
 
   const NX_E2E_PRESET_SELECTOR =
     'PropertyAssignment:has(Identifier[name=e2e]) CallExpression:has(Identifier[name=nxE2EPreset])';
-  const nxE2ePresetOptionsNodes = query(sourceFile, NX_E2E_PRESET_SELECTOR);
+  const nxE2ePresetOptionsNodes = tsquery.query(
+    sourceFile,
+    NX_E2E_PRESET_SELECTOR
+  );
   if (nxE2ePresetOptionsNodes.length !== 0) {
     const NX_E2E_PRESET_OPTIONS_SELECTOR =
       'PropertyAssignment:has(Identifier[name=e2e]) CallExpression:has(Identifier[name=nxE2EPreset]) > ObjectLiteralExpression';
-    const optionsObjectNodes = query(
+    const optionsObjectNodes = tsquery.query(
       sourceFile,
       NX_E2E_PRESET_OPTIONS_SELECTOR
     );
@@ -37,7 +48,7 @@ export function addDevServerTargetToConfig(
     let nxE2ePresetOptionsNode = nxE2ePresetOptionsNodes[0];
     const WEB_SERVER_COMMANDS_SELECTOR =
       'PropertyAssignment:has(Identifier[name=webServerCommands])';
-    const webServerCommandsNodes = query(
+    const webServerCommandsNodes = tsquery.query(
       nxE2ePresetOptionsNode,
       WEB_SERVER_COMMANDS_SELECTOR
     );
@@ -77,13 +88,16 @@ export function addDevServerTargetToConfig(
     }
 
     if (ciDevServerTarget) {
-      configFileContents = tree.read(configFilePath, 'utf-8');
+      configFileContents = readConfigFile(tree, configFilePath);
       sourceFile = parseSourceFile(configFilePath, configFileContents);
-      nxE2ePresetOptionsNode = query(sourceFile, NX_E2E_PRESET_SELECTOR)[0];
+      nxE2ePresetOptionsNode = tsquery.query(
+        sourceFile,
+        NX_E2E_PRESET_SELECTOR
+      )[0];
 
       const NX_E2E_PRESET_OPTIONS_SELECTOR =
         'PropertyAssignment:has(Identifier[name=e2e]) CallExpression:has(Identifier[name=nxE2EPreset]) > ObjectLiteralExpression';
-      const optionsObjectNodes = query(
+      const optionsObjectNodes = tsquery.query(
         sourceFile,
         NX_E2E_PRESET_OPTIONS_SELECTOR
       );
@@ -91,7 +105,7 @@ export function addDevServerTargetToConfig(
 
       const CI_WEB_SERVER_COMMANDS_SELECTOR =
         'PropertyAssignment:has(Identifier[name=ciWebServerCommand])';
-      const ciWebServerCommandsNodes = query(
+      const ciWebServerCommandsNodes = tsquery.query(
         nxE2ePresetOptionsNode,
         CI_WEB_SERVER_COMMANDS_SELECTOR
       );

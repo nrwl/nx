@@ -21,6 +21,7 @@
   "files": [
     "dist",
     "!dist/tsconfig.tsbuildinfo",
+    "nx-plugin.json",
     "migrations.json",
     "generators.json"
   ],
@@ -44,6 +45,7 @@
   },
   "homepage": "https://nx.dev",
   "generators": "./generators.json",
+  "nx-plugins": "./nx-plugin.json",
   "exports": {
     ".": {
       "@nx/nx-source": "./index.ts",

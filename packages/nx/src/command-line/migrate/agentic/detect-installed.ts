@@ -6,7 +6,7 @@ import {
 import { access, constants } from 'fs/promises';
 import { delimiter, resolve } from 'path';
 import which from 'which';
-import { IS_WASM, killProcessTree } from '../../../native';
+import { killProcessTree } from '../../../utils/kill-process-tree';
 import { logger } from '../../../utils/logger';
 import { workspaceRoot } from '../../../utils/workspace-root';
 import { singleLine } from '../text';
@@ -51,8 +51,7 @@ async function findAllOnPath(
   const seen = new Set<string>();
   for (const name of binaryNames) {
     for (const entry of entries) {
-      // `{ nothrow: true }` avoids the throw-per-missing-binary overhead;
-      // EACCES on existing-but-unexecutable paths is handled by `isExecutable`.
+      // `{ nothrow: true }` avoids the throw-per-missing-binary overhead.
       const matches =
         (await which(resolve(entry, name), { all: true, nothrow: true })) ?? [];
       for (const binary of matches) {
@@ -118,59 +117,74 @@ export async function detectInstalledAgents(
 export interface RejectedAgentBinary {
   binary: string;
   reason: string;
-  /** The agent at a release nx cannot launch, not another product. */
-  unsupported: boolean;
+  /** Another product that installs a binary under the agent's name. */
+  anotherProduct: boolean;
 }
 
 export type AgentIdentity =
-  | { kind: 'confirmed'; agent: DetectedInstalledAgent }
+  | {
+      kind: 'confirmed';
+      agent: DetectedInstalledAgent;
+      /** Set when nx launches the agent without checking its release. */
+      versionWarning?: string;
+    }
   | { kind: 'rejected'; binaries: RejectedAgentBinary[] };
 
 /**
- * Confirms a detected agent. When its definition sets `readVersionOutput`,
- * runs `<binary> --version` on each binary carrying its name, PATH first,
- * until the definition reads one as launchable, and adds what it read to the
- * agent. Call it only once the user has opted in to the agentic flow, since
- * it executes those binaries.
+ * Confirms a detected agent. Runs `<binary> --version` on each binary
+ * carrying its name, PATH first, until the definition reads one as
+ * launchable, and adds what it read to the agent. Call it only once the user
+ * has opted in to the agentic flow, since it executes those binaries.
  */
 export async function confirmAgentIdentity(
   definition: AgentDefinition,
   agent: DetectedInstalledAgent
 ): Promise<AgentIdentity> {
-  if (definition.readVersionOutput === undefined) {
-    return { kind: 'confirmed', agent };
-  }
   const binaries: RejectedAgentBinary[] = [];
   for (const candidate of await findCandidates(definition)) {
     const probe = await probeVersion(candidate.binary);
-    const reading: VersionOutputReading =
-      probe.kind === 'ran'
+    // A binary that fails `--version` is taken to fail the agent session too.
+    const reading: VersionOutputReading | { kind: 'failed' } =
+      probe.kind === 'ran' && probe.exitCode === 0 && probe.stdout.trim() !== ''
         ? definition.readVersionOutput(probe.stdout)
-        : { kind: 'unrecognized' };
+        : { kind: 'failed' };
+    const confirmed: DetectedInstalledAgent = {
+      ...agent,
+      binary: candidate.binary,
+      source: candidate.source,
+    };
     let rejected: RejectedAgentBinary;
     switch (reading.kind) {
       case 'launchable':
         return {
           kind: 'confirmed',
-          agent: {
-            ...agent,
-            ...reading.details,
-            binary: candidate.binary,
-            source: candidate.source,
-          },
+          agent: { ...confirmed, ...reading.details },
+        };
+      case 'unchecked':
+        return {
+          kind: 'confirmed',
+          agent: confirmed,
+          versionWarning: `${describeProbe(probe)}, which has no version nx can read; ${reading.requirement}`,
         };
       case 'unsupported':
         rejected = {
           binary: candidate.binary,
           reason: reading.reason,
-          unsupported: true,
+          anotherProduct: false,
         };
         break;
       case 'unrecognized':
         rejected = {
           binary: candidate.binary,
-          reason: rejectionReason(probe),
-          unsupported: false,
+          reason: describeProbe(probe),
+          anotherProduct: true,
+        };
+        break;
+      case 'failed':
+        rejected = {
+          binary: candidate.binary,
+          reason: describeProbe(probe),
+          anotherProduct: false,
         };
         break;
       default: {
@@ -253,8 +267,8 @@ function probeResult(
   if (error === null) {
     return { kind: 'ran', stdout, exitCode: 0 };
   }
-  // A numeric code is an exit code: the binary ran, so its output still
-  // identifies it.
+  // A numeric code is an exit code: the binary ran, and its rejection quotes
+  // what it printed.
   if (typeof error.code === 'number') {
     return { kind: 'ran', stdout, exitCode: error.code };
   }
@@ -264,7 +278,7 @@ function probeResult(
   };
 }
 
-function rejectionReason(probe: VersionProbe): string {
+function describeProbe(probe: VersionProbe): string {
   if (probe.kind === 'failed') {
     return probe.reason;
   }
@@ -289,12 +303,7 @@ function stopProbe(binary: string, child: ChildProcess | undefined): void {
     child.signalCode === null
   ) {
     try {
-      // The WASM build has no process-tree kill.
-      if (IS_WASM) {
-        child.kill('SIGKILL');
-      } else {
-        killProcessTree(child.pid, 'SIGKILL');
-      }
+      killProcessTree(child.pid, 'SIGKILL');
     } catch (e) {
       logger.verbose(
         `Agent detection: could not stop ${binary}: ${e instanceof Error ? e.message : String(e)}`

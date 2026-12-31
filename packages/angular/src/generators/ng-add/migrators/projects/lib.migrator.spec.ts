@@ -13,6 +13,14 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import type { MigrationProjectConfiguration } from '../../utilities';
 import { LibMigrator } from './lib.migrator';
 
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
+
 type AngularCliProjectConfiguration = Omit<ProjectConfiguration, 'targets'> & {
   architect?: {
     [targetName: string]: Omit<TargetConfiguration, 'executor'> & {
@@ -70,10 +78,10 @@ describe('lib migrator', () => {
       const result = migrator.validate();
 
       expect(result).toHaveLength(1);
-      expect(result[0].message).toBe(
+      expect(result?.[0].message).toBe(
         'The project root is not defined in the project configuration. The project will be skipped.'
       );
-      expect(result[0].hint).toBe(
+      expect(result?.[0].hint).toBe(
         'Make sure to manually migrate its configuration and files or remove the project if it is not valid. Alternatively, you could revert the migration, ensure the value for "projects.lib1.root" is set and run the migration again.'
       );
     });
@@ -92,10 +100,10 @@ describe('lib migrator', () => {
       const result = migrator.validate();
 
       expect(result).toHaveLength(1);
-      expect(result[0].message).toBe(
+      expect(result?.[0].message).toBe(
         'The project root "projects/wrong-lib1" could not be found. The project will be skipped.'
       );
-      expect(result[0].hint).toBe(
+      expect(result?.[0].hint).toBe(
         'Make sure to manually migrate its configuration and files or remove the project if it is not valid. Alternatively, you could revert the migration, ensure the value for "projects.lib1.root" is correct and run the migration again.'
       );
     });
@@ -117,10 +125,10 @@ describe('lib migrator', () => {
       const result = migrator.validate();
 
       expect(result).toHaveLength(1);
-      expect(result[0].message).toBe(
+      expect(result?.[0].message).toBe(
         'The project source root "projects/lib1/wrong-src" could not be found. The project will be skipped.'
       );
-      expect(result[0].hint).toBe(
+      expect(result?.[0].hint).toBe(
         'Make sure to manually migrate its configuration and files or remove the project if it is not valid. Alternatively, you could revert the migration, ensure the value for "projects.lib1.sourceRoot" is correct and run the migration again.'
       );
     });
@@ -135,12 +143,12 @@ describe('lib migrator', () => {
       const result = migrator.validate();
 
       expect(result).toHaveLength(1);
-      expect(result[0].messageGroup.title).toBe('Unsupported builders');
-      expect(result[0].messageGroup.messages).toStrictEqual([
+      expect(result?.[0]?.messageGroup?.title).toBe('Unsupported builders');
+      expect(result?.[0]?.messageGroup?.messages).toStrictEqual([
         `The "build" target is using a builder "@not/supported:builder" that's not currently supported by the automated migration. The target will be skipped.`,
       ]);
-      expect(result[0].hint).toMatchInlineSnapshot(
-        `"Make sure to manually migrate the target configuration and any possible associated files. Alternatively, you could revert the migration, change the builder to one of the builders supported by the automated migration ("@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr", "@angular/build:unit-test", "@angular/build:karma", "@angular-devkit/build-angular:karma" and "@angular-eslint/builder:lint"), and run the migration again."`
+      expect(result?.[0].hint).toMatchInlineSnapshot(
+        `"Make sure to manually migrate the target configuration and any possible associated files. Alternatively, you could revert the migration, change the builder to one of the builders supported by the automated migration ("@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr", "@angular/build:library", "@angular/build:unit-test", "@angular/build:karma", "@angular-devkit/build-angular:karma" and "@angular-eslint/builder:lint"), and run the migration again."`
       );
     });
 
@@ -157,13 +165,13 @@ describe('lib migrator', () => {
       const result = migrator.validate();
 
       expect(result).toHaveLength(1);
-      expect(result[0].messageGroup.title).toBe('Unsupported builders');
-      expect(result[0].messageGroup.messages).toStrictEqual([
+      expect(result?.[0]?.messageGroup?.title).toBe('Unsupported builders');
+      expect(result?.[0]?.messageGroup?.messages).toStrictEqual([
         `The "build" target is using a builder "@not/supported:builder" that's not currently supported by the automated migration. The target will be skipped.`,
         `The "test" target is using a builder "@other/not-supported:builder" that's not currently supported by the automated migration. The target will be skipped.`,
       ]);
-      expect(result[0].hint).toMatchInlineSnapshot(
-        `"Make sure to manually migrate the target configuration and any possible associated files. Alternatively, you could revert the migration, change the builder to one of the builders supported by the automated migration ("@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr", "@angular/build:unit-test", "@angular/build:karma", "@angular-devkit/build-angular:karma" and "@angular-eslint/builder:lint"), and run the migration again."`
+      expect(result?.[0].hint).toMatchInlineSnapshot(
+        `"Make sure to manually migrate the target configuration and any possible associated files. Alternatively, you could revert the migration, change the builder to one of the builders supported by the automated migration ("@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr", "@angular/build:library", "@angular/build:unit-test", "@angular/build:karma", "@angular-devkit/build-angular:karma" and "@angular-eslint/builder:lint"), and run the migration again."`
       );
     });
 
@@ -177,12 +185,12 @@ describe('lib migrator', () => {
       const result = migrator.validate();
 
       expect(result).toHaveLength(1);
-      expect(result[0].messageGroup.title).toBe('Unsupported builders');
-      expect(result[0].messageGroup.messages).toStrictEqual([
+      expect(result?.[0]?.messageGroup?.title).toBe('Unsupported builders');
+      expect(result?.[0]?.messageGroup?.messages).toStrictEqual([
         `The "my-build" target is using a builder "@not/supported:builder" that's not currently supported by the automated migration. The target will be skipped.`,
       ]);
-      expect(result[0].hint).toMatchInlineSnapshot(
-        `"Make sure to manually migrate the target configuration and any possible associated files. Alternatively, you could revert the migration, change the builder to one of the builders supported by the automated migration ("@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr", "@angular/build:unit-test", "@angular/build:karma", "@angular-devkit/build-angular:karma" and "@angular-eslint/builder:lint"), and run the migration again."`
+      expect(result?.[0].hint).toMatchInlineSnapshot(
+        `"Make sure to manually migrate the target configuration and any possible associated files. Alternatively, you could revert the migration, change the builder to one of the builders supported by the automated migration ("@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr", "@angular/build:library", "@angular/build:unit-test", "@angular/build:karma", "@angular-devkit/build-angular:karma" and "@angular-eslint/builder:lint"), and run the migration again."`
       );
     });
 
@@ -199,10 +207,10 @@ describe('lib migrator', () => {
       const result = migrator.validate();
 
       expect(result).toHaveLength(1);
-      expect(result[0].message).toBe(
-        'There is more than one target using the builders "@angular-devkit/build-angular:ng-packagr" and "@angular/build:ng-packagr": "build1" and "build2". This is not currently supported by the automated migration. These targets will be skipped.'
+      expect(result?.[0].message).toBe(
+        'There is more than one target using the builders "@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr" and "@angular/build:library": "build1" and "build2". This is not currently supported by the automated migration. These targets will be skipped.'
       );
-      expect(result[0].hint).toBe(
+      expect(result?.[0].hint).toBe(
         'Make sure to manually migrate their configuration and any possible associated files.'
       );
     });
@@ -222,16 +230,16 @@ describe('lib migrator', () => {
       const result = migrator.validate();
 
       expect(result).toHaveLength(2);
-      expect(result[0].message).toBe(
-        'There is more than one target using the builders "@angular-devkit/build-angular:ng-packagr" and "@angular/build:ng-packagr": "build1" and "build2". This is not currently supported by the automated migration. These targets will be skipped.'
+      expect(result?.[0].message).toBe(
+        'There is more than one target using the builders "@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr" and "@angular/build:library": "build1" and "build2". This is not currently supported by the automated migration. These targets will be skipped.'
       );
-      expect(result[0].hint).toBe(
+      expect(result?.[0].hint).toBe(
         'Make sure to manually migrate their configuration and any possible associated files.'
       );
-      expect(result[1].message).toBe(
+      expect(result?.[1].message).toBe(
         'There is more than one target using the builder "@angular-eslint/builder:lint": "lint1" and "lint2". This is not currently supported by the automated migration. These targets will be skipped.'
       );
-      expect(result[1].hint).toBe(
+      expect(result?.[1].hint).toBe(
         'Make sure to manually migrate their configuration and any possible associated files.'
       );
     });
@@ -287,7 +295,7 @@ describe('lib migrator', () => {
       await expect(migrator.migrate()).resolves.not.toThrow();
 
       expect(mockedLogger.warn).toHaveBeenCalledWith(
-        'There is no target in the project configuration using the "@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr" builders. This might not be an issue. Skipping updating the build configuration.'
+        'There is no target in the project configuration using the "@angular-devkit/build-angular:ng-packagr", "@angular/build:ng-packagr", "@angular/build:library" builders. This might not be an issue. Skipping updating the build configuration.'
       );
     });
 
@@ -550,6 +558,19 @@ describe('lib migrator', () => {
       expect(sourceRoot).toBe('libs/lib1/src');
     });
 
+    it('should keep the source root at the project root when it was set to it', async () => {
+      const project = addProject('lib1', {
+        root: 'projects/lib1',
+        sourceRoot: 'projects/lib1',
+      });
+      const migrator = new LibMigrator(tree, {}, project);
+
+      await migrator.migrate();
+
+      const { sourceRoot } = readProjectConfiguration(tree, 'lib1');
+      expect(sourceRoot).toBe('libs/lib1');
+    });
+
     it('should set source root when it was not set', async () => {
       const project = addProject('lib1', { root: 'projects/lib1' });
       const migrator = new LibMigrator(tree, {}, project);
@@ -581,7 +602,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.build).toStrictEqual({
+      expect(targets?.build).toStrictEqual({
         executor: '@nx/angular:package',
         options: { project: 'libs/lib1/ng-package.json' },
         configurations: {
@@ -613,7 +634,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.myCustomBuildTarget).toStrictEqual({
+      expect(targets?.myCustomBuildTarget).toStrictEqual({
         executor: '@nx/angular:package',
         options: { project: 'libs/lib1/ng-package.json' },
         configurations: {
@@ -650,7 +671,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.build).toStrictEqual({
+      expect(targets?.build).toStrictEqual({
         executor: '@nx/angular:package',
         configurations: {
           production: {
@@ -688,7 +709,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.build).toStrictEqual({
+      expect(targets?.build).toStrictEqual({
         executor: '@nx/angular:package',
         options: {
           project: 'libs/lib1/ng-package.json',
@@ -698,6 +719,92 @@ describe('lib migrator', () => {
           production: { tsConfig: 'libs/lib1/tsconfig.lib.prod.json' },
         },
       });
+    });
+
+    it('should update build target using @angular/build:library builder', async () => {
+      writeJson(tree, 'projects/lib1/tsconfig.lib.json', {
+        extends: '../../tsconfig.json',
+        compilerOptions: { outDir: '../../out-tsc/lib' },
+        include: ['src/**/*.ts'],
+      });
+      const project = addProject('lib1', {
+        root: 'projects/lib1',
+        sourceRoot: 'projects/lib1/src',
+        architect: {
+          build: {
+            builder: '@angular/build:library',
+            options: {
+              tsConfig: 'projects/lib1/tsconfig.lib.json',
+              assets: [
+                'projects/lib1/src/assets',
+                { glob: '**/*', input: 'projects/lib1/public', output: '.' },
+                { glob: 'LICENSE', input: '.', output: '.' },
+              ],
+              stylePreprocessorOptions: {
+                includePaths: ['projects/lib1/src/styles', 'shared/styles'],
+              },
+            },
+            configurations: {
+              production: {},
+              development: { compilationMode: 'full', declarationMap: true },
+            },
+            defaultConfiguration: 'production',
+          },
+        },
+      });
+      const migrator = new LibMigrator(tree, {}, project);
+
+      await migrator.migrate();
+
+      const targets = readTargets(tree, 'lib1');
+      expect(targets.build).toStrictEqual({
+        executor: '@angular/build:library',
+        outputs: ['{options.outputPath}'],
+        options: {
+          tsConfig: 'libs/lib1/tsconfig.lib.json',
+          outputPath: 'dist/lib1',
+          assets: [
+            'libs/lib1/src/assets',
+            { glob: '**/*', input: 'libs/lib1/public', output: '.' },
+            { glob: 'LICENSE', input: '.', output: '.' },
+          ],
+          stylePreprocessorOptions: {
+            includePaths: ['libs/lib1/src/styles', 'shared/styles'],
+          },
+        },
+        configurations: {
+          production: {},
+          development: { compilationMode: 'full', declarationMap: true },
+        },
+        defaultConfiguration: 'production',
+      });
+      expect(readJson(tree, 'libs/lib1/tsconfig.lib.json')).toStrictEqual({
+        extends: '../../tsconfig.base.json',
+        compilerOptions: { outDir: '../../dist/out-tsc' },
+        include: ['src/**/*.ts'],
+      });
+    });
+
+    it('should keep the output path of a build target using @angular/build:library builder', async () => {
+      const project = addProject('lib1', {
+        root: 'projects/lib1',
+        architect: {
+          build: {
+            builder: '@angular/build:library',
+            options: {
+              tsConfig: 'projects/lib1/tsconfig.lib.json',
+              outputPath: 'dist/my-org/lib1',
+            },
+          },
+        },
+      });
+      const migrator = new LibMigrator(tree, {}, project);
+
+      await migrator.migrate();
+
+      const targets = readTargets(tree, 'lib1');
+      expect(targets.build.options.outputPath).toBe('dist/my-org/lib1');
+      expect(targets.build.outputs).toStrictEqual(['{options.outputPath}']);
     });
 
     it('should update lint target', async () => {
@@ -721,7 +828,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.lint).toStrictEqual({
+      expect(targets?.lint).toStrictEqual({
         command: `eslint "libs/lib1/**/*.ts" "libs/lib1/**/*.html"`,
       });
     });
@@ -747,7 +854,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.myCustomLintTarget).toStrictEqual({
+      expect(targets?.myCustomLintTarget).toStrictEqual({
         command: `eslint "libs/lib1/**/*.ts" "libs/lib1/**/*.html"`,
       });
     });
@@ -774,7 +881,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.lint).toStrictEqual({
+      expect(targets?.lint).toStrictEqual({
         command: `eslint --config libs/lib1/.eslintrc.json "libs/lib1/**/*.ts" "libs/lib1/**/*.html"`,
       });
     });
@@ -799,7 +906,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.test).toStrictEqual({
+      expect(targets?.test).toStrictEqual({
         executor: '@angular-devkit/build-angular:karma',
         options: {
           main: 'libs/lib1/src/test.ts',
@@ -829,7 +936,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.myCustomTestTarget).toStrictEqual({
+      expect(targets?.myCustomTestTarget).toStrictEqual({
         executor: '@angular-devkit/build-angular:karma',
         options: {
           main: 'libs/lib1/src/test.ts',
@@ -857,7 +964,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.test).toStrictEqual({
+      expect(targets?.test).toStrictEqual({
         executor: '@angular/build:unit-test',
         options: {
           tsConfig: 'libs/lib1/tsconfig.spec.json',
@@ -885,7 +992,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.test).toStrictEqual({
+      expect(targets?.test).toStrictEqual({
         executor: '@angular/build:unit-test',
         options: {
           tsConfig: 'libs/lib1/tsconfig.spec.json',
@@ -914,7 +1021,7 @@ describe('lib migrator', () => {
       await migrator.migrate();
 
       const { targets } = readProjectConfiguration(tree, 'lib1');
-      expect(targets.myCustomTestTarget).toStrictEqual({
+      expect(targets?.myCustomTestTarget).toStrictEqual({
         executor: '@angular/build:unit-test',
         options: {
           tsConfig: 'libs/lib1/tsconfig.spec.json',
@@ -996,6 +1103,106 @@ describe('lib migrator', () => {
         exclude: ['src/test.ts', '**/*.spec.ts'],
         include: ['**/*.ts'],
       });
+    });
+
+    it('should update the extends of other tsConfig files in the build target only when it points to the root tsConfig', async () => {
+      writeJson(tree, 'projects/lib1/tsconfig.lib.json', {
+        extends: '../../tsconfig.json',
+      });
+      writeJson(tree, 'projects/lib1/tsconfig.lib.prod.json', {
+        extends: './tsconfig.lib.json',
+      });
+      writeJson(tree, 'projects/lib1/tsconfig.lib.ci.json', {
+        extends: '../../tsconfig.json',
+      });
+      writeJson(tree, 'projects/lib1/tsconfig.lib.staging.json', {
+        extends: '../../tsconfig',
+      });
+      const project = addProject('lib1', {
+        root: 'projects/lib1',
+        sourceRoot: 'projects/lib1/src',
+        architect: {
+          build: {
+            builder: '@angular-devkit/build-angular:ng-packagr',
+            configurations: {
+              production: { tsConfig: 'projects/lib1/tsconfig.lib.prod.json' },
+              development: { tsConfig: 'projects/lib1/tsconfig.lib.json' },
+              ci: { tsConfig: 'projects/lib1/tsconfig.lib.ci.json' },
+              staging: { tsConfig: 'projects/lib1/tsconfig.lib.staging.json' },
+            },
+          },
+        },
+      });
+      const migrator = new LibMigrator(tree, {}, project);
+
+      await migrator.migrate();
+
+      expect(readJson(tree, 'libs/lib1/tsconfig.lib.prod.json')).toStrictEqual({
+        extends: './tsconfig.lib.json',
+      });
+      expect(readJson(tree, 'libs/lib1/tsconfig.lib.ci.json')).toStrictEqual({
+        extends: '../../tsconfig.base.json',
+      });
+      expect(
+        readJson(tree, 'libs/lib1/tsconfig.lib.staging.json')
+      ).toStrictEqual({ extends: '../../tsconfig.base.json' });
+    });
+
+    it('should update a tsConfig file in a nested directory relative to its own location', async () => {
+      writeJson(tree, 'projects/lib1/config/tsconfig.lib.json', {
+        extends: '../../../tsconfig.json',
+        include: ['../src/**/*.ts'],
+      });
+      const project = addProject('lib1', {
+        root: 'projects/lib1',
+        sourceRoot: 'projects/lib1',
+        architect: {
+          build: {
+            builder: '@angular/build:library',
+            options: { tsConfig: 'projects/lib1/config/tsconfig.lib.json' },
+          },
+        },
+      });
+      const migrator = new LibMigrator(tree, {}, project);
+
+      await migrator.migrate();
+
+      expect(
+        readJson(tree, 'libs/lib1/config/tsconfig.lib.json')
+      ).toStrictEqual({
+        extends: '../../../tsconfig.base.json',
+        compilerOptions: { outDir: '../../../dist/out-tsc' },
+        include: ['../src/**/*.ts'],
+      });
+    });
+
+    it('should only convert paths inside the project root', async () => {
+      writeJson(tree, 'projects/lib1/tsconfig.lib.json', {
+        extends: '../../tsconfig.json',
+      });
+      const project = addProject('lib1', {
+        root: 'projects/lib1',
+        sourceRoot: 'projects/lib1',
+        architect: {
+          build: {
+            builder: '@angular/build:library',
+            options: {
+              tsConfig: './projects/lib1/tsconfig.lib.json',
+              assets: ['projects/lib1-shared/notice.txt'],
+            },
+          },
+        },
+      });
+      const migrator = new LibMigrator(tree, {}, project);
+
+      await migrator.migrate();
+
+      const { options } = readTargets(tree, 'lib1').build;
+      expect(options.tsConfig).toBe('libs/lib1/tsconfig.lib.json');
+      expect(options.assets).toStrictEqual(['projects/lib1-shared/notice.txt']);
+      expect(readJson(tree, 'libs/lib1/tsconfig.lib.json').extends).toBe(
+        '../../tsconfig.base.json'
+      );
     });
 
     it('should not overwrite the include option in the tsConfig file specified in the build target options', async () => {
@@ -1317,9 +1524,11 @@ describe('lib migrator', () => {
 
       await migrator.migrate();
 
-      const { targetDefaults } = readNxJson(tree);
+      const targetDefaults = readNxJson(tree)?.targetDefaults ?? {};
       expect(
-        Object.keys(targetDefaults).filter((f) => targetDefaults[f].cache)
+        Object.entries(targetDefaults)
+          .filter(([, value]) => !Array.isArray(value) && value.cache)
+          .map(([name]) => name)
       ).toStrictEqual([
         'build',
         'lint',
@@ -1345,9 +1554,11 @@ describe('lib migrator', () => {
 
       await migrator.migrate();
 
-      const { targetDefaults } = readNxJson(tree);
+      const targetDefaults = readNxJson(tree)?.targetDefaults ?? {};
       expect(
-        Object.keys(targetDefaults).filter((f) => targetDefaults[f].cache)
+        Object.entries(targetDefaults)
+          .filter(([, value]) => !Array.isArray(value) && value.cache)
+          .map(([name]) => name)
       ).toStrictEqual(['build', 'lint', 'myCustomTest']);
     });
   });

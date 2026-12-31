@@ -6,9 +6,10 @@ import {
   hashObject,
   getLockFileName,
   workspaceDataDirectory,
-  getNxRequirePaths,
   readLockFileSnapshot,
   type PackageJson,
+  readTsConfigWithoutFiles,
+  emitPluginWorkerLog,
 } from '@nx/devkit/internal';
 import {
   escapeGlob,
@@ -43,7 +44,7 @@ import {
   resolve,
 } from 'node:path';
 import picomatch = require('picomatch');
-import type { Extension, ParsedCommandLine, System } from 'typescript';
+import type { ParsedCommandLine } from 'typescript';
 import {
   addBuildAndWatchDepsTargets,
   isValidPackageJsonBuildConfig,
@@ -60,7 +61,11 @@ import { buildTypechecksProject } from './build-typechecks';
 import { isUsingTsSolutionSetup as _isUsingTsSolutionSetup } from '../../utils/typescript/ts-solution-setup';
 
 export interface TscPluginOptions {
-  compiler?: 'tsc' | 'tsgo';
+  /**
+   * Defaults to `tsc`. `tsgo` runs `@typescript/native-preview` and will be
+   * removed in Nx 25. Use `tsc` from TypeScript 7 instead.
+   */
+  compiler?: 'tsc' | 'tsgo' | 'tsrs';
   typecheck?:
     | boolean
     | {
@@ -80,7 +85,7 @@ export interface TscPluginOptions {
 }
 
 interface NormalizedPluginOptions {
-  compiler: 'tsc' | 'tsgo';
+  compiler: NonNullable<TscPluginOptions['compiler']>;
   typecheck:
     | false
     | {
@@ -130,23 +135,6 @@ interface ConfigContext {
   project: ProjectContext;
 }
 
-let ts: typeof import('typescript');
-const resolvedTypescriptPaths: Record<string, string> = {};
-
-function resolveTypescriptPath(
-  projectRoot: string,
-  workspaceRoot: string
-): string {
-  // Resolve from projectRoot first, then workspace paths, with __dirname as a
-  // last resort. Required so the lookup works under layouts where @nx/js's real
-  // path is outside the workspace tree (e.g. pnpm's enableGlobalVirtualStore),
-  // since typescript is not a declared dep.
-  resolvedTypescriptPaths[projectRoot] ??= require.resolve('typescript', {
-    paths: [projectRoot, ...getNxRequirePaths(workspaceRoot), __dirname],
-  });
-  return resolvedTypescriptPaths[projectRoot];
-}
-
 const TSCONFIG_CACHE_VERSION = 4;
 const TS_CONFIG_CACHE_PATH = join(
   workspaceDataDirectory,
@@ -190,7 +178,7 @@ type InvocationCache = {
   /** Every config file this plugin entry matched, hash-checked on load. */
   entryConfigFiles: Set<string>;
   /** Roots of the projects this entry creates. */
-  entryProjectRoots?: Set<string>;
+  entryProjectRoots: Set<string>;
   /** Config path -> the configs it extends or references. */
   referenceEdges: Map<string, ReferenceEdge[]>;
   /** Configs outside this entry, hash-checked this run -> whether they exist. */
@@ -330,6 +318,7 @@ export const createNodesV2: CreateNodes<TscPluginOptions> = [
       referenceExpansionCache: new Map(),
       inferredBuildTargets: new Map(),
       entryConfigFiles: new Set(configFilePaths),
+      entryProjectRoots: new Set(),
       referenceEdges: new Map(),
       checkedConfigs: new Map(),
       configChains: new Map(),
@@ -403,7 +392,7 @@ export const createNodesV2: CreateNodes<TscPluginOptions> = [
 
           targetsCache[targetsCacheKey] ??= buildTscTargets(
             configContext,
-            options,
+            normalizedOptions,
             context,
             validConfigFilePaths,
             cache,
@@ -1030,7 +1019,7 @@ function willInferBuildTarget(
 }
 
 function getInputs(
-  namedInputs: NxJsonConfiguration['namedInputs'],
+  namedInputs: NonNullable<NxJsonConfiguration['namedInputs']>,
   config: ConfigContext,
   tsConfig: ParsedTsconfigData,
   internalProjectReferences: Record<string, ParsedTsconfigData>,
@@ -1065,32 +1054,29 @@ function getInputs(
   ];
   const absoluteProjectRoot = config.project.absolute;
 
-  if (!ts) {
-    ts = require(resolveTypescriptPath(absoluteProjectRoot, workspaceRoot));
-  }
   // https://github.com/microsoft/TypeScript/blob/19b777260b26aac5707b1efd34202054164d4a9d/src/compiler/utilities.ts#L9869
-  const supportedTSExtensions: readonly Extension[] = [
-    ts.Extension.Ts,
-    ts.Extension.Tsx,
-    ts.Extension.Dts,
-    ts.Extension.Cts,
-    ts.Extension.Dcts,
-    ts.Extension.Mts,
-    ts.Extension.Dmts,
+  const supportedTSExtensions: readonly string[] = [
+    '.ts',
+    '.tsx',
+    '.d.ts',
+    '.cts',
+    '.d.cts',
+    '.mts',
+    '.d.mts',
   ];
   // https://github.com/microsoft/TypeScript/blob/19b777260b26aac5707b1efd34202054164d4a9d/src/compiler/utilities.ts#L9878
-  const allSupportedExtensions: readonly Extension[] = [
-    ts.Extension.Ts,
-    ts.Extension.Tsx,
-    ts.Extension.Dts,
-    ts.Extension.Js,
-    ts.Extension.Jsx,
-    ts.Extension.Cts,
-    ts.Extension.Dcts,
-    ts.Extension.Cjs,
-    ts.Extension.Mts,
-    ts.Extension.Dmts,
-    ts.Extension.Mjs,
+  const allSupportedExtensions: readonly string[] = [
+    '.ts',
+    '.tsx',
+    '.d.ts',
+    '.js',
+    '.jsx',
+    '.cts',
+    '.d.cts',
+    '.cjs',
+    '.mts',
+    '.d.mts',
+    '.mjs',
   ];
 
   // A spec is an implicit glob over a directory if its last component has no
@@ -1103,12 +1089,12 @@ function getInputs(
     baseDir = absoluteProjectRoot
   ): boolean => !/[.*?]/.test(basename(resolve(baseDir, spec)));
 
-  const getExtensions = (config: ParsedTsconfigData): Extension[] => {
+  const getExtensions = (config: ParsedTsconfigData): string[] => {
     const extensions = config.options.allowJs
       ? [...allSupportedExtensions]
       : [...supportedTSExtensions];
     if (config.options.resolveJsonModule) {
-      extensions.push(ts.Extension.Json);
+      extensions.push('.json');
     }
     return extensions;
   };
@@ -1264,6 +1250,11 @@ function getInputs(
   }
 
   if (isBuiltProject) {
+    if (!referencedNamedInputs) {
+      throw new Error(
+        'Build target inputs need a record for the referenced named inputs.'
+      );
+    }
     // No task emits the declarations of a referenced project that is not
     // built, so the `dependentTasksOutputFiles` input above never sees them.
     // `tsc --build` compiles that project itself, so its sources are inputs.
@@ -1323,7 +1314,7 @@ function getInputs(
             ])
         : // TS leaves its output directories out unless `exclude` is set.
           [refTsConfig.options.outDir, refTsConfig.options.declarationDir]
-            .filter(Boolean)
+            .filter((dir): dir is string => !!dir)
             .map((dir): Spec => [
               normalizePath(relative(refDir, dir)),
               (path) => `${escapeGlob(path)}/**/*`,
@@ -1384,7 +1375,7 @@ function getOutputs(
   rootTsConfig: ParsedTsconfigData,
   internalProjectReferences: Record<string, ParsedTsconfigData>,
   workspaceRoot: string,
-  emitDeclarationOnly: boolean
+  emitDeclarationOnly: boolean | undefined
 ): string[] {
   const outputs = new Set<string>();
 
@@ -1975,7 +1966,8 @@ function getReferenceEdges(
 ): ReferenceEdge[] {
   let edges = cache.referenceEdges.get(configPath);
   if (!edges) {
-    edges = [];
+    const newEdges: ReferenceEdge[] = [];
+    edges = newEdges;
     const addEdge = (path: string, isReference: boolean) => {
       if (!isCheckedConfig(path, workspaceRoot, cache)) {
         return;
@@ -1983,7 +1975,7 @@ function getReferenceEdges(
       const ownerProject = getConfigContext(path, workspaceRoot, cache).project;
       // The consumer's own extends walk covers workspace-root configs.
       if (isReference || (ownerProject.root && ownerProject.root !== '.')) {
-        edges.push({ configPath: path, ownerProject, isReference });
+        newEdges.push({ configPath: path, ownerProject, isReference });
       }
     };
     const tsConfig = retrieveTsConfigFromCache(
@@ -2347,30 +2339,16 @@ function readTsConfig(
   workspaceRoot: string,
   cache: InvocationCache
 ): ParsedCommandLine {
-  if (!ts) {
-    ts = require(resolveTypescriptPath(workspaceRoot, workspaceRoot));
-  }
-
   // Normalize to forward slashes for TypeScript compatibility on Windows.
   // TypeScript's parser normalizes paths inconsistently — diagnostics use
   // normalized paths but the source file retains the original, causing
   // assertion failures when backslashes are present.
   tsConfigPath = tsConfigPath.replaceAll('\\', '/');
 
-  const tsSys: System = {
-    ...ts.sys,
+  // The file names are never used, so the source-file scan is skipped.
+  return readTsConfigWithoutFiles(tsConfigPath, {
     readFile: (path) => readFile(path, workspaceRoot, cache),
-    readDirectory: () => [],
-  };
-  const readResult = ts.readConfigFile(tsConfigPath, tsSys.readFile);
-
-  // read with a custom host that won't read directories which is only used
-  // to identify the filenames included in the program, which we won't use
-  return ts.parseJsonConfigFileContent(
-    readResult.config,
-    tsSys,
-    dirname(tsConfigPath)
-  );
+  });
 }
 
 /**
@@ -2415,6 +2393,14 @@ function normalizePluginOptions(
 ): NormalizedPluginOptions {
   const defaultCompiler = 'tsc';
   const compiler = pluginOptions.compiler ?? defaultCompiler;
+  // TODO(v25): remove with the deprecated `tsgo` compiler.
+  // `logger.warn` would only reach the daemon log when the daemon runs.
+  if (compiler === 'tsgo') {
+    emitPluginWorkerLog(
+      'warn',
+      'The "tsgo" compiler of @nx/js/typescript is deprecated and will be removed in Nx 25. Use "tsc" from TypeScript 7 instead: https://nx.dev/docs/kb/typescript-7#switch-from-the-tsgo-compiler'
+    );
+  }
 
   const defaultTypecheckTargetName = 'typecheck';
   const defaultTypecheckConfigName = 'tsconfig.json';
@@ -2459,9 +2445,10 @@ function normalizePluginOptions(
   }
 
   // These options go unquoted into the inferred targets' shell commands.
-  if (compiler !== 'tsc' && compiler !== 'tsgo') {
+  // TODO(v25): remove the deprecated `tsgo` compiler.
+  if (compiler !== 'tsc' && compiler !== 'tsgo' && compiler !== 'tsrs') {
     throw new Error(
-      `The "compiler" option of @nx/js/typescript must be "tsc" or "tsgo", but got ${JSON.stringify(compiler)}.`
+      `The "compiler" option of @nx/js/typescript must be "tsc", "tsgo", or "tsrs", but got ${JSON.stringify(compiler)}.`
     );
   }
   for (const [option, configName] of [

@@ -29,6 +29,17 @@ public class PerfLogger : IDisposable
     }
 
     /// <summary>
+    /// Logs a measurement that is not a duration, such as a count, to stderr.
+    /// </summary>
+    public static void Note(string message)
+    {
+        if (_isEnabled)
+        {
+            Console.Error.WriteLine($"[@nx/dotnet]: {message}");
+        }
+    }
+
+    /// <summary>
     /// Logs the elapsed time for the operation to stderr.
     /// </summary>
     public void Dispose()

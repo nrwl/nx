@@ -1,4 +1,14 @@
 import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
+import { PluginCache } from '@nx/devkit/internal';
+import {
+  ANALYZER_CANCELLED_MESSAGE,
+  analyzeProjects,
+  cancelPendingAnalysis,
+  clearCache,
+  getAnalysisTimeoutMs,
+  readCachedAnalysisResult,
+} from './analyzer-client';
 
 vi.mock('node:fs', async () => ({
   ...(await vi.importActual<any>('node:fs')),
@@ -7,6 +17,7 @@ vi.mock('node:fs', async () => ({
 
 const mocks = {
   hashWithWorkspaceContext: vi.fn(async () => 'files-hash'),
+  hashFile: vi.fn(() => 'analyzer-hash'),
   safeSpawn: vi.fn(),
   killChildOnHostExit: vi.fn(),
   killProcessTreeGraceful: vi.fn(() => Promise.resolve()),
@@ -18,7 +29,8 @@ vi.mock('@nx/devkit/internal', async () => ({
   isCI: () => false,
   hashWithWorkspaceContext: (...args: unknown[]) =>
     mocks.hashWithWorkspaceContext(...args),
-  hashObject: () => 'options-hash',
+  hashObject: (value: unknown) => JSON.stringify(value),
+  hashFile: (...args: unknown[]) => mocks.hashFile(...args),
   workspaceDataDirectory: '/tmp/workspace-data',
   PluginCache: vi.fn(function () {
     return {
@@ -47,23 +59,15 @@ function fakeChild(pid = 123) {
 }
 
 describe('analyzeProjects', () => {
-  let analyzeProjects: typeof import('./analyzer-client').analyzeProjects;
-  let getAnalysisTimeoutMs: typeof import('./analyzer-client').getAnalysisTimeoutMs;
-  let readCachedAnalysisResult: typeof import('./analyzer-client').readCachedAnalysisResult;
-  let ANALYZER_CANCELLED_MESSAGE: string;
-
-  beforeEach(async () => {
-    vi.resetModules();
+  beforeEach(() => {
+    cancelPendingAnalysis();
+    clearCache();
     vi.clearAllMocks();
     mocks.hashWithWorkspaceContext.mockImplementation(async () => 'files-hash');
+    mocks.hashFile.mockReturnValue('analyzer-hash');
     mocks.pluginCacheGet.mockReturnValue(undefined);
+    vi.mocked(existsSync).mockImplementation(() => true);
     delete process.env.NX_DOTNET_PROJECT_GRAPH_TIMEOUT;
-    ({
-      analyzeProjects,
-      getAnalysisTimeoutMs,
-      readCachedAnalysisResult,
-      ANALYZER_CANCELLED_MESSAGE,
-    } = await import('./analyzer-client'));
   });
 
   it('should stream the options then the file list over stdin and parse stdout', async () => {
@@ -113,6 +117,51 @@ describe('analyzeProjects', () => {
     expect(child.stdin.end).toHaveBeenCalledWith('\na/a.csproj');
   });
 
+  it('reads the persisted cache only after an in-memory miss', async () => {
+    const child = fakeChild();
+    mocks.safeSpawn.mockReturnValue(child);
+    const initial = analyzeProjects(['a/a.csproj'], { tfmVariants: true });
+    await new Promise(setImmediate);
+    child.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+    child.emit('close', 0);
+    await initial;
+    vi.mocked(PluginCache).mockClear();
+
+    await analyzeProjects(['a/a.csproj'], { tfmVariants: true });
+
+    expect(PluginCache).not.toHaveBeenCalled();
+    expect(mocks.safeSpawn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['options', 'analyzer binary'])(
+    'does not reuse inference after %s changes',
+    async (change) => {
+      const first = fakeChild();
+      const second = fakeChild();
+      mocks.safeSpawn.mockReturnValue(first);
+      const initial = analyzeProjects(['a/a.csproj'], {
+        tfmVariants: true,
+        ridVariants: true,
+      });
+      await new Promise(setImmediate);
+      first.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+      first.emit('close', 0);
+      await initial;
+      mocks.safeSpawn.mockReturnValue(second);
+      if (change === 'analyzer binary')
+        mocks.hashFile.mockReturnValue('updated-analyzer-hash');
+      const next = analyzeProjects(['a/a.csproj'], {
+        tfmVariants: true,
+        ridVariants: change !== 'options',
+      });
+      await new Promise(setImmediate);
+      second.stdout.emit('data', '{"nodesByFile":{},"referencesByRoot":{}}');
+      second.emit('close', 0);
+      await next;
+      expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it('should register the analyzer process to be killed on host exit', async () => {
     const child = fakeChild();
     mocks.safeSpawn.mockReturnValue(child);
@@ -139,6 +188,44 @@ describe('analyzeProjects', () => {
     expect('error' in result && result.error.message).toMatch(
       /exited with code 1: boom/
     );
+  });
+
+  it('should explain that dotnet is missing when spawning it fails with ENOENT', async () => {
+    const child = fakeChild();
+    mocks.safeSpawn.mockReturnValue(child);
+
+    const promise = analyzeProjects(['a/a.csproj']);
+    await new Promise(setImmediate);
+    child.emit(
+      'error',
+      Object.assign(new Error('spawn dotnet ENOENT'), { code: 'ENOENT' })
+    );
+
+    const result = await promise;
+    expect('error' in result && result.error.message).toMatch(
+      /The \.NET CLI \(`dotnet`\) was not found/
+    );
+  });
+
+  it('should explain that dotnet is missing when cmd.exe cannot find it on Windows', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    try {
+      const child = fakeChild();
+      mocks.safeSpawn.mockReturnValue(child);
+
+      const promise = analyzeProjects(['a/a.csproj']);
+      await new Promise(setImmediate);
+      child.stderr.emit('data', "'dotnet' is not recognized");
+      child.emit('close', 9009);
+
+      const result = await promise;
+      expect('error' in result && result.error.message).toMatch(
+        /The \.NET CLI \(`dotnet`\) was not found/
+      );
+    } finally {
+      Object.defineProperty(process, 'platform', platform!);
+    }
   });
 
   it('should kill the analyzer and fail with a timeout error when it hangs', async () => {
@@ -249,6 +336,57 @@ describe('analyzeProjects', () => {
 
       await expect(analyzeProjects(['a/a.csproj'])).resolves.toEqual(result);
       expect(mocks.safeSpawn).not.toHaveBeenCalled();
+    });
+
+    describe('restore markers', () => {
+      const assets = '/ws/a/obj/project.assets.json';
+      let restoredOnDisk: boolean;
+      const analysis = (restoredWhenEvaluated: boolean) => ({
+        nodesByFile: {},
+        referencesByRoot: {},
+        evaluationInputs: ['a/a.csproj'],
+        restoreMarkers: [{ path: assets, restored: restoredWhenEvaluated }],
+      });
+      const runAnalyzer = async (
+        output: object,
+        beforeExit: () => void = () => {}
+      ) => {
+        const child = fakeChild();
+        mocks.safeSpawn.mockReturnValue(child);
+        const promise = analyzeProjects(['a/a.csproj']);
+        await new Promise(setImmediate);
+        child.stdout.emit('data', JSON.stringify(output));
+        beforeExit();
+        child.emit('close', 0);
+        return promise;
+      };
+
+      beforeEach(() => {
+        restoredOnDisk = false;
+        vi.mocked(existsSync).mockImplementation(
+          (path) => path !== assets || restoredOnDisk
+        );
+      });
+
+      it('should rerun the analyzer once a project it analyzed unrestored is restored', async () => {
+        await runAnalyzer(analysis(false));
+        await analyzeProjects(['a/a.csproj']);
+        expect(mocks.safeSpawn).toHaveBeenCalledTimes(1);
+
+        restoredOnDisk = true;
+        await runAnalyzer(analysis(true));
+        await analyzeProjects(['a/a.csproj']);
+        expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+      });
+
+      it('should rerun the analyzer when restore finished after the project was evaluated', async () => {
+        await runAnalyzer(analysis(false), () => {
+          restoredOnDisk = true;
+        });
+
+        await runAnalyzer(analysis(true));
+        expect(mocks.safeSpawn).toHaveBeenCalledTimes(2);
+      });
     });
 
     it('should rerun the analyzer when an evaluation input changed', async () => {

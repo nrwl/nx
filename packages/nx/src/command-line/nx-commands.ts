@@ -47,7 +47,6 @@ import { yargsRecordCommand } from './nx-cloud/record/command-object';
 import { yargsStartAgentCommand } from './nx-cloud/start-agent/command-object';
 import { yargsStartCiRunCommand } from './nx-cloud/start-ci-run/command-object';
 import { yargsStartNxAgentsCommand } from './nx-cloud/start-nx-agents/command-object';
-import { yargsRegisterCommand } from './register/command-object';
 import { yargsReleaseCommand } from './release/command-object';
 import { yargsRepairCommand } from './repair/command-object';
 import { yargsReportCommand } from './report/command-object';
@@ -78,7 +77,6 @@ export const commandsObject = yargs
   .parserConfiguration(parserConfiguration)
   .usage(pc.bold('Smart Monorepos · Fast Builds'))
   .demandCommand(1, '')
-  .command(yargsRegisterCommand)
   .command(yargsAddCommand)
   .command(yargsConfigureAiAgentsCommand)
   .command(yargsAffectedBuildCommand)

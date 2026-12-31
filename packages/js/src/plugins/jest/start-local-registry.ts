@@ -40,10 +40,10 @@ export function startLocalRegistry({
         }`.split(' '),
         ...(storage ? [`--storage`, storage] : []),
       ],
-      { stdio: 'pipe' }
+      { stdio: 'pipe', windowsHide: true }
     );
 
-    const listener = (data) => {
+    const listener = (data: Buffer) => {
       if (verbose) {
         process.stdout.write(data);
         console.log('Waiting for local registry to start...');

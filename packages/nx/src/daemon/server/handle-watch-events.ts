@@ -34,9 +34,9 @@ export const handleWatchEvents: WatchEventsListener = async (
   try {
     if (err || !changeEvents || !changeEvents.length) {
       let error = typeof err === 'string' ? new Error(err) : err;
-      serverLogger.watcherLog('Unexpected watch error', error.message);
+      serverLogger.watcherLog('Unexpected watch error', error?.message);
       console.error(error);
-      if (err) {
+      if (err && error) {
         // A native error is terminal: the watch loop has exited, so the
         // gitignored dotenv edits only this watcher reports stop arriving and
         // the graph invalidation below can never run again. Fail requests
@@ -50,14 +50,11 @@ export const handleWatchEvents: WatchEventsListener = async (
     }
 
     if (changeEvents.some((event) => event.type === 'rescan')) {
-      // Dropped events cannot be classified: any gitignored dotenv file may
-      // have changed unseen. Recorded outputs are compared by stamp, so they
-      // need nothing.
+      // The context re-walks: tracked files it finds changed reach the
+      // file-change stream, and gitignored dotenv files arrive here by path.
       serverLogger.watcherLog(
-        'The watch reported dropped events; invalidating the graph cache.'
+        'The watch reported dropped events; the workspace is walked again to find what changed.'
       );
-      invalidateGraphCache();
-      return;
     }
 
     // A dotenv change that a task chain loads must refresh the graph so
@@ -101,7 +98,10 @@ export const handleWatchEvents: WatchEventsListener = async (
       invalidateGraphCache();
     }
   } catch (err) {
-    serverLogger.watcherLog(`Unexpected watch error`, err.message);
+    serverLogger.watcherLog(
+      `Unexpected watch error`,
+      err instanceof Error ? err.message : String(err)
+    );
     console.error(err);
   }
 };

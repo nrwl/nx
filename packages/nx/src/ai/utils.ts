@@ -1,53 +1,73 @@
 import { existsSync, readFileSync } from 'fs';
 import { resolve } from 'path';
 import { flushChanges, FsTree } from '../generators/tree';
-import {
-  canInstallNxConsoleForEditor,
-  isAiAgent,
-  isEditorInstalled,
-  SupportedEditor,
-} from '../native';
+import { isAiAgent } from '../native';
 import { readJsonFile } from '../utils/fileutils';
+import { parseJson } from '../utils/json';
 import { isSandbox } from '../utils/is-sandbox';
 import { output } from '../utils/output';
 import {
   codexConfigTomlPath,
-  geminiSettingsPath,
   hasNxMcpTomlServer,
-  opencodeMcpPath,
-  parseGeminiSettings,
+  isCodexPluginEnabled,
+  LEGACY_CLAUDE_NX_PLUGIN,
+  NX_PLUGIN,
+  OPENCODE_CONFIG_FILES,
 } from './constants';
+import { hasOpencodeNxPlugin } from './set-up-ai-agents/opencode-config';
 import setupAiAgentsGenerator from './set-up-ai-agents/set-up-ai-agents';
 
 // when adding new agents, be sure to also update the list in
 // packages/create-nx-workspace/src/create-workspace-options.ts
-export const supportedAgents = [
-  'claude',
-  'codex',
-  'copilot',
-  'cursor',
-  'gemini',
-  'opencode',
-] as const;
+export const supportedAgents = ['claude', 'codex', 'opencode'] as const;
 export type Agent = (typeof supportedAgents)[number];
 export const agentDisplayMap: Record<Agent, string> = {
   claude: 'Claude Code',
-  gemini: 'Gemini',
   codex: 'OpenAI Codex',
-  copilot: 'GitHub Copilot for VSCode',
-  cursor: 'Cursor',
   opencode: 'OpenCode',
 };
+
+/**
+ * Agents earlier versions configured, for which Nx cannot set up the Nx
+ * plugins. They are still accepted on the command line, but only produce a
+ * warning.
+ */
+export const removedAgents = ['copilot', 'cursor', 'gemini'] as const;
+const removedAgentDisplayMap: Record<(typeof removedAgents)[number], string> = {
+  copilot: 'GitHub Copilot',
+  cursor: 'Cursor',
+  gemini: 'Gemini',
+};
+
+/**
+ * Keeps the supported agents from a requested list, warning about agents Nx
+ * no longer configures.
+ */
+export function filterSupportedAgents(agents: readonly string[]): Agent[] {
+  const removed = removedAgents.filter((agent) => agents.includes(agent));
+  if (removed.length > 0) {
+    output.warn({
+      title: `Nx no longer configures ${new Intl.ListFormat('en').format(
+        removed.map((agent) => removedAgentDisplayMap[agent])
+      )}`,
+      bodyLines: [
+        'Nx sets up agents through the Nx agent plugins, and cannot set them up for these agents. Continuing with the other agents.',
+      ],
+    });
+  }
+  return agents.filter((agent): agent is Agent =>
+    supportedAgents.includes(agent as Agent)
+  );
+}
 
 export type AgentConfiguration = {
   name: Agent;
   displayName: string;
   /** Whether the workspace has the agent's Nx MCP server or plugin set up. */
   configured: boolean;
-  /** The file that holds that setup, or null when Nx Console provides it. */
-  configPath: string | null;
+  /** The file that holds that setup. */
+  configPath: string;
   outdated: boolean;
-  disabled?: boolean;
 };
 
 export async function getAgentConfigurations(
@@ -58,17 +78,15 @@ export async function getAgentConfigurations(
   /** Always empty; kept for older Nx versions that load this module. */
   partiallyConfiguredAgents: AgentConfiguration[];
   fullyConfiguredAgents: AgentConfiguration[];
+  /** Always empty; kept for older Nx versions that load this module. */
   disabledAgents: AgentConfiguration[];
 }> {
   const nonConfiguredAgents: AgentConfiguration[] = [];
   const fullyConfiguredAgents: AgentConfiguration[] = [];
-  const disabledAgents: AgentConfiguration[] = [];
 
   for (const agent of agentsToConsider) {
     const configuration = await getAgentConfiguration(agent, workspaceRoot);
-    if (configuration.disabled) {
-      disabledAgents.push(configuration);
-    } else if (configuration.configured) {
+    if (configuration.configured) {
       fullyConfiguredAgents.push(configuration);
     } else {
       nonConfiguredAgents.push(configuration);
@@ -79,7 +97,7 @@ export async function getAgentConfigurations(
     nonConfiguredAgents,
     partiallyConfiguredAgents: [],
     fullyConfiguredAgents,
-    disabledAgents,
+    disabledAgents: [],
   };
 }
 
@@ -93,7 +111,8 @@ async function getAgentConfiguration(
   >;
   switch (agent) {
     case 'claude': {
-      // Claude uses a plugin from marketplace which includes the MCP server
+      // The Nx plugin includes the MCP server. A workspace that only enables
+      // the legacy plugin counts as configured; the generator then updates it.
       const claudeSettingsPath = resolve(
         workspaceRoot,
         '.claude',
@@ -101,9 +120,11 @@ async function getAgentConfiguration(
       );
       let pluginConfigured: boolean;
       try {
-        const settingsContents = readJsonFile(claudeSettingsPath);
+        const enabledPlugins =
+          readJsonFile(claudeSettingsPath)?.['enabledPlugins'];
         pluginConfigured =
-          !!settingsContents?.['enabledPlugins']?.['nx@nx-claude-plugins'];
+          !!enabledPlugins?.[NX_PLUGIN] ||
+          !!enabledPlugins?.[LEGACY_CLAUDE_NX_PLUGIN];
       } catch {
         pluginConfigured = false;
       }
@@ -113,83 +134,39 @@ async function getAgentConfiguration(
       };
       break;
     }
-    case 'gemini': {
-      const geminiSettings = parseGeminiSettings(workspaceRoot);
-
-      agentConfiguration = {
-        configured: !!geminiSettings?.['mcpServers']?.['nx-mcp'],
-        configPath: geminiSettingsPath(workspaceRoot),
-      };
-      break;
-    }
-    case 'copilot': {
-      const hasInstalledVSCode = await isEditorInstalled(
-        SupportedEditor.VSCode
-      );
-      const hasInstalledVSCodeInsiders = await isEditorInstalled(
-        SupportedEditor.VSCodeInsiders
-      );
-      const hasInstalledNxConsoleForVSCode =
-        hasInstalledVSCode &&
-        !(await canInstallNxConsoleForEditor(SupportedEditor.VSCode));
-      const hasInstalledNxConsoleForVSCodeInsiders =
-        hasInstalledVSCodeInsiders &&
-        !(await canInstallNxConsoleForEditor(SupportedEditor.VSCodeInsiders));
-
-      agentConfiguration = {
-        configured:
-          hasInstalledNxConsoleForVSCode ||
-          hasInstalledNxConsoleForVSCodeInsiders,
-        configPath: null,
-        disabled: !hasInstalledVSCode && !hasInstalledVSCodeInsiders,
-      };
-      break;
-    }
-    case 'cursor': {
-      const hasInstalledCursor = await isEditorInstalled(
-        SupportedEditor.Cursor
-      );
-      const hasInstalledNxConsole = !(await canInstallNxConsoleForEditor(
-        SupportedEditor.Cursor
-      ));
-
-      agentConfiguration = {
-        configured: hasInstalledCursor ? hasInstalledNxConsole : false,
-        configPath: null,
-        disabled: !hasInstalledCursor,
-      };
-      break;
-    }
     case 'codex': {
-      const mcpPath = codexConfigTomlPath(workspaceRoot);
-      let mcpConfigured: boolean;
-      if (existsSync(mcpPath)) {
-        const tomlContents = readFileSync(mcpPath, 'utf-8');
-        mcpConfigured = hasNxMcpTomlServer(tomlContents);
-      } else {
-        mcpConfigured = false;
+      // A workspace with only the nx-mcp server that earlier versions wrote
+      // counts as configured; the generator then enables the plugin.
+      const configPath = codexConfigTomlPath(workspaceRoot);
+      let configured = false;
+      if (existsSync(configPath)) {
+        const tomlContents = readFileSync(configPath, 'utf-8');
+        configured =
+          isCodexPluginEnabled(tomlContents, NX_PLUGIN) ||
+          hasNxMcpTomlServer(tomlContents);
       }
 
       agentConfiguration = {
-        configured: mcpConfigured,
-        configPath: mcpPath,
+        configured,
+        configPath,
       };
       break;
     }
     case 'opencode': {
-      const mcpPath = opencodeMcpPath(workspaceRoot);
-      let mcpConfigured: boolean;
-      try {
-        const mcpContents = readJsonFile(mcpPath);
-        // OpenCode uses 'mcp' property, not 'mcpServers'
-        mcpConfigured = !!mcpContents?.['mcp']?.['nx-mcp'];
-      } catch {
-        mcpConfigured = false;
-      }
-
+      // A workspace with only the nx-mcp server that earlier versions wrote
+      // counts as configured; the generator then enables the plugin.
+      const configs = OPENCODE_CONFIG_FILES.map((file) =>
+        resolve(workspaceRoot, file)
+      )
+        .filter((path) => existsSync(path))
+        .map((path) => ({ path, config: readOpencodeConfig(path) }));
+      const configured = configs.some(
+        ({ config }) =>
+          hasOpencodeNxPlugin(config, NX_PLUGIN) || !!config?.mcp?.['nx-mcp']
+      );
       agentConfiguration = {
-        configured: mcpConfigured,
-        configPath: mcpPath,
+        configured,
+        configPath: configs[0]?.path ?? resolve(workspaceRoot, 'opencode.json'),
       };
       break;
     }
@@ -222,6 +199,14 @@ async function agentWouldChangeWithGenerator(
   return (
     tree.listChanges().length > 0 || modificationResults.messages.length > 0
   );
+}
+
+function readOpencodeConfig(path: string): any {
+  try {
+    return parseJson(readFileSync(path, 'utf-8'), { expectComments: true });
+  } catch {
+    return undefined;
+  }
 }
 
 export async function configureAgents(

@@ -22,6 +22,9 @@ export function removeNxRulesBlocks(tree: Tree, directory: string): void {
       continue;
     }
     const original = tree.read(path, 'utf-8');
+    if (original === null) {
+      continue;
+    }
     const updated = removeNxBlocks(original, tree.isFile(agentsMd));
     if (updated === original) {
       continue;

@@ -1,0 +1,106 @@
+//! The renderer a run's output goes through
+
+use super::*;
+
+/// What JS knows of a run that its renderer needs
+#[napi(object)]
+#[cfg_attr(test, derive(serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct OutputSettings {
+    /// `runOne`, `runMany`, `summary` or `invokeRunner` for static output,
+    /// `dynamic`, or `tui` for the summary the TUI prints at exit
+    pub kind: String,
+    pub tasks: Vec<TerminalTask>,
+    pub project_names: Vec<String>,
+    pub initiating_project: Option<String>,
+    /// `formatFlags` of each override
+    pub override_lines: Vec<String>,
+    /// `printsFullTaskOutput(args)`
+    pub prints_full_output: bool,
+    pub run_one: bool,
+    /// Run-one's target
+    pub target: Option<String>,
+    /// `formatTargetsAndProjects`' text, for dynamic output, and for run-one
+    /// and run-many static output with tasks
+    pub targets: Option<String>,
+    /// `cacheDir`, where static output finds task logs
+    pub cache_dir: String,
+    /// `overrides.verbose === true`
+    pub verbose: bool,
+    /// `args.parallel`, when an integer
+    pub parallel: Option<u32>,
+    /// `!isNxCloudUsed(readNxJson())`: the `nx view-logs` hint may show
+    pub view_logs: bool,
+    /// A leaf of the task graph is continuous, so the run ends cancelled
+    pub continuous_leaf: bool,
+    pub colors: bool,
+    pub columns: Option<u32>,
+}
+
+/// The renderer a run's output style needs
+#[napi(ts_return_type = "TerminalOutput | DynamicOutput | TuiSummary")]
+pub fn create_output(
+    settings: OutputSettings,
+) -> napi::Result<Either3<TerminalOutput, DynamicOutput, TuiSummary>> {
+    colored::control::set_override(settings.colors);
+    build_output(settings, log_grouping_enabled())
+}
+
+/// `createOutput`, with `isLogGroupingEnabled()`
+pub(in crate::native::tasks::orchestrator) fn build_output(
+    settings: OutputSettings,
+    grouping: bool,
+) -> napi::Result<Either3<TerminalOutput, DynamicOutput, TuiSummary>> {
+    Ok(match settings.kind.as_str() {
+        "dynamic" => Either3::B(DynamicOutput::new(DynamicOutputOptions {
+            run_one: settings.run_one,
+            tasks: settings
+                .tasks
+                .into_iter()
+                .map(|t| DynamicTask {
+                    id: t.id,
+                    project: t.project,
+                })
+                .collect(),
+            initiating_project: settings.initiating_project,
+            target_name: settings.target.unwrap_or_default(),
+            targets: settings.targets.unwrap_or_default(),
+            project_count: settings.project_names.len() as u32,
+            override_lines: settings.override_lines,
+            verbose: settings.verbose,
+            parallel: settings.parallel,
+            view_logs: settings.view_logs,
+            grouping,
+            colors: settings.colors,
+            columns: settings.columns,
+        })),
+        "tui" => Either3::C(TuiSummary::new(TuiSummaryOptions {
+            task_count: settings.tasks.len() as u32,
+            run_one: settings.run_one,
+            initiating_project: settings.initiating_project,
+            target: settings.target,
+            continuous_leaf: settings.continuous_leaf,
+            override_lines: settings.override_lines,
+            view_logs: settings.view_logs,
+            grouping,
+            colors: settings.colors,
+        })),
+        _ => Either3::A(TerminalOutput::new(TerminalOutputOptions {
+            style: settings.kind,
+            tasks: settings.tasks,
+            project_names: settings.project_names,
+            initiating_project: settings.initiating_project,
+            override_lines: settings.override_lines,
+            prints_full_output: settings.prints_full_output,
+            targets: settings.targets,
+            cache_dir: settings.cache_dir,
+            grouping,
+            colors: settings.colors,
+        })?),
+    })
+}
+
+/// `isLogGroupingEnabled()`
+pub(super) fn log_grouping_enabled() -> bool {
+    std::env::var("NX_SKIP_LOG_GROUPING").as_deref() != Ok("true")
+        && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty())
+}

@@ -9,8 +9,8 @@ This is a framework-agnostic generator for setting up Storybook configuration fo
 nx g @nx/storybook:configuration
 ```
 
-:::tip[Nx uses Storybook 10]
-Nx will configure your project to use Storybook v10. If you are not on Storybook 10 yet, please migrate. Please follow our [Storybook 10 migration generator](/docs/technologies/test-tools/storybook/generators#migrate-10) guide.
+:::tip[Storybook version]
+New setups use Storybook 11. Workspaces with a dependency below what Storybook 11 supports, such as Angular 20 or Next.js 14, get Storybook 10. A workspace that already has Storybook keeps its major version. To upgrade it, follow the [Storybook 11 migration generator](/docs/technologies/test-tools/storybook/generators#migrate-11) guide.
 :::
 
 If you are using Angular, React, Next.js, Vue or React Native in your project, it's best to use the framework specific Storybook configuration generator:
@@ -43,7 +43,7 @@ If you are not using one of the framework-specific generators mentioned above, w
   - `@storybook/vue3-vite`
   - `@storybook/web-components-webpack5`
   - `@storybook/web-components-vite`
-- Whether you want to set up [Storybook interaction tests](https://storybook.js.org/docs/angular/writing-tests/interaction-testing) (`interactionTests`). If you choose `yes`, all the necessary dependencies will be installed. Also, a `test-storybook` target will be generated in your project's `project.json`, with a command to invoke the [Storybook `test-runner`](https://storybook.js.org/docs/angular/writing-tests/test-runner). You can read more about this in the [Nx Storybook interaction tests documentation page](/docs/kb/storybook-interaction-tests).
+- Whether you want to set up [Storybook interaction tests](https://storybook.js.org/docs/angular/writing-tests/interaction-testing) (`interactionTests`). If you choose `yes`, Nx sets up [`@storybook/addon-vitest`](https://storybook.js.org/docs/writing-tests/integrations/vitest-addon) on Storybook 11 for frameworks that use the Vite builder, and the [Storybook test runner](https://storybook.js.org/docs/writing-tests/integrations/test-runner) on Storybook 10 and earlier. `@nx/storybook/plugin` then infers a `test-storybook` target that runs them. You can read more about this in the [Nx Storybook interaction tests documentation page](/docs/kb/storybook-interaction-tests).
 
 You must provide a `name` and a `uiFramework` for the generator to work.
 

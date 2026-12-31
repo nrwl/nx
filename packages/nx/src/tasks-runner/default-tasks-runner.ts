@@ -1,5 +1,9 @@
 import { TasksRunner, TaskStatus } from './tasks-runner';
 import { getThreadPoolSize, TaskOrchestrator } from './task-orchestrator';
+import {
+  NativeTaskOrchestrator,
+  nativeOrchestratorEnabled,
+} from './native-task-orchestrator';
 import { TaskHasher } from '../hasher/task-hasher';
 import { LifeCycle } from './life-cycle';
 import { getPerformanceReport } from './life-cycles/performance-life-cycle';
@@ -7,7 +11,7 @@ import { ProjectGraph } from '../config/project-graph';
 import { NxJsonConfiguration } from '../config/nx-json';
 import { Task, TaskGraph } from '../config/task-graph';
 import { NxArgs } from '../utils/command-line-utils';
-import { DaemonClient } from '../daemon/client/client';
+import type { DaemonClient } from '../daemon/client/daemon-client';
 import { cacheDir } from '../utils/cache-directory';
 import {
   lstat,
@@ -61,7 +65,7 @@ export abstract class RemoteCacheV2 {
         );
         return {
           outputsPath: join(entry, 'outputs'),
-          terminalOutput: terminalOutput ?? oldTerminalOutput,
+          terminalOutput: terminalOutput ?? oldTerminalOutput ?? undefined,
           code: +exitCode,
         };
       },
@@ -122,9 +126,7 @@ export interface DefaultTasksRunnerOptions {
   batch?: boolean;
 }
 
-export const defaultTasksRunner: TasksRunner<
-  DefaultTasksRunnerOptions
-> = async (
+export const defaultTasksRunner = (async (
   tasks: Task[],
   options: DefaultTasksRunnerOptions,
   context: {
@@ -140,21 +142,46 @@ export const defaultTasksRunner: TasksRunner<
     hashingDeferredTaskIds?: ReadonlySet<string>;
   }
 ): Promise<{ [id: string]: TaskStatus }> => {
+  // The native orchestrator starts and ends the command itself, unless it
+  // throws first
+  if (nativeOrchestratorEnabled()) {
+    let orchestrator: NativeTaskOrchestrator | undefined;
+    try {
+      orchestrator = createOrchestrator(
+        options,
+        context
+      ) as NativeTaskOrchestrator;
+      return await orchestrator.run();
+    } catch (e) {
+      if (!orchestrator?.commandStarted) {
+        const { total, discrete } = getThreadPoolSize(
+          options,
+          context.taskGraph
+        );
+        await options.lifeCycle.startCommand?.(total, discrete);
+        const report = getPerformanceReport(tasks.length);
+        // JS's life cycles leave out the TUI the orchestrator made
+        orchestrator?.endTui(total, report);
+        await options.lifeCycle.endCommand?.(report);
+      }
+      throw e;
+    }
+  }
   const { total: threadCount, discrete } = getThreadPoolSize(
     options,
     context.taskGraph
   );
   // Total thread count drives the TUI; the discrete `--parallel` feeds the perf report.
-  await options.lifeCycle.startCommand(threadCount, discrete);
+  await options.lifeCycle.startCommand?.(threadCount, discrete);
   try {
-    return await runAllTasks(options, context);
+    return await createOrchestrator(options, context).run();
   } finally {
     // Hand the TUI exit popup the perf report (multi-task TUI runs); other modes flush it.
-    await options.lifeCycle.endCommand(getPerformanceReport(tasks.length));
+    await options.lifeCycle.endCommand?.(getPerformanceReport(tasks.length));
   }
-};
+}) as TasksRunner<DefaultTasksRunnerOptions>;
 
-async function runAllTasks(
+function createOrchestrator(
   options: DefaultTasksRunnerOptions,
   context: {
     initiatingProject?: string;
@@ -167,8 +194,11 @@ async function runAllTasks(
     daemon: DaemonClient;
     hashingDeferredTaskIds?: ReadonlySet<string>;
   }
-): Promise<{ [id: string]: TaskStatus }> {
-  const orchestrator = new TaskOrchestrator(
+) {
+  const Orchestrator = nativeOrchestratorEnabled()
+    ? NativeTaskOrchestrator
+    : TaskOrchestrator;
+  return new Orchestrator(
     context.hasher,
     context.initiatingProject,
     context.initiatingTasks,
@@ -183,8 +213,6 @@ async function runAllTasks(
     context.taskGraph,
     context.hashingDeferredTaskIds
   );
-
-  return orchestrator.run();
 }
 
 export default defaultTasksRunner;

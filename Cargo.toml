@@ -1,7 +1,11 @@
 
 [workspace]
 resolver = '2'
-members = ['packages/nx']
+members = [
+  'packages/nx',
+  'packages/nx/src/native/crates/*',
+  'packages/nx/src/native/fstrace/linux',
+]
 
 # swc_ecma_lexer debug-asserts on the JSX stall that release builds loop on
 # (https://github.com/nrwl/nx/issues/37687), so tests would panic before the
@@ -10,8 +14,16 @@ members = ['packages/nx']
 debug-assertions = false
 
 [profile.release]
-lto = true
+# publish.yml sets CARGO_PROFILE_RELEASE_LTO=fat; locally it turns a ~5s rebuild
+# into ~1.5min.
 # Rebuilding after a one-line Rust change drops from ~21s to ~4.5s. CI opts out
 # via CARGO_INCREMENTAL=0 (.nx/workflows/agents.yaml and the GitHub workflows) so
 # published binaries are never built incrementally.
 incremental = true
+
+# Backtraces keep file:line; full debuginfo nearly doubles dist/target/debug.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

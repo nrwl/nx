@@ -1,3 +1,4 @@
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -230,6 +231,74 @@ describe('classifyDotEnvChanges', () => {
       )
     ).toEqual({ invalidating: ['.env'], unclassified: [] });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'reports a named pipe once under a known or unknown root',
+    () => {
+      mkdirSync(join(tempDir, 'apps/app1'), { recursive: true });
+      const paths = ['.env', 'apps/app1/.env'];
+      execFileSync('mkfifo', paths, { cwd: tempDir });
+      const events = paths.map((path) => ({ path, type: EventType.update }));
+      // Reading a pipe blocks this thread, so each call gets its own writer: a
+      // regression then fails instead of hanging the run.
+      const classifyWithWriter = () => {
+        const writer = spawn('sh', ['-c', 'echo FOO=1 > .env'], {
+          cwd: tempDir,
+        });
+        try {
+          const classification = classifyDotEnvChanges(events, undefined);
+          // The writer's line is still there, so the call did not read the pipe.
+          const unread = execFileSync('cat', ['.env'], {
+            cwd: tempDir,
+            timeout: 5000,
+          });
+          expect(unread.toString()).toBe('FOO=1\n');
+          return classification;
+        } finally {
+          writer.kill();
+        }
+      };
+
+      expect(classifyWithWriter()).toEqual({
+        invalidating: ['.env'],
+        unclassified: [events[1]],
+      });
+      // Every recomputation clears the hashes, and its read of the pipe is
+      // what triggers the next event.
+      clearDotEnvFileHashes();
+      expect(classifyWithWriter()).toEqual({
+        invalidating: [],
+        unclassified: [],
+      });
+    }
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'reports a dotenv file replaced by a named pipe and restored',
+    () => {
+      const path = '.env.e2e';
+      const classify = () =>
+        classifyDotEnvChanges([{ path, type: EventType.create }], undefined)
+          .invalidating;
+      write(path, 'FOO=1\n');
+      expect(classify()).toEqual([path]);
+
+      rmSync(join(tempDir, path));
+      execFileSync('mkfifo', [path], { cwd: tempDir });
+      const writer = spawn('sh', ['-c', `echo FOO=2 > ${path}`], {
+        cwd: tempDir,
+      });
+      try {
+        expect(classify()).toEqual([path]);
+      } finally {
+        writer.kill();
+      }
+
+      rmSync(join(tempDir, path));
+      write(path, 'FOO=1\n');
+      expect(classify()).toEqual([path]);
+    }
+  );
 });
 
 describe('pending dotenv event queue', () => {

@@ -291,9 +291,9 @@ export const examples: Record<string, Example[]> = {
     },
 
     {
-      command: 'run myapp:"build:test"',
+      command: 'run --project=myapp --target=build:test',
       description:
-        'Run\'s a target named build:test for the myapp project. Note the quotes around the target name to prevent "test" from being considered a configuration',
+        'Run the target build:test for the myapp project. Pass a target name that contains a colon with --target, so "test" is not read as a configuration',
     },
   ],
   migrate: [

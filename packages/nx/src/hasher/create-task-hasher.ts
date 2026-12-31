@@ -1,6 +1,6 @@
 import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
-import { daemonClient } from '../daemon/client/client';
+import { daemonClient } from '../daemon/client';
 import type { UltracacheConfigurations } from '../native';
 import type { TaskPlanningContext } from './task-planning-context';
 import { getFileMap } from '../project-graph/build-project-graph';

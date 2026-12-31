@@ -9,14 +9,15 @@ import {
 } from './project-configuration/project-nodes-manager';
 import { validateAndNormalizeProjectRootMap } from './project-configuration/target-normalization';
 
-import { Minimatch } from 'minimatch';
 import { performance } from 'perf_hooks';
+import { matchPluginFiles } from '../../native';
 
-import { DelayedSpinner } from '../../utils/delayed-spinner';
+import type { DelayedSpinner } from '../../utils/delayed-spinner';
 import { formatPluginProgressText } from '../../utils/plugin-progress-text';
 import { ProgressTopics } from '../../utils/progress-topics';
 import {
   AggregateCreateNodesError,
+  coerceToError,
   formatAggregateCreateNodesError,
   isAggregateCreateNodesError,
   isMultipleProjectsWithSameNameError,
@@ -28,7 +29,14 @@ import {
   ProjectsWithNoNameError,
   WorkspaceValidityError,
 } from '../error-types';
-import type { LoadedNxPlugin } from '../plugins/loaded-nx-plugin';
+import type {
+  LoadedNxPlugin,
+  LoadedNxPluginWith,
+} from '../plugins/loaded-nx-plugin';
+import {
+  type CreateNodesHandoff,
+  releaseSession,
+} from '../plugins/create-nodes-handoff';
 import { CreateNodesResult } from '../plugins/public-api';
 
 import type {
@@ -68,6 +76,15 @@ export type ConfigurationResult = {
   matchingProjectFiles: string[];
 };
 
+export interface CreateNodesRunOptions {
+  /** See `HookCallOptions.standalone`. */
+  standalone?: boolean;
+  /** Holds each plugin's results and graph session for a graph build to take. */
+  holdFor?: CreateNodesHandoff;
+  /** A handoff whose results stand in for running those plugins again. */
+  takeFrom?: CreateNodesHandoff;
+}
+
 /**
  * Transforms a list of project paths into a map of project configurations.
  *
@@ -93,7 +110,8 @@ export async function createProjectConfigurationsWithPlugins(
   plugins: {
     specifiedPlugins: LoadedNxPlugin[];
     defaultPlugins: LoadedNxPlugin[];
-  }
+  },
+  options: CreateNodesRunOptions = {}
 ): Promise<ConfigurationResult> {
   performance.mark('build-project-configs:start');
 
@@ -109,10 +127,10 @@ export async function createProjectConfigurationsWithPlugins(
       : '';
 
   const specifiedCreateNodesPlugins = plugins.specifiedPlugins.filter(
-    (plugin) => plugin.createNodes?.[0]
+    hasCreateNodesPattern
   );
   const defaultCreateNodesPlugins = plugins.defaultPlugins.filter(
-    (plugin) => plugin.createNodes?.[0]
+    hasCreateNodesPattern
   );
   const allCreateNodesPlugins = [
     ...specifiedCreateNodesPlugins,
@@ -123,6 +141,9 @@ export async function createProjectConfigurationsWithPlugins(
     ...projectFiles.defaultPluginFiles,
   ];
   const specifiedCount = specifiedCreateNodesPlugins.length;
+  // Lazy: pulls in ora, which nothing else on this path needs.
+  const { DelayedSpinner } =
+    require('../../utils/delayed-spinner') as typeof import('../../utils/delayed-spinner');
   spinner = new DelayedSpinner(getSpinnerText(), {
     progressTopic: ProgressTopics.GraphConstruction,
   });
@@ -143,30 +164,51 @@ export async function createProjectConfigurationsWithPlugins(
     | WorkspaceValidityError
   > = [];
 
-  // We iterate over plugins first - this ensures that plugins specified first take precedence.
-  for (const [
-    index,
-    {
-      index: pluginIndex,
-      createNodes: createNodesTuple,
-      include,
-      exclude,
-      name: pluginName,
-    },
-  ] of allCreateNodesPlugins.entries()) {
-    const [, createNodes] = createNodesTuple;
+  const nxJsonKey = JSON.stringify(nxJson);
 
-    const matchingConfigFiles: string[] = findMatchingConfigFiles(
-      allProjectFiles[index],
-      include,
-      exclude
+  // We iterate over plugins first - this ensures that plugins specified first take precedence.
+  for (const [index, plugin] of allCreateNodesPlugins.entries()) {
+    const {
+      index: pluginIndex,
+      createNodes: [, createNodes],
+      name: pluginName,
+    } = plugin;
+    const matchingConfigFiles = allProjectFiles[index];
+    const taken = options.takeFrom?.take(
+      plugin,
+      matchingConfigFiles,
+      nxJsonKey
     );
 
     inProgressPlugins.add(pluginName);
-    let r = createNodes(matchingConfigFiles, {
-      nxJsonConfiguration: nxJson,
-      workspaceRoot: root,
-    })
+    let r = (
+      taken
+        ? Promise.resolve(taken)
+        : createNodes(
+            matchingConfigFiles,
+            {
+              nxJsonConfiguration: nxJson,
+              workspaceRoot: root,
+            },
+            { standalone: options.standalone }
+          ).then(
+            (results) => {
+              options.holdFor?.hold(
+                plugin,
+                matchingConfigFiles,
+                nxJsonKey,
+                results
+              );
+              return results;
+            },
+            (e) => {
+              if (options.holdFor) {
+                releaseSession(plugin);
+              }
+              throw e;
+            }
+          )
+    )
       .catch((e: Error) => {
         const error: AggregateCreateNodesError = isAggregateCreateNodesError(e)
           ? // This is an expected error if something goes wrong while processing files.
@@ -308,7 +350,12 @@ function mergeSinglePluginResults(
         mergeFn(project, sourceInfo);
       } catch (error) {
         errors.push(
-          new MergeNodesError({ file, pluginName, error, pluginIndex })
+          new MergeNodesError({
+            file,
+            pluginName,
+            error: coerceToError(error),
+            pluginIndex,
+          })
         );
       }
     }
@@ -330,7 +377,12 @@ function registerNameRefsFromSinglePlugin(
       nodesManager.registerNameRefs(projectNodes);
     } catch (error) {
       errors.push(
-        new MergeNodesError({ file, pluginName, error, pluginIndex })
+        new MergeNodesError({
+          file,
+          pluginName,
+          error: coerceToError(error),
+          pluginIndex,
+        })
       );
     }
   }
@@ -506,61 +558,19 @@ export function mergeCreateNodesResults(
 }
 
 /**
- * Creates a matcher function for the given patterns. Globs are compiled once
- * here so matching a file list only runs the pre-parsed regex per file, instead
- * of recompiling every pattern on each call.
- * @param patterns Array of glob patterns (can include negation patterns starting with '!')
- * @param emptyValue Value to return when patterns array is empty
- * @returns A function that checks if a file matches the patterns
+ * The `projectFiles` a plugin's `include` and `exclude` select. Patterns apply
+ * in order, so a later `!` pattern can re-include an excluded file.
  */
-function createMatcher(
-  patterns: string[],
-  emptyValue: boolean
-): (file: string) => boolean {
-  if (!patterns || patterns.length === 0) {
-    return () => emptyValue;
-  }
-
-  const hasNegationPattern = patterns.some((p) => p.startsWith('!'));
-
-  if (hasNegationPattern) {
-    // Patterns are processed in order, with later matches overriding earlier
-    // ones; a leading negation starts from "matches everything".
-    const compiled = patterns.map((pattern) => {
-      const isNegation = pattern.startsWith('!');
-      return {
-        isNegation,
-        matcher: new Minimatch(isNegation ? pattern.substring(1) : pattern, {
-          dot: true,
-        }),
-      };
-    });
-    const initialMatch = patterns[0].startsWith('!');
-    return (file: string) => {
-      let isMatch = initialMatch;
-      for (const { isNegation, matcher } of compiled) {
-        if (matcher.match(file)) {
-          isMatch = !isNegation;
-        }
-      }
-      return isMatch;
-    };
-  }
-
-  const compiled = patterns.map((p) => new Minimatch(p, { dot: true }));
-  return (file: string) => compiled.some((m) => m.match(file));
-}
-
 export function findMatchingConfigFiles(
   projectFiles: string[],
-  include: string[],
-  exclude: string[]
+  include: string[] | undefined,
+  exclude: string[] | undefined
 ): string[] {
-  // Callers pass files that already match the plugin's createNodes pattern,
-  // so only include/exclude filters remain here.
-  // Empty include means include everything, empty exclude means exclude nothing
-  const includes = createMatcher(include, true);
-  const excludes = createMatcher(exclude, false);
+  return matchPluginFiles(projectFiles, { include, exclude });
+}
 
-  return projectFiles.filter((file) => includes(file) && !excludes(file));
+function hasCreateNodesPattern(
+  plugin: LoadedNxPlugin
+): plugin is LoadedNxPluginWith<'createNodes'> {
+  return !!plugin.createNodes?.[0];
 }

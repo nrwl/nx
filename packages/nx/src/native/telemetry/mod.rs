@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use crate::native::db::connection::NxDbConnection;
 use constants::SESSION_TIMEOUT_SECS;
 use constants::event_dimension;
-use service::{TelemetryOptions, TelemetryService, persist_session_to_db};
+use service::{TelemetryOptions, TelemetryService, is_session_within_rate, persist_session_to_db};
 
 // Global telemetry instance for Rust code to use directly
 static GLOBAL_TELEMETRY: OnceCell<Arc<TelemetryService>> = OnceCell::new();
@@ -42,7 +42,6 @@ static GLOBAL_TELEMETRY: OnceCell<Arc<TelemetryService>> = OnceCell::new();
 pub fn track_event(event_name: String, parameters: Option<HashMap<String, String>>) -> Result<()> {
     tracing::trace!("Tracking event: {}", event_name);
     if let Some(telemetry) = GLOBAL_TELEMETRY.get() {
-        telemetry.persist_session_refreshes();
         telemetry.track_event_impl(event_name, parameters)?;
     } else {
         tracing::trace!("Telemetry not initialized, skipping event");
@@ -63,7 +62,6 @@ pub fn track_page_view(
         page_location
     );
     if let Some(telemetry) = GLOBAL_TELEMETRY.get() {
-        telemetry.persist_session_refreshes();
         telemetry.track_page_view_impl(page_title, page_location, parameters)?;
     } else {
         tracing::trace!("Telemetry not initialized, skipping page view");
@@ -73,7 +71,7 @@ pub fn track_page_view(
 
 /// Initialize telemetry using a DB connection.
 /// Gets/creates the session ID from the DB, stores the connection
-/// for persisting session refreshes on flush, and returns the session ID
+/// for persisting session refreshes, and returns the session ID
 /// so the caller can set it as an env var for child processes.
 /// Used by CLI and daemon.
 #[napi]
@@ -100,21 +98,25 @@ pub fn initialize_telemetry(
 
     let session_id = get_or_create_session_id(connection)?;
 
-    init_service(TelemetryOptions {
-        session_id: session_id.clone(),
-        db_connection: Some((**connection).clone()),
-        workspace_id,
-        user_id,
-        nx_version,
-        package_manager_name,
-        package_manager_version,
-        node_version,
-        os_arch,
-        os_platform,
-        os_release,
-        is_ci,
-        is_nx_cloud,
-    })?;
+    // The CLI and the daemon report unsampled events, so they always send.
+    init_service(
+        true,
+        TelemetryOptions {
+            session_id: session_id.clone(),
+            db_connection: Some((**connection).clone()),
+            workspace_id,
+            user_id,
+            nx_version,
+            package_manager_name,
+            package_manager_version,
+            node_version,
+            os_arch,
+            os_platform,
+            os_release,
+            is_ci,
+            is_nx_cloud,
+        },
+    )?;
 
     Ok(session_id)
 }
@@ -122,6 +124,7 @@ pub fn initialize_telemetry(
 /// Initialize telemetry with a pre-fetched session ID.
 /// No DB connection — used by plugin workers that inherit the
 /// session ID from their parent process via env var.
+/// `sampled_event_rate` is the rate the caller stamps on its sampled events.
 #[napi]
 pub fn initialize_telemetry_with_session_id(
     session_id: String,
@@ -136,31 +139,41 @@ pub fn initialize_telemetry_with_session_id(
     os_release: String,
     is_ci: bool,
     is_nx_cloud: bool,
+    sampled_event_rate: f64,
 ) -> Result<()> {
     tracing::trace!(
         "Initializing telemetry service (session from env) for workspace: {}",
         workspace_id
     );
 
-    init_service(TelemetryOptions {
-        session_id,
-        workspace_id,
-        user_id,
-        nx_version,
-        package_manager_name,
-        package_manager_version,
-        node_version,
-        os_arch,
-        os_platform,
-        os_release,
-        is_ci,
-        is_nx_cloud,
-        db_connection: None,
-    })
+    // A session outside the rate drops every sampled event this process tracks,
+    // so its client waits for an event it can send.
+    let sends_sampled_events = is_session_within_rate(&session_id, sampled_event_rate);
+    init_service(
+        sends_sampled_events,
+        TelemetryOptions {
+            session_id,
+            workspace_id,
+            user_id,
+            nx_version,
+            package_manager_name,
+            package_manager_version,
+            node_version,
+            os_arch,
+            os_platform,
+            os_release,
+            is_ci,
+            is_nx_cloud,
+            db_connection: None,
+        },
+    )
 }
 
-fn init_service(opts: TelemetryOptions) -> Result<()> {
+fn init_service(build_client: bool, opts: TelemetryOptions) -> Result<()> {
     let service = TelemetryService::new(opts)?;
+    if build_client && !service.ensure_client() {
+        return Err(Error::from_reason("Failed to create HTTP client"));
+    }
 
     GLOBAL_TELEMETRY
         .set(Arc::new(service))
@@ -175,7 +188,6 @@ fn init_service(opts: TelemetryOptions) -> Result<()> {
 #[napi]
 pub fn flush_telemetry() -> Result<()> {
     if let Some(telemetry) = GLOBAL_TELEMETRY.get() {
-        telemetry.persist_session_refreshes();
         telemetry.flush()?;
     }
     Ok(())

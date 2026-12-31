@@ -219,11 +219,14 @@ describe('nx/js/dependencies-and-lockfile', () => {
   });
 
   it('should not reuse lockfile dependencies computed against differently named external nodes', async () => {
-    // Yarn names a package's node from node_modules, so an install can rename
-    // it without changing the lockfile.
+    // Yarn names a node from node_modules when the root lists the package with
+    // two ranges, so an install can rename it without changing the lockfile.
     write(
       'package.json',
-      JSON.stringify({ devDependencies: { a: '1.0.0', b: '1.0.0' } })
+      JSON.stringify({
+        dependencies: { x: '1.0.0' },
+        devDependencies: { a: '1.0.0', b: '1.0.0', x: '2.0.0' },
+      })
     );
     write('yarn.lock', yarnLockFileWithTwoVersionsOfX);
     const first = await loadPluginInNewProcess();
@@ -243,6 +246,45 @@ describe('nx/js/dependencies-and-lockfile', () => {
       { source: 'npm:b', target: 'npm:x@2.0.0', type: 'static' },
     ]);
   });
+
+  it.each([
+    [
+      'the root starts declaring x',
+      { devDependencies: { a: '1.0.0', b: '1.0.0', x: '2.0.0' } },
+    ],
+    [
+      'a root resolution starts targeting x',
+      {
+        devDependencies: { a: '1.0.0', b: '1.0.0' },
+        resolutions: { 'b/x': '2.0.0' },
+      },
+    ],
+  ])(
+    'should not reuse Yarn external nodes after %s',
+    async (_, rootManifest) => {
+      write(
+        'package.json',
+        JSON.stringify({ devDependencies: { a: '1.0.0', b: '1.0.0' } })
+      );
+      write('yarn.lock', yarnLockFileWithTwoVersionsOfX);
+      write(
+        'node_modules/x/package.json',
+        JSON.stringify({ version: '2.0.0' })
+      );
+      expect(
+        await createExternalNodes(await loadPluginInNewProcess(), 'yarn.lock')
+      ).not.toHaveProperty('npm:x');
+
+      // The lockfile stays as it was.
+      write('package.json', JSON.stringify(rootManifest));
+      const nodes = await createExternalNodes(
+        await loadPluginInNewProcess(),
+        'yarn.lock'
+      );
+
+      expect(nodes['npm:x'].data.version).toEqual('2.0.0');
+    }
+  );
 
   it('should name pnpm external nodes the same however node_modules is linked', async () => {
     writeWorkspace({ a: '1.0.0', b: '1.0.0', x: '1.0.0' });

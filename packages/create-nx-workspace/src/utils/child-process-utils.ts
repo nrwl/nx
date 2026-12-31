@@ -10,7 +10,7 @@ export function spawnAndWait(
   command: string,
   args: string[],
   cwd: string,
-  timeout?: number
+  { timeout, env }: { timeout?: number; env?: NodeJS.ProcessEnv } = {}
 ) {
   return new Promise((res, rej) => {
     // Combine command and args into a single string to avoid DEP0190 warning
@@ -24,6 +24,7 @@ export function spawnAndWait(
       stdio: 'inherit',
       env: {
         ...process.env,
+        ...env,
         NX_DAEMON: 'false',
         // This is the same environment variable that ESLint uses to determine if it should use a flat config.
         // Default to true for all new workspaces.

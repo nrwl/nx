@@ -1,6 +1,6 @@
 import { type Tree, formatFiles, visitNotIgnoredFiles } from '@nx/devkit';
 import picomatch = require('picomatch');
-import { ast, query } from '@phenomnomnominal/tsquery';
+import { tsquery } from '@nx/devkit/internal';
 
 export default async function (tree: Tree) {
   visitNotIgnoredFiles(tree, '', (path) => {
@@ -10,6 +10,9 @@ export default async function (tree: Tree) {
       return;
     }
     let webpackConfigContents = tree.read(path, 'utf-8');
+    if (webpackConfigContents === null) {
+      return;
+    }
     if (
       !/withModuleFederationSSR|withModuleFederation/.test(
         webpackConfigContents
@@ -22,8 +25,8 @@ export default async function (tree: Tree) {
       'CallExpression:has(Identifier[name=withModuleFederation]),CallExpression:has(Identifier[name=withModuleFederationForSSR])';
     const EXISTING_MF_OVERRIDES_SELECTOR = 'ObjectLiteralExpression';
 
-    const sourceFile = ast(webpackConfigContents);
-    const withModuleFederationNodes = query(
+    const sourceFile = tsquery.ast(webpackConfigContents);
+    const withModuleFederationNodes = tsquery.query(
       sourceFile,
       WITH_MODULE_FEDERATION_SELECTOR
     );
@@ -32,7 +35,7 @@ export default async function (tree: Tree) {
     }
 
     const withModuleFederationNode = withModuleFederationNodes[0];
-    const existingOverridesNodes = query(
+    const existingOverridesNodes = tsquery.query(
       withModuleFederationNode,
       EXISTING_MF_OVERRIDES_SELECTOR
     );
@@ -45,18 +48,15 @@ export default async function (tree: Tree) {
         withModuleFederationNode.getEnd() - 1
       )}`;
     } else {
-      let existingOverrideNode;
+      let existingOverrideNode = existingOverridesNodes[0];
       for (const node of existingOverridesNodes) {
-        if (!existingOverrideNode) {
-          existingOverrideNode = node;
-        }
         if (existingOverrideNode.getText().includes(node.getText())) {
           continue;
         }
         existingOverrideNode = node;
       }
       const DTS_PROPERTY_SELECTOR = 'PropertyAssignment > Identifier[name=dts]';
-      const dtsPropertyNode = query(
+      const dtsPropertyNode = tsquery.query(
         existingOverrideNode,
         DTS_PROPERTY_SELECTOR
       );

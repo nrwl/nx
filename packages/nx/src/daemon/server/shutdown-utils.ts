@@ -1,7 +1,8 @@
 import { workspaceRoot } from '../../utils/workspace-root';
 import type { Server, Socket } from 'net';
 import { serverLogger } from '../logger';
-import { serializeResult } from '../socket-utils';
+import { serializedReply, serializeResult } from '../socket-utils';
+import { clientFormat } from './client-socket-context';
 import { deleteDaemonJsonProcessCache } from '../cache';
 import {
   DaemonProjectGraphError,
@@ -42,7 +43,9 @@ async function startNewDaemonInBackground() {
   } catch (e) {
     // Fall back to using __dirname if resolution fails
     serverLogger.log(
-      `Failed to resolve nx package, falling back to __dirname: ${e.message}`
+      `Failed to resolve nx package, falling back to __dirname: ${
+        e instanceof Error ? e.message : String(e)
+      }`
     );
     startScriptPath = join(__dirname, '../server/start.js');
   }
@@ -149,7 +152,7 @@ export function resetInactivityTimeout(cb: () => void): void {
 export function respondToClient(
   socket: Socket,
   response: Buffer,
-  description: string
+  description: string | null
 ) {
   return new Promise(async (res) => {
     if (description) {
@@ -192,7 +195,7 @@ export async function respondWithError(
   // Respond with the original error
   await respondToClient(
     socket,
-    Buffer.from(serializeResult(error, null, null), 'utf8'),
+    serializedReply(serializeResult(error, null, null), clientFormat(socket)),
     null
   );
 }

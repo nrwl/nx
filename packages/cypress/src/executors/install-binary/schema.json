@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/schema",
+  "version": 2,
+  "title": "Schema for Cypress Install Binary Executor",
+  "description": "Installs the Cypress binary the Cypress tests use.",
+  "type": "object",
+  "properties": {}
+}

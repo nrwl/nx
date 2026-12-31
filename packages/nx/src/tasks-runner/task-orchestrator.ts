@@ -8,14 +8,13 @@ import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
-import { DaemonClient } from '../daemon/client/client';
+import type { DaemonClient } from '../daemon/client/daemon-client';
 import { runCommands } from '../executors/run-commands/run-commands.impl';
 import { getTaskDetails, hashTask, hashTasks } from '../hasher/hash-task';
 import { walkTaskGraph } from './task-graph-utils';
 import { TaskHasher } from '../hasher/task-hasher';
 import {
   BatchStatus,
-  InvocationRecord,
   IS_WASM,
   OutputFile,
   TaskOutputs,
@@ -23,11 +22,15 @@ import {
   parseTaskStatus,
   RunningTasksService,
   TaskDetails,
-  TaskInvocationTracker,
   TaskReadiness,
 } from '../native';
 import { NxArgs } from '../utils/command-line-utils';
 import { getLocalDbConnection } from '../utils/db-connection';
+import {
+  findInvocationLoop,
+  getInvocationAncestors,
+  serializeInvocationAncestors,
+} from './invocation-ancestors';
 import {
   EXPECTED_TERMINATION_SIGNALS,
   signalToCode,
@@ -41,14 +44,8 @@ import {
 } from '../utils/output';
 import { combineOptionsForExecutor, Options } from '../utils/params';
 import { workspaceRoot } from '../utils/workspace-root';
-import {
-  Cache,
-  CachedResult,
-  DbCache,
-  dbCacheEnabled,
-  getCache,
-  sweepBatchOutputs,
-} from './cache';
+import { isErrorLike } from '../utils/is-error-like';
+import { CachedResult, DbCache, getCache, sweepBatchOutputs } from './cache';
 import { DefaultTasksRunnerOptions } from './default-tasks-runner';
 import { ForkedProcessTaskRunner } from './forked-process-task-runner';
 import { isTuiEnabled } from './is-tui-enabled';
@@ -83,8 +80,6 @@ import {
   getEnvVariablesForBatchProcess,
   getEnvVariablesForTask,
   getForceColorForChild,
-  getInvocationAncestorPids,
-  getInvocationRootPid,
   getTaskSpecificEnv,
 } from './task-env';
 import { TaskStatus } from './tasks-runner';
@@ -95,13 +90,15 @@ import {
   getExecutorForTask,
   getPrintableCommandArgsForTask,
   getTargetConfigurationForTask,
-  hashTaskOverrides,
+  getTaskHash,
   removeTasksFromTaskGraph,
   shouldStreamOutput,
 } from './utils';
 
+type HashedTask = Task & { hash: string };
+
 type CacheHit = {
-  task: Task;
+  task: HashedTask;
   cachedResult: CachedResult & { remote: boolean };
 };
 
@@ -183,9 +180,13 @@ function createReadinessState(
   return state;
 }
 
+// Shared by every orchestrator in the process. The native destructor releases
+// each claim its service made, even one a later orchestrator has since retaken.
+let processRunningTasksService: RunningTasksService | undefined;
+
 export class TaskOrchestrator {
   private taskDetails: TaskDetails | null = getTaskDetails();
-  private cache: DbCache | Cache = getCache(this.options);
+  private cache: DbCache = getCache(this.options);
   private readonly tuiEnabled = isTuiEnabled();
   // Derived from projectGraph once — passed to getExecutorForTask /
   // getCustomHasher so they don't have to re-walk the graph per call.
@@ -198,20 +199,10 @@ export class TaskOrchestrator {
   );
 
   private runningTasksService = !IS_WASM
-    ? new RunningTasksService(getLocalDbConnection())
+    ? (processRunningTasksService ??= new RunningTasksService(
+        getLocalDbConnection()
+      ))
     : null;
-  private taskInvocationTracker = !IS_WASM
-    ? new TaskInvocationTracker(
-        getLocalDbConnection(),
-        getInvocationRootPid(),
-        getInvocationAncestorPids()
-      )
-    : null;
-  // Task ids this process has already registered. Recursive code paths (e.g.
-  // applyFromCacheOrRunBatch looping on incomplete batches) re-enter the
-  // detector for the same task; skipping them saves a DB round trip. A task id
-  // is unique within one process, so it is enough to identify the row.
-  private registeredInvocations = new Set<string>();
   private tasksSchedule = new TasksSchedule(
     this.projectGraph,
     this.projects,
@@ -261,6 +252,7 @@ export class TaskOrchestrator {
   private pendingDiscreteWorkers = new Set<Promise<TaskResult | void>>();
 
   private groups: boolean[] = [];
+  private overflowGroupStart = 0;
   private continuousTasksStarted = 0;
 
   /**
@@ -313,13 +305,13 @@ export class TaskOrchestrator {
 
   constructor(
     private readonly hasher: TaskHasher,
-    private readonly initiatingProject: string | undefined,
+    private readonly initiatingProject: string | null | undefined,
     private readonly initiatingTasks: Task[],
     private readonly projectGraph: ProjectGraph,
     private readonly taskGraph: TaskGraph,
     private readonly nxJson: NxJsonConfiguration,
     private readonly options: NxArgs & DefaultTasksRunnerOptions,
-    private readonly bail: boolean,
+    private readonly bail: boolean | undefined,
     private readonly daemon: DaemonClient,
     /** What the user named; undefined means they named nothing. */
     private readonly specifiedOutputStyle: OutputStyle | undefined,
@@ -332,7 +324,6 @@ export class TaskOrchestrator {
 
   async init() {
     this.setupSignalHandlers();
-    this.taskInvocationTracker?.cleanupStale();
 
     // Init the ForkedProcessTaskRunner, TasksSchedule, and Cache
     await Promise.all([
@@ -346,7 +337,7 @@ export class TaskOrchestrator {
     // Pass estimated timings to TUI after TasksSchedule is initialized
     if (this.tuiEnabled) {
       const estimatedTimings = this.tasksSchedule.getEstimatedTaskTimings();
-      this.options.lifeCycle.setEstimatedTaskTimings(estimatedTimings);
+      this.options.lifeCycle.setEstimatedTaskTimings?.(estimatedTimings);
     }
   }
 
@@ -359,6 +350,7 @@ export class TaskOrchestrator {
       this.options,
       this.taskGraph
     );
+    this.overflowGroupStart = discrete + continuous;
 
     process.stdout.setMaxListeners(total + defaultMaxListeners);
     process.stderr.setMaxListeners(total + defaultMaxListeners);
@@ -377,7 +369,7 @@ export class TaskOrchestrator {
     // Set up forced shutdown handler
     const shutdownPromise = this.tuiEnabled
       ? new Promise((resolve) => {
-          this.options.lifeCycle.registerForcedShutdownCallback(() => {
+          this.options.lifeCycle.registerForcedShutdownCallback?.(() => {
             this.stopRequested = true;
             resolve(undefined);
           });
@@ -404,9 +396,6 @@ export class TaskOrchestrator {
     );
     if (!this.stopRequested) {
       this.cache.removeOldCacheRecords();
-      // Free function, not a cache method: `BatchProcess` writes these logs
-      // whichever cache implementation is active. It no-ops under WASM, where
-      // the native half does not exist.
       sweepBatchOutputs();
     }
     await this.cleanup();
@@ -446,7 +435,7 @@ export class TaskOrchestrator {
           if (!task.continuous && !this.completedTasks.has(task.id)) {
             this.completedTasks.set(task.id, 'skipped');
             if (this.tuiEnabled) {
-              this.options.lifeCycle.setTaskStatus(
+              this.options.lifeCycle.setTaskStatus?.(
                 task.id,
                 NativeTaskStatus.Skipped
               );
@@ -551,11 +540,12 @@ export class TaskOrchestrator {
       await this.scheduleAfterReadiness();
       this.processAllScheduledTasks();
 
-      const task = this.tasksSchedule.nextTask((t) => t.continuous);
+      const task = this.tasksSchedule.nextTask((t) => !!t.continuous);
       if (task) {
         // Use a separate groupId space (parallel..parallel+N) so continuous tasks
         // don't consume discrete group slots
-        const groupId = this.options.parallel + this.continuousTasksStarted++;
+        const groupId =
+          (this.options.parallel ?? 0) + this.continuousTasksStarted++;
         await this.startContinuousTask(task, groupId);
 
         if (this.initializingTaskIds.has(task.id)) {
@@ -618,7 +608,7 @@ export class TaskOrchestrator {
       );
     }
 
-    await this.options.lifeCycle.scheduleTask(task);
+    await this.options.lifeCycle.scheduleTask?.(task);
 
     return taskSpecificEnv;
   }
@@ -638,47 +628,28 @@ export class TaskOrchestrator {
   }
 
   /**
-   * Registers a task invocation and checks for loops across nested Nx
-   * processes. registerTask() returns the invocation chain only when an
-   * *ancestor* Nx process is already running this task — a genuine loop.
-   * Sibling processes running the same task are legitimate and register
-   * without complaint.
-   *
-   * The overrides hash rides along with the task id so the tracker can tell an
-   * ancestor re-invoking a task with different arguments from one repeating
-   * the same invocation.
+   * Exits when running `task` would re-enter one of its ancestor tasks, as
+   * decided by `findInvocationLoop`.
    */
   private detectTaskInvocationLoop(task: Task): void {
-    if (!this.taskInvocationTracker) return;
-    if (this.registeredInvocations.has(task.id)) return;
+    const loop = findInvocationLoop(task, getInvocationAncestors());
+    if (!loop) return;
 
-    let chain: InvocationRecord[] | null;
-    try {
-      chain = this.taskInvocationTracker.registerTask(
-        process.pid,
-        task.id,
-        hashTaskOverrides(task)
-      );
-    } catch {
-      // Loop detection is diagnostic only; a DB failure must not fail the run
-      // or be mistaken for a loop.
-      return;
-    }
-
-    if (!chain) {
-      this.registeredInvocations.add(task.id);
-      return;
-    }
-
-    const chainDisplay = chain.map((r) => r.taskId).join(' -> ');
     output.error({
       title: 'Recursive task invocation detected',
       bodyLines: [
         `Nx detected a recursive loop of task invocations:`,
         ``,
-        `  ${chainDisplay} -> ${task.id}`,
+        `  ${[...loop.chain, task.id].join(' -> ')}`,
         ``,
-        `Task "${task.id}" was already invoked by a parent Nx process in this chain.`,
+        ...(loop.inBatch
+          ? [
+              `Task "${task.id}" was started from inside a batch that was already running it.`,
+              `Any task of that batch may have started it.`,
+            ]
+          : [
+              `Task "${task.id}" was already invoked by a parent Nx process in this chain.`,
+            ]),
         `This typically happens when a task's command (e.g., "nx ${task.target.target} ${task.target.project}")`,
         `triggers a chain of tasks that eventually re-invokes itself.`,
         ``,
@@ -686,15 +657,6 @@ export class TaskOrchestrator {
       ],
     });
     process.exit(1);
-  }
-
-  private releaseTaskInvocation(task: Task): void {
-    if (!this.registeredInvocations.delete(task.id)) return;
-    try {
-      this.taskInvocationTracker?.unregisterTask(process.pid, task.id);
-    } catch {
-      // Diagnostic only, like registration. A leftover row is swept as stale.
-    }
   }
 
   // endregion Processing Scheduled Tasks
@@ -718,7 +680,7 @@ export class TaskOrchestrator {
    */
   private async fetchCacheHits(tasks: Task[]): Promise<CacheHit[]> {
     const tasksToQuery = tasks.filter(
-      (t) => t.hash && !this.cacheMissedHashes.has(t.hash)
+      (t): t is HashedTask => !!t.hash && !this.cacheMissedHashes.has(t.hash)
     );
     if (tasksToQuery.length === 0) return [];
 
@@ -749,12 +711,11 @@ export class TaskOrchestrator {
     cacheHits: CacheHit[]
   ): Promise<TaskResult[]> {
     // Batch-check which tasks need outputs copied from cache. Remote
-    // cache entries come pre-restored to their output dirs when the
-    // db cache is on, so we only check ones that aren't.
-    const usingDbCache = dbCacheEnabled();
+    // cache entries come pre-restored to their output dirs, so we only
+    // check local ones.
     const tasksNeedingOutputCheck = cacheHits.filter(
       ({ task, cachedResult }) =>
-        task.outputs.length > 0 && (!cachedResult.remote || !usingDbCache)
+        task.outputs.length > 0 && !cachedResult.remote
     );
     const shouldCopyMap = await this.shouldCopyOutputsFromCacheBatch(
       tasksNeedingOutputCheck.map(({ task }) => ({
@@ -795,7 +756,7 @@ export class TaskOrchestrator {
               ? 'local-cache'
               : 'local-cache-kept-existing';
 
-      this.options.lifeCycle.printTaskTerminalOutput(
+      this.options.lifeCycle.printTaskTerminalOutput?.(
         task,
         status,
         cachedResult.terminalOutput
@@ -896,8 +857,10 @@ export class TaskOrchestrator {
     // to run in this wave.
     const behindMiss = new Set<string>();
     const behindUncacheable = new Set<string>();
-    const pending = (id: string, cacheable: boolean) =>
-      toRun.has(id) && !!toRun.get(id).cache === cacheable;
+    const pending = (id: string, cacheable: boolean) => {
+      const task = toRun.get(id);
+      return task !== undefined && !!task.cache === cacheable;
+    };
 
     await walkTaskGraph(batch.taskGraph, async (levelIds) => {
       const runNow: Task[] = [];
@@ -941,7 +904,9 @@ export class TaskOrchestrator {
         if (cacheResults.length > 0) {
           const cachedTasks = cacheResults.map((r) => r.task);
           await Promise.all(
-            cachedTasks.map((task) => this.options.lifeCycle.scheduleTask(task))
+            cachedTasks.map((task) =>
+              this.options.lifeCycle.scheduleTask?.(task)
+            )
           );
           await this.preRunSteps(cachedTasks, { groupId });
           // Replayed from the cache — don't write the results back.
@@ -1075,7 +1040,7 @@ export class TaskOrchestrator {
     const tasksToRun = wave.filter((t) => !this.completedTasks.has(t.id));
     if (tasksToRun.length > 0) {
       await Promise.all(
-        tasksToRun.map((task) => this.options.lifeCycle.scheduleTask(task))
+        tasksToRun.map((task) => this.options.lifeCycle.scheduleTask?.(task))
       );
       await this.preRunSteps(tasksToRun, { groupId });
     }
@@ -1103,7 +1068,12 @@ export class TaskOrchestrator {
           executorName: batch.executorName,
           taskGraph: runGraph,
         },
-        this.batchEnv,
+        {
+          ...this.batchEnv,
+          NX_INVOCATION_ANCESTORS: serializeInvocationAncestors(
+            Object.values(runGraph.tasks)
+          ),
+        },
         groupId
       );
 
@@ -1164,7 +1134,7 @@ export class TaskOrchestrator {
         // Append before print so printTaskTerminalOutput finds the PTY already
         // populated and no-ops; reversing the order writes terminalOutput twice.
         if (result.terminalOutput) {
-          this.options.lifeCycle.appendTaskOutput(
+          this.options.lifeCycle.appendTaskOutput?.(
             taskId,
             result.terminalOutput,
             false
@@ -1181,7 +1151,7 @@ export class TaskOrchestrator {
         // asked for full output or any task failed, was stopped or was never
         // reached.
         if (status !== 'skipped' && !shouldGroupBatchOutput()) {
-          this.options.lifeCycle.printTaskTerminalOutput(
+          this.options.lifeCycle.printTaskTerminalOutput?.(
             task,
             status,
             result.terminalOutput ?? ''
@@ -1198,7 +1168,7 @@ export class TaskOrchestrator {
             result.endTime
           );
         }
-        this.options.lifeCycle.setTaskStatus(taskId, parseTaskStatus(status));
+        this.options.lifeCycle.setTaskStatus?.(taskId, parseTaskStatus(status));
       });
 
       const results = await batchProcess.getResults();
@@ -1221,20 +1191,17 @@ export class TaskOrchestrator {
       // racing bytes that have not reached the file yet.
       await batchProcess.flushCapturedOutput();
 
+      const capturedOutputPath = batchProcess.getCapturedOutputPath();
       if (shouldGroupBatchOutput()) {
         this.renderBatchOutputSafely(batch.id, () =>
-          this.printGroupedBatchOutput(
-            batch,
-            taskResults,
-            batchProcess.getCapturedOutputPath()
-          )
+          this.printGroupedBatchOutput(batch, taskResults, capturedOutputPath)
         );
       }
 
       workerLogAnnounced = this.announceBatchWorkerLog(
         batch.id,
         taskResults,
-        batchProcess.getCapturedOutputPath()
+        capturedOutputPath
       );
       return taskResults;
     } catch (e) {
@@ -1249,7 +1216,8 @@ export class TaskOrchestrator {
           task,
           code: 1,
           status: (isBatchStopping ? 'stopped' : 'failure') as TaskStatus,
-          terminalOutput: isBatchStopping ? '' : (e.stack ?? e.message ?? ''),
+          terminalOutput:
+            isBatchStopping || !isErrorLike(e) ? '' : (e.stack ?? e.message),
         };
       });
 
@@ -1275,7 +1243,8 @@ export class TaskOrchestrator {
         printsTaskOutput(this.resolvedOutputStyle)
       ) {
         const capturedOutputPath = batchProcess?.getCapturedOutputPath();
-        const trailer = isBatchStopping ? undefined : e.message;
+        const trailer =
+          isBatchStopping || !isErrorLike(e) ? undefined : e.message;
         if (capturedOutputPath || trailer) {
           this.renderBatchOutputSafely(batch.id, () =>
             this.printBatchFold(batch, taskResults, {
@@ -1357,7 +1326,7 @@ export class TaskOrchestrator {
     } catch (e) {
       output.warn({
         title: `Could not render output for batch ${batchId}`,
-        bodyLines: [e.message],
+        bodyLines: [isErrorLike(e) ? e.message : String(e)],
       });
     }
   }
@@ -1440,7 +1409,7 @@ export class TaskOrchestrator {
 
     for (const { task, status, terminalOutput } of taskResults) {
       if (status !== 'skipped') {
-        this.options.lifeCycle.printTaskTerminalOutput(
+        this.options.lifeCycle.printTaskTerminalOutput?.(
           task,
           status,
           terminalOutput ?? ''
@@ -1534,7 +1503,7 @@ export class TaskOrchestrator {
     await Promise.all(
       cacheHits
         .filter(({ task }) => !this.processedTasks.has(task.id))
-        .map(({ task }) => this.options.lifeCycle.scheduleTask(task))
+        .map(({ task }) => this.options.lifeCycle.scheduleTask?.(task))
     );
 
     const hitTasks = cacheHits.map((h) => h.task);
@@ -1591,7 +1560,7 @@ export class TaskOrchestrator {
     // either never landed or can't be trusted. Hand the file back to
     // postRunSteps so the failure itself is what the task's output path holds.
     this.tasksWithPersistedOutput.delete(task.id);
-    this.options.lifeCycle.printTaskTerminalOutput(
+    this.options.lifeCycle.printTaskTerminalOutput?.(
       task,
       'failure',
       terminalOutput
@@ -1623,11 +1592,12 @@ export class TaskOrchestrator {
       (e) => e
     );
     // Skipped by a failed dependency's propagation while waiting
-    if (this.completedTasks.has(task.id)) {
+    const completedStatus = this.completedTasks.get(task.id);
+    if (completedStatus !== undefined) {
       return {
         task,
         code: 1,
-        status: this.completedTasks.get(task.id),
+        status: completedStatus,
         terminalOutput: '',
       };
     }
@@ -1734,7 +1704,7 @@ export class TaskOrchestrator {
           task,
           code: 1,
           status: 'failure',
-          terminalOutput: e?.message ?? String(e),
+          terminalOutput: isErrorLike(e) ? e.message : String(e),
         };
       }
       // A failed postRunSteps rejects to the caller. dispatchDiscreteWorker
@@ -1762,6 +1732,11 @@ export class TaskOrchestrator {
       task,
       this.projectGraph
     );
+    if (!targetConfiguration) {
+      throw new Error(
+        `Cannot find target "${task.target.target}" for task "${task.id}".`
+      );
+    }
     if (
       process.env.NX_RUN_COMMANDS_DIRECTLY !== 'false' &&
       targetConfiguration.executor === 'nx:run-commands'
@@ -1770,7 +1745,9 @@ export class TaskOrchestrator {
         const { schema } = getExecutorForTask(task, this.projects);
         const combinedOptions = combineOptionsForExecutor(
           task.overrides as Options,
-          task.target.configuration ?? targetConfiguration.defaultConfiguration,
+          task.target.configuration ??
+            targetConfiguration.defaultConfiguration ??
+            '',
           targetConfiguration,
           schema,
           task.target.project,
@@ -1817,21 +1794,23 @@ export class TaskOrchestrator {
         } else if (this.tuiEnabled) {
           if (runningTask instanceof PseudoTtyProcess) {
             // This is an external of a the pseudo terminal where a task is running and can be passed to the TUI
-            this.options.lifeCycle.registerRunningTask(
+            this.options.lifeCycle.registerRunningTask?.(
               task.id,
               runningTask.getPtyHandles()
             );
             runningTask.onOutput((output) => {
-              this.options.lifeCycle.appendTaskOutput(task.id, output, true);
+              this.options.lifeCycle.appendTaskOutput?.(task.id, output, true);
             });
           } else {
-            this.options.lifeCycle.registerRunningTaskWithEmptyParser(task.id);
+            this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(
+              task.id
+            );
             runningTask.onOutput((output) => {
-              this.options.lifeCycle.appendTaskOutput(task.id, output, false);
+              this.options.lifeCycle.appendTaskOutput?.(task.id, output, false);
             });
           }
           for (const warning of warnings) {
-            this.options.lifeCycle.appendTaskOutput(
+            this.options.lifeCycle.appendTaskOutput?.(
               task.id,
               `${pc.yellow(warning)}\r\n`,
               false
@@ -1841,7 +1820,7 @@ export class TaskOrchestrator {
 
         runningTask.onExit((code, terminalOutput) => {
           if (!streamOutput && !shouldPrefix) {
-            this.options.lifeCycle.printTaskTerminalOutput(
+            this.options.lifeCycle.printTaskTerminalOutput?.(
               task,
               code === 0 ? 'success' : 'failure',
               terminalOutput
@@ -1861,9 +1840,9 @@ export class TaskOrchestrator {
         if (process.env.NX_VERBOSE_LOGGING === 'true') {
           console.error(e);
         } else {
-          console.error(e.message);
+          console.error(isErrorLike(e) ? e.message : e);
         }
-        const terminalOutput = e.stack ?? e.message ?? '';
+        const terminalOutput = isErrorLike(e) ? (e.stack ?? e.message) : '';
         writeFileSync(temporaryOutputPath, terminalOutput);
         this.tasksWithPersistedOutput.add(task.id);
         return new NoopChildProcess({
@@ -1896,25 +1875,25 @@ export class TaskOrchestrator {
       if (this.tuiEnabled) {
         if (runningTask instanceof PseudoTtyProcess) {
           // This is an external of a the pseudo terminal where a task is running and can be passed to the TUI
-          this.options.lifeCycle.registerRunningTask(
+          this.options.lifeCycle.registerRunningTask?.(
             task.id,
             runningTask.getPtyHandles()
           );
           runningTask.onOutput((output) => {
-            this.options.lifeCycle.appendTaskOutput(task.id, output, true);
+            this.options.lifeCycle.appendTaskOutput?.(task.id, output, true);
           });
         } else if (
           'onOutput' in runningTask &&
           typeof runningTask.onOutput === 'function'
         ) {
           // Register task that can provide progressive output but isn't interactive (e.g., NodeChildProcessWithNonDirectOutput)
-          this.options.lifeCycle.registerRunningTaskWithEmptyParser(task.id);
+          this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(task.id);
           runningTask.onOutput((output) => {
-            this.options.lifeCycle.appendTaskOutput(task.id, output, false);
+            this.options.lifeCycle.appendTaskOutput?.(task.id, output, false);
           });
         } else {
           // Fallback for tasks that don't support progressive output
-          this.options.lifeCycle.registerRunningTaskWithEmptyParser(task.id);
+          this.options.lifeCycle.registerRunningTaskWithEmptyParser?.(task.id);
         }
       }
 
@@ -1932,16 +1911,21 @@ export class TaskOrchestrator {
     try {
       const usePtyFork = process.env.NX_NATIVE_COMMAND_RUNNER !== 'false';
 
-      // Disable the pseudo terminal if this is a run-many or when running a continuous task as part of a run-one
+      // Disable the pseudo terminal if this is a run-many or for a continuous
+      // dependency of a run-one, which would contend with the initiating task
+      // for the terminal
       const disablePseudoTerminal =
-        !this.tuiEnabled && (!this.initiatingProject || task.continuous);
-      // execution
+        !this.tuiEnabled &&
+        (!this.initiatingProject ||
+          (!!task.continuous &&
+            !this.initiatingTasks.some((t) => t.id === task.id)));
+      // The full graph lets an executor see dependencies other agents ran
       const childProcess = usePtyFork
         ? await this.forkedProcessTaskRunner.forkProcess(task, {
             temporaryOutputPath,
             streamOutput,
             pipeOutput,
-            taskGraph: this.taskGraph,
+            taskGraph: this.fullTaskGraph,
             env,
             disablePseudoTerminal,
           })
@@ -1949,7 +1933,7 @@ export class TaskOrchestrator {
             temporaryOutputPath,
             streamOutput,
             pipeOutput,
-            taskGraph: this.taskGraph,
+            taskGraph: this.fullTaskGraph,
             env,
           });
 
@@ -1958,7 +1942,7 @@ export class TaskOrchestrator {
       if (process.env.NX_VERBOSE_LOGGING === 'true') {
         console.error(e);
       }
-      const terminalOutput = e.stack ?? e.message ?? '';
+      const terminalOutput = isErrorLike(e) ? (e.stack ?? e.message) : '';
       // No process ever started, so nothing else will write the file. Record
       // why, so the task's terminal output path resolves to the fork error
       // rather than to nothing.
@@ -1989,7 +1973,10 @@ export class TaskOrchestrator {
       await this.preRunSteps([task], { groupId });
 
       if (this.tuiEnabled) {
-        this.options.lifeCycle.setTaskStatus(task.id, NativeTaskStatus.Shared);
+        this.options.lifeCycle.setTaskStatus?.(
+          task.id,
+          NativeTaskStatus.Shared
+        );
       }
 
       const runningTask = new SharedRunningTask(
@@ -2264,7 +2251,7 @@ export class TaskOrchestrator {
   private warnUncheckedReadiness(task: Task, reason: string) {
     const message = `${reason} Nothing in this run waits for it to be ready, so it runs without a readiness check.`;
     if (this.tuiEnabled) {
-      this.options.lifeCycle.appendTaskOutput(
+      this.options.lifeCycle.appendTaskOutput?.(
         task.id,
         `\r\n${message}\r\n`,
         false
@@ -2433,7 +2420,7 @@ export class TaskOrchestrator {
       this.hasReadyWaiter(task.id)
     ) {
       if (this.tuiEnabled) {
-        this.options.lifeCycle.appendTaskOutput(
+        this.options.lifeCycle.appendTaskOutput?.(
           task.id,
           `\r\n${message}\r\n`,
           false
@@ -2562,7 +2549,7 @@ export class TaskOrchestrator {
     for (const task of tasks) {
       task.startTime = now;
     }
-    await this.options.lifeCycle.startTasks(tasks, metadata);
+    await this.options.lifeCycle.startTasks?.(tasks, metadata);
   }
 
   private async postRunSteps(
@@ -2594,6 +2581,9 @@ export class TaskOrchestrator {
       performance.mark('cache-results-start');
       await Promise.all(
         resultsToCache.map(async ({ task, code, terminalOutput, outputs }) => {
+          if (terminalOutput === undefined) {
+            throw new Error(`Task ${task.id} has no terminal output to cache.`);
+          }
           const files = await this.cache.put(
             task,
             terminalOutput,
@@ -2622,7 +2612,11 @@ export class TaskOrchestrator {
         task.outputs.length > 0 &&
         status !== 'local-cache-kept-existing'
       ) {
-        tasksToRecord.push({ outputs: task.outputs, hash: task.hash, files });
+        tasksToRecord.push({
+          outputs: task.outputs,
+          hash: getTaskHash(task),
+          files,
+        });
       }
     }
     if (tasksToRecord.length > 0) {
@@ -2825,7 +2819,7 @@ export class TaskOrchestrator {
     }
 
     if (tasksToReport.length > 0) {
-      await this.options.lifeCycle.endTasks(tasksToReport, { groupId });
+      await this.options.lifeCycle.endTasks?.(tasksToReport, { groupId });
     }
 
     // 2. Mark complete in scheduler
@@ -2837,10 +2831,9 @@ export class TaskOrchestrator {
       if (this.completedTasks.has(task.id)) continue;
 
       this.completedTasks.set(task.id, status);
-      this.releaseTaskInvocation(task);
 
       if (this.tuiEnabled) {
-        this.options.lifeCycle.setTaskStatus(
+        this.options.lifeCycle.setTaskStatus?.(
           task.id,
           displayStatus ?? parseTaskStatus(status)
         );
@@ -2928,7 +2921,15 @@ export class TaskOrchestrator {
   }
 
   private closeGroup(): number {
-    for (let i = 0; i < this.options.parallel; i++) {
+    for (let i = 0; i < (this.options.parallel ?? 0); i++) {
+      if (!this.groups[i]) {
+        this.groups[i] = true;
+        return i;
+      }
+    }
+    // Cache hits can be resolved while every slot runs a worker. Their ids start
+    // past the continuous range so they never share a group with a running task.
+    for (let i = this.overflowGroupStart; ; i++) {
       if (!this.groups[i]) {
         this.groups[i] = true;
         return i;
@@ -3195,7 +3196,11 @@ export class TaskOrchestrator {
         // Silence output — pnpm (and similar wrappers) may exit before nx
         // finishes cleanup, returning the shell prompt. Any output after
         // that point would appear after the prompt.
-        const noop = (_chunk, _encoding, callback) => {
+        const noop = (
+          _chunk: unknown,
+          _encoding: unknown,
+          callback?: () => void
+        ) => {
           if (callback) callback();
           return true;
         };
@@ -3243,6 +3248,9 @@ export class TaskOrchestrator {
   }
 
   private cleanUpUnneededContinuousTasks() {
+    // Nothing to stop; skip the full task scan this would otherwise do on
+    // every completion.
+    if (this.runningContinuousTasks.size === 0) return;
     const incompleteTasks = this.tasksSchedule.getIncompleteTasks();
     const neededContinuousTasks = new Set<string>();
     for (const task of incompleteTasks) {
@@ -3292,6 +3300,11 @@ export function getThreadPoolSize(
   ).length;
 
   const discrete = options['parallel'];
+  if (discrete === undefined) {
+    throw new Error(
+      'Expected the parallel option to be normalized to a number'
+    );
+  }
   const continuous = continuousCount;
   const total = discrete + continuous;
 

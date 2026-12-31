@@ -44,6 +44,7 @@
     "tar-stream": "~2.2.0",
     "tmp": "catalog:",
     "tslib": "catalog:typescript",
+    "yaml": "catalog:",
     "yargs": "catalog:"
   },
   "publishConfig": {

@@ -1,4 +1,4 @@
-import type { JsonInput, TaskUltracacheSettings } from '../native';
+import type { TaskUltracacheSettings } from '../native';
 import type { PackageJson } from '../utils/package-json';
 import type {
   NxJsonConfiguration,
@@ -301,11 +301,20 @@ export interface TargetDependencyConfig {
   waitFor?: 'started' | 'ready';
 }
 
-// TODO: import the remaining variants from '../native' so the TS types stay
-// in sync with the Rust/napi-generated shapes. Some variants (fileset/input
-// discrimination, workingDirectory literal union) carry richer TS semantics
-// than their native counterparts and will need a layered type to preserve.
+export interface JsonInput {
+  json: string;
+  fields?: string[];
+  excludeFields?: string[];
+  /**
+   * Keep the file in the hash even when the task is hashed from its
+   * ultracache recording.
+   */
+  always?: boolean;
+}
+
 /**
+ * `includeIgnored`: the glob is hashed straight from disk, so gitignored and
+ * generated files count, instead of from the workspace file map.
  * `always`: the files the input resolves to stay in the hash even when the task
  * is hashed from its ultracache recording.
  * `dependencies` with `projects`: the selected projects' dependencies (as `^input`

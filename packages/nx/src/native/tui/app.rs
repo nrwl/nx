@@ -2,10 +2,6 @@ use color_eyre::eyre::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::scroll_momentum::ScrollDirection;
-#[cfg(not(test))]
-use napi::threadsafe_function::ThreadsafeFunction;
-#[cfg(not(test))]
-use napi::{Status, bindgen_prelude::Unknown};
 use parking_lot::Mutex;
 use ratatui::layout::{Alignment, Position, Rect, Size};
 use ratatui::style::Modifier;
@@ -1520,6 +1516,8 @@ impl App {
                     self.terminal_pane_data[pane_idx].refresh_search_if_grown();
                 }
 
+                self.sync_spacebar_pane_arrangement();
+
                 // Derive the status bar's props from canonical state up front,
                 // before entering the draw closure (it takes the state lock).
                 let status_bar_props = self.build_status_bar_props();
@@ -1832,17 +1830,14 @@ impl App {
     }
 
     #[cfg(not(test))]
-    pub fn set_done_callback(
-        &mut self,
-        done_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
-    ) {
+    pub fn set_done_callback(&mut self, done_callback: super::tui_state::DoneCallback) {
         self.core.state().lock().set_done_callback(done_callback);
     }
 
     #[cfg(not(test))]
     pub fn set_forced_shutdown_callback(
         &mut self,
-        forced_shutdown_callback: ThreadsafeFunction<(), Unknown<'static>, (), Status, false>,
+        forced_shutdown_callback: super::tui_state::ForcedShutdownCallback,
     ) {
         self.core
             .state()
@@ -2074,6 +2069,29 @@ impl App {
         let _ = self.throttle_pty_resize();
 
         self.dispatch_action(Action::SetSpacebarMode(spacebar_mode));
+    }
+
+    /// The spacebar pane follows the selection, so a filter that matches no
+    /// tasks leaves nothing to draw. Drop the pane while that filter is active.
+    /// A run waiting for its next task also has no selection, but keeps the pane.
+    fn sync_spacebar_pane_arrangement(&mut self) {
+        if !self.spacebar_mode {
+            return;
+        }
+
+        let filtering = !self.core.state().lock().get_filter_text().is_empty();
+        let filtered_to_nothing =
+            filtering && self.selection_manager.lock().get_total_task_count() == 0;
+        let arrangement = if filtered_to_nothing {
+            PaneArrangement::None
+        } else {
+            PaneArrangement::Single
+        };
+        if self.layout_manager.get_pane_arrangement() != arrangement {
+            self.layout_manager.set_pane_arrangement(arrangement);
+            self.recalculate_layout_areas();
+            let _ = self.throttle_pty_resize();
+        }
     }
 
     fn focus_next(&mut self) {
@@ -2408,9 +2426,18 @@ impl App {
                         .unwrap_or(TaskStatus::NotStarted);
                     if matches!(task_status, TaskStatus::NotStarted | TaskStatus::Skipped) {
                         // Task is pending - handle keys in dependency view
-                        if let Some(dep_state) = &mut self.dependency_view_states[pane_idx]
-                            && let Some(action) = dep_state.handle_key_event(key)
-                        {
+                        let Some(dep_state) = &mut self.dependency_view_states[pane_idx] else {
+                            return Ok(());
+                        };
+                        if key.code == KeyCode::Char('c') {
+                            let message = if copy_to_clipboard(&dep_state.body_text) {
+                                "Output copied"
+                            } else {
+                                "Copy failed"
+                            };
+                            self.terminal_pane_data[pane_idx].status_message =
+                                Some((message.to_string(), std::time::Instant::now()));
+                        } else if let Some(action) = dep_state.handle_key_event(key) {
                             self.dispatch_action(action);
                         }
                         return Ok(());
@@ -4103,7 +4130,7 @@ mod tests {
 
     fn create_test_app_with_tasks(tasks: Vec<Task>) -> App {
         let task_graph = TaskGraph {
-            tasks: HashMap::new(),
+            tasks: indexmap::IndexMap::new(),
             dependencies: HashMap::new(),
             continuous_dependencies: HashMap::new(),
             roots: vec![],
@@ -4369,6 +4396,41 @@ mod tests {
             Some("https://nx.app/runs/abc".to_string())
         );
         assert_eq!(app.link_at(5, 29), None);
+    }
+
+    #[test]
+    fn test_spacebar_pane_hidden_while_filter_matches_nothing() {
+        fn tasks_list(app: &mut App) -> &mut TasksList {
+            app.components
+                .iter_mut()
+                .find_map(|c| c.as_any_mut().downcast_mut::<TasksList>())
+                .unwrap()
+        }
+
+        let mut app = create_test_app();
+        app.frame_area = Some(Rect::new(0, 0, 200, 40));
+        tasks_list(&mut app).apply_filter();
+        app.selection_manager.lock().select_task("app1:build");
+        app.toggle_output_visibility()
+            .expect("app1:build is selected");
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
+
+        // Between tasks the selection is empty, but the pane stays.
+        app.selection_manager.lock().await_next_allocation();
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
+
+        tasks_list(&mut app).enter_filter_mode();
+        tasks_list(&mut app).add_filter_char('z');
+        app.sync_spacebar_pane_arrangement();
+        let layout = app.layout_areas.as_ref().unwrap();
+        assert!(layout.terminal_panes.is_empty());
+        assert_eq!(layout.task_list.unwrap().width, 200);
+
+        tasks_list(&mut app).clear_filter();
+        app.sync_spacebar_pane_arrangement();
+        assert_eq!(app.layout_areas.as_ref().unwrap().terminal_panes.len(), 1);
     }
 
     /// A press on the status bar arms a text selection over the bar so a drag
@@ -4946,6 +5008,7 @@ mod tests {
             dep_row_hits: Vec::new(),
             dep_row_x_range: (0, 0),
             selection_area: None,
+            body_text: String::new(),
         });
         app.mouse_regions = vec![MouseRegion {
             rect: Rect::new(20, 0, 40, 8),

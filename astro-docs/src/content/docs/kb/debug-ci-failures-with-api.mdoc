@@ -89,6 +89,41 @@ Report these limits instead of inferring an agent failure cause from a missing f
 Bring-your-own-compute agents have no Nx-managed workflow instances.
 Use their agent records, task logs, and your CI provider's machine logs.
 
+## Check Self-Healing CI fixes
+
+List the [Self-Healing CI](/docs/features/ci-features/self-healing-ci) fixes for a CIPE with its `cipeId`, or follow the CIPE's `links.selfHealingFixes`.
+An empty `items` array means Self-Healing CI created no fix for that CIPE.
+
+```shell
+FIXES_PATH=$(jq -r '.paths | keys[] | select(endswith("/self-healing-fixes"))' openapi.json)
+
+curl --fail-with-body --silent --show-error --get \
+  "$NX_CLOUD_HOST$FIXES_PATH" \
+  --header "Authorization: Bearer $NX_CLOUD_ACCESS_TOKEN" \
+  --data-urlencode "cipeId=<cipe-id>" \
+  --output fixes.json
+
+jq '.items[] | {id, suggestedFixStatus, verificationStatus, failureClassification, userAction, fixedTasks, links}' fixes.json
+```
+
+```json
+{
+  "id": "6650f0c2a1b2c3d4e5f60718",
+  "suggestedFixStatus": "COMPLETED",
+  "verificationStatus": "COMPLETED",
+  "failureClassification": "code_change",
+  "userAction": "NONE",
+  "fixedTasks": ["my-app:test"],
+  "links": {
+    "self": "/nx-cloud/data/v1/self-healing-fixes/6650f0c2a1b2c3d4e5f60718",
+    "runGroup": "/nx-cloud/data/v1/run-groups/<run-group-id>",
+    "cipe": "/nx-cloud/data/v1/cipes/<cipe-id>"
+  }
+}
+```
+
+List items omit the patch, so follow `links.self` to read the suggested change in `suggestedFix`.
+
 ## Produce an evidence-based explanation
 
 Give an artificial intelligence (AI) agent only the relevant records, redacted log excerpts, and

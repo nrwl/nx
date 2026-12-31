@@ -7,13 +7,18 @@ import {
   assertAcceptedOptions,
   assertOutputOptionsKept,
   isPlainPath,
+  mappedConfigFileName,
   optionsFor,
   toProjectRelativePath,
+  type MappableConfigOption,
   type TargetOptions,
   type UninferredTargetRewrite,
 } from '@nx/devkit/internal';
 import { posix } from 'node:path';
-import { jestConfigExtensions } from '../../../utils/config/config-file';
+import {
+  jestConfigExtensions,
+  jestConfigFileNamePatterns,
+} from '../../../utils/config/config-file';
 
 const executors = ['@nx/jest:jest', '@nrwl/jest:jest'];
 
@@ -50,27 +55,68 @@ const acceptedOptions = new Map<string, (value: unknown) => boolean>([
 ]);
 
 /**
- * @nx/jest/plugin infers a project's target only from `jest.config.<ext>` in
- * its root, so a target running another config becomes an explicit command.
+ * @nx/jest/plugin infers a project's target from `jest.config.<ext>` in its
+ * root, or from another config in its root through `configFiles`. A
+ * target running any other config becomes an explicit command. A target whose
+ * flags Jest's CLI rejects takes the explicit-command path, which refuses it.
  */
 export const jestConfigRewrite: UninferredTargetRewrite = {
   executors,
   tool: 'Jest',
   isInferred: (
-    _tree: Tree,
+    tree: Tree,
     target: TargetConfiguration,
-    project: ProjectConfiguration
+    project: ProjectConfiguration,
+    targetName: string
   ) => {
+    if (passesRunInBandWithMaxWorkers(target)) {
+      return false;
+    }
     const jestConfig = target.options?.jestConfig;
-    return !jestConfig || isProjectRootJestConfig(jestConfig, project.root);
+    return (
+      !jestConfig ||
+      isProjectRootJestConfig(jestConfig, project.root) ||
+      mappedConfigFileName(
+        tree,
+        target,
+        project,
+        targetName,
+        jestMappableConfig
+      ) !== undefined
+    );
   },
   toRunCommandsTarget,
+};
+
+export const jestMappableConfig: MappableConfigOption = {
+  executors,
+  option: 'jestConfig',
+  patterns: jestConfigFileNamePatterns,
+  // A workspace config that runs every project infers no project of its own
+  infersDefaultTarget: (tree, projectRoot) =>
+    jestConfigExtensions.some((ext) => {
+      const path = posix.join(projectRoot, `jest.config.${ext}`);
+      return (
+        tree.exists(path) &&
+        !tree.read(path, 'utf-8')?.includes('getJestProjectsAsync()')
+      );
+    }),
 };
 
 function isProjectRootJestConfig(jestConfig: string, projectRoot: string) {
   const path = posix.normalize(jestConfig);
   return jestConfigExtensions.some(
     (ext) => path === posix.join(projectRoot, `jest.config.${ext}`)
+  );
+}
+
+// runCLI accepted this pair, but Jest's CLI rejects it
+function passesRunInBandWithMaxWorkers(target: TargetConfiguration): boolean {
+  return [undefined, ...Object.keys(target.configurations ?? {})].some(
+    (name) => {
+      const values = optionsFor(target, name);
+      return values.runInBand === true && 'maxWorkers' in values;
+    }
   );
 }
 
@@ -97,12 +143,8 @@ function toRunCommandsTarget(target: TargetConfiguration): TargetConfiguration {
   for (const values of [options, ...Object.values(configurations ?? {})]) {
     assertAcceptedOptions(values, acceptedOptions);
   }
-  for (const name of [undefined, ...configurationNames]) {
-    const values = optionsFor(target, name);
-    // runCLI accepted this pair, but Jest's CLI rejects it
-    if (values.runInBand === true && 'maxWorkers' in values) {
-      throw new Error('Jest rejects runInBand with maxWorkers on its CLI.');
-    }
+  if (passesRunInBandWithMaxWorkers(target)) {
+    throw new Error('Jest rejects runInBand with maxWorkers on its CLI.');
   }
 
   const rewritten: TargetConfiguration = {

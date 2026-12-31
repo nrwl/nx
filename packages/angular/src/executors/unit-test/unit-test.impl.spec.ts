@@ -50,17 +50,6 @@ describe('unitTestExecutor option validation', () => {
     vi.restoreAllMocks();
   });
 
-  it('throws when the Angular version is < 21', async () => {
-    getInstalledAngularVersionInfoSpy.mockReturnValue({
-      major: 20,
-      version: '20.1.0',
-    });
-
-    await expect(run({})).rejects.toThrow(
-      'The "unit-test" executor is only available for Angular versions >= 21.0.0. You are currently using version 20.1.0.'
-    );
-  });
-
   it('throws when "headless" is set on Angular < 21.2.0', async () => {
     getInstalledAngularVersionInfoSpy.mockReturnValue({
       major: 21,
@@ -123,6 +112,28 @@ describe('unitTestExecutor option validation', () => {
     });
 
     const { value } = await run({ splitting: false });
+
+    expect(value).toEqual({ success: true });
+  });
+
+  it('throws when "polyfills" is set on Angular < 22.3.0', async () => {
+    getInstalledAngularVersionInfoSpy.mockReturnValue({
+      major: 22,
+      version: '22.2.0',
+    });
+
+    await expect(run({ polyfills: ['zone.js'] })).rejects.toThrow(
+      'The "polyfills" option requires Angular version 22.3.0 or greater. You are currently using version 22.2.0.'
+    );
+  });
+
+  it('allows "polyfills" on Angular >= 22.3.0', async () => {
+    getInstalledAngularVersionInfoSpy.mockReturnValue({
+      major: 22,
+      version: '22.3.0',
+    });
+
+    const { value } = await run({ polyfills: ['zone.js'] });
 
     expect(value).toEqual({ success: true });
   });

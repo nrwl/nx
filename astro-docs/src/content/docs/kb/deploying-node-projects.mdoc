@@ -1,6 +1,6 @@
 ---
 title: Pruning Projects for Deployment
-description: Generate a pruned package.json and lockfile so Docker installs only production dependencies. Replaces the deprecated generatePackageJson option in Nx 20+.
+description: Generate a pruned package.json and lockfile so Docker installs only production dependencies. Replaces the deprecated generatePackageJson option.
 sidebar:
   label: Pruning for Deployment
 filter: 'type:Guides'
@@ -155,9 +155,11 @@ the pnpm-specific guidance below does not apply.
 {% /aside %}
 
 On pnpm 11 and above, the emitted `pnpm-workspace.yaml` carries build-script approvals
-(`allowBuilds`), `supportedArchitectures`, declared release-age settings (`minimumReleaseAge`,
-`minimumReleaseAgeExclude`, and `minimumReleaseAgeStrict`), and any applicable
-`patchedDependencies`.
+(`allowBuilds`), `supportedArchitectures`, and any applicable `patchedDependencies`.
+It also carries the declared release-age settings (`minimumReleaseAge`,
+`minimumReleaseAgeExclude`, `minimumReleaseAgeStrict`, and `minimumReleaseAgeIgnoreMissingTime`),
+trust settings (`trustPolicy`, `trustPolicyExclude`, `trustPolicyIgnoreAfter`, and
+`trustLockfile`), and `blockExoticSubdeps`.
 On pnpm 10 and below, the file contains only `packages: []`.
 Nx writes build approvals as `onlyBuiltDependencies` and `neverBuiltDependencies` in the emitted
 `package.json`, along with `supportedArchitectures` and any applicable `patchedDependencies`.
@@ -167,6 +169,42 @@ Resolution-time config such as `pnpm.overrides` is dropped from the emitted mani
 pruned lockfile already bakes it into its resolutions.
 A re-resolve inside the deploy directory, such as an install without the lockfile or adding a
 dependency there, loses those pins.
+On pnpm 11.28.7 to 11.28.12 and 12.8 to 12.22, a re-resolve also breaks any `link:` dependency of a
+copied workspace library that points outside the workspace packages.
+The install succeeds, but the app fails at runtime with `Cannot find module`, or `Cannot find package`
+in an ESM build.
+Install with the emitted `pnpm-lock.yaml` to avoid it.
+
+{% aside type="caution" title="Changed in Nx 24.3" %}
+Before Nx 24.3, a frozen install (`--frozen-lockfile`, the pnpm default in CI) fails with
+`ERR_PNPM_OUTDATED_LOCKFILE` for these dependencies.
+This affects pnpm 11.28.7 and later 11.x versions, and pnpm 12.8 and later.
+Upgrade Nx before you move to one of those pnpm versions.
+{% /aside %}
+
+The pnpm version decides how `copy-workspace-modules` writes those `link:` paths.
+If you write the target by hand, add the version to its `inputs`:
+
+```json
+// apps/my-app/project.json
+{
+  "targets": {
+    "copy-workspace-modules": {
+      "inputs": [
+        "default",
+        "^default",
+        {
+          "json": "{workspaceRoot}/package.json",
+          "fields": ["packageManager"]
+        },
+        {
+          "runtime": "node -e \"try{console.log('pnpm '+require('child_process').execSync('pnpm --version',{stdio:['ignore','pipe','ignore'],env:{...process.env,PNPM_CONFIG_STORE_DIR:require('os').homedir()+'/.cache/nx-pnpm-store'}}).toString().trim())}catch{console.log('pnpm unavailable')}\""
+        }
+      ]
+    }
+  }
+}
+```
 
 For pnpm, the complete `prune-lockfile` target declares the extra artifacts in `outputs` so a cached
 run restores them, and the workspace root settings files in `inputs` so revoking a build-script
@@ -411,7 +449,7 @@ TS Solution Setup rejects `generatePackageJson`, so use the prune workflow inste
 
 ## Migrate from `generatePackageJson`
 
-If you're upgrading to Nx 20+ with TS Solution Setup (the default for new workspaces),
+If your workspace uses TS Solution Setup (the default for new workspaces),
 the `generatePackageJson` option is no longer supported.
 You'll see this error:
 

@@ -70,7 +70,16 @@ Now let's see how Nx helps in the CI/CD journey, as well.
 
 #### Interaction tests in your CI
 
-You can set up your interaction tests to run as part of your CI. You can read more in the [Storybook docs](https://storybook.js.org/docs/writing-tests/integrations/test-runner#set-up-ci-to-run-tests).
+On Storybook 11, `test-storybook` runs your interaction tests with Vitest in a headless Chromium browser, so CI doesn't need a running Storybook.
+Install the browser, then run the target for the projects your changes affect:
+
+```shell
+npx playwright install chromium
+nx affected -t test-storybook
+```
+
+On Storybook 10 and earlier, the test runner needs a running Storybook.
+See the [Storybook test runner CI setup](https://storybook.js.org/docs/writing-tests/integrations/test-runner#set-up-ci-to-run-tests).
 
 #### Serve
 

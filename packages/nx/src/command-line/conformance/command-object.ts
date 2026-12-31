@@ -5,29 +5,54 @@ import { withVerbose } from '../yargs-utils/shared-options';
 
 export type ConformanceCommand = 'conformance' | 'conformance:check';
 
+const descriptions: Record<ConformanceCommand, string> = {
+  conformance: 'Run configured conformance rules and their fix generators.',
+  'conformance:check':
+    'Run configured conformance rules without running fix generators, useful for CI.',
+};
+
 export function resolveConformanceCommandObject(
   command: ConformanceCommand
 ): CommandModule {
-  let commandObject: CommandModule;
+  let pluginPath: string;
   try {
-    const conformance = require(
-      resolveInstalledPackage('@nx/conformance', [__dirname])
-    );
-    commandObject =
-      command === 'conformance'
-        ? conformance.yargsConformanceCommand
-        : conformance.yargsConformanceCheckCommand;
+    pluginPath = resolveInstalledPackage('@nx/conformance', [__dirname]);
   } catch (e) {
     return isConformanceNotInstalled(e)
       ? createMissingConformanceCommand(command)
       : createUnloadableConformanceCommand(command, e);
   }
 
+  // Every nx command registers this one, so the plugin loads only when it runs.
+  let pluginCommand: CommandModule | undefined;
+  const load = () =>
+    (pluginCommand ??= loadPluginCommandObject(pluginPath, command));
+
   return {
-    ...commandObject,
-    builder: (yargs) =>
-      (commandObject.builder as (yargs: Argv) => Argv)(withVerbose(yargs)),
+    command,
+    describe: descriptions[command],
+    builder: (yargs) => {
+      const { builder } = load();
+      return builder
+        ? (builder as (yargs: Argv) => Argv)(withVerbose(yargs))
+        : yargs;
+    },
+    handler: (args) => load().handler(args),
   };
+}
+
+function loadPluginCommandObject(
+  pluginPath: string,
+  command: ConformanceCommand
+): CommandModule {
+  try {
+    const conformance = require(pluginPath);
+    return command === 'conformance'
+      ? conformance.yargsConformanceCommand
+      : conformance.yargsConformanceCheckCommand;
+  } catch (e) {
+    return createUnloadableConformanceCommand(command, e);
+  }
 }
 
 // Only a missing @nx/conformance itself means the plugin is not installed.

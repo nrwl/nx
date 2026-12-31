@@ -19,7 +19,7 @@ describe('assertSupportedTypescriptVersion', () => {
     const tree = createTreeWithEmptyWorkspace();
     updateJson(tree, 'package.json', (json) => ({
       ...json,
-      devDependencies: { typescript: '~5.7.3' },
+      devDependencies: { typescript: '~5.8.3' },
     }));
 
     expect(() => assertSupportedTypescriptVersion(tree)).toThrow(

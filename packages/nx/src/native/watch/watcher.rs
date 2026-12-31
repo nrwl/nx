@@ -15,6 +15,7 @@ use crate::native::glob::{NxGlobSet, build_glob_set};
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use crate::native::walker::create_walker;
 use crate::native::walker::{HARDCODED_IGNORE_PATTERNS, TRANSIENT_FILE_GLOBS};
+use crate::native::watch::canary::Canaries;
 use crate::native::watch::types::{
     EventType, RawWatchEvent, WatchEvent, WatchEventInternal, transform_event_to_watch_events,
 };
@@ -42,10 +43,13 @@ const MAX_WAIT: Duration = Duration::from_millis(500);
 /// drops events across many flushes recovers with a single re-walk, not one
 /// per flush. This bounds that hold so an unending storm still recovers.
 const RESCAN_MAX_WAIT: Duration = Duration::from_secs(2);
-/// Grace for the kernel→notify hop before the first event arrives; short so an
-/// idle force-flush adds no latency. macOS FSEvents lags more than inotify.
+/// Grace for the kernel→notify hop before the first event arrives, for a watch
+/// with no canaries. Paid in full by every idle force-flush, so it is sized to
+/// the hop and not much more: FSEvents delivered a
+/// utime to `notify` in 7–17ms across 10 probes on an M-series machine under
+/// load, where the previous 50ms was ~20% of a warm `show projects`.
 #[cfg(target_os = "macos")]
-const FORCE_FLUSH_GRACE: Duration = Duration::from_millis(50);
+const FORCE_FLUSH_GRACE: Duration = Duration::from_millis(25);
 #[cfg(not(target_os = "macos"))]
 const FORCE_FLUSH_GRACE: Duration = Duration::from_millis(10);
 /// Silence window that ends a trickling burst once collection is underway.
@@ -112,8 +116,9 @@ pub(crate) enum FlushMode {
     /// Only what has already reached the pipeline. Cheap; a write made just
     /// before the call may still be in flight from the kernel.
     Delivered,
-    /// Wait for the hop to settle (grace, quiet window, cap) so a write made
-    /// before the call is in the answer.
+    /// Wait for the hop to settle so a write made before the call is in the
+    /// answer: until a canary written by the flush arrives, else for the grace
+    /// and quiet window. Both are capped.
     Settled,
 }
 
@@ -162,10 +167,15 @@ struct WatchPipeline {
     /// the notify channel is empty by construction when the idle arm runs, so
     /// this is how the pipeline tells a storm from a settle.
     last_event_at: Instant,
+    canaries: Option<Canaries>,
 }
 
 impl WatchPipeline {
-    fn new(origin: String, additional_globs: &[String]) -> std::result::Result<Self, String> {
+    fn new(
+        origin: String,
+        additional_globs: &[String],
+        canary_parent: Option<&Path>,
+    ) -> std::result::Result<Self, String> {
         // Canonicalize once, up front, so the filterer, the origin-prefix strip
         // in the transform (origin_path below), and the watch registration all
         // agree on the workspace root. Event paths arrive realpath'd
@@ -200,6 +210,19 @@ impl WatchPipeline {
         register_watches(&mut watcher, enumerate_watch_paths(&origin))
             .map_err(|e| format!("failed to register initial watches: {e}"))?;
 
+        #[cfg_attr(any(target_os = "macos", target_os = "windows"), allow(unused_mut))]
+        let mut canaries =
+            canary_parent.and_then(|parent| Canaries::new(parent, Path::new(&origin)));
+        // The walk skips the workspace data directory, so its canaries need
+        // their own watch where the kernel does not recurse.
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        if let Some(dir) = canaries.as_ref().map(|c| c.dir().to_path_buf())
+            && let Err(e) = watcher.watch(&dir, RecursiveMode::NonRecursive)
+        {
+            tracing::warn!(?e, ?dir, "failed to watch the canary directory");
+            canaries = None;
+        }
+
         let mut origin_path = origin.clone();
         if !origin_path.ends_with(MAIN_SEPARATOR) {
             origin_path.push(MAIN_SEPARATOR);
@@ -218,6 +241,7 @@ impl WatchPipeline {
             burst_start: None,
             flush_deadline: None,
             last_event_at: Instant::now(),
+            canaries,
         })
     }
 
@@ -244,9 +268,8 @@ impl WatchPipeline {
     fn snapshot_events(&self, include_rescan: bool) -> Vec<WatchEvent> {
         let mut events: Vec<WatchEvent> = self.accumulator.values().map(|e| e.into()).collect();
         // The rescan marker accompanies the accumulated batch rather than
-        // replacing it: the daemon's ignore-file and server-process intercepts
-        // read the raw events before per-path routing, so dropping them would
-        // leave the native filterer's ignore rules stale after an overflow.
+        // replacing it: the daemon's server-process intercept reads the raw
+        // events, so dropping them would hide a replacement daemon.
         if include_rescan && self.pending_rescan {
             events.push(WatchEvent {
                 path: String::new(),
@@ -333,7 +356,7 @@ impl WatchPipeline {
                 let full_path = dir.join(&rel_path);
                 if full_path.is_dir() {
                     nested_dirs.insert(full_path);
-                } else if full_path.is_file() {
+                } else if full_path.is_file() && self.filterer.admits(&full_path, false) {
                     let path = full_path
                         .strip_prefix(&self.origin_path)
                         .map(Path::to_path_buf)
@@ -360,15 +383,26 @@ impl WatchPipeline {
 
     /// Returns Err if the loop should exit and surface the message via
     /// the JS callback (e.g. inotify watch-limit reached).
-    fn ingest_event(&mut self, event: NotifyResult) -> std::result::Result<(), String> {
+    /// Returns whether the event was accumulated. An event the filter drops —
+    /// the daemon's own log under `.nx/`, say — is not a burst, and a
+    /// force-flush that treated it as one waited the full quiet window on
+    /// every request that logged before flushing.
+    fn ingest_event(&mut self, event: NotifyResult) -> std::result::Result<bool, String> {
         let event = match event {
             Ok(e) => e,
             Err(err) => {
                 tracing::warn!("notify error: {:?}", err);
-                return Ok(());
+                return Ok(false);
             }
         };
         self.last_event_at = Instant::now();
+
+        // Before the filter, which drops the workspace data directory.
+        if let Some(canaries) = self.canaries.as_mut() {
+            for path in &event.paths {
+                canaries.observe(path);
+            }
+        }
 
         if event.need_rescan() {
             // The backend can raise the flag hundreds of times before the
@@ -383,13 +417,13 @@ impl WatchPipeline {
             self.rescan_deadline.get_or_insert(now + RESCAN_MAX_WAIT);
             let bs = *self.burst_start.get_or_insert(now);
             self.flush_deadline = Some((now + IDLE_WINDOW).min(bs + MAX_WAIT));
-            return Ok(());
+            return Ok(true);
         }
 
         let raw = RawWatchEvent::new(event);
 
         if !self.filterer.check_event(&raw) {
-            return Ok(());
+            return Ok(false);
         }
 
         // Trace only events that survive the filter — Access reads and
@@ -421,7 +455,7 @@ impl WatchPipeline {
             }
         }
 
-        match transform_event_to_watch_events(&raw, &self.origin_path) {
+        match transform_event_to_watch_events(&raw, &self.origin_path, &self.filterer) {
             Ok(events) => {
                 for e in events {
                     self.merge_event(e);
@@ -433,7 +467,7 @@ impl WatchPipeline {
         let now = Instant::now();
         let bs = *self.burst_start.get_or_insert(now);
         self.flush_deadline = Some((now + IDLE_WINDOW).min(bs + MAX_WAIT));
-        Ok(())
+        Ok(true)
     }
 
     /// Build a pipeline whose notify channel is driven by the returned sender
@@ -465,8 +499,15 @@ impl WatchPipeline {
             burst_start: None,
             flush_deadline: None,
             last_event_at: Instant::now(),
+            canaries: None,
         };
         (pipeline, notify_tx)
+    }
+
+    /// `None` without canaries, or when one could not be written; the flush
+    /// then waits out the grace instead.
+    fn plant_canary(&mut self) -> Option<u64> {
+        self.canaries.as_mut()?.plant()
     }
 
     /// Drives the pipeline until flush_rx disconnects.
@@ -504,41 +545,75 @@ impl WatchPipeline {
 
                         let handler_started_at = Instant::now();
 
-                        // Collect until delivery goes quiet. An idle channel
-                        // returns after one short grace; once a burst is in
-                        // progress each event restarts the longer
-                        // FORCE_FLUSH_QUIET window so a trickle isn't cut
-                        // mid-stream. Bounded by FORCE_FLUSH_MAX. A Delivered
-                        // flush takes only what is already in the channel.
+                        // A Settled flush with canaries collects until the
+                        // newest canary arrives. Without them, it collects
+                        // until delivery goes quiet: an idle channel
+                        // returns once a short grace has passed since the
+                        // latest Settled request joined; each accepted event
+                        // restarts the longer FORCE_FLUSH_QUIET window so a
+                        // trickle isn't cut mid-stream. An event the filter
+                        // drops restarts nothing: the daemon's own log under
+                        // `.nx/`, or any write under `node_modules`, would
+                        // otherwise hold every flush to FORCE_FLUSH_MAX.
+                        // Bounded by FORCE_FLUSH_MAX. A Delivered flush takes
+                        // only what is already in the channel.
                         let deadline = handler_started_at + FORCE_FLUSH_MAX;
-                        let mut burst_in_progress = self.has_pending();
+                        let mut quiet_until = handler_started_at
+                            + if self.has_pending() {
+                                FORCE_FLUSH_QUIET
+                            } else {
+                                FORCE_FLUSH_GRACE
+                            };
+                        let mut canary = match mode {
+                                FlushMode::Settled => self.plant_canary(),
+                                FlushMode::Delivered => None,
+                            };
                         while fatal.is_none() {
                             let now = Instant::now();
                             if now >= deadline {
                                 break;
                             }
+                            if let Some(id) = canary
+                                && self.canaries.as_ref().is_some_and(|c| c.has_seen(id))
+                            {
+                                break;
+                            }
                             let wait = match mode {
                                 FlushMode::Delivered => Duration::ZERO,
-                                FlushMode::Settled if burst_in_progress => FORCE_FLUSH_QUIET,
-                                FlushMode::Settled => FORCE_FLUSH_GRACE,
+                                FlushMode::Settled if canary.is_some() => deadline - now,
+                                FlushMode::Settled => {
+                                    if now >= quiet_until {
+                                        break;
+                                    }
+                                    quiet_until - now
+                                }
                             };
                             let wait = wait.min(deadline - now);
                             // A request arriving mid-wait joins this snapshot
                             // rather than queueing behind it for a second wait.
                             select! {
                                 recv(self.notify_rx) -> res => match res {
-                                    Ok(event) => {
-                                        burst_in_progress = true;
-                                        if let Err(msg) = self.ingest_event(event) {
-                                            fatal = Some(msg);
+                                    Ok(event) => match self.ingest_event(event) {
+                                        Ok(true) => {
+                                            quiet_until = Instant::now() + FORCE_FLUSH_QUIET
                                         }
-                                    }
+                                        Ok(false) => {}
+                                        Err(msg) => fatal = Some(msg),
+                                    },
                                     Err(_) => {
                                         fatal = Some("watcher channel disconnected".to_string());
                                     }
                                 },
                                 recv(flush_rx) -> res => match res {
                                     Ok(late) => {
+                                        // Its write may still be in flight,
+                                        // so it is owed a canary or a grace
+                                        // of its own.
+                                        if late.mode == FlushMode::Settled {
+                                            canary = self.plant_canary();
+                                            quiet_until = quiet_until
+                                                .max(Instant::now() + FORCE_FLUSH_GRACE);
+                                        }
                                         mode = mode.max(late.mode);
                                         replies.push(late.reply);
                                     }
@@ -546,6 +621,9 @@ impl WatchPipeline {
                                 },
                                 default(wait) => break,
                             }
+                        }
+                        if let Some(canaries) = self.canaries.as_mut() {
+                            canaries.clear();
                         }
                         // A flush answers a read, so deliver the rescan now
                         // rather than holding it — the caller needs current
@@ -632,9 +710,12 @@ pub(crate) struct WatchSession {
 impl WatchSession {
     /// Registers the watches and starts the pipeline thread. Watches are live
     /// when this returns, so a write landing right after is reported.
+    /// Canaries go in `<canary_parent>/watch-canaries`, which must be under
+    /// `origin` for the watch to report them.
     pub(crate) fn start(
         origin: String,
         additional_globs: &[String],
+        canary_parent: Option<&Path>,
         callback: WatchEventCallback,
     ) -> std::result::Result<Self, String> {
         let origin = if cfg!(windows) {
@@ -642,7 +723,7 @@ impl WatchSession {
         } else {
             origin
         };
-        let pipeline = WatchPipeline::new(origin.clone(), additional_globs)?;
+        let pipeline = WatchPipeline::new(origin.clone(), additional_globs, canary_parent)?;
         let (flush_tx, flush_rx) = unbounded::<FlushRequest>();
         std::thread::spawn(move || pipeline.run(flush_rx, callback));
         debug!(%origin, "watching started");
@@ -691,6 +772,11 @@ mod tests {
     }
 
     fn start_watcher(dir: &Path) -> (WatchSession, Captured) {
+        start_watcher_with(dir, false)
+    }
+
+    /// With `canaries`, they go under `<dir>/.nx/workspace-data`.
+    fn start_watcher_with(dir: &Path, canaries: bool) -> (WatchSession, Captured) {
         // Canonicalize: on macOS `/tmp` symlinks to `/private/tmp`, so
         // events arrive with the canonical prefix while origin would
         // not. The filterer's `path.starts_with(origin)` check needs
@@ -704,9 +790,11 @@ mod tests {
                 captured_for_cb.lock().unwrap().extend(events);
             }
         });
+        let canary_parent = canaries.then(|| canonical.join(".nx/workspace-data"));
         let w = WatchSession::start(
             canonical.to_str().expect("utf-8 path").to_string(),
             &default_watch_ignores(),
+            canary_parent.as_deref(),
             callback,
         )
         .expect("start watch");
@@ -750,9 +838,12 @@ mod tests {
 
         let dir = tempdir().expect("tempdir");
         let canonical = dunce::canonicalize(dir.path()).expect("canonicalize tempdir");
-        let mut pipeline =
-            WatchPipeline::new(canonical.to_str().expect("utf-8 path").to_string(), &[])
-                .expect("pipeline");
+        let mut pipeline = WatchPipeline::new(
+            canonical.to_str().expect("utf-8 path").to_string(),
+            &[],
+            None,
+        )
+        .expect("pipeline");
 
         let file = canonical.join("file.txt");
         fs::write(&file, "x").expect("write");
@@ -764,8 +855,8 @@ mod tests {
         pipeline.ingest_event(Ok(overflow)).expect("ingest rescan");
 
         // The rescan marker rides alongside the accumulated per-path event, not
-        // in place of it, so the daemon's ignore-file/server-process intercepts
-        // still see the path they key on.
+        // in place of it, so the daemon's server-process intercept still sees
+        // the path it keys on.
         let events = pipeline.snapshot_events(true);
         assert_eq!(events.len(), 2);
         let rescan = events
@@ -796,9 +887,12 @@ mod tests {
 
         let dir = tempdir().expect("tempdir");
         let canonical = dunce::canonicalize(dir.path()).expect("canonicalize");
-        let mut pipeline =
-            WatchPipeline::new(canonical.to_str().expect("utf-8 path").to_string(), &[])
-                .expect("pipeline");
+        let mut pipeline = WatchPipeline::new(
+            canonical.to_str().expect("utf-8 path").to_string(),
+            &[],
+            None,
+        )
+        .expect("pipeline");
         let overflow = || notify::Event::new(notify::EventKind::Other).set_flag(Flag::Rescan);
 
         // First overflow of a burst: the flag was clear, so the gate logs.
@@ -1084,8 +1178,8 @@ mod tests {
             return;
         }
 
-        let pipeline =
-            WatchPipeline::new(link.to_str().expect("utf-8").to_string(), &[]).expect("pipeline");
+        let pipeline = WatchPipeline::new(link.to_str().expect("utf-8").to_string(), &[], None)
+            .expect("pipeline");
 
         let mut expected = real.to_str().expect("utf-8").to_string();
         if !expected.ends_with(MAIN_SEPARATOR) {
@@ -1129,6 +1223,7 @@ mod tests {
         let w = WatchSession::start(
             link.to_str().expect("utf-8").to_string(),
             &default_watch_ignores(),
+            None,
             callback,
         )
         .expect("start watch");
@@ -1359,9 +1454,12 @@ mod tests {
 
         let dir = tempdir().expect("tempdir");
         let canonical = dunce::canonicalize(dir.path()).expect("canonicalize");
-        let mut pipeline =
-            WatchPipeline::new(canonical.to_str().expect("utf-8 path").to_string(), &[])
-                .expect("pipeline");
+        let mut pipeline = WatchPipeline::new(
+            canonical.to_str().expect("utf-8 path").to_string(),
+            &[],
+            None,
+        )
+        .expect("pipeline");
         let overflow = || notify::Event::new(notify::EventKind::Other).set_flag(Flag::Rescan);
 
         pipeline
@@ -1623,6 +1721,80 @@ mod tests {
     }
 
     #[test]
+    fn ignored_writes_do_not_extend_flush() {
+        // Regression: an event the filter dropped still re-armed
+        // FORCE_FLUSH_QUIET, so an idle flush ran to FORCE_FLUSH_MAX.
+        //
+        // The writes match a transient-file glob in a watched dir. inotify
+        // never registers a vetoed dir like `node_modules`, so writes there
+        // raise no event for the filter to drop.
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = tempdir().expect("tempdir");
+        let (watcher, _captured) = start_watcher(dir.path());
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let stop = stop.clone();
+            let file = dir.path().join("_tmp_4242_probe");
+            std::thread::spawn(move || {
+                let mut i = 0u32;
+                while !stop.load(Ordering::Relaxed) {
+                    fs::write(&file, i.to_string()).ok();
+                    i += 1;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        // Let the ignored writes be in flight before flushing.
+        std::thread::sleep(Duration::from_millis(100));
+
+        let start = std::time::Instant::now();
+        let events = watcher.flush(FlushMode::Settled);
+        let elapsed = start.elapsed();
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+
+        assert!(
+            events.is_empty(),
+            "ignored writes leaked into the flush: {events:?}"
+        );
+        assert!(
+            elapsed < FORCE_FLUSH_MAX - Duration::from_millis(50),
+            "flush took {elapsed:?} — filtered events extended the quiet window"
+        );
+    }
+
+    #[test]
+    fn a_late_settled_flush_gets_its_own_grace() {
+        // Regression: the grace ran from the start of the flush, so a request
+        // that joined near its end was answered before its own write could
+        // have arrived.
+        let dir = tempdir().expect("tempdir");
+        let (pipeline, _notify_tx) =
+            WatchPipeline::with_test_channel(dir.path().to_str().expect("utf-8 path"));
+        let (flush_tx, flush_rx) = unbounded::<FlushRequest>();
+        std::thread::spawn(move || pipeline.run(flush_rx, Box::new(|_| {})));
+        let session = Arc::new(WatchSession { flush_tx });
+
+        let first = {
+            let session = session.clone();
+            std::thread::spawn(move || session.flush(FlushMode::Settled))
+        };
+        std::thread::sleep(FORCE_FLUSH_GRACE * 3 / 5);
+
+        let asked_at = Instant::now();
+        session.flush(FlushMode::Settled);
+        let waited = asked_at.elapsed();
+        first.join().unwrap();
+
+        assert!(
+            waited >= FORCE_FLUSH_GRACE,
+            "late flush answered after {waited:?}, under the {FORCE_FLUSH_GRACE:?} grace"
+        );
+    }
+
+    #[test]
     fn concurrent_flush_callers_do_not_time_out() {
         // Regression: pre-fix the loop dropped "extra" flush replies, so
         // concurrent callers blocked on the 500 ms recv_timeout. Now every
@@ -1695,6 +1867,101 @@ mod tests {
     }
 
     #[test]
+    fn a_canary_flush_captures_in_flight_writes() {
+        let dir = tempdir().expect("tempdir");
+        let target = dir.path().join("nx.json");
+        fs::write(&target, "v1").expect("initial write");
+
+        let (watcher, _captured) = start_watcher_with(dir.path(), true);
+
+        for i in 0..20 {
+            fs::write(&target, format!("v{i}")).expect("rewrite");
+            fs::write(dir.path().join(format!("f{i}.ts")), "x").expect("new file");
+            let events = watcher.flush(FlushMode::Settled);
+            for path in ["nx.json".to_string(), format!("f{i}.ts")] {
+                assert!(
+                    events.iter().any(|e| e.path == path),
+                    "iteration {i}: missed {path} — got {events:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_idle_canary_flush_ends_when_its_canary_arrives() {
+        // Without its canary the flush would run to FORCE_FLUSH_MAX.
+        let dir = tempdir().expect("tempdir");
+        let (watcher, captured) = start_watcher_with(dir.path(), true);
+        for i in 0..5 {
+            let start = Instant::now();
+            let events = watcher.flush(FlushMode::Settled);
+            let elapsed = start.elapsed();
+            assert!(events.is_empty(), "iteration {i}: {events:?}");
+            assert!(
+                elapsed < FORCE_FLUSH_MAX - Duration::from_millis(50),
+                "iteration {i}: the flush took {elapsed:?}"
+            );
+        }
+        std::thread::sleep(IDLE_WINDOW * 2);
+        assert!(
+            collect(&captured).is_empty(),
+            "canaries reached the callback"
+        );
+        let canaries = dir.path().join(".nx/workspace-data/watch-canaries");
+        assert_eq!(fs::read_dir(canaries).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_canary_flush_ignores_canaries_left_by_an_earlier_session() {
+        // A daemon killed mid-flush leaves its canaries behind, and the next
+        // one may get the same pid. Their deletes must not end a flush early.
+        let dir = tempdir().expect("tempdir");
+        let canonical = dunce::canonicalize(dir.path()).expect("canonicalize");
+        let mut earlier =
+            Canaries::new(&canonical.join(".nx/workspace-data"), &canonical).expect("canaries");
+        for _ in 0..50 {
+            earlier.plant().expect("plant");
+        }
+        drop(earlier);
+
+        let (watcher, _captured) = start_watcher_with(dir.path(), true);
+        // Let the deletes from the startup wipe arrive first.
+        std::thread::sleep(Duration::from_millis(300));
+        watcher.flush(FlushMode::Delivered);
+        for i in 0..20 {
+            let file = format!("g{i}.ts");
+            fs::write(dir.path().join(&file), "x").expect("write");
+            let events = watcher.flush(FlushMode::Settled);
+            assert!(
+                events.iter().any(|e| e.path == file),
+                "iteration {i}: missed {file} — got {events:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_canary_flushes_share_one_answer() {
+        let dir = tempdir().expect("tempdir");
+        let (watcher, _captured) = start_watcher_with(dir.path(), true);
+        let watcher = Arc::new(watcher);
+        fs::write(dir.path().join("a.ts"), "x").expect("write");
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let w = watcher.clone();
+                std::thread::spawn(move || w.flush(FlushMode::Settled))
+            })
+            .collect();
+        let start = Instant::now();
+        let results: Vec<Vec<WatchEvent>> =
+            handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert!(start.elapsed() < Duration::from_millis(450));
+        assert!(
+            results.iter().flatten().any(|e| e.path == "a.ts"),
+            "{results:?}"
+        );
+    }
+
+    #[test]
     fn write_immediately_after_watch_registration_is_captured() {
         // The daemon starts watching before scanning the workspace; that
         // only closes the boot blind window if a write landing right after
@@ -1712,6 +1979,7 @@ mod tests {
         let watcher = WatchSession::start(
             canonical.to_str().expect("utf-8 path").to_string(),
             &default_watch_ignores(),
+            None,
             callback,
         )
         .expect("start watch");

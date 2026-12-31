@@ -248,6 +248,20 @@ describe('parseRunOneOptions', () => {
       }).toThrow('Both project and target have to be specified');
     });
 
+    it('should throw when the argument is a project without a run target and there is no default project', () => {
+      delete projectGraph.nodes['default-project'];
+      delete nxJson.defaultProject;
+
+      expect(() => {
+        parseRunOneOptions(
+          '/some/other/path',
+          { 'project:target:configuration': 'my-lib' },
+          projectGraph,
+          nxJson
+        );
+      }).toThrow('Both project and target have to be specified');
+    });
+
     it('should parse successfully when "nx run app" is used even if app does not have run target', () => {
       const parsedArgs = {
         target: 'run',

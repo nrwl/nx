@@ -1,6 +1,7 @@
 /* eslint-disable */
 module.exports = {
-  testTimeout: 120000,
+  // Cold workspace setup has taken over 160 s on a loaded CI agent.
+  testTimeout: 300_000,
   transform: {
     '^.+\\.[tj]sx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }],
   },

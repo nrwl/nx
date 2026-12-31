@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { createServer, Server } from 'net';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { DaemonClient } from './client';
+import { TsDaemonClient } from './ts-client';
 
 describe('watcher channels under a repeating framing failure', () => {
   let server: Server;
@@ -34,7 +34,7 @@ describe('watcher channels under a repeating framing failure', () => {
 
   it('stops redialing instead of looping forever', async () => {
     const socketPath = await startHostileDaemon();
-    const client = new DaemonClient();
+    const client = new TsDaemonClient();
     (client as any).getSocketPath = () => socketPath;
     (client as any).waitForServerToBeAvailable = async () => ({
       available: true,

@@ -126,7 +126,8 @@ describe('formatChangedFiles', () => {
     const write = vi.fn();
     const tree = {
       root,
-      exists: (path: string) => path === 'package.json',
+      exists: (path: string) =>
+        path === 'package.json' || path === '.prettierignore',
       read: (path: string) => {
         if (path === 'package.json') return Buffer.from(packageJson);
         if (path === '.prettierignore') return 'packages/my-lib/package.json\n';

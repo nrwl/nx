@@ -125,9 +125,7 @@ describe('ab-testing', () => {
         const { PromptMessages: FreshPromptMessages } =
           await import('./ab-testing');
         const pm = new FreshPromptMessages();
-        expect(pm.getPrompt('setupNxCloudV2').code).toBe(
-          'cloud-ci-providers-speed'
-        );
+        expect(pm.getPrompt('setupNxCloudV2').code).toBe('nx-cloud-ci-beta');
       }
     );
 
@@ -136,9 +134,7 @@ describe('ab-testing', () => {
       const { PromptMessages: FreshPromptMessages } =
         await import('./ab-testing');
       const pm = new FreshPromptMessages();
-      expect(pm.getPrompt('setupNxCloudV2').code).toBe(
-        'cloud-ci-providers-speed'
-      );
+      expect(pm.getPrompt('setupNxCloudV2').code).toBe('nx-cloud-ci-beta');
     });
   });
 });
@@ -201,10 +197,10 @@ describe('cloud prompt footers', () => {
     else process.env.NX_GENERATE_DOCS_PROCESS = originalDocs;
   });
 
-  // Drift guard: every cloud prompt footer must embed the baked hyperlink so a
+  // Drift guard: each marketing footer must embed the baked hyperlink so a
   // future footer edit that drops it fails loudly instead of silently losing
   // attribution.
-  it.each(['setupCI', 'setupNxCloud', 'setupNxCloudV2'] as const)(
+  it.each(['setupCI', 'setupNxCloud'] as const)(
     'embeds the Nx Cloud hyperlink in %s',
     (key) => {
       const { footer } = new PromptMessages().getPrompt(key);

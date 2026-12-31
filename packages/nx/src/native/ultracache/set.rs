@@ -6,8 +6,19 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use serde::Deserialize;
 
-/// Shared by the handle, eligibility walk and hash planner. Sorted by glob text.
+/// Shared by the eligibility walk and hash planner. Sorted by glob text.
 pub(crate) type SharedInputs = Arc<[Arc<str>]>;
+
+/// A task's inputs as indices into its handle's globs, in glob-text order.
+pub(crate) type InputIds = Arc<[u32]>;
+
+/// What Nx keeps from an artifact. The same reads under different policies
+/// are distinct configurations, even though the glob dictionary is shared.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct RecordedInputs<T> {
+    pub inputs: T,
+    pub include_unstable_files: Option<bool>,
+}
 
 /// The original Nx Cloud object and the JSON row written by older Nx versions.
 /// Only observed reads participate in hashing.
@@ -17,6 +28,8 @@ pub(super) struct LegacyEntry {
     #[serde(rename = "commit")]
     pub _commit: String,
     pub inputs: Vec<String>,
+    #[serde(rename = "includeUnstableFiles")]
+    pub include_unstable_files: Option<bool>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,8 +37,10 @@ pub(super) struct LegacyEntry {
 pub(super) struct CompactSet {
     pub globs: Vec<Arc<str>>,
     glob_ids: HashMap<Arc<str>, u32>,
-    pub inputs: HashMap<Vec<u32>, u32>,
+    pub artifacts: HashMap<RecordedInputs<Vec<u32>>, u32>,
     pub tasks: HashMap<String, u32>,
+    /// The manifest's `hashFolderState`.
+    pub hash_folder_state: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -41,19 +56,27 @@ impl CompactSet {
         id
     }
 
-    pub fn intern_inputs(&mut self, mut ids: Vec<u32>) -> u32 {
-        ids.sort_unstable();
-        ids.dedup();
-        let next = self.inputs.len() as u32;
-        *self.inputs.entry(ids).or_insert(next)
+    pub fn intern_artifact(&mut self, mut artifact: RecordedInputs<Vec<u32>>) -> u32 {
+        artifact.inputs.sort_unstable();
+        artifact.inputs.dedup();
+        let next = self.artifacts.len() as u32;
+        *self.artifacts.entry(artifact).or_insert(next)
     }
 
-    pub fn add_legacy(&mut self, task_id: String, inputs: Vec<String>) {
+    pub fn add_legacy(
+        &mut self,
+        task_id: String,
+        inputs: Vec<String>,
+        include_unstable_files: Option<bool>,
+    ) {
         let ids = inputs
             .into_iter()
             .map(|glob| self.intern_glob(glob))
             .collect();
-        let artifact = self.intern_inputs(ids);
+        let artifact = self.intern_artifact(RecordedInputs {
+            inputs: ids,
+            include_unstable_files,
+        });
         self.tasks.insert(task_id, artifact);
     }
 }

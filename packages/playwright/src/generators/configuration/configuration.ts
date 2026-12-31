@@ -2,6 +2,7 @@ import {
   resolveImportPath,
   isInteractive,
   textPrompt,
+  tsEnums,
   PackageJson,
 } from '@nx/devkit/internal';
 import {
@@ -27,7 +28,6 @@ import {
   normalizeLinterOption,
   getProjectPackageManagerWorkspaceState,
   getProjectPackageManagerWorkspaceStateWarningTask,
-  ensureTypescript,
   isUsingTsSolutionSetup,
   typesNodeVersion,
 } from '@nx/js/internal';
@@ -189,7 +189,7 @@ export async function configurationGeneratorInternal(
     if (!tree.exists(packageJsonPath)) {
       const importPath = resolveImportPath(
         tree,
-        projectConfig.name,
+        options.project,
         projectConfig.root
       );
 
@@ -220,8 +220,7 @@ export async function configurationGeneratorInternal(
   );
 
   if (options.js) {
-    const { ModuleKind } = ensureTypescript();
-    toJS(tree, { extension: '.mjs', module: ModuleKind.ESNext });
+    toJS(tree, { extension: '.mjs', module: tsEnums.ModuleKind.ESNext });
   }
 
   recommendVsCodeExtensions(tree);
@@ -390,7 +389,7 @@ function ignoreTestOutput(
     logger.warn(`Couldn't find a root .gitignore file to update.`);
   }
 
-  let content = tree.read('.gitignore', 'utf-8');
+  let content = tree.read('.gitignore', 'utf-8') ?? '';
   if (/^test-output$/gm.test(content)) {
     return;
   }

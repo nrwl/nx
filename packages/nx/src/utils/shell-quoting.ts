@@ -89,3 +89,27 @@ export function quoteShellArg(arg: string): string {
       `"${arg.replace(/(\\+)$/, '$1$1')}"`
     : `'${arg.replace(/'/g, `'\\''`)}'`;
 }
+
+export function wrapArgIntoQuotesIfNeeded(arg: string): string {
+  if (arg.startsWith('--') && arg.includes('=')) {
+    // Split only on first '=' to handle values containing '='
+    const eqIndex = arg.indexOf('=');
+    const key = arg.substring(0, eqIndex);
+    const value = arg.substring(eqIndex + 1);
+    if (needsShellQuoting(value) && !isAlreadyQuoted(value)) {
+      return `${key}=${wrapInDoubleQuotes(value)}`;
+    }
+    return arg;
+  } else if (needsShellQuoting(arg) && !isAlreadyQuoted(arg)) {
+    return wrapInDoubleQuotes(arg);
+  } else {
+    return arg;
+  }
+}
+
+function wrapInDoubleQuotes(value: string): string {
+  // Backslashes before a quote or the closing quote would escape it, so
+  // double them to keep them literal.
+  const escaped = value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  return `"${escaped}"`;
+}

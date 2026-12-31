@@ -6,7 +6,7 @@ These repository skills are invoked as `$skill-name`, with inputs supplied in th
 
 Use the file, shell, search, and question tools available in the current Codex session. Use `rg` for local searches and `pnpm nx` for this repository's Nx tasks. Discover connected MCP tools by capability rather than assuming a Claude-specific tool identifier. If a required integration is unavailable, report that dependency instead of inventing a call.
 
-The `.claude/tools/sandbox`, `.claude/tools/triage`, and `.claude/tools/review` paths are existing shared repository CLIs, not Claude model invocations. Keep using them. Run their commands from the repository root. Do not launch the Claude batch-review driver from these skills.
+The `tools/review-sandbox/sandbox`, `.claude/tools/triage`, and `.claude/tools/review` paths are existing shared repository CLIs, not Claude model invocations. Keep using them. Run their commands from the repository root. Do not launch the Claude batch-review driver from these skills.
 
 Skills do not enforce tool allowlists or grant filesystem/network permissions. Honor the current Codex sandbox and approval policy. Review and reproduction commands must still run through the repository sandbox CLI; an available host shell is not permission to execute untrusted checkout code there. Do not disable sandbox settings or change authentication to bypass a denial. Report the blocked operation if the permitted approval mechanism cannot resolve it.
 

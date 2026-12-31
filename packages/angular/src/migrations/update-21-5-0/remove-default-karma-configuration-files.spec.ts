@@ -8,6 +8,14 @@ import * as devkit from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import migration from './remove-default-karma-configuration-files';
 
+function readTargets(tree: Tree, projectName: string) {
+  const { targets } = readProjectConfiguration(tree, projectName);
+  if (!targets) {
+    throw new Error(`Project "${projectName}" has no targets.`);
+  }
+  return targets;
+}
+
 const DEFAULT_KARMA_CONFIG_WITH_DEVKIT = `
 // Karma configuration file, see link for more information
 // https://karma-runner.github.io/1.0/config/configuration-file.html
@@ -128,8 +136,8 @@ describe('Migration to remove default Karma configuration', () => {
 
     await migration(tree);
 
-    const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBeUndefined();
+    const { test } = readTargets(tree, 'app');
+    expect(test.options.karmaConfig).toBeUndefined();
     expect(tree.exists(karmaConfigPath)).toBeFalsy();
   });
 
@@ -166,7 +174,7 @@ module.exports = function (config) {
     await migration(tree);
 
     const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBe(karmaConfigPath);
+    expect(project.targets?.test.options.karmaConfig).toBe(karmaConfigPath);
     expect(tree.exists(karmaConfigPath)).toBeTruthy();
   });
 
@@ -192,7 +200,7 @@ module.exports = function (config) {
     await migration(tree);
 
     const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBe(karmaConfigPath);
+    expect(project.targets?.test.options.karmaConfig).toBe(karmaConfigPath);
     expect(tree.exists(karmaConfigPath)).toBeTruthy();
   });
 
@@ -223,10 +231,10 @@ module.exports = function (config) {
 
     await migration(tree);
 
-    const project1 = readProjectConfiguration(tree, 'app');
-    const project2 = readProjectConfiguration(tree, 'app2');
-    expect(project1.targets.test.options.karmaConfig).toBeUndefined();
-    expect(project2.targets.test.options.karmaConfig).toBeUndefined();
+    const { test: test1 } = readTargets(tree, 'app');
+    const { test: test2 } = readTargets(tree, 'app2');
+    expect(test1.options.karmaConfig).toBeUndefined();
+    expect(test2.options.karmaConfig).toBeUndefined();
     expect(tree.exists(sharedKarmaConfig)).toBeFalsy();
   });
 
@@ -241,7 +249,7 @@ module.exports = function (config) {
     await migration(tree);
 
     const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBe(nonExistentConfig);
+    expect(project.targets?.test.options.karmaConfig).toBe(nonExistentConfig);
   });
 
   it('should work for library projects', async () => {
@@ -293,8 +301,8 @@ module.exports = function (config) {
 
     await migration(tree);
 
-    const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBeUndefined();
+    const { test } = readTargets(tree, 'app');
+    expect(test.options.karmaConfig).toBeUndefined();
     expect(tree.exists(karmaConfigPath)).toBeFalsy();
   });
 
@@ -376,11 +384,9 @@ module.exports = function (config) {
 
     await migration(tree);
 
-    const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBeUndefined();
-    expect(project.targets.test.configurations.ci.karmaConfig).toBe(
-      ciKarmaConfig
-    );
+    const { test } = readTargets(tree, 'app');
+    expect(test.options.karmaConfig).toBeUndefined();
+    expect(test.configurations?.ci.karmaConfig).toBe(ciKarmaConfig);
     expect(tree.exists(karmaConfigPath)).toBeFalsy();
     expect(tree.exists(ciKarmaConfig)).toBeTruthy();
   });
@@ -433,8 +439,8 @@ module.exports = function (config) {
 
     await migration(tree);
 
-    const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBeUndefined();
+    const { test } = readTargets(tree, 'app');
+    expect(test.options.karmaConfig).toBeUndefined();
     expect(tree.exists(karmaConfigPath)).toBeFalsy();
   });
 
@@ -488,7 +494,7 @@ module.exports = function (config) {
     await migration(tree);
 
     const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBe(karmaConfigPath);
+    expect(project.targets?.test.options.karmaConfig).toBe(karmaConfigPath);
     expect(tree.exists(karmaConfigPath)).toBeTruthy();
   });
 
@@ -499,8 +505,8 @@ module.exports = function (config) {
 
     await migration(tree);
 
-    const project = readProjectConfiguration(tree, 'app');
-    expect(project.targets.test.options.karmaConfig).toBeUndefined();
+    const { test } = readTargets(tree, 'app');
+    expect(test.options.karmaConfig).toBeUndefined();
     expect(tree.exists(karmaConfigPath)).toBeFalsy();
   });
 });

@@ -1,7 +1,7 @@
 import { CreateNodesContext } from '@nx/devkit';
 import { defineConfig } from 'cypress';
 
-import { createNodesV2 } from './plugin';
+import { createNodesV2, type CypressPluginOptions } from './plugin';
 import { join } from 'path';
 import { nxE2EPreset } from '../../plugins/cypress-preset';
 import {
@@ -24,7 +24,16 @@ vi.mock('nx/src/utils/cache-directory', async () => {
 });
 
 describe('@nx/cypress/plugin', () => {
-  let createNodesFunction = createNodesV2[1];
+  const createNodesFunction: (typeof createNodesV2)[1] = (
+    configFiles,
+    options,
+    context
+  ) =>
+    createNodesV2[1](
+      configFiles,
+      { installBinary: false, ...options },
+      context
+    );
   let context: CreateNodesContext;
   let tempFs: TempFs;
   let cwd = process.cwd();
@@ -2060,6 +2069,155 @@ module.exports = {
     const serve = [{ projects: ['my-app'], target: 'serve', waitFor: 'ready' }];
     expect(a.projects['apps/a-e2e'].targets['e2e'].dependsOn).toEqual(serve);
     expect(b.projects['apps/b-e2e'].targets['e2e'].dependsOn).toEqual(serve);
+  });
+
+  describe('binary install', () => {
+    const install = { projects: ['directory:.'], target: 'cypress-install' };
+    const e2eSpecTarget = 'e2e-ci--cypress/e2e/run-me.cy.ts';
+    const componentSpecTarget = 'component-test-ci--src/run-me.cy.ts';
+
+    async function inferProjects(
+      options?: CypressPluginOptions,
+      e2eOptions: Parameters<typeof nxE2EPreset>[1] = {
+        ciWebServerCommand: 'nx run my-app:serve-static',
+      }
+    ) {
+      for (const project of ['a-e2e', 'b-e2e']) {
+        const configFile = `apps/${project}/cypress.config.js`;
+        await tempFs.createFiles({
+          [`apps/${project}/project.json`]: '{}',
+          [configFile]: '',
+          [`apps/${project}/src/run-me.cy.ts`]: '',
+        });
+        tempFs.createFileSync(
+          `apps/${project}/cypress/e2e/run-me.cy.ts`,
+          project === 'a-e2e' ? '// @nx-depends-on: feature\n' : ''
+        );
+        mockCjsModule(import.meta.url, join(tempFs.tempDir, configFile), {
+          default: defineConfig({
+            e2e: {
+              ...nxE2EPreset(join(tempFs.tempDir, configFile), e2eOptions),
+              specPattern: 'cypress/e2e/**/*.cy.ts',
+            },
+            component: { specPattern: 'src/**/*.cy.ts' },
+          }),
+        });
+      }
+
+      const results = await createNodesV2[1](
+        ['apps/a-e2e/cypress.config.js', 'apps/b-e2e/cypress.config.js'],
+        { ciComponentTestingTargetName: 'component-test-ci', ...options },
+        context
+      );
+      return results.map(([, { projects }]) => projects);
+    }
+
+    it('infers one install target on the workspace root that the targets running Cypress in every project depend on', async () => {
+      const [a, b, ...rest] = await inferProjects();
+
+      // Without a name, the root keeps the one it has
+      expect(rest).toEqual([
+        {
+          '.': {
+            targets: {
+              'cypress-install': {
+                executor: '@nx/cypress:install-binary',
+                cache: false,
+                options: {},
+                metadata: {
+                  technologies: ['cypress'],
+                  description:
+                    'Installs the Cypress binary the Cypress tests use.',
+                },
+              },
+            },
+          },
+        },
+      ]);
+      for (const { targets } of [a['apps/a-e2e'], b['apps/b-e2e']]) {
+        for (const name of [
+          'e2e',
+          'component-test',
+          componentSpecTarget,
+          'open-cypress',
+        ]) {
+          expect(targets[name].dependsOn).toEqual([install]);
+        }
+        expect(targets[e2eSpecTarget].dependsOn).toContainEqual(install);
+        expect(targets['e2e-ci'].dependsOn).not.toContainEqual(install);
+        expect(targets['component-test-ci'].dependsOn).not.toContainEqual(
+          install
+        );
+      }
+    });
+
+    it('keeps the install dependency after the web server and test file directives', async () => {
+      const [a] = await inferProjects(undefined, {
+        webServerCommands: { default: 'nx run my-app:serve' },
+        ciWebServerCommand: 'nx run my-app:serve-static',
+      });
+
+      const { targets } = a['apps/a-e2e'];
+      expect(targets['e2e'].dependsOn).toEqual([
+        { projects: ['my-app'], target: 'serve', waitFor: 'ready' },
+        install,
+      ]);
+      expect(targets[e2eSpecTarget].dependsOn).toEqual([
+        {
+          target: 'serve-static',
+          projects: ['my-app'],
+          waitFor: 'ready',
+          inputs: false,
+        },
+        install,
+      ]);
+    });
+
+    it('uses the configured target name', async () => {
+      const [a, , root] = await inferProjects({
+        installBinary: { targetName: 'install-cypress' },
+      });
+
+      expect(Object.keys(root['.'].targets)).toEqual(['install-cypress']);
+      expect(a['apps/a-e2e'].targets['e2e'].dependsOn).toEqual([
+        { projects: ['directory:.'], target: 'install-cypress' },
+      ]);
+    });
+
+    it('depends on the install once when component tests share the e2e target name', async () => {
+      const [a] = await inferProjects({ componentTestingTargetName: 'e2e' });
+
+      expect(a['apps/a-e2e'].targets['e2e'].dependsOn).toEqual([install]);
+    });
+
+    it('infers no install target when installBinary is false', async () => {
+      const [a, b, ...rest] = await inferProjects({ installBinary: false });
+
+      expect(rest).toEqual([]);
+      for (const { targets } of [a['apps/a-e2e'], b['apps/b-e2e']]) {
+        for (const name of [
+          'e2e',
+          'component-test',
+          componentSpecTarget,
+          'open-cypress',
+        ]) {
+          expect(targets[name].dependsOn).toBeUndefined();
+        }
+        expect(targets[e2eSpecTarget].dependsOn).not.toContainEqual(install);
+      }
+    });
+
+    it('infers no install target when no config belongs to a project', async () => {
+      await tempFs.createFiles({ 'docs/cypress.config.js': '' });
+
+      const results = await createNodesV2[1](
+        ['docs/cypress.config.js'],
+        undefined,
+        context
+      );
+
+      expect(results).toEqual([]);
+    });
   });
 
   function mockCypressConfig(cypressConfig: Cypress.ConfigOptions) {

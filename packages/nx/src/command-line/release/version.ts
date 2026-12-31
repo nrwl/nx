@@ -40,10 +40,14 @@ import {
   commitChanges,
   createCommitMessageValues,
   createGitTagValues,
+  getReleaseGroupFilteredProjects,
   handleDuplicateGitTags,
 } from './utils/shared';
 import { validateResolvedVersionPlansAgainstFilter } from './utils/version-plan-utils';
-import { ReleaseGroupProcessor } from './version/release-group-processor';
+import {
+  hasDockerTechnology,
+  ReleaseGroupProcessor,
+} from './version/release-group-processor';
 import {
   ReleaseBoundaryCheckError,
   ReleaseBoundaryFinding,
@@ -77,7 +81,7 @@ export interface NxReleaseVersionResult {
 }
 
 export const releaseVersionCLIHandler = (args: VersionOptions) =>
-  handleErrors(args.verbose, () => createAPI({}, false)(args));
+  handleErrors(args.verbose ?? false, () => createAPI({}, false)(args));
 
 export function createAPI(
   overrideReleaseConfig: NxReleaseConfiguration,
@@ -139,7 +143,7 @@ export function createAPI(
       process.exit(1);
     }
 
-    const tree = new FsTree(workspaceRoot, args.verbose);
+    const tree = new FsTree(workspaceRoot, args.verbose ?? false);
 
     // Use pre-built release graph if provided, otherwise create a new one
     const releaseGraph: ReleaseGraph =
@@ -152,8 +156,8 @@ export function createAPI(
           projects: args.projects,
           groups: args.groups,
         },
-        firstRelease: args.firstRelease,
-        verbose: args.verbose,
+        firstRelease: args.firstRelease ?? false,
+        verbose: args.verbose ?? false,
         preid: args.preid,
         versionActionsOptionsOverrides: args.versionActionsOptionsOverrides,
       }));
@@ -172,7 +176,7 @@ export function createAPI(
         rawVersionPlans,
         releaseGraph.allReleaseGroups,
         Object.keys(projectGraph.nodes),
-        args.verbose
+        args.verbose ?? false
       );
 
       // Validate version plans against the filter after resolution
@@ -336,9 +340,13 @@ export function createAPI(
     deleted.forEach((f) => additionalDeletedFiles.add(f));
 
     // After all version actions have run, process docker projects as a layer above
-    if (nxReleaseConfig.docker?.preVersionCommand) {
+    if (
+      nxReleaseConfig.docker?.preVersionCommand &&
+      hasDockerProjectsInScope(releaseGraph, projectGraph)
+    ) {
       /**
-       * Run any configured top level docker pre-version command
+       * Run any configured top level docker pre-version command, but only when
+       * the (possibly filtered) release includes a docker project
        */
       runPreVersionCommand(
         nxReleaseConfig.docker.preVersionCommand,
@@ -414,7 +422,10 @@ export function createAPI(
       const releaseGroup = releaseGraph.releaseGroups[0];
       if (releaseGroup.projectsRelationship === 'fixed') {
         const releaseGroupProjectNames = Array.from(
-          releaseGraph.releaseGroupToFilteredProjects.get(releaseGroup)
+          getReleaseGroupFilteredProjects(
+            releaseGraph.releaseGroupToFilteredProjects,
+            releaseGroup
+          )
         );
         workspaceVersion = versionData[releaseGroupProjectNames[0]].newVersion; // all projects have the same version so we can just grab the first
       }
@@ -514,6 +525,20 @@ export function hasDockerReleaseConfiguration(
   );
 }
 
+/**
+ * Whether any project selected for this run has a docker target. Release group
+ * docker config is not consulted because every group inherits the root level
+ * docker config.
+ */
+export function hasDockerProjectsInScope(
+  releaseGraph: ReleaseGraph,
+  projectGraph: ProjectGraph
+): boolean {
+  return Array.from(releaseGraph.allProjectsToProcess).some((projectName) =>
+    hasDockerTechnology(projectGraph.nodes[projectName])
+  );
+}
+
 function printAndFlushChanges(tree: Tree, isDryRun: boolean) {
   const changes = tree.listChanges();
 
@@ -559,7 +584,7 @@ function printAndFlushChanges(tree: Tree, isDryRun: boolean) {
 
 function runPreVersionCommand(
   preVersionCommand: string,
-  { dryRun, verbose }: { dryRun: boolean; verbose: boolean },
+  { dryRun, verbose }: { dryRun?: boolean; verbose?: boolean },
   releaseGroup?: ReleaseGroupWithName,
   dockerPreVersionCommand: boolean = false
 ) {
@@ -581,7 +606,7 @@ function runPreVersionCommand(
     console.log(preVersionCommand);
   }
 
-  let env: Record<string, string> = {
+  let env: NodeJS.ProcessEnv = {
     ...process.env,
   };
   if (dryRun) {
@@ -603,7 +628,7 @@ function runPreVersionCommand(
       : `The pre-version command failed. Retry with --verbose to see the full output of the pre-version command.`;
     output.error({
       title,
-      bodyLines: [preVersionCommand, e],
+      bodyLines: [preVersionCommand, String(e)],
     });
     process.exit(1);
   }

@@ -5,6 +5,8 @@ import {
   stringifyYarnLockfile,
 } from './yarn-parser';
 import { pruneProjectGraph } from './project-graph-pruning';
+import { createLockFile, getLockFileNodesForName } from './lock-file';
+import { output } from '../../../utils/output';
 import { vol } from 'memfs';
 import { ProjectGraph } from '../../../config/project-graph';
 import { PackageJson } from '../../../utils/package-json';
@@ -443,14 +445,14 @@ describe('yarn LockFile utility', () => {
 
       expect(Object.keys(externalNodes).length).toEqual(127);
 
-      expect(externalNodes['npm:minimatch']).toMatchInlineSnapshot(`
+      expect(externalNodes['npm:minimatch@3.1.2']).toMatchInlineSnapshot(`
         {
           "data": {
             "hash": "sha512-J7p63hRiAjw1NDEww1W7i37+ByIrOWO5XQQAzZ3VOcL0PNybwpfmV/N05zFAzwQ9USyEcX6t3UO+K5aqBQOIHw==",
             "packageName": "minimatch",
             "version": "3.1.2",
           },
-          "name": "npm:minimatch",
+          "name": "npm:minimatch@3.1.2",
           "type": "npm",
         }
       `);
@@ -688,14 +690,14 @@ describe('yarn LockFile utility', () => {
 
       expect(Object.keys(externalNodes).length).toEqual(129);
 
-      expect(externalNodes['npm:minimatch']).toMatchInlineSnapshot(`
+      expect(externalNodes['npm:minimatch@3.1.2']).toMatchInlineSnapshot(`
         {
           "data": {
             "hash": "c154e566406683e7bcb746e000b84d74465b3a832c45d59912b9b55cd50dee66e5c4b1e5566dba26154040e51672f9aa450a9aef0c97cfc7336b78b7afb9540a",
             "packageName": "minimatch",
             "version": "3.1.2",
           },
-          "name": "npm:minimatch",
+          "name": "npm:minimatch@3.1.2",
           "type": "npm",
         }
       `);
@@ -2296,13 +2298,13 @@ __metadata:
             "name": "npm:@isaacs/cliui",
             "type": "npm",
           },
-          "npm:ansi-regex": {
+          "npm:ansi-regex@5.0.1": {
             "data": {
               "hash": "sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==",
               "packageName": "ansi-regex",
               "version": "5.0.1",
             },
-            "name": "npm:ansi-regex",
+            "name": "npm:ansi-regex@5.0.1",
             "type": "npm",
           },
           "npm:ansi-regex@6.0.1": {
@@ -2314,13 +2316,13 @@ __metadata:
             "name": "npm:ansi-regex@6.0.1",
             "type": "npm",
           },
-          "npm:ansi-styles": {
+          "npm:ansi-styles@4.3.0": {
             "data": {
               "hash": "sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg==",
               "packageName": "ansi-styles",
               "version": "4.3.0",
             },
-            "name": "npm:ansi-styles",
+            "name": "npm:ansi-styles@4.3.0",
             "type": "npm",
           },
           "npm:ansi-styles@6.2.1": {
@@ -2368,13 +2370,13 @@ __metadata:
             "name": "npm:eastasianwidth",
             "type": "npm",
           },
-          "npm:emoji-regex": {
+          "npm:emoji-regex@8.0.0": {
             "data": {
               "hash": "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A==",
               "packageName": "emoji-regex",
               "version": "8.0.0",
             },
-            "name": "npm:emoji-regex",
+            "name": "npm:emoji-regex@8.0.0",
             "type": "npm",
           },
           "npm:emoji-regex@9.2.2": {
@@ -2395,15 +2397,6 @@ __metadata:
             "name": "npm:is-fullwidth-code-point",
             "type": "npm",
           },
-          "npm:string-width": {
-            "data": {
-              "hash": "sha512-HnLOCR3vjcY8beoNLtcjZ5/nxn2afmME6lhrDrebokqMap+XbeW8n9TXpPDOqdGK5qcI3oT0GKTW6wC7EMiVqA==",
-              "packageName": "string-width",
-              "version": "5.1.2",
-            },
-            "name": "npm:string-width",
-            "type": "npm",
-          },
           "npm:string-width-cjs": {
             "data": {
               "hash": "sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==",
@@ -2422,13 +2415,13 @@ __metadata:
             "name": "npm:string-width@4.2.3",
             "type": "npm",
           },
-          "npm:strip-ansi": {
+          "npm:string-width@5.1.2": {
             "data": {
-              "hash": "sha512-cXNxvT8dFNRVfhVME3JAe98mkXDYN2O1l7jmcwMnOslDeESg1rF/OZMtK0nRAhiari1unG5cD4jG3rapUAkLbw==",
-              "packageName": "strip-ansi",
-              "version": "7.0.1",
+              "hash": "sha512-HnLOCR3vjcY8beoNLtcjZ5/nxn2afmME6lhrDrebokqMap+XbeW8n9TXpPDOqdGK5qcI3oT0GKTW6wC7EMiVqA==",
+              "packageName": "string-width",
+              "version": "5.1.2",
             },
-            "name": "npm:strip-ansi",
+            "name": "npm:string-width@5.1.2",
             "type": "npm",
           },
           "npm:strip-ansi-cjs": {
@@ -2449,13 +2442,13 @@ __metadata:
             "name": "npm:strip-ansi@6.0.1",
             "type": "npm",
           },
-          "npm:wrap-ansi": {
+          "npm:strip-ansi@7.0.1": {
             "data": {
-              "hash": "sha512-si7QWI6zUMq56bESFvagtmzMdGOtoxfR+Sez11Mobfc7tm+VkUckk9bW2UeffTGVUbOksxmSw0AA2gs8g71NCQ==",
-              "packageName": "wrap-ansi",
-              "version": "8.1.0",
+              "hash": "sha512-cXNxvT8dFNRVfhVME3JAe98mkXDYN2O1l7jmcwMnOslDeESg1rF/OZMtK0nRAhiari1unG5cD4jG3rapUAkLbw==",
+              "packageName": "strip-ansi",
+              "version": "7.0.1",
             },
-            "name": "npm:wrap-ansi",
+            "name": "npm:strip-ansi@7.0.1",
             "type": "npm",
           },
           "npm:wrap-ansi-cjs": {
@@ -2474,6 +2467,15 @@ __metadata:
               "version": "7.0.0",
             },
             "name": "npm:wrap-ansi@7.0.0",
+            "type": "npm",
+          },
+          "npm:wrap-ansi@8.1.0": {
+            "data": {
+              "hash": "sha512-si7QWI6zUMq56bESFvagtmzMdGOtoxfR+Sez11Mobfc7tm+VkUckk9bW2UeffTGVUbOksxmSw0AA2gs8g71NCQ==",
+              "packageName": "wrap-ansi",
+              "version": "8.1.0",
+            },
+            "name": "npm:wrap-ansi@8.1.0",
             "type": "npm",
           },
         }
@@ -2549,13 +2551,13 @@ __metadata:
             "name": "npm:@isaacs/cliui",
             "type": "npm",
           },
-          "npm:ansi-regex": {
+          "npm:ansi-regex@5.0.1": {
             "data": {
               "hash": "2aa4bb54caf2d622f1afdad09441695af2a83aa3fe8b8afa581d205e57ed4261c183c4d3877cee25794443fde5876417d859c108078ab788d6af7e4fe52eb66b",
               "packageName": "ansi-regex",
               "version": "5.0.1",
             },
-            "name": "npm:ansi-regex",
+            "name": "npm:ansi-regex@5.0.1",
             "type": "npm",
           },
           "npm:ansi-regex@6.0.1": {
@@ -2567,13 +2569,13 @@ __metadata:
             "name": "npm:ansi-regex@6.0.1",
             "type": "npm",
           },
-          "npm:ansi-styles": {
+          "npm:ansi-styles@4.3.0": {
             "data": {
               "hash": "513b44c3b2105dd14cc42a19271e80f386466c4be574bccf60b627432f9198571ebf4ab1e4c3ba17347658f4ee1711c163d574248c0c1cdc2d5917a0ad582ec4",
               "packageName": "ansi-styles",
               "version": "4.3.0",
             },
-            "name": "npm:ansi-styles",
+            "name": "npm:ansi-styles@4.3.0",
             "type": "npm",
           },
           "npm:ansi-styles@6.2.1": {
@@ -2621,13 +2623,13 @@ __metadata:
             "name": "npm:eastasianwidth",
             "type": "npm",
           },
-          "npm:emoji-regex": {
+          "npm:emoji-regex@8.0.0": {
             "data": {
               "hash": "d4c5c39d5a9868b5fa152f00cada8a936868fd3367f33f71be515ecee4c803132d11b31a6222b2571b1e5f7e13890156a94880345594d0ce7e3c9895f560f192",
               "packageName": "emoji-regex",
               "version": "8.0.0",
             },
-            "name": "npm:emoji-regex",
+            "name": "npm:emoji-regex@8.0.0",
             "type": "npm",
           },
           "npm:emoji-regex@9.2.2": {
@@ -2648,15 +2650,6 @@ __metadata:
             "name": "npm:is-fullwidth-code-point",
             "type": "npm",
           },
-          "npm:string-width": {
-            "data": {
-              "hash": "7369deaa29f21dda9a438686154b62c2c5f661f8dda60449088f9f980196f7908fc39fdd1803e3e01541970287cf5deae336798337e9319a7055af89dafa7193",
-              "packageName": "string-width",
-              "version": "5.1.2",
-            },
-            "name": "npm:string-width",
-            "type": "npm",
-          },
           "npm:string-width-cjs": {
             "data": {
               "hash": "e52c10dc3fbfcd6c3a15f159f54a90024241d0f149cf8aed2982a2d801d2e64df0bf1dc351cf8e95c3319323f9f220c16e740b06faecd53e2462df1d2b5443fb",
@@ -2673,6 +2666,15 @@ __metadata:
               "version": "4.2.3",
             },
             "name": "npm:string-width@4.2.3",
+            "type": "npm",
+          },
+          "npm:string-width@5.1.2": {
+            "data": {
+              "hash": "7369deaa29f21dda9a438686154b62c2c5f661f8dda60449088f9f980196f7908fc39fdd1803e3e01541970287cf5deae336798337e9319a7055af89dafa7193",
+              "packageName": "string-width",
+              "version": "5.1.2",
+            },
+            "name": "npm:string-width@5.1.2",
             "type": "npm",
           },
           "npm:strip-ansi-cjs": {
@@ -2702,15 +2704,6 @@ __metadata:
             "name": "npm:strip-ansi@7.1.0",
             "type": "npm",
           },
-          "npm:wrap-ansi": {
-            "data": {
-              "hash": "371733296dc2d616900ce15a0049dca0ef67597d6394c57347ba334393599e800bab03c41d4d45221b6bc967b8c453ec3ae4749eff3894202d16800fdfe0e238",
-              "packageName": "wrap-ansi",
-              "version": "8.1.0",
-            },
-            "name": "npm:wrap-ansi",
-            "type": "npm",
-          },
           "npm:wrap-ansi-cjs": {
             "data": {
               "hash": "a790b846fd4505de962ba728a21aaeda189b8ee1c7568ca5e817d85930e06ef8d1689d49dbf0e881e8ef84436af3a88bc49115c2e2788d841ff1b8b5b51a608b",
@@ -2727,6 +2720,15 @@ __metadata:
               "version": "7.0.0",
             },
             "name": "npm:wrap-ansi@7.0.0",
+            "type": "npm",
+          },
+          "npm:wrap-ansi@8.1.0": {
+            "data": {
+              "hash": "371733296dc2d616900ce15a0049dca0ef67597d6394c57347ba334393599e800bab03c41d4d45221b6bc967b8c453ec3ae4749eff3894202d16800fdfe0e238",
+              "packageName": "wrap-ansi",
+              "version": "8.1.0",
+            },
+            "name": "npm:wrap-ansi@8.1.0",
             "type": "npm",
           },
         }
@@ -3302,6 +3304,702 @@ __metadata:
       expect(result).toContain('"@types/react@npm:18.2.60"');
       expect(result).toContain(
         '"react-dom@patch:react-dom@18.2.0#.yarn/patches/react-dom.patch::locator=demo-app%40workspace%3A."'
+      );
+    });
+  });
+  describe('names of packages with several versions', () => {
+    // One workspace locks is-number@>=6.0.0 at 6.0.0, another locks 7.0.0.
+    const classicLockFile = `# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.
+# yarn lockfile v1
+
+
+is-number@7.0.0:
+  version "7.0.0"
+  resolved "https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz#7535345b896734d5f80c4d06c50955527a14f12b"
+  integrity sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==
+
+is-number@>=6.0.0:
+  version "6.0.0"
+  resolved "https://registry.npmjs.org/is-number/-/is-number-6.0.0.tgz#e6d15ad31fc262887cccf217ae5f9316f81b1995"
+  integrity sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==
+`;
+    const berryLockFile = `# This file is generated by running "yarn install" inside your project.
+# Manual changes might be lost - proceed with caution!
+
+__metadata:
+  version: 10
+  cacheKey: 10c0
+
+"app@workspace:packages/app":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:packages/app"
+  dependencies:
+    is-number: "npm:>=6.0.0"
+  languageName: unknown
+  linkType: soft
+
+"is-number@npm:7.0.0":
+  version: 7.0.0
+  resolution: "is-number@npm:7.0.0"
+  checksum: 10c0/b4686d0d3053146095ccd45346461bc8e53b80aeb7671cc52a4de02dbbf7dc0d1d2a986e2fe4ae206984b4d34ef37e8b795ebc4f4295c978373e6575e295d811
+  languageName: node
+  linkType: hard
+
+"is-number@npm:>=6.0.0":
+  version: 6.0.0
+  resolution: "is-number@npm:6.0.0"
+  checksum: 10c0/5da4c68401529675c575878d2760d66f18eaef4b014858577f6003daf66488d7fe4eae684b1e8574e3fa1bb447c6c6c56b8491d2b4b3239da2d32e5f6f218008
+  languageName: node
+  linkType: hard
+
+"other@workspace:packages/other":
+  version: 0.0.0-use.local
+  resolution: "other@workspace:packages/other"
+  dependencies:
+    is-number: "npm:7.0.0"
+  languageName: unknown
+  linkType: soft
+
+"ws@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "ws@workspace:."
+  languageName: unknown
+  linkType: soft
+`;
+    // The same workspace after the root also declares is-number@>=6.0.0.
+    const berryRootDeclaredLockFile = `# This file is generated by running "yarn install" inside your project.
+# Manual changes might be lost - proceed with caution!
+
+__metadata:
+  version: 10
+  cacheKey: 10c0
+
+"app@workspace:packages/app":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:packages/app"
+  dependencies:
+    is-number: "npm:>=6.0.0"
+  languageName: unknown
+  linkType: soft
+
+"is-number@npm:7.0.0":
+  version: 7.0.0
+  resolution: "is-number@npm:7.0.0"
+  checksum: 10c0/b4686d0d3053146095ccd45346461bc8e53b80aeb7671cc52a4de02dbbf7dc0d1d2a986e2fe4ae206984b4d34ef37e8b795ebc4f4295c978373e6575e295d811
+  languageName: node
+  linkType: hard
+
+"is-number@npm:>=6.0.0":
+  version: 6.0.0
+  resolution: "is-number@npm:6.0.0"
+  checksum: 10c0/5da4c68401529675c575878d2760d66f18eaef4b014858577f6003daf66488d7fe4eae684b1e8574e3fa1bb447c6c6c56b8491d2b4b3239da2d32e5f6f218008
+  languageName: node
+  linkType: hard
+
+"other@workspace:packages/other":
+  version: 0.0.0-use.local
+  resolution: "other@workspace:packages/other"
+  dependencies:
+    is-number: "npm:7.0.0"
+  languageName: unknown
+  linkType: soft
+
+"ws@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "ws@workspace:."
+  dependencies:
+    is-number: "npm:>=6.0.0"
+  languageName: unknown
+  linkType: soft
+`;
+
+    function getIsNumberNodes(
+      lockFile: string,
+      packageJson: PackageJson,
+      rootCopy?: string
+    ) {
+      vol.reset();
+      if (rootCopy) {
+        vol.fromJSON(
+          {
+            'node_modules/is-number/package.json': JSON.stringify({
+              version: rootCopy,
+            }),
+          },
+          '/root'
+        );
+      }
+      const { nodes } = getYarnLockfileNodes(
+        lockFile,
+        uniq('mock-hash'),
+        packageJson
+      );
+      return Object.fromEntries(
+        Object.values(nodes)
+          .filter((node) => node.data.packageName === 'is-number')
+          .map((node) => [node.name, node.data.version])
+      );
+    }
+
+    it.each([
+      ['classic', classicLockFile],
+      ['berry', berryLockFile],
+    ])(
+      'should give %s versions the root does not declare the same names whatever node_modules holds',
+      (_, lockFile) => {
+        const packageJson = { name: 'ws', version: '0.0.0' };
+        const versioned = {
+          'npm:is-number@6.0.0': '6.0.0',
+          'npm:is-number@7.0.0': '7.0.0',
+        };
+
+        expect(getIsNumberNodes(lockFile, packageJson, '6.0.0')).toEqual(
+          versioned
+        );
+        expect(getIsNumberNodes(lockFile, packageJson, '7.0.0')).toEqual(
+          versioned
+        );
+      }
+    );
+
+    it.each([
+      ['classic', classicLockFile],
+      ['berry', berryRootDeclaredLockFile],
+    ])(
+      'should name the version the %s root locks whatever node_modules holds',
+      (_, lockFile) => {
+        const packageJson = {
+          name: 'ws',
+          version: '0.0.0',
+          dependencies: { 'is-number': '>=6.0.0' },
+        };
+        const named = {
+          'npm:is-number': '6.0.0',
+          'npm:is-number@7.0.0': '7.0.0',
+        };
+
+        expect(getIsNumberNodes(lockFile, packageJson)).toEqual(named);
+        expect(getIsNumberNodes(lockFile, packageJson, '7.0.0')).toEqual(named);
+      }
+    );
+
+    describe('when a resolution targets the package', () => {
+      // root, app and other request is-number@>=6.0.0. Resolutions give root
+      // and app 6.0.0, while the lockfile entry of the range is 7.0.0.
+      const lockFile = `# This file is generated by running "yarn install" inside your project.
+# Manual changes might be lost - proceed with caution!
+
+__metadata:
+  version: 10
+  cacheKey: 10c0
+
+"app@workspace:packages/app":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:packages/app"
+  dependencies:
+    is-number: "npm:>=6.0.0"
+  languageName: unknown
+  linkType: soft
+
+"is-number@npm:6.0.0":
+  version: 6.0.0
+  resolution: "is-number@npm:6.0.0"
+  checksum: 10c0/5da4c68401529675c575878d2760d66f18eaef4b014858577f6003daf66488d7fe4eae684b1e8574e3fa1bb447c6c6c56b8491d2b4b3239da2d32e5f6f218008
+  languageName: node
+  linkType: hard
+
+"is-number@npm:>=6.0.0":
+  version: 7.0.0
+  resolution: "is-number@npm:7.0.0"
+  checksum: 10c0/b4686d0d3053146095ccd45346461bc8e53b80aeb7671cc52a4de02dbbf7dc0d1d2a986e2fe4ae206984b4d34ef37e8b795ebc4f4295c978373e6575e295d811
+  languageName: node
+  linkType: hard
+
+"other@workspace:packages/other":
+  version: 0.0.0-use.local
+  resolution: "other@workspace:packages/other"
+  dependencies:
+    is-number: "npm:>=6.0.0"
+  languageName: unknown
+  linkType: soft
+
+"ws@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "ws@workspace:."
+  dependencies:
+    is-number: "npm:>=6.0.0"
+  languageName: unknown
+  linkType: soft
+`;
+      const rootPackageJson = {
+        name: 'ws',
+        version: '0.0.0',
+        dependencies: { 'is-number': '>=6.0.0' },
+        resolutions: { 'ws/is-number': '6.0.0', 'app/is-number': '6.0.0' },
+      };
+
+      beforeEach(() => {
+        vol.fromJSON(
+          {
+            'node_modules/is-number/package.json': JSON.stringify({
+              version: '6.0.0',
+            }),
+            'package.json': JSON.stringify(rootPackageJson),
+            'yarn.lock': lockFile,
+          },
+          '/root'
+        );
+      });
+
+      it('should name the version the root installs', () => {
+        const { nodes } = getYarnLockfileNodes(
+          lockFile,
+          uniq('mock-hash'),
+          rootPackageJson
+        );
+
+        expect(nodes['npm:is-number'].data.version).toEqual('6.0.0');
+      });
+
+      it('should prune a project to the version it installs', () => {
+        const { nodes } = getYarnLockfileNodes(
+          lockFile,
+          uniq('mock-hash'),
+          rootPackageJson
+        );
+
+        const result = createLockFile(
+          {
+            name: 'app',
+            version: '1.0.0',
+            dependencies: { 'is-number': '>=6.0.0' },
+          },
+          { nodes: {}, externalNodes: nodes, dependencies: {} },
+          'yarn'
+        );
+
+        expect(result).toContain('version: 6.0.0');
+        expect(result).not.toContain('version: 7.0.0');
+      });
+    });
+
+    describe('when a resolution targets a package the root does not declare', () => {
+      // app and other request is-number@>=6.0.0. A resolution gives app 6.0.0,
+      // while the lockfile entry of the range is 7.0.0.
+      const lockFile = `# This file is generated by running "yarn install" inside your project.
+# Manual changes might be lost - proceed with caution!
+
+__metadata:
+  version: 10
+  cacheKey: 10c0
+
+"app@workspace:packages/app":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:packages/app"
+  dependencies:
+    is-number: "npm:>=6.0.0"
+  languageName: unknown
+  linkType: soft
+
+"is-number@npm:6.0.0":
+  version: 6.0.0
+  resolution: "is-number@npm:6.0.0"
+  checksum: 10c0/5da4c68401529675c575878d2760d66f18eaef4b014858577f6003daf66488d7fe4eae684b1e8574e3fa1bb447c6c6c56b8491d2b4b3239da2d32e5f6f218008
+  languageName: node
+  linkType: hard
+
+"is-number@npm:>=6.0.0":
+  version: 7.0.0
+  resolution: "is-number@npm:7.0.0"
+  checksum: 10c0/b4686d0d3053146095ccd45346461bc8e53b80aeb7671cc52a4de02dbbf7dc0d1d2a986e2fe4ae206984b4d34ef37e8b795ebc4f4295c978373e6575e295d811
+  languageName: node
+  linkType: hard
+
+"other@workspace:packages/other":
+  version: 0.0.0-use.local
+  resolution: "other@workspace:packages/other"
+  dependencies:
+    is-number: "npm:>=6.0.0"
+  languageName: unknown
+  linkType: soft
+
+"ws@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "ws@workspace:."
+  languageName: unknown
+  linkType: soft
+`;
+      const rootPackageJson = {
+        name: 'ws',
+        version: '0.0.0',
+        resolutions: { 'app/is-number': '6.0.0' },
+      };
+
+      it('should prune a project to the version it installs', () => {
+        vol.fromJSON(
+          {
+            'node_modules/is-number/package.json': JSON.stringify({
+              version: '6.0.0',
+            }),
+            'package.json': JSON.stringify(rootPackageJson),
+            'yarn.lock': lockFile,
+          },
+          '/root'
+        );
+        const { nodes } = getYarnLockfileNodes(
+          lockFile,
+          uniq('mock-hash'),
+          rootPackageJson
+        );
+
+        const result = createLockFile(
+          {
+            name: 'app',
+            version: '1.0.0',
+            dependencies: { 'is-number': '>=6.0.0' },
+          },
+          { nodes: {}, externalNodes: nodes, dependencies: {} },
+          'yarn'
+        );
+
+        expect(result).toContain('version: 6.0.0');
+        expect(result).not.toContain('version: 7.0.0');
+      });
+    });
+
+    it('should not name a bun.lockb version from a range bun locked twice', () => {
+      // Bun locked the root's >=6.0.0 at 6.0.0 and another workspace's at 7.0.0.
+      const bunLockFile = `# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.
+# yarn lockfile v1
+# bun ./bun.lockb --hash: F450D5C681261C8C-a4de08d5124b6ae3-D9CFD057B9D3F286-f967dba62e34ca1a
+
+
+"app@packages/app":
+  version "workspace:packages/app"
+  resolved "workspace:packages/app"
+  dependencies:
+    is-number ">=6.0.0"
+
+is-number@6.0.0, is-number@>=6.0.0:
+  version "6.0.0"
+  resolved "https://registry.npmjs.org/is-number/-/is-number-6.0.0.tgz"
+  integrity sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==
+
+is-number@>=6.0.0:
+  version "7.0.0"
+  resolved "https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz"
+  integrity sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==
+
+"third@packages/third":
+  version "workspace:packages/third"
+  resolved "workspace:packages/third"
+  dependencies:
+    is-number "6.0.0"
+`;
+      const packageJson = {
+        name: 'ws',
+        version: '0.0.0',
+        dependencies: { 'is-number': '>=6.0.0' },
+      };
+      vol.fromJSON(
+        {
+          'node_modules/is-number/package.json': JSON.stringify({
+            version: '6.0.0',
+          }),
+        },
+        '/root'
+      );
+
+      const { nodes } = getLockFileNodesForName(
+        'bun.lockb',
+        bunLockFile,
+        uniq('mock-hash'),
+        packageJson
+      );
+
+      expect(nodes['npm:is-number'].data.version).toEqual('6.0.0');
+    });
+
+    it.each([
+      ['classic', classicLockFile, 'version "6.0.0"', 'version "7.0.0"', {}],
+      ['berry', berryLockFile, 'version: 6.0.0', 'version: 7.0.0', {}],
+      [
+        'berry (resolution for @scope/is-number)',
+        berryLockFile,
+        'version: 6.0.0',
+        'version: 7.0.0',
+        { '@scope/is-number': '1.0.0' },
+      ],
+    ])(
+      'should prune a %s project to the version its own range locks',
+      (_, lockFile, lockedVersion, otherVersion, resolutions) => {
+        vol.fromJSON(
+          {
+            'package.json': JSON.stringify({ name: 'ws', resolutions }),
+            'yarn.lock': lockFile,
+          },
+          '/root'
+        );
+        const { nodes } = getYarnLockfileNodes(lockFile, uniq('mock-hash'), {
+          name: 'ws',
+          version: '0.0.0',
+        });
+        const graph: ProjectGraph = {
+          nodes: {},
+          externalNodes: nodes,
+          dependencies: {},
+        };
+
+        const result = createLockFile(
+          {
+            name: 'app',
+            version: '1.0.0',
+            dependencies: { 'is-number': '>=6.0.0' },
+          },
+          graph,
+          'yarn'
+        );
+
+        expect(result).toContain(lockedVersion);
+        expect(result).not.toContain(otherVersion);
+      }
+    );
+
+    it('should return the root lockfile for a project that requests an npm: protocol range', () => {
+      vol.fromJSON({ 'yarn.lock': berryLockFile }, '/root');
+      vi.spyOn(output, 'error').mockImplementation(() => {});
+      const { nodes } = getYarnLockfileNodes(berryLockFile, uniq('mock-hash'), {
+        name: 'ws',
+        version: '0.0.0',
+      });
+
+      expect(
+        createLockFile(
+          {
+            name: 'app',
+            version: '1.0.0',
+            dependencies: { 'is-number': 'npm:>=6.0.0' },
+          },
+          { nodes: {}, externalNodes: nodes, dependencies: {} },
+          'yarn'
+        )
+      ).toBe(berryLockFile);
+    });
+  });
+
+  describe('yarn 6', () => {
+    // Both lockfiles come from installing the same workspace with each version.
+    const yarn6LockFile = require(
+      joinPathFragments(__dirname, '__fixtures__/yarn-6/yarn.lock')
+    ).default;
+    const yarn4LockFile = require(
+      joinPathFragments(__dirname, '__fixtures__/yarn-6/yarn-berry.lock')
+    ).default;
+    const packageJson = loadJsonFixture(
+      joinPathFragments(__dirname, '__fixtures__/yarn-6/package.json.fixture')
+    );
+
+    function parse(lockFile: string) {
+      const hash = uniq('mock-hash');
+      const { nodes: externalNodes, keyMap } = getYarnLockfileNodes(
+        lockFile,
+        hash,
+        packageJson
+      );
+      const ctx: CreateDependenciesContext = {
+        projects: {},
+        externalNodes,
+        fileMap: {
+          nonProjectFiles: [],
+          projectFileMap: {},
+        },
+        filesToProcess: {
+          nonProjectFiles: [],
+          projectFileMap: {},
+        },
+        nxJsonConfiguration: null,
+        workspaceRoot: '/virtual',
+      };
+      const dependencies = getYarnLockfileDependencies(
+        lockFile,
+        hash,
+        ctx,
+        keyMap
+      );
+      return { externalNodes, dependencies };
+    }
+
+    function versions(lockFile: string) {
+      return Object.fromEntries(
+        Object.values(parse(lockFile).externalNodes).map((node) => [
+          node.name,
+          node.data.version,
+        ])
+      );
+    }
+
+    function edges(lockFile: string) {
+      return parse(lockFile)
+        .dependencies.map(({ source, target }) => `${source} -> ${target}`)
+        .sort();
+    }
+
+    beforeEach(() => {
+      vol.fromJSON(
+        { 'node_modules/is-number/package.json': '{"version": "7.0.0"}' },
+        '/root'
+      );
+    });
+
+    it('should parse the same packages as the yarn 4 lockfile', () => {
+      // Yarn 6 also locks the range behind the is-number-6 alias as is-number@npm:^6.0.0.
+      expect(versions(yarn6LockFile)).toEqual({
+        ...versions(yarn4LockFile),
+        'npm:is-number@6.0.0': '6.0.0',
+      });
+      expect(versions(yarn6LockFile)).toMatchInlineSnapshot(`
+        {
+          "npm:@isaacs/fs-minipass": "4.0.1",
+          "npm:abbrev": "5.0.0",
+          "npm:ansi-styles": "4.3.0",
+          "npm:anymatch": "3.1.3",
+          "npm:binary-extensions": "2.3.0",
+          "npm:braces": "3.0.3",
+          "npm:chalk": "4.1.2",
+          "npm:chokidar": "3.6.0",
+          "npm:chownr": "3.0.0",
+          "npm:color-convert": "2.0.1",
+          "npm:color-name": "1.1.4",
+          "npm:env-paths": "2.2.1",
+          "npm:exponential-backoff": "3.1.3",
+          "npm:fdir": "6.5.0",
+          "npm:fill-range": "7.1.1",
+          "npm:fsevents": "2.3.3",
+          "npm:glob-parent": "5.1.2",
+          "npm:graceful-fs": "4.2.12",
+          "npm:has-flag": "4.0.0",
+          "npm:is-binary-path": "2.1.0",
+          "npm:is-extglob": "2.1.1",
+          "npm:is-glob": "4.0.3",
+          "npm:is-number": "7.0.0",
+          "npm:is-number-6": "npm:is-number@^6.0.0",
+          "npm:is-number@6.0.0": "6.0.0",
+          "npm:isexe": "4.0.0",
+          "npm:minipass": "7.1.3",
+          "npm:minizlib": "3.1.0",
+          "npm:node-gyp": "13.1.0",
+          "npm:nopt": "10.0.1",
+          "npm:normalize-path": "3.0.0",
+          "npm:picomatch@2.3.2": "2.3.2",
+          "npm:picomatch@4.0.7": "4.0.7",
+          "npm:proc-log": "7.0.0",
+          "npm:readdirp": "3.6.0",
+          "npm:semver": "7.8.6",
+          "npm:supports-color": "7.2.0",
+          "npm:tar": "7.5.24",
+          "npm:tinyglobby": "0.2.17",
+          "npm:to-regex-range": "5.0.1",
+          "npm:undici": "8.14.1",
+          "npm:which": "7.0.0",
+          "npm:ws": "8.23.1",
+          "npm:yallist": "5.0.0",
+        }
+      `);
+    });
+
+    it('should parse the same dependencies as the yarn 4 lockfile', () => {
+      expect(edges(yarn6LockFile)).toEqual(edges(yarn4LockFile));
+      expect(edges(yarn6LockFile)).toContain('npm:chokidar -> npm:fsevents');
+    });
+
+    it('should fold patches into the hash of the patched package', () => {
+      const { externalNodes } = parse(yarn6LockFile);
+
+      expect(externalNodes['npm:is-number'].data.hash).toMatchInlineSnapshot(
+        `"001012e57475db827573465e863b351f42b3ba43dfe329eb9f8d5291e49296fb257e98afae710cc2dddbe135946a81d87203fd5f82cf5fed153374ceb369fe9a|is-number@patch:is-number%40npm%3A7.0.0#~/.yarn/patches/is-number-npm-7.0.0-060086935c.patch&checksum=5bbd757e24c607930bfd6b96c1b89e85e82660211d9754340dfa776493affb333dce2dfa1d7244ebb08796c512d022ca06e28185d030f3f8dfebecdd7fd402c1"`
+      );
+      expect(externalNodes['npm:fsevents'].data.hash).toMatchInlineSnapshot(
+        `"fsevents|2.3.3|fsevents@patch:fsevents%40npm%3A2.3.3#<builtin>&checksum=a13270fe044d286e5864f586716d964a44b6d127fb79873e2490b2a7aed36d5d4613610bb702ea1256c52475415b72e8bff3f9c62a1fe65b838f90ee52384dbb"`
+      );
+    });
+
+    it('should not create nodes for workspace and link entries', () => {
+      const lockFile = JSON.stringify({
+        __metadata: { version: 10 },
+        entries: {
+          'app@workspace:.': {
+            checksum: null,
+            resolution: {
+              resolution: 'app@workspace:.',
+              version: '0.0.0-use.local',
+              dependencies: {
+                'is-number': '^7.0.0',
+                'my-link': 'link:../my-link',
+              },
+            },
+          },
+          'my-link@link:../my-link': {
+            checksum: null,
+            resolution: {
+              resolution:
+                'my-link@link:../my-link::locator=app%40workspace%3A.',
+              version: '0.0.0-use.local',
+            },
+          },
+          'is-number@npm:^7.0.0': {
+            checksum: 'abc',
+            resolution: {
+              resolution: 'is-number@npm:7.0.0',
+              version: '7.0.0',
+            },
+          },
+        },
+      });
+
+      const { nodes } = getYarnLockfileNodes(lockFile, uniq('mock-hash'), {
+        name: 'app',
+        version: '0.0.0',
+      });
+
+      expect(Object.keys(nodes)).toEqual(['npm:is-number']);
+      expect(nodes['npm:is-number'].data.hash).toEqual('abc');
+    });
+
+    it('should not stringify a pruned yarn 6 lockfile', () => {
+      const graph: ProjectGraph = {
+        nodes: {},
+        externalNodes: parse(yarn6LockFile).externalNodes,
+        dependencies: {},
+      };
+
+      expect(() =>
+        stringifyYarnLockfile(graph, yarn6LockFile, packageJson)
+      ).toThrow('Pruning a Yarn 6 lockfile is not supported yet.');
+    });
+
+    it('should return the root lockfile instead of pruning it', () => {
+      vol.fromJSON({ 'yarn.lock': yarn6LockFile }, '/root');
+      const error = vi.spyOn(output, 'error').mockImplementation(() => {});
+
+      const result = createLockFile(
+        { name: 'app', version: '1.0.0', dependencies: { chalk: '^4.1.2' } },
+        {
+          nodes: {},
+          externalNodes: parse(yarn6LockFile).externalNodes,
+          dependencies: {},
+        },
+        'yarn'
+      );
+
+      expect(result).toBe(yarn6LockFile);
+      expect(error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bodyLines: expect.arrayContaining([
+            expect.stringContaining(
+              'Pruning a Yarn 6 lockfile is not supported yet.'
+            ),
+          ]),
+        })
       );
     });
   });

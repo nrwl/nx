@@ -1,21 +1,15 @@
-import { load } from '@zkochan/js-yaml';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  Document,
-  isAlias,
-  isMap,
-  isScalar,
-  LineCounter,
-  parseDocument,
-  visit,
-  YAMLMap,
-  type Node,
-} from 'yaml';
+import type { Document, Node } from 'yaml';
 import type { Tree } from '../../generators/tree';
 import { readYamlFile } from '../fileutils';
 import { output } from '../output';
 import type { CatalogDefinitions } from './types';
+
+// Loaded on use: every nx process imports this file and few of them read a catalog.
+function yaml(): typeof import('yaml') {
+  return require('yaml');
+}
 
 // Walks `path` resolving aliases at every step so structural checks can
 // see through `key: *anchor` references. Neither `doc.getIn` nor
@@ -24,16 +18,16 @@ import type { CatalogDefinitions } from './types';
 function resolveAt(doc: Document, path: string[]): Node | null | undefined {
   let node: Node | null | undefined = doc.contents;
   for (let i = 0; i < path.length; i++) {
-    if (isAlias(node)) node = node.resolve(doc);
-    if (!isMap(node)) return undefined;
+    if (yaml().isAlias(node)) node = node.resolve(doc);
+    if (!yaml().isMap(node)) return undefined;
     node = node.get(path[i], true) as Node | null | undefined;
   }
-  if (isAlias(node)) node = node.resolve(doc);
+  if (yaml().isAlias(node)) node = node.resolve(doc);
   return node;
 }
 
 function isMapAt(doc: Document, path: string[]): boolean {
-  return isMap(resolveAt(doc, path));
+  return yaml().isMap(resolveAt(doc, path));
 }
 
 function existsAt(doc: Document, path: string[]): boolean {
@@ -45,7 +39,7 @@ function existsAt(doc: Document, path: string[]): boolean {
 // walk and unwrap scalar nodes to their JS value.
 function getValueAt(doc: Document, path: string[]): unknown {
   const node = resolveAt(doc, path);
-  return isScalar(node) ? node.value : node;
+  return yaml().isScalar(node) ? node.value : node;
 }
 
 // Walks `targetPath` resolving aliases at every step and mutates the
@@ -63,21 +57,21 @@ function setThroughAliases(
   value: unknown
 ): void {
   let parent: Node | null | undefined = doc.contents;
-  if (isAlias(parent)) parent = parent.resolve(doc);
+  if (yaml().isAlias(parent)) parent = parent.resolve(doc);
   for (let i = 0; i < targetPath.length - 1; i++) {
-    if (!isMap(parent)) {
+    if (!yaml().isMap(parent)) {
       doc.setIn(targetPath, value);
       return;
     }
     let next = parent.get(targetPath[i], true) as Node | null | undefined;
-    const nextWasAlias = isAlias(next);
-    if (isAlias(next)) next = next.resolve(doc);
+    const nextWasAlias = yaml().isAlias(next);
+    if (yaml().isAlias(next)) next = next.resolve(doc);
     const placeholder =
-      isScalar(next) && next.value === null ? next : undefined;
+      yaml().isScalar(next) && next.value === null ? next : undefined;
     if (next === undefined || placeholder) {
       let cur = parent;
       for (let j = i; j < targetPath.length - 1; j++) {
-        const fresh = new YAMLMap();
+        const fresh = new (yaml().YAMLMap)();
         if (j === i && placeholder) {
           if (placeholder.comment) fresh.comment = placeholder.comment;
           if (placeholder.commentBefore)
@@ -96,7 +90,7 @@ function setThroughAliases(
     }
     parent = next;
   }
-  if (!isMap(parent)) {
+  if (!yaml().isMap(parent)) {
     doc.setIn(targetPath, value);
     return;
   }
@@ -112,7 +106,7 @@ function readCatalogConfigFromFs(
   } catch (error) {
     output.warn({
       title: `Unable to parse ${filename}`,
-      bodyLines: [error.toString()],
+      bodyLines: [String(error)],
     });
     return null;
   }
@@ -123,12 +117,16 @@ function readCatalogConfigFromTree(
   tree: Tree
 ): CatalogDefinitions | null {
   const content = tree.read(filename, 'utf-8');
+  if (content === null) {
+    return null;
+  }
   try {
+    const { load } = require('@zkochan/js-yaml');
     return load(content, { filename }) as CatalogDefinitions;
   } catch (error) {
     output.warn({
       title: `Unable to parse ${filename}`,
-      bodyLines: [error.toString()],
+      bodyLines: [String(error)],
     });
     return null;
   }
@@ -144,8 +142,9 @@ export function readCatalogDefinitions(
   cache: Map<string, CatalogDefinitions | null>
 ): CatalogDefinitions | null {
   if (typeof treeOrRoot === 'string') {
-    if (cache.has(treeOrRoot)) {
-      return cache.get(treeOrRoot);
+    const cached = cache.get(treeOrRoot);
+    if (cached !== undefined) {
+      return cached;
     }
     const configPath = join(treeOrRoot, filename);
     const defs = existsSync(configPath)
@@ -190,7 +189,13 @@ export function updateCatalogVersionsInFile(
     writeYaml = (content) => writeFileSync(configPath, content, 'utf-8');
   } else {
     checkExists = () => treeOrRoot.exists(filename);
-    readYaml = () => treeOrRoot.read(filename, 'utf-8');
+    readYaml = () => {
+      const content = treeOrRoot.read(filename, 'utf-8');
+      if (content === null) {
+        throw new Error(`Could not read ${filename}`);
+      }
+      return content;
+    };
     writeYaml = (content) => treeOrRoot.write(filename, content);
   }
 
@@ -208,8 +213,8 @@ export function updateCatalogVersionsInFile(
   try {
     // parseDocument keeps comments and anchors so a catalog bump doesn't
     // rewrite the user's config file.
-    const lineCounter = new LineCounter();
-    const doc = parseDocument(readYaml(), { lineCounter });
+    const lineCounter = new (yaml().LineCounter)();
+    const doc = yaml().parseDocument(readYaml(), { lineCounter });
 
     // parseDocument collects syntax errors instead of throwing; surface them
     // now, with their line/column detail, rather than failing later in
@@ -224,7 +229,7 @@ export function updateCatalogVersionsInFile(
     // same line/column detail the old js-yaml `load()` reported; otherwise a
     // broken reference is silently overwritten or written back untouched.
     const unresolvedAliases: string[] = [];
-    visit(doc, {
+    yaml().visit(doc, {
       Alias(_key, node) {
         if (node.resolve(doc) !== undefined) return;
         const pos = node.range ? lineCounter.linePos(node.range[0]) : undefined;

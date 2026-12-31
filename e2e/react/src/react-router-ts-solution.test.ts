@@ -8,6 +8,7 @@ import {
   reservePort,
   runCLI,
   uniq,
+  cypressTaskEnv,
   shouldRunCypressTests,
   shouldRunPlaywrightTests,
 } from '@nx/e2e-utils';
@@ -94,7 +95,9 @@ describe('React Router Applications - TS Solution', () => {
       `generate @nx/react:app ${cypressAppName} --use-react-router --routing --linter=eslint --unit-test-runner=none --e2e-test-runner=cypress --port=${cypressAppPort} --no-interactive`
     );
     if (await shouldRunCypressTests()) {
-      const result = runCLI(`e2e ${cypressAppName}-e2e --verbose`);
+      const result = runCLI(`e2e ${cypressAppName}-e2e --verbose`, {
+        env: cypressTaskEnv(),
+      });
       expect(result).toContain(
         `Successfully ran target e2e for project @proj/${cypressAppName}-e2e`
       );

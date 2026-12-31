@@ -2,8 +2,9 @@ import type { Tree } from '@nx/devkit';
 import { addGlobal, removeChange } from '@nx/js';
 import { ensureTypescript } from '@nx/js/internal';
 import type { NormalizedOptions } from '../schema';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 export function addExportsToBarrelFile(
   tree: Tree,
@@ -14,6 +15,9 @@ export function addExportsToBarrelFile(
   }
   const indexPath = `${options.projectRoot}/src/index.ts`;
   const indexContent = tree.read(indexPath, 'utf-8');
+  if (indexContent === null) {
+    throw new Error(`Cannot find ${indexPath}`);
+  }
   let sourceFile = tsModule.createSourceFile(
     indexPath,
     indexContent,
@@ -25,6 +29,9 @@ export function addExportsToBarrelFile(
   const exportStatement = sourceFile.statements.find((statement) =>
     tsModule.isExportDeclaration(statement)
   );
+  if (!exportStatement) {
+    throw new Error(`Cannot find an export statement in ${indexPath}`);
+  }
 
   sourceFile = removeChange(
     tree,

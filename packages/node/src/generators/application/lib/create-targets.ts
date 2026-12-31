@@ -8,6 +8,7 @@ import {
 import {
   getProjectSourceRoot,
   PNPM_MAJOR_RUNTIME_INPUT,
+  PNPM_VERSION_INPUTS,
 } from '@nx/js/internal';
 import { NormalizedSchema } from './normalized-schema';
 import { getLockFileName } from '@nx/js';
@@ -16,7 +17,7 @@ export function getEsBuildConfig(
   tree: Tree,
   project: ProjectConfiguration,
   options: NormalizedSchema
-): TargetConfiguration {
+): TargetConfiguration & { executor: string } {
   const sourceRoot = getProjectSourceRoot(project, tree);
   return {
     executor: '@nx/esbuild:esbuild',
@@ -159,6 +160,9 @@ export function getPruneTargets(
     'copy-workspace-modules': {
       dependsOn: [buildTarget],
       cache: true,
+      ...(packageManager === 'pnpm'
+        ? { inputs: ['default', '^default', ...PNPM_VERSION_INPUTS] }
+        : {}),
       outputs: [
         `{workspaceRoot}/${joinPathFragments(outputPath, 'workspace_modules')}`,
       ],

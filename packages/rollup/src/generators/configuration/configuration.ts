@@ -1,4 +1,4 @@
-import type { PackageJson } from '@nx/devkit/internal';
+import { tsEnums, type PackageJson } from '@nx/devkit/internal';
 import {
   formatFiles,
   GeneratorCallback,
@@ -15,7 +15,6 @@ import { getUpdatedPackageJsonContent, readTsConfig } from '@nx/js';
 import {
   getImportPath,
   createTreeParseConfigHost,
-  ensureTypescript,
   getDefinedCustomConditionName,
   isUsingTsSolutionSetup,
 } from '@nx/js/internal';
@@ -25,8 +24,6 @@ import { ensureDependencies } from '../../utils/ensure-dependencies';
 import { assertSupportedRollupVersion } from '../../utils/versions';
 import { rollupInitGenerator } from '../init/init';
 import { RollupProjectSchema } from './schema';
-
-let ts: typeof import('typescript');
 
 export async function configurationGenerator(
   tree: Tree,
@@ -75,7 +72,7 @@ function createRollupConfig(
     : joinPathFragments(
         offsetFromRoot(project.root),
         'dist',
-        project.root === '.' ? project.name : project.root
+        project.root === '.' ? (project.name ?? options.project) : project.root
       );
 
   const buildOptions: RollupWithNxPluginOptions = {
@@ -160,12 +157,19 @@ function updatePackageJson(
 
     // rollup has a specific declaration file generation not handled by the util above,
     // adjust accordingly
-    const typingsFile = (packageJson.module ?? packageJson.main).replace(
-      /\.js$/,
-      '.d.ts'
-    );
+    const entryFile = packageJson.module ?? packageJson.main;
+    const rootExport =
+      typeof packageJson.exports === 'object'
+        ? packageJson.exports['.']
+        : undefined;
+    if (!entryFile || typeof rootExport !== 'object') {
+      throw new Error(
+        `Expected ${packageJsonPath} to have an entry point and an "exports['.']" object.`
+      );
+    }
+    const typingsFile = entryFile.replace(/\.js$/, '.d.ts');
     packageJson.types = typingsFile;
-    packageJson.exports['.'].types = typingsFile;
+    rootExport.types = typingsFile;
   }
 
   writeJson(tree, packageJsonPath, packageJson);
@@ -181,17 +185,13 @@ function updateTsConfig(tree: Tree, options: RollupProjectSchema): void {
     );
   }
 
-  if (!ts) {
-    ts = ensureTypescript();
-  }
-
   const parsedTsConfig = readTsConfig(
     tsconfigPath,
     createTreeParseConfigHost(tree)
   );
 
   updateJson(tree, tsconfigPath, (json) => {
-    if (parsedTsConfig.options.module === ts.ModuleKind.NodeNext) {
+    if (parsedTsConfig.options.module === tsEnums.ModuleKind.NodeNext) {
       json.compilerOptions ??= {};
       json.compilerOptions.module = 'esnext';
       json.compilerOptions.moduleResolution = 'bundler';

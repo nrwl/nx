@@ -30,12 +30,38 @@ describe('applyDevServerReadySignal', () => {
 
   it('sends the signal once the dev server listens', () => {
     const onListening = vi.fn();
-    const compiler = { options: { devServer: { onListening } } } as any;
+    const compiler = {
+      // A plugin with options that isn't the dev server
+      options: { devServer: { onListening }, plugins: [{ options: {} }] },
+    } as any;
 
     applyDevServerReadySignal(compiler);
     expect(devkit.emitReadySignal).not.toHaveBeenCalled();
 
     compiler.options.devServer.onListening(server);
+    expect(onListening).toHaveBeenCalledWith(server);
+    expect(onListening.mock.contexts[0]).toBe(compiler.options.devServer);
+    expect(devkit.emitReadySignal).toHaveBeenCalledWith(
+      'http://localhost:4300/'
+    );
+  });
+
+  it('sends the signal from the dev server webpack-cli adds as a plugin', () => {
+    // webpack-dev-server 6, which webpack-cli 7.3+ gives a copy of devServer
+    class DevServer {
+      static getFreePort() {}
+      static getHostname() {}
+      constructor(readonly options: { onListening: (server: any) => void }) {}
+    }
+    const onListening = vi.fn();
+    const plugin = new DevServer({ onListening });
+    const compiler = {
+      options: { devServer: { onListening }, plugins: [plugin] },
+    } as any;
+
+    applyDevServerReadySignal(compiler);
+    plugin.options.onListening(server);
+
     expect(onListening).toHaveBeenCalledWith(server);
     expect(devkit.emitReadySignal).toHaveBeenCalledWith(
       'http://localhost:4300/'
@@ -43,7 +69,7 @@ describe('applyDevServerReadySignal', () => {
   });
 
   it('wraps onListening when applied as the standalone plugin', () => {
-    const compiler = { options: { devServer: {} } } as any;
+    const compiler = { options: { devServer: {}, plugins: [] } } as any;
 
     new NxReadySignalPlugin().apply(compiler);
     expect(compiler.options.devServer.onListening).toEqual(

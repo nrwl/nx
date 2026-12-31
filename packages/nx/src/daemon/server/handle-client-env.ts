@@ -19,7 +19,10 @@ import {
   withTrustedBerryBinFolders,
 } from '../client/daemon-environment';
 import { serverLogger } from '../logger';
-import { invalidateGraphCache } from './project-graph-incremental-recomputation';
+import {
+  invalidateGraphCache,
+  noteCacheDirectoryMayHaveMoved,
+} from './project-graph-incremental-recomputation';
 
 // Bounds the wait for worker acknowledgements so a wedged worker cannot hold
 // every env-carrying client message for the 10-minute plugin-hook timeout. A
@@ -45,7 +48,7 @@ let workersHoldBerryFolders = false;
  * whose env still reflects the previous client.
  */
 export async function handleClientEnv(
-  env: Record<string, string>,
+  env: NodeJS.ProcessEnv,
   client?: ClientSocket
 ): Promise<void> {
   // A client whose env matches one an in-flight apply already wrote to
@@ -65,6 +68,9 @@ export async function handleClientEnv(
   const graphEnvBefore = normalizeDaemonEnvironmentForGraph(process.env);
   const previousClientEnv = getAppliedDaemonClientEnv()?.env;
   const changedEnvKeys = applyDaemonEnvFromClient(daemonEnv);
+  if (changedEnvKeys.includes('NX_CACHE_DIRECTORY')) {
+    noteCacheDirectoryMayHaveMoved();
+  }
   const graphEnvAfter = normalizeDaemonEnvironmentForGraph(process.env);
   hostBerryBinFoldersInProcess(
     keepBerryFolders ? withTrustedBerryBinFolders(env) : {}
@@ -118,7 +124,7 @@ async function runApply(apply: Promise<void>): Promise<void> {
 }
 
 function trackLiveClient(
-  env: Record<string, string>,
+  env: NodeJS.ProcessEnv,
   client: ClientSocket | undefined
 ): void {
   // A socket that closed while this message waited will not emit 'close' again.
@@ -182,7 +188,7 @@ export function envWithLiveBerryBinFolders(): NodeJS.ProcessEnv {
 }
 
 function workerEnv(
-  env: Record<string, string>,
+  env: NodeJS.ProcessEnv,
   keepBerryFolders: boolean
 ): Record<string, string> {
   workersHoldBerryFolders = keepBerryFolders;

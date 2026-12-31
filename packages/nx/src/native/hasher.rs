@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tracing::trace;
 use xxhash_rust::xxh3;
@@ -24,7 +24,7 @@ pub fn hash_array(input: Vec<Option<String>>) -> String {
 }
 
 #[napi]
-pub fn hash_file(file: String) -> Option<String> {
+pub fn hash_file(file: PathBuf) -> Option<String> {
     hash_file_path(file)
 }
 
@@ -76,7 +76,7 @@ mod tests {
 
         let temp_dir = setup_fs();
 
-        let test_file_path = temp_dir.display().to_string() + "/test.txt";
+        let test_file_path = temp_dir.join("test.txt");
         let content = hash_file(test_file_path);
 
         assert_eq!(content.unwrap(), "6193209363630369380");

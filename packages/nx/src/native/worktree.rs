@@ -9,12 +9,12 @@ use std::sync::OnceLock;
 /// Only tests resolve more than one root in a process today. Every production
 /// caller passes the single `workspaceRoot`, so this is not the shape of a live
 /// bug — it is what stops the parameter from being a lie.
-static MAIN_WORKTREE_ROOTS: OnceLock<DashMap<String, Option<String>>> = OnceLock::new();
+static MAIN_WORKTREE_ROOTS: OnceLock<DashMap<PathBuf, Option<String>>> = OnceLock::new();
 
 /// If `workspace_root` is inside a git worktree, returns the main repo root.
 /// Returns `None` when already in the main repo (or not in a git repo at all).
 #[napi]
-pub fn get_main_worktree_root(workspace_root: String) -> anyhow::Result<Option<String>> {
+pub fn get_main_worktree_root(workspace_root: PathBuf) -> anyhow::Result<Option<String>> {
     let cache = MAIN_WORKTREE_ROOTS.get_or_init(DashMap::new);
     if let Some(cached) = cache.get(&workspace_root) {
         return Ok(cached.clone());
@@ -25,8 +25,8 @@ pub fn get_main_worktree_root(workspace_root: String) -> anyhow::Result<Option<S
     Ok(resolved)
 }
 
-fn resolve_main_worktree_root(workspace_root: &str) -> anyhow::Result<Option<String>> {
-    let git_path = Path::new(workspace_root).join(".git");
+fn resolve_main_worktree_root(workspace_root: &Path) -> anyhow::Result<Option<String>> {
+    let git_path = workspace_root.join(".git");
 
     // If .git is a directory (not a file), this is the main repo — not a worktree
     if !git_path.is_file() {
@@ -48,7 +48,7 @@ fn resolve_main_worktree_root(workspace_root: &str) -> anyhow::Result<Option<Str
     let abs_path = if Path::new(&git_common_dir).is_absolute() {
         PathBuf::from(&git_common_dir)
     } else {
-        PathBuf::from(workspace_root).join(&git_common_dir)
+        workspace_root.join(&git_common_dir)
     };
 
     // Resolve symlinks and ".." segments so the path is clean and
@@ -107,10 +107,7 @@ mod tests {
         let main = tmp.path().join("main");
         init_repo(&main);
 
-        assert_eq!(
-            resolve_main_worktree_root(main.to_str().unwrap()).unwrap(),
-            None
-        );
+        assert_eq!(resolve_main_worktree_root(&main).unwrap(), None);
     }
 
     #[test]
@@ -122,7 +119,7 @@ mod tests {
         let worktree = tmp.path().join("wt");
         git(&main, &["worktree", "add", worktree.to_str().unwrap()]);
 
-        let resolved = resolve_main_worktree_root(worktree.to_str().unwrap())
+        let resolved = resolve_main_worktree_root(&worktree)
             .unwrap()
             .expect("a linked worktree should resolve to the main repo root");
 
@@ -151,12 +148,9 @@ mod tests {
         git(&main, &["worktree", "add", worktree.to_str().unwrap()]);
 
         // Main repo first, so a stale `None` would be what the worktree sees.
-        assert_eq!(
-            get_main_worktree_root(main.to_str().unwrap().to_string()).unwrap(),
-            None
-        );
+        assert_eq!(get_main_worktree_root(main.clone()).unwrap(), None);
 
-        let from_worktree = get_main_worktree_root(worktree.to_str().unwrap().to_string())
+        let from_worktree = get_main_worktree_root(worktree.clone())
             .unwrap()
             .expect("a linked worktree should resolve to the main repo root");
         assert_eq!(
@@ -165,12 +159,9 @@ mod tests {
         );
 
         // Repeat both to pin that the entries did not overwrite one another.
+        assert_eq!(get_main_worktree_root(main.clone()).unwrap(), None);
         assert_eq!(
-            get_main_worktree_root(main.to_str().unwrap().to_string()).unwrap(),
-            None
-        );
-        assert_eq!(
-            get_main_worktree_root(worktree.to_str().unwrap().to_string()).unwrap(),
+            get_main_worktree_root(worktree.clone()).unwrap(),
             Some(from_worktree.clone())
         );
 
@@ -179,12 +170,12 @@ mod tests {
         // recomputation could only answer `None`.
         std::fs::remove_file(worktree.join(".git")).unwrap();
         assert_eq!(
-            resolve_main_worktree_root(worktree.to_str().unwrap()).unwrap(),
+            resolve_main_worktree_root(&worktree).unwrap(),
             None,
             "sanity: without .git the resolver cannot find the main root"
         );
         assert_eq!(
-            get_main_worktree_root(worktree.to_str().unwrap().to_string()).unwrap(),
+            get_main_worktree_root(worktree.clone()).unwrap(),
             Some(from_worktree),
             "the cached entry should survive the repo going away"
         );

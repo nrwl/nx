@@ -195,6 +195,16 @@ export async function normalizeOptions(
     prerender = false;
     appShell = false;
   }
+  if (typeof prerender === 'object') {
+    prerender = {
+      ...prerender,
+      // Unlike Angular's builder, a route list keeps discovery off by default,
+      // so configs that list their routes prerender only those.
+      discoverRoutes:
+        prerender.discoverRoutes ??
+        (prerender.routes === undefined && prerender.routesFile === undefined),
+    };
+  }
 
   const normalizedOptimization = normalizeOptimization(optimization);
 
@@ -212,13 +222,25 @@ export async function normalizeOptions(
   );
 
   if (
+    hasServer &&
+    typeof prerender === 'object' &&
+    prerender.format === 'file'
+  ) {
+    // The '@angular/ssr' server runtime looks up prerendered pages as
+    // '<route>/index.html'.
+    warn(
+      'The "prerender.format" option is not considered when the build produces a server.'
+    );
+  }
+
+  if (
     !projectGraphCreation &&
     hasServer &&
     options.security?.allowedHosts?.length
   ) {
     // The engine only reads the manifest's allowedHosts from @angular/ssr
-    // 21.2 (backported to 20.3.17 and 21.1.5); on older versions the option
-    // would be silently ignored.
+    // 21.2 (backported to 21.1.5); on older versions the option would be
+    // silently ignored.
     const ssrVersion = getInstalledPackageVersionFromRoot(root, '@angular/ssr');
     if (ssrVersion) {
       const [major, minor, patch] = ssrVersion
@@ -226,11 +248,10 @@ export async function normalizeOptions(
         .map((part) => parseInt(part, 10));
       const isSupported =
         major >= 22 ||
-        (major === 21 && (minor >= 2 || (minor === 1 && patch >= 5))) ||
-        (major === 20 && (minor > 3 || (minor === 3 && patch >= 17)));
+        (major === 21 && (minor >= 2 || (minor === 1 && patch >= 5)));
       if (!isSupported) {
         throw new Error(
-          `The "security.allowedHosts" option requires "@angular/ssr" version 21.2.0 or greater, 21.1.5 or greater within 21.1, or 20.3.17 or greater within 20.3. You are currently using version ${ssrVersion}.`
+          `The "security.allowedHosts" option requires "@angular/ssr" version 21.2.0 or greater, or 21.1.5 or greater within 21.1. You are currently using version ${ssrVersion}.`
         );
       }
     }

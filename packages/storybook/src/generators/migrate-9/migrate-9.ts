@@ -1,4 +1,5 @@
 import { formatFiles, readJson, Tree, output } from '@nx/devkit';
+import { assertSupportedPackageVersion } from '@nx/devkit/internal';
 
 import { callAutomigrate, callUpgrade } from './calling-storybook-cli';
 import {
@@ -9,10 +10,13 @@ import {
   onlyShowGuide,
 } from './helper-functions';
 import { Schema } from './schema';
-import { assertSupportedStorybookVersion } from '../../utils/assert-supported-storybook-version';
+import { isDryRun } from '../../utils/utilities';
+
+// Below the plugin's floor, because this generator moves Storybook 8 onto it.
+const minStorybookVersion = '8.0.0';
 
 export async function migrate9Generator(tree: Tree, schema: Schema) {
-  assertSupportedStorybookVersion(tree);
+  assertSupportedPackageVersion(tree, 'storybook', minStorybookVersion);
 
   schema.versionTag = schema.versionTag ?? 'latest';
   const packageJson = readJson(tree, 'package.json');
@@ -33,7 +37,7 @@ export async function migrate9Generator(tree: Tree, schema: Schema) {
     };
   } = getAllStorybookInfo(tree);
 
-  if (schema.onlyShowListOfCommands) {
+  if (schema.onlyShowListOfCommands || isDryRun()) {
     onlyShowGuide(allStorybookProjects);
     return;
   }

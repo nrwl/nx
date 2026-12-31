@@ -197,7 +197,7 @@ After installing, check what tasks were inferred for one of your projects:
 nx show project my-app
 ```
 
-You should see tasks like `build`, `test`, and `serve` that were automatically created from your `vite.config.ts` file.
+You should see tasks like `build`, `dev`, and `preview` that were automatically created from your `vite.config.ts` file.
 
 {% aside type="note" title="Prefixed target names" %}
 Some plugins use prefixed names (e.g., `next:build`, `next:dev`) to avoid conflicting with existing `package.json` scripts. You can rename these to `build`, `dev`, etc. in the plugin options in `nx.json`, then remove the redundant scripts from `package.json`.
@@ -215,15 +215,14 @@ The plugin is registered in `nx.json`:
       "plugin": "@nx/vite/plugin",
       "options": {
         "buildTargetName": "build",
-        "testTargetName": "test",
-        "serveTargetName": "serve",
+        "devTargetName": "dev",
       },
     },
   ],
 }
 ```
 
-Now, any project with a `vite.config.ts` automatically gets `build`, `test`, and `serve` tasks, with correct `inputs`, `outputs`, and caching, without any `project.json` configuration.
+Now, any project with a `vite.config.ts` automatically gets `build` and `dev` tasks, with correct `inputs`, `outputs`, and caching, without any `project.json` configuration.
 
 ### Seeing what's inferred
 

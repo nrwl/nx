@@ -1,4 +1,9 @@
-import { runCLI, shouldRunCypressTests } from '@nx/e2e-utils';
+import {
+  configureCypressComponentTesting,
+  runCLI,
+  cypressTaskEnv,
+  shouldRunCypressTests,
+} from '@nx/e2e-utils';
 import {
   setupCypressComponentTests,
   cleanupCypressComponentTests,
@@ -6,8 +11,7 @@ import {
   CypressComponentTestsSetup,
 } from './cypress-component-tests-setup';
 
-// TODO(leosvelperez): Re-enable once a Cypress release fixes https://github.com/cypress-io/cypress/issues/34259
-xdescribe('Angular Cypress Component Tests - Buildable Lib', () => {
+describe('Angular Cypress Component Tests - Buildable Lib', () => {
   let setup: CypressComponentTestsSetup;
 
   beforeAll(async () => {
@@ -32,9 +36,14 @@ xdescribe('Angular Cypress Component Tests - Buildable Lib', () => {
       `generate @nx/angular:cypress-component-configuration --project=${buildableLibName} --generate-tests --build-target=${appName}:build --no-interactive`
     );
     if (await shouldRunCypressTests()) {
-      expect(runCLI(`component-test ${buildableLibName}`)).toContain(
-        'All specs passed!'
+      const componentTestArgs = await configureCypressComponentTesting(
+        `${buildableLibName}/cypress.config.ts`
       );
+      expect(
+        runCLI(`component-test ${buildableLibName} ${componentTestArgs}`, {
+          env: cypressTaskEnv(),
+        })
+      ).toContain('All specs passed!');
     }
   }, 300_000);
 });

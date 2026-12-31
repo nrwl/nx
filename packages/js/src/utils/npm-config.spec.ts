@@ -413,5 +413,34 @@ describe('npm-config', () => {
 
       expect(tag).toEqual('alpha');
     });
+
+    it('should fall back to the latest tag when npm config has none', async () => {
+      const spawn = vi.mocked(safeSpawn);
+      const configured = spawn.getMockImplementation()!;
+      spawn.mockImplementation((binary, args) =>
+        configured(
+          binary,
+          args?.[2] === 'tag' ? ['config', 'get', 'unset-key'] : args
+        )
+      );
+
+      try {
+        const { tag } = await parseRegistryOptions(
+          tempFs.tempDir,
+          {
+            packageRoot: tempFs.tempDir,
+            packageJson: {
+              name: 'pkg1',
+            } as PackageJson,
+          },
+          {},
+          logFn
+        );
+
+        expect(tag).toEqual('latest');
+      } finally {
+        spawn.mockImplementation(configured);
+      }
+    });
   });
 });

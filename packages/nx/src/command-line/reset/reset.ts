@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { daemonClient } from '../../daemon/client/client';
+import { daemonClient } from '../../daemon/client';
 import { DAEMON_DIR_FOR_CURRENT_WORKSPACE } from '../../daemon/tmp-dir';
 import {
   cacheDir,
@@ -24,6 +24,11 @@ import {
   NxCloudClientUnavailableError,
 } from '../../nx-cloud/update-manager';
 import { removeStaleTempInstallDirectories } from '../../utils/package-manager';
+import {
+  homeDirIsDistinctFromSharedTmp,
+  NX_HOME_TMP_DIR,
+} from '../../utils/nx-tmp-dir';
+import { pruneSharedDataRoots } from '../../utils/shared-data-roots';
 
 // Wait at max 5 seconds before giving up on a failing operation.
 const INCREMENTAL_BACKOFF_MAX_DURATION = 5000;
@@ -37,7 +42,8 @@ export async function resetHandler(args: ResetCommandOptions) {
   const all =
     args.onlyDaemon === undefined &&
     args.onlyCache === undefined &&
-    args.onlyWorkspaceData === undefined;
+    args.onlyWorkspaceData === undefined &&
+    args.onlyCloud === undefined;
 
   const nxJson = readNxJson();
   const cloudEnabled = isNxCloudUsed(nxJson);
@@ -86,6 +92,16 @@ export async function resetHandler(args: ResetCommandOptions) {
       failure: 'Failed to remove stale temporary package installs.',
       run: async () => removeStaleTempInstallDirectories(),
     });
+    await runResetStep(errors, {
+      start: 'Removing shared data of deleted workspaces',
+      success: 'Removed shared data of deleted workspaces',
+      failure: 'Failed to remove shared data of deleted workspaces.',
+      run: async () => {
+        if (NX_HOME_TMP_DIR && homeDirIsDistinctFromSharedTmp()) {
+          pruneSharedDataRoots(NX_HOME_TMP_DIR);
+        }
+      },
+    });
   }
   if ((cloudEnabled && all) || args.onlyCloud) {
     await runResetStep(errors, {
@@ -130,7 +146,7 @@ async function runResetStep(
     globalSpinner.succeed(step.success);
   } catch (e) {
     globalSpinner.fail(step.failure);
-    errors.push(step.failure, e.toString());
+    errors.push(step.failure, String(e));
   }
 }
 
@@ -174,8 +190,20 @@ async function resetCloudClient() {
     return;
   }
 
-  // `exit` would end the process here, before reset reports its result.
-  await client.invoke('cleanup', false);
+  // Cleanup is part of reset, not a use of the nx-cloud CLI, so the client
+  // must not report it in its CLI usage analytics.
+  const analyticsSetting = process.env.NX_CLOUD_DISABLE_ANALYTICS;
+  process.env.NX_CLOUD_DISABLE_ANALYTICS = 'true';
+  try {
+    // `exit` would end the process here, before reset reports its result.
+    await client.invoke('cleanup', false);
+  } finally {
+    if (analyticsSetting === undefined) {
+      delete process.env.NX_CLOUD_DISABLE_ANALYTICS;
+    } else {
+      process.env.NX_CLOUD_DISABLE_ANALYTICS = analyticsSetting;
+    }
+  }
 }
 
 function removeInstalledNxCloudClient() {
@@ -212,7 +240,8 @@ function cleanupCacheEntries() {
 // xxh3-64 task hashes are decimal (`hasher.rs`). Older hashes and
 // `<hash>.tar.zst` archives are hex. The DB names its files `{id}-v{schema}.db`.
 const TASK_HASH = /^(?:\d{1,20}|[0-9a-fA-F]{16,64})$/;
-const NX_DATABASE_FILE = /^.+-v\d+\.(?:db(?:-wal|-shm|-journal)?|lock)$/;
+const NX_DATABASE_FILE =
+  /^.+-v\d+\.(?:db(?:-wal|-shm|-journal|\.lock)?|lock(?:\.d)?)$/;
 
 function isNxOwnedCacheEntry(
   name: string,

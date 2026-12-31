@@ -1,6 +1,4 @@
 export {
-  getAvailablePort,
-  getAvailablePorts,
   isPortAvailable,
   reservePort,
   reservePorts,

@@ -7,7 +7,7 @@ describe('assertSupportedAngularVersion', () => {
     const tree = createTreeWithEmptyWorkspace();
     updateJson(tree, 'package.json', (json) => ({
       ...json,
-      dependencies: { '@angular/core': '~18.2.0' },
+      dependencies: { '@angular/core': '~20.3.0' },
     }));
 
     expect(() => assertSupportedAngularVersion(tree)).toThrow(
@@ -44,7 +44,7 @@ describe('assertSupportedAngularVersion', () => {
     const tree = createTreeWithEmptyWorkspace();
     updateJson(tree, 'package.json', (json) => ({
       ...json,
-      dependencies: { '@angular/core': '~20.2.0' },
+      dependencies: { '@angular/core': '~21.0.0' },
     }));
 
     expect(() => assertSupportedAngularVersion(tree)).not.toThrow();

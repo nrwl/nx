@@ -5,7 +5,6 @@ import {
   selectAffectedTasks,
 } from '../../project-graph/affected/affected-tasks';
 import { ProgressTopics } from '../../utils/progress-topics';
-import type { SelectAffectedTasksResponse } from '../message-types/select-affected-tasks';
 import {
   subscribeClientToTopic,
   unsubscribeClientFromTopic,
@@ -13,13 +12,14 @@ import {
 import { getUltracacheConfigurationsForVersion } from './ultracache-configuration-state';
 import { planningContextFor } from './planning-context';
 import { getCachedSerializedProjectGraphPromise } from './project-graph-incremental-recomputation';
-import type { HandlerResult } from './server';
+import type { HandlerResult } from './handler-result';
+import type { SelectAffectedTasksResponse } from '../message-types/messages';
 
 export async function handleSelectAffectedTasks(
   request: AffectedTasksRequest,
   socket: Socket
-): Promise<HandlerResult> {
-  const { error, projectGraph } =
+): Promise<HandlerResult<SelectAffectedTasksResponse>> {
+  const { error, projectGraph, rustReferences } =
     await getCachedSerializedProjectGraphPromise(socket);
   if (error) {
     throw error;
@@ -37,6 +37,7 @@ export async function handleSelectAffectedTasks(
         ultracacheConfigurations: getUltracacheConfigurationsForVersion(
           request.ultracacheConfigurationsVersion
         ),
+        projectFiles: rustReferences?.projectFiles,
       }
     );
 

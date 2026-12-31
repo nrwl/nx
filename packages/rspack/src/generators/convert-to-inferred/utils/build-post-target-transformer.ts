@@ -1,14 +1,32 @@
 import type { TargetConfiguration, Tree } from '@nx/devkit';
 import {
+  ensureTypescript,
+  printNodeUpdate,
   processTargetOutputs,
   toProjectRelativePath,
+  tsquery,
+  type TypescriptAst,
 } from '@nx/devkit/internal';
-import { ast, query } from '@phenomnomnominal/tsquery';
-import * as ts from 'typescript';
+import type {
+  CallExpression,
+  NewExpression,
+  ObjectLiteralExpression,
+  SourceFile,
+  VariableStatement,
+} from 'typescript';
 import type { RspackExecutorSchema } from '../../../executors/rspack/schema';
-import type { NxAppRspackPluginOptions } from '../../../plugins/utils/models';
-import { hasMigratedConfigValues, toPropertyAssignment } from './ast';
+import type {
+  AdditionalEntryPoint,
+  NxAppRspackPluginOptions,
+} from '../../../plugins/utils/models';
+import {
+  hasMigratedConfigValues,
+  toPropertyAssignment,
+  toPropertyName,
+} from './ast';
 import type { MigrationContext, TransformerContext } from './types';
+
+let ts: TypescriptAst;
 
 export function buildPostTargetTransformerFactory(
   migrationContext: MigrationContext
@@ -65,11 +83,17 @@ function processOptions(
   pluginOptions: ExtractedOptions;
   rspackConfigPath: string;
 } {
-  const rspackConfig = target.options.rspackConfig;
-  delete target.options.rspackConfig;
+  const options = target.options;
+  const rspackConfig = options?.rspackConfig;
+  if (!options || !rspackConfig) {
+    throw new Error(
+      `The "rspackConfig" option is missing for project ${context.projectName}.`
+    );
+  }
+  delete options.rspackConfig;
 
   const pluginOptions: ExtractedOptions = {
-    default: extractPluginOptions(target.options, context),
+    default: extractPluginOptions(options, context),
   };
 
   if (target.configurations && Object.keys(target.configurations).length) {
@@ -100,12 +124,12 @@ function extractPluginOptions(
   context: TransformerContext,
   configName?: string
 ): NxAppRspackPluginOptions {
-  const pluginOptions: NxAppRspackPluginOptions = {};
+  const pluginOptions: NxAppRspackPluginOptions & Record<string, unknown> = {};
 
   for (const [key, value] of Object.entries(options)) {
     if (pathOptions.has(key)) {
       pluginOptions[key] = toProjectRelativePath(value, context.projectRoot);
-      delete options[key];
+      Reflect.deleteProperty(options, key);
     } else if (assetsOptions.has(key)) {
       pluginOptions[key] = value.map((asset: string | { input: string }) => {
         if (typeof asset === 'string') {
@@ -115,7 +139,7 @@ function extractPluginOptions(
         asset.input = toProjectRelativePath(asset.input, context.projectRoot);
         return asset;
       });
-      delete options[key];
+      Reflect.deleteProperty(options, key);
     } else if (key === 'fileReplacements') {
       pluginOptions.fileReplacements = value.map(
         (replacement: { replace: string; with: string }) => ({
@@ -128,13 +152,15 @@ function extractPluginOptions(
       );
       delete options.fileReplacements;
     } else if (key === 'additionalEntryPoints') {
-      pluginOptions.additionalEntryPoints = value.map((entryPoint) => {
-        entryPoint.entryPath = toProjectRelativePath(
-          entryPoint.entryPath,
-          context.projectRoot
-        );
-        return entryPoint;
-      });
+      pluginOptions.additionalEntryPoints = value.map(
+        (entryPoint: AdditionalEntryPoint) => {
+          entryPoint.entryPath = toProjectRelativePath(
+            entryPoint.entryPath,
+            context.projectRoot
+          );
+          return entryPoint;
+        }
+      );
       delete options.additionalEntryPoints;
     } else if (key === 'memoryLimit') {
       pluginOptions.memoryLimit = value;
@@ -162,7 +188,7 @@ function extractPluginOptions(
       delete options.transformers;
     } else {
       pluginOptions[key] = value;
-      delete options[key];
+      Reflect.deleteProperty(options, key);
     }
   }
 
@@ -174,14 +200,14 @@ function updateRspackConfig(
   rspackConfig: string,
   pluginOptions: ExtractedOptions
 ): void {
-  let sourceFile: ts.SourceFile;
-  let rspackConfigText: string;
-
-  const updateSources = () => {
-    rspackConfigText = tree.read(rspackConfig, 'utf-8');
-    sourceFile = ast(rspackConfigText);
+  const readSources = () => {
+    const text = tree.read(rspackConfig, 'utf-8');
+    if (text === null) {
+      throw new Error(`Cannot read ${rspackConfig}`);
+    }
+    return { text, sourceFile: tsquery.ast(text) };
   };
-  updateSources();
+  let { text: rspackConfigText, sourceFile } = readSources();
 
   // A target kept on its executor is converted again on rerun, and its options
   // are already in the config.
@@ -196,10 +222,10 @@ function updateRspackConfig(
     rspackConfig,
     pluginOptions
   );
-  updateSources();
+  ({ text: rspackConfigText, sourceFile } = readSources());
 
   setOptionsInNxRspackPlugin(tree, rspackConfigText, sourceFile, rspackConfig);
-  updateSources();
+  ({ text: rspackConfigText, sourceFile } = readSources());
 
   setOptionsInLegacyNxPlugin(tree, rspackConfigText, sourceFile, rspackConfig);
 }
@@ -207,21 +233,22 @@ function updateRspackConfig(
 function setOptionsInRspackConfig(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   rspackConfig: string,
   pluginOptions: ExtractedOptions
 ): void {
+  ts ??= ensureTypescript();
   const { default: defaultOptions, ...configurationOptions } = pluginOptions;
 
   const optionsSelector =
     'VariableStatement:has(VariableDeclaration:has(Identifier[name=options]))';
-  let optionsVariable = query<ts.VariableStatement>(
+  let optionsVariable = tsquery.query<VariableStatement>(
     sourceFile,
     optionsSelector
   )[0];
 
   if (!optionsVariable) {
-    const plugin = query<ts.NewExpression>(
+    const plugin = tsquery.query<NewExpression>(
       sourceFile,
       'NewExpression:has(Identifier[name=NxAppRspackPlugin])'
     )[0];
@@ -232,20 +259,21 @@ function setOptionsInRspackConfig(
       );
     }
     text = `const options = ${argument?.getText(sourceFile) ?? '{}'};\n${text}`;
-    sourceFile = ast(text);
-    optionsVariable = query<ts.VariableStatement>(
+    sourceFile = tsquery.ast(text);
+    optionsVariable = tsquery.query<VariableStatement>(
       sourceFile,
       optionsSelector
     )[0];
   }
 
-  let defaultOptionsObject: ts.ObjectLiteralExpression;
-  const optionsObject = query<ts.ObjectLiteralExpression>(
+  let defaultOptionsObject: ObjectLiteralExpression;
+  const optionsObject = tsquery.query<ObjectLiteralExpression>(
     optionsVariable,
     'ObjectLiteralExpression'
   )[0];
   if (optionsObject.properties.length === 0) {
-    defaultOptionsObject = ts.factory.createObjectLiteralExpression(
+    defaultOptionsObject = ts.factory.updateObjectLiteralExpression(
+      optionsObject,
       Object.entries(defaultOptions).map(([key, value]) =>
         toPropertyAssignment(key, value)
       )
@@ -262,12 +290,15 @@ function setOptionsInRspackConfig(
             property.name.text === key
         )
     );
-    defaultOptionsObject = ts.factory.createObjectLiteralExpression([
-      ...optionsObject.properties,
-      ...filteredDefaultOptions.map(([key, value]) =>
-        toPropertyAssignment(key, value)
-      ),
-    ]);
+    defaultOptionsObject = ts.factory.updateObjectLiteralExpression(
+      optionsObject,
+      [
+        ...optionsObject.properties,
+        ...filteredDefaultOptions.map(([key, value]) =>
+          toPropertyAssignment(key, value)
+        ),
+      ]
+    );
   }
 
   /**
@@ -298,7 +329,7 @@ function setOptionsInRspackConfig(
                   ...(configurationOptions
                     ? Object.entries(configurationOptions).map(([key, value]) =>
                         ts.factory.createPropertyAssignment(
-                          key,
+                          toPropertyName(key),
                           ts.factory.createObjectLiteralExpression(
                             Object.entries(value).map(([key, value]) =>
                               toPropertyAssignment(key, value)
@@ -321,10 +352,8 @@ function setOptionsInRspackConfig(
   text = `${text.slice(0, optionsVariable.getStart())}
     // These options were migrated by @nx/rspack:convert-to-inferred from
     // the project.json file and merged with the options in this file
-    ${ts
-      .createPrinter()
-      .printNode(ts.EmitHint.Unspecified, configValuesVariable, sourceFile)}
-    
+    ${printNodeUpdate(optionsVariable, configValuesVariable, rspackConfig)}
+
     // Determine the correct configValue to use based on the configuration
     const configuration = process.env.NX_TASK_TARGET_CONFIGURATION || 'default';
 
@@ -350,12 +379,13 @@ function setOptionsInRspackConfig(
 function setOptionsInNxRspackPlugin(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   rspackConfig: string
 ): void {
+  ts ??= ensureTypescript();
   const nxAppRspackPluginSelector =
     'PropertyAssignment:has(Identifier[name=plugins]) NewExpression:has(Identifier[name=NxAppRspackPlugin])';
-  const nxAppRspackPlugin = query<ts.NewExpression>(
+  const nxAppRspackPlugin = tsquery.query<NewExpression>(
     sourceFile,
     nxAppRspackPluginSelector
   )[0];
@@ -368,13 +398,11 @@ function setOptionsInNxRspackPlugin(
     [ts.factory.createIdentifier('buildOptions')]
   );
 
-  text = `${text.slice(0, nxAppRspackPlugin.getStart())}${ts
-    .createPrinter()
-    .printNode(
-      ts.EmitHint.Unspecified,
-      updatedNxAppRspackPlugin,
-      sourceFile
-    )}${text.slice(nxAppRspackPlugin.getEnd())}`;
+  text = `${text.slice(0, nxAppRspackPlugin.getStart())}${printNodeUpdate(
+    nxAppRspackPlugin,
+    updatedNxAppRspackPlugin,
+    rspackConfig
+  )}${text.slice(nxAppRspackPlugin.getEnd())}`;
 
   tree.write(rspackConfig, text);
 }
@@ -382,12 +410,13 @@ function setOptionsInNxRspackPlugin(
 function setOptionsInLegacyNxPlugin(
   tree: Tree,
   text: string,
-  sourceFile: ts.SourceFile,
+  sourceFile: SourceFile,
   rspackConfig: string
 ): void {
+  ts ??= ensureTypescript();
   const legacyNxPluginSelector =
     'AwaitExpression CallExpression:has(Identifier[name=useLegacyNxPlugin])';
-  const legacyNxPlugin = query<ts.CallExpression>(
+  const legacyNxPlugin = tsquery.query<CallExpression>(
     sourceFile,
     legacyNxPluginSelector
   )[0];
@@ -401,13 +430,11 @@ function setOptionsInLegacyNxPlugin(
     [legacyNxPlugin.arguments[0], ts.factory.createIdentifier('buildOptions')]
   );
 
-  text = `${text.slice(0, legacyNxPlugin.getStart())}${ts
-    .createPrinter()
-    .printNode(
-      ts.EmitHint.Unspecified,
-      updatedLegacyNxPlugin,
-      sourceFile
-    )}${text.slice(legacyNxPlugin.getEnd())}`;
+  text = `${text.slice(0, legacyNxPlugin.getStart())}${printNodeUpdate(
+    legacyNxPlugin,
+    updatedLegacyNxPlugin,
+    rspackConfig
+  )}${text.slice(legacyNxPlugin.getEnd())}`;
 
   tree.write(rspackConfig, text);
 }
@@ -418,7 +445,7 @@ function getMemoryLimitFromServeTarget(
 ): number | undefined {
   const { targets } = context.projectGraph.nodes[context.projectName].data;
 
-  const serveTarget = Object.values(targets).find(
+  const serveTarget = Object.values(targets ?? {}).find(
     (target) =>
       target.executor === '@nx/rspack:dev-server' ||
       target.executor === '@nrwl/web:dev-server'

@@ -18,8 +18,7 @@ pub struct NxConsolePreferences {
 #[napi]
 impl NxConsolePreferences {
     #[napi(constructor)]
-    pub fn new(home_dir: String) -> Self {
-        let home_dir = PathBuf::from(home_dir);
+    pub fn new(home_dir: PathBuf) -> Self {
         let config_dir = get_user_config_dir(home_dir);
         Self {
             auto_install_console: None,
@@ -28,7 +27,7 @@ impl NxConsolePreferences {
     }
 
     #[napi]
-    pub fn get_auto_install_preference(&mut self) -> Option<bool> {
+    pub fn get_auto_install_preference(&self) -> Option<bool> {
         if let Ok(prefs) = self.load() {
             prefs.auto_install_console
         } else {

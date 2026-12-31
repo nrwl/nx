@@ -19,7 +19,7 @@ npx nx g @nx/storybook:migrate-10
 It is advised that you start with a clean git history before running this generator, since it is going to be making changes to your workspace.
 :::
 
-This generator calls the Storybook CLI upgrade command (`storybook@latest upgrade`) to update your Storybook packages and configuration. The logs will explain what is happening in every step.
+This generator calls the Storybook CLI upgrade command (`storybook@10 upgrade`) to update your Storybook packages and configuration. The logs will explain what is happening in every step.
 
 ### Accept the automigration prompts
 

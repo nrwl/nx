@@ -91,7 +91,7 @@ export default defineConfig({
 // Only run on the production hostname (inert in dev/preview)
 var h = window.location.hostname;
 if (h === "nx.dev") {
-  posthog.init('phc_eTmACxF0EKeNRjAZbfpdszbHYumyKhWqsIpMU4Wi53c', {
+  posthog.init('phc_AvCzuW8igoTzPjicJYCakEcJeFDuasArYQ79Dq7xgVFi', {
     api_host: 'https://pha-prx.ops.cloud.nx.app',
     ui_host: 'https://us.posthog.com',
     defaults: '2026-05-30',

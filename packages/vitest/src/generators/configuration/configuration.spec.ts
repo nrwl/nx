@@ -88,8 +88,7 @@ describe('@nx/vitest:configuration', () => {
     }
   );
 
-  // These go through the real generator flow rather than versions() directly,
-  // so they catch the ordering the analog write depends on.
+  // These go through the real generator flow rather than versions() directly.
   describe('dependency selection', () => {
     it('should install vitest 5 and matching companions in a fresh workspace', async () => {
       await configurationGenerator(tree, {
@@ -107,6 +106,11 @@ describe('@nx/vitest:configuration', () => {
     });
 
     it('should hold vitest, coverage and ui at 4 together for angular', async () => {
+      updateJson(tree, 'package.json', (json) => {
+        json.devDependencies['@angular/build'] = '~21.2.0';
+        return json;
+      });
+
       await configurationGenerator(tree, {
         project: 'mylib',
         uiFramework: 'angular',

@@ -1,0 +1,12 @@
+{
+  "plugins": {
+    "./plugin": {
+      "name": "@nx/vite/plugin",
+      "hooks": {
+        "createNodes": {
+          "pattern": "**/vite.config.{js,ts,mjs,mts,cjs,cts}"
+        }
+      }
+    }
+  }
+}

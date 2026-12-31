@@ -2,16 +2,15 @@ import type { Tree } from '@nx/devkit';
 import { generateFiles, readProjectConfiguration } from '@nx/devkit';
 import { getProjectSourceRoot } from '@nx/js/internal';
 import { join } from 'path';
-import { isZonelessApp } from '../../../utils/zoneless';
-import {
-  getInstalledAngularVersionInfo,
-  supportsSsrAllowedHosts,
-} from '../../utils/version-utils';
+import { supportsSsrAllowedHosts } from '../../utils/version-utils';
 import type { NormalizedGeneratorOptions } from '../schema';
 import { DEFAULT_BROWSER_DIR } from './constants';
 
 export function addServerFile(tree: Tree, options: NormalizedGeneratorOptions) {
   const project = readProjectConfiguration(tree, options.project);
+  if (!project.targets) {
+    throw new Error(`The "${options.project}" project has no targets.`);
+  }
   const { outputPath } = project.targets.build.options;
   const usesApplicationEngine =
     options.isUsingApplicationBuilder || options.isRspack;
@@ -25,25 +24,19 @@ export function addServerFile(tree: Tree, options: NormalizedGeneratorOptions) {
     browserDistDirectory = outputPath;
   }
 
-  const { major: angularMajorVersion } = getInstalledAngularVersionInfo(tree);
   const pathToFiles = join(
     __dirname,
     '..',
     'files',
-    'v20+',
     usesApplicationEngine ? 'application-builder' : 'server-builder',
     'server'
   );
 
   const sourceRoot = getProjectSourceRoot(project, tree);
-  const zoneless = isZonelessApp(project);
 
   generateFiles(tree, pathToFiles, sourceRoot, {
     ...options,
     browserDistDirectory,
-    zoneless,
-    useDefaultImport: angularMajorVersion >= 21,
-    angularMajorVersion,
     supportsAllowedHosts: supportsSsrAllowedHosts(tree),
     tpl: '',
   });

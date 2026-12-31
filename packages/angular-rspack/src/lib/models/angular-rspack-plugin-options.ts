@@ -301,9 +301,13 @@ export interface AngularRspackPluginOptions {
          */
         routesFile?: string;
         /**
-         * Whether the builder should process the Angular Router configuration to find all unparameterized routes and prerender them.
+         * Whether the builder should process the Angular Router configuration to find all unparameterized routes and prerender them. Defaults to `true` unless `routes` or `routesFile` is set.
          */
         discoverRoutes?: boolean;
+        /**
+         * The file layout of prerendered pages. 'directory' writes '/foo' to 'foo/index.html' and 'file' writes it to 'foo.html'. Angular honors it only for builds without a server, and @nx/angular-rspack prerenders only builds with one, so the option has no effect.
+         */
+        format?: 'directory' | 'file';
       };
   /**
    * Do not use the real path when resolving modules. If unset then will default to `true` if NodeJS option --preserve-symlinks is set.
@@ -322,7 +326,7 @@ export interface AngularRspackPluginOptions {
     /**
      * A list of hostnames that are allowed to access the server-side
      * application. Requires `@angular/ssr` version 21.2.0 or greater (also
-     * backported to 20.3.17 and 21.1.5). For more information, see
+     * backported to 21.1.5). For more information, see
      * https://angular.dev/best-practices/security#preventing-server-side-request-forgery-ssrf.
      */
     allowedHosts?: string[];

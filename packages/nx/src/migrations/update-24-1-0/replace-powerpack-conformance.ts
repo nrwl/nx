@@ -11,7 +11,7 @@ const POWERPACK_CONFORMANCE = '@nx/powerpack-conformance';
 const CONFORMANCE = '@nx/conformance';
 const OWNERS = '@nx/owners';
 const BUNDLE_RULES_EXECUTOR = '@nx/conformance:bundle-rules';
-const ESBUILD_VERSION = '^0.25.0';
+const ESBUILD_VERSION = '^0.27.0';
 
 const DEPENDENCY_FIELDS = [
   'dependencies',
@@ -48,6 +48,9 @@ export default async function replacePowerpackConformance(tree: Tree) {
       updateJson(tree, path, replaceDependency);
     }
     const content = tree.read(path, 'utf-8');
+    if (content === null) {
+      throw new Error(`Cannot read ${path}`);
+    }
     const updated = rewrite(content);
     if (updated !== content) {
       tree.write(path, updated);

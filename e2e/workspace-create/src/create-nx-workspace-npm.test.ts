@@ -13,7 +13,7 @@ import { typescriptVersion } from '@nx/js/src/utils/versions';
 describe('create-nx-workspace --preset=npm', () => {
   let wsName: string;
 
-  let orginalGlobCache;
+  let orginalGlobCache: string | undefined;
 
   beforeAll(() => {
     orginalGlobCache = process.env.NX_PROJECT_GLOB_CACHE;
@@ -31,9 +31,8 @@ describe('create-nx-workspace --preset=npm', () => {
       preset: 'npm',
       packageManager: getSelectedPackageManager(),
     });
-    // Match newProject's npm safeguard: tsquery's unbounded peer otherwise
-    // selects TypeScript 7, which no longer exposes the compiler API used by
-    // these generators. Each isolated fixture needs its own supported version.
+    // Match newProject's npm safeguard against an unbounded `typescript` peer
+    // hoisting an unsupported TypeScript. Each fixture needs its own version.
     if (getSelectedPackageManager() === 'npm') {
       packageInstall('typescript', wsName, typescriptVersion);
     }

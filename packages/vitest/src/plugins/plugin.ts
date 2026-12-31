@@ -10,6 +10,11 @@ import {
   globWithWorkspaceContext,
   quoteShellArg,
   retryOnRequireEsmRace,
+  createConfigFileTargetResolver,
+  assertUniqueConfigTargetNames,
+  type ConfigFileEntry,
+  type ConfigFileTargetNames,
+  type ConfigFileTargets,
 } from '@nx/devkit/internal';
 import {
   escapeGlob,
@@ -31,6 +36,7 @@ import {
 import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import * as posix from 'node:path/posix';
 import type { ResolvedConfig } from 'vite';
 import type { InlineConfig } from 'vitest/node';
 import {
@@ -41,6 +47,7 @@ import {
   collectSetupFileInputs,
   resolveSetupFileCandidates,
 } from './setup-file-inputs';
+import { vitestConfigFileNamePatterns } from '../utils/config-file-names';
 
 export interface VitestPluginOptions {
   testTargetName?: string;
@@ -85,13 +92,28 @@ export interface VitestPluginOptions {
    * @default 'projectRoot'
    */
   cwd?: 'projectRoot' | 'workspaceRoot';
+  /**
+   * Maps a config file name in a project root to the targets that run it,
+   * e.g. `{ "vitest.config.e2e.mts": { "target": "e2e", "ci": "e2e-ci" } }`. A
+   * string value is shorthand for `{ "target": <value> }`. A file other than
+   * `vite.config.<ext>` or `vitest.config.<ext>` infers a CI target only from
+   * its entry's `ci`. An entry for `vite.config.<ext>` or `vitest.config.<ext>`
+   * overrides `testTargetName` and `ciTargetName` for that file, and a field it
+   * leaves out falls back to the top-level option. Names must match
+   * `{vite,vitest}.config*.{js,ts,mjs,mts,cjs,cts}`.
+   */
+  configFiles?: Record<string, string | ConfigFileEntry>;
 }
 
-type VitestTargets = Pick<ProjectConfiguration, 'targets' | 'metadata'> & {
+type VitestTargets = Pick<ProjectConfiguration, 'metadata'> & {
+  targets: Record<string, TargetConfiguration>;
   setupFileCandidates: string[];
 };
 
-const vitestConfigGlob = '**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts}';
+type NormalizedVitestPluginOptions = VitestPluginOptions &
+  Required<Pick<VitestPluginOptions, 'testTargetName' | 'testMode'>>;
+
+const vitestConfigGlob = '**/{vite,vitest}.config*.{js,ts,mjs,mts,cjs,cts}';
 
 export const createNodes: CreateNodes<VitestPluginOptions> = [
   vitestConfigGlob,
@@ -101,30 +123,52 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
     );
     const optionsHash = hashObject(options);
     const normalizedOptions = normalizeOptions(options);
+    const resolveTargetNames = createConfigFileTargetResolver(
+      '@nx/vitest',
+      options?.configFiles,
+      vitestConfigFileNamePatterns,
+      {
+        target: {
+          name: 'testTargetName',
+          value: options?.testTargetName,
+          default: 'test',
+        },
+        ci: { name: 'ciTargetName', value: options?.ciTargetName },
+      }
+    );
     const cachePath = join(
       workspaceDataDirectory,
       `vitest-${optionsHash}.hash`
     );
     const targetsCache = new PluginCache<VitestTargets | null>(cachePath);
 
-    const { roots: projectRoots, configFiles: validConfigFiles } =
-      configFilePaths.reduce(
-        (acc, configFile) => {
-          const potentialRoot = dirname(configFile);
-          if (checkIfConfigFileShouldBeProject(potentialRoot, context)) {
-            acc.roots.push(potentialRoot);
-            acc.configFiles.push(configFile);
-          }
-          return acc;
-        },
-        {
-          roots: [],
-          configFiles: [],
-        } as {
-          roots: string[];
-          configFiles: string[];
-        }
+    const projectRoots: string[] = [];
+    const validConfigFiles: string[] = [];
+    const configFileOptions: VitestConfigFileOptions[] = [];
+    const configFileIndexesByRoot = new Map<string, number[]>();
+    for (const configFile of configFilePaths) {
+      const fileOptions = getConfigFileOptions(
+        configFile,
+        normalizedOptions,
+        resolveTargetNames
       );
+      const potentialRoot = dirname(configFile);
+      if (
+        !fileOptions ||
+        !checkIfConfigFileShouldBeProject(potentialRoot, context)
+      ) {
+        continue;
+      }
+      projectRoots.push(potentialRoot);
+      validConfigFiles.push(configFile);
+      configFileOptions.push(fileOptions);
+      let rootIndexes = configFileIndexesByRoot.get(potentialRoot);
+      if (!rootIndexes) {
+        rootIndexes = [];
+        configFileIndexesByRoot.set(potentialRoot, rootIndexes);
+      }
+      rootIndexes.push(validConfigFiles.length - 1);
+    }
 
     const lockfile = getLockFileName(
       detectPackageManager(context.workspaceRoot)
@@ -145,35 +189,73 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
 
     const setupTsconfigJsonCache: RawTsconfigJsonCache = new Map();
 
+    const builtTargets = new Map<number, Promise<VitestTargets | null>>();
+    const getTargets = (idx: number): Promise<VitestTargets | null> => {
+      let targets = builtTargets.get(idx);
+      if (!targets) {
+        targets = buildOrReadCachedTargets(idx);
+        builtTargets.set(idx, targets);
+      }
+      return targets;
+    };
+    const buildOrReadCachedTargets = async (
+      idx: number
+    ): Promise<VitestTargets | null> => {
+      const configFile = validConfigFiles[idx];
+      const projectRoot = projectRoots[idx];
+      // results from vitest.config.js will be different from results of vite.config.js
+      // but the hash will be the same because it is based on the files under the project root.
+      // Adding the config file path to the hash ensures that the final hash value is different
+      // for different config files.
+      const hash = hashes[idx] + configFile;
+      const cachedTargets = targetsCache.get(hash);
+      // Older cache entries predate `setupFileCandidates`.
+      if (
+        cachedTargets === undefined ||
+        (cachedTargets && !cachedTargets.setupFileCandidates)
+      ) {
+        const result = await buildVitestTargets(
+          configFile,
+          projectRoot,
+          configFileOptions[idx].options,
+          configFileOptions[idx].mapped,
+          context,
+          pmc,
+          tsconfigChainsByProjectRoot.get(projectRoot) ?? []
+        );
+        // Cache the result even when it's null (a root orchestrator config)
+        // so the config isn't re-resolved on every project-graph build.
+        targetsCache.set(hash, result);
+        return result;
+      }
+      return cachedTargets;
+    };
+    // A failed sibling reports its own error, so it infers nothing here.
+    const getInferredTargets = async (
+      idx: number
+    ): Promise<ConfigFileTargets> => ({
+      configFile: validConfigFiles[idx],
+      isDefault: !configFileOptions[idx].mapped,
+      targetNames: Object.keys(
+        (await getTargets(idx).catch(() => null))?.targets ?? {}
+      ),
+    });
+
     try {
       return await createNodesFromFiles(
         async (configFile, _, context, idx) => {
           const projectRoot = dirname(configFile);
-
-          // results from vitest.config.js will be different from results of vite.config.js
-          // but the hash will be the same because it is based on the files under the project root.
-          // Adding the config file path to the hash ensures that the final hash value is different
-          // for different config files.
-          const hash = hashes[idx] + configFile;
-          const cachedTargets = targetsCache.get(hash);
-          // Older cache entries predate `setupFileCandidates`.
-          if (
-            cachedTargets === undefined ||
-            (cachedTargets && !cachedTargets.setupFileCandidates)
-          ) {
-            const result = await buildVitestTargets(
-              configFile,
-              projectRoot,
-              normalizedOptions,
-              context,
-              pmc,
-              tsconfigChainsByProjectRoot.get(projectRoot) ?? []
-            );
-            // Cache the result even when it's null (a root orchestrator config)
-            // so the config isn't re-resolved on every project-graph build.
-            targetsCache.set(hash, result);
-          }
-          const cached = targetsCache.get(hash);
+          const cached = await getTargets(idx);
+          assertUniqueConfigTargetNames(
+            '@nx/vitest',
+            projectRoot,
+            await getInferredTargets(idx),
+            await Promise.all(
+              (configFileIndexesByRoot.get(projectRoot) ?? []).map(
+                getInferredTargets
+              )
+            )
+          );
           // `buildVitestTargets` returns null for a root orchestrator config
           // that must not become a project; register no node for it.
           if (!cached) {
@@ -213,10 +295,37 @@ export const createNodes: CreateNodes<VitestPluginOptions> = [
 
 export const createNodesV2 = createNodes;
 
+interface VitestConfigFileOptions {
+  options: NormalizedVitestPluginOptions;
+  mapped: boolean;
+}
+
+/** The options a config file infers targets with, or undefined when it infers none. */
+function getConfigFileOptions(
+  configFile: string,
+  options: NormalizedVitestPluginOptions,
+  resolveTargetNames: (fileName: string) => ConfigFileTargetNames | undefined
+): VitestConfigFileOptions | undefined {
+  const names = resolveTargetNames(posix.basename(configFile));
+  if (!names) {
+    return undefined;
+  }
+  return {
+    options: {
+      ...options,
+      testTargetName: names.target,
+      ciTargetName: names.ci,
+      ...(names.isDefault ? {} : { ciGroupName: undefined }),
+    },
+    mapped: !names.isDefault,
+  };
+}
+
 async function buildVitestTargets(
   configFilePath: string,
   projectRoot: string,
-  options: VitestPluginOptions,
+  options: NormalizedVitestPluginOptions,
+  mapped: boolean,
   context: CreateNodesContext,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   tsconfigInputs: string[]
@@ -300,7 +409,12 @@ async function buildVitestTargets(
   const { cwd, rootArg } = getRunLocation(projectRoot, options.cwd);
 
   // if file is vitest.config or vite.config has definition for test, create targets for test and/or atomized tests
-  if (configFilePath.includes('vitest.config') || hasTest) {
+  // Vitest finds only the default config names on its own
+  const configArg = mapped
+    ? ` --config ${quoteShellArg(posix.basename(configFilePath))}`
+    : '';
+
+  if (mapped || configFilePath.includes('vitest.config') || hasTest) {
     const isTypecheckEnabled = !!viteBuildConfig.test?.typecheck?.enabled;
     setupFileCandidates = resolveSetupFileCandidates(
       viteBuildConfig,
@@ -316,6 +430,7 @@ async function buildVitestTargets(
       cwd,
       rootArg,
       options.testMode,
+      configArg,
       pmc,
       isTypecheckEnabled,
       tsconfigInputs
@@ -324,7 +439,12 @@ async function buildVitestTargets(
     if (options.ciTargetName) {
       const groupName =
         options.ciGroupName ?? deriveGroupNameFromTarget(options.ciTargetName);
-      const targetGroup = [];
+      if (groupName === null) {
+        throw new Error(
+          `Could not derive a CI group name from "${options.ciTargetName}".`
+        );
+      }
+      const targetGroup: string[] = [];
       const dependsOn: string[] = [];
       metadata = {
         targetGroups: {
@@ -332,8 +452,6 @@ async function buildVitestTargets(
         },
       };
 
-      // Not normalizing in normalizeOptions since it also affects the options
-      // computed for convert-to-inferred.
       const useGlobDiscovery =
         (options.discoverTestFiles ?? 'glob') !== 'vitest';
       // Both discovery paths read the serve-resolved config: Vitest runs tests
@@ -389,7 +507,8 @@ async function buildVitestTargets(
         // Only the glob path reads this config; the opt-out path forces the
         // runtime by receiving no config, and takes `test.dir` separately.
         useGlobDiscovery ? viteServeConfig : undefined,
-        viteServeConfig.test?.dir
+        viteServeConfig.test?.dir,
+        mapped ? absoluteConfigFilePath : undefined
       );
 
       // Each atom writes coverage to its own directory or the reports would
@@ -462,9 +581,19 @@ async function buildVitestTargets(
           ? joinPathFragments(projectRoot, relativePath)
           : relativePath;
         dependsOn.push(targetName);
+        const outputs =
+          isCoverageCacheable && !vitestRejectsReportsDirectory
+            ? [
+                normalizeAtomOutputPath(
+                  join(resolvedReportsDirectory, outputSubfolder),
+                  fullProjectRoot,
+                  context.workspaceRoot
+                ),
+              ]
+            : [];
         const atomTarget: TargetConfiguration = {
           // It does not make sense to run atomized tests in watch mode as they are intended to be run in CI
-          command: `vitest run${rootArg} ${quoteShellArg(testFileFilter)}${
+          command: `vitest run${rootArg}${configArg} ${quoteShellArg(testFileFilter)}${
             vitestRejectsReportsDirectory
               ? ''
               : ` --coverage.reportsDirectory=${quoteShellArg(
@@ -473,16 +602,7 @@ async function buildVitestTargets(
           }`,
           cache: isCoverageCacheable && targets[options.testTargetName].cache,
           inputs: targets[options.testTargetName].inputs,
-          outputs:
-            isCoverageCacheable && !vitestRejectsReportsDirectory
-              ? [
-                  normalizeAtomOutputPath(
-                    join(resolvedReportsDirectory, outputSubfolder),
-                    fullProjectRoot,
-                    context.workspaceRoot
-                  ),
-                ]
-              : [],
+          outputs,
           options: {
             cwd,
             env: targets[options.testTargetName].options.env,
@@ -510,7 +630,7 @@ async function buildVitestTargets(
               { ignoreServerInputs: false }
             )
           : atomTarget;
-        atomOutputs.push(...targets[targetName].outputs);
+        atomOutputs.push(...(targets[targetName].outputs ?? []));
         targetGroup.push(targetName);
       }
 
@@ -521,7 +641,7 @@ async function buildVitestTargets(
           // A cache hit restores the atoms' coverage, so the hash covers what
           // they wrote. Atom inputs can differ from the test target's.
           inputs: [
-            ...targets[options.testTargetName].inputs,
+            ...(targets[options.testTargetName].inputs ?? []),
             { dependentTasksOutputFiles: '**/*' },
           ],
           // Exactly the atom directories: a cache restore replaces each declared
@@ -578,7 +698,7 @@ function withSetupFileInputs(
   return Object.fromEntries(
     Object.entries(targets).map(([name, target]) => [
       name,
-      { ...target, inputs: [...target.inputs, ...setupInputs] },
+      { ...target, inputs: [...(target.inputs ?? []), ...setupInputs] },
     ])
   );
 }
@@ -591,11 +711,12 @@ async function testTarget(
   cwd: string,
   rootArg: string,
   testMode: 'watch' | 'run' = 'watch',
+  configArg: string,
   pmc: ReturnType<typeof getPackageManagerCommand>,
   isTypecheckEnabled: boolean,
   tsconfigInputs: string[]
 ) {
-  const command = `${testMode === 'run' ? 'vitest run' : 'vitest'}${rootArg}`;
+  const command = `${testMode === 'run' ? 'vitest run' : 'vitest'}${rootArg}${configArg}`;
   const depOutputsGlob = isTypecheckEnabled ? '**/*.{js,d.ts}' : '**/*.js';
   return {
     command,
@@ -661,7 +782,7 @@ function getRunLocation(
 }
 
 function getOutputs(
-  viteBuildConfig: Record<string, any> | undefined,
+  viteBuildConfig: Record<string, any>,
   projectRoot: string,
   workspaceRoot: string
 ): {
@@ -740,7 +861,7 @@ function normalizeOutputPath(
   projectRoot: string,
   workspaceRoot: string,
   path: 'coverage'
-): string | undefined {
+): string {
   if (!outputPath) {
     if (projectRoot === '.') {
       return `{projectRoot}/${path}`;
@@ -760,11 +881,14 @@ function normalizeOutputPath(
   }
 }
 
-function normalizeOptions(options: VitestPluginOptions): VitestPluginOptions {
-  options ??= {};
-  options.testTargetName ??= 'test';
-  options.testMode ??= 'watch';
-  return options;
+function normalizeOptions(
+  options: VitestPluginOptions | undefined
+): NormalizedVitestPluginOptions {
+  return {
+    ...options,
+    testTargetName: options?.testTargetName ?? 'test',
+    testMode: options?.testMode ?? 'watch',
+  };
 }
 
 /**
@@ -914,7 +1038,9 @@ async function getTestPathsRelativeToProjectRoot(
   viteConfig: ResolvedConfig | undefined,
   // Serve-resolved `test.dir` (the command Vitest runs under). Only used on the
   // opt-out path below, which receives no `viteConfig` to read it from.
-  optOutTestDir: string | undefined
+  optOutTestDir: string | undefined,
+  // Set for a mapped config, which Vitest would not find on its own
+  configFile: string | undefined
 ): Promise<DiscoveredTestFiles> {
   const fullProjectRoot = join(workspaceRoot, projectRoot);
 
@@ -938,7 +1064,8 @@ async function getTestPathsRelativeToProjectRoot(
       workspaceRoot,
       fullProjectRoot,
       projectRoot,
-      resolveTestDir(fullProjectRoot, fullRunCwd, test.dir)
+      resolveTestDir(fullProjectRoot, fullRunCwd, test.dir),
+      configFile
     );
   }
 
@@ -946,7 +1073,8 @@ async function getTestPathsRelativeToProjectRoot(
     workspaceRoot,
     fullProjectRoot,
     projectRoot,
-    resolveTestDir(fullProjectRoot, fullRunCwd, optOutTestDir)
+    resolveTestDir(fullProjectRoot, fullRunCwd, optOutTestDir),
+    configFile
   );
 }
 
@@ -1174,11 +1302,13 @@ async function getTestPathsViaVitestRuntime(
   workspaceRoot: string,
   fullProjectRoot: string,
   projectRoot: string,
-  testDir: string
+  testDir: string,
+  configFile: string | undefined
 ): Promise<DiscoveredTestFiles> {
   const { createVitest } = await import('vitest/node');
   const vitest = await createVitest('test', {
     root: fullProjectRoot,
+    ...(configFile ? { config: configFile } : {}),
     // Passed absolute: a relative `dir` resolves against the graph process's
     // cwd, not the task's.
     dir: testDir,

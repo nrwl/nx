@@ -1,6 +1,6 @@
 // Runs a browser testing tool's install command for the version generated
 // workspaces get (its Nx generator's range), before the e2e suites run. Holds
-// the lock e2e/utils/ensure-browser-installation.ts takes for that tool.
+// a lock per tool.
 import { execSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -51,8 +51,7 @@ if (!tool) {
   );
 }
 
-// Matches the e2e-run check in e2e/utils/ensure-browser-installation.ts, which
-// installs the system packages itself when this skips.
+// Matches the NX_E2E_RUN_E2E check in e2e/utils/command-utils.ts.
 if (process.env.NX_E2E_RUN_E2E !== 'true') {
   console.log('Skipping: NX_E2E_RUN_E2E is not set to true.');
 } else {

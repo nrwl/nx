@@ -44,8 +44,15 @@ export async function initGeneratorInternal(
     await createProjectGraphAsync(),
     '@nx/playwright/plugin',
     createNodesV2,
-    { targetName: ['e2e', 'playwright:e2e', 'playwright-e2e'] },
-    options.updatePackageScripts
+    {
+      targetName: ['e2e', 'playwright:e2e', 'playwright-e2e'],
+      installBrowsers: [
+        undefined,
+        { targetName: 'playwright:install' },
+        { targetName: 'playwright-install-browsers' },
+      ],
+    },
+    options.updatePackageScripts ?? false
   );
 
   if (!options.skipFormat) {

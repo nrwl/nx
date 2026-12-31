@@ -1,18 +1,27 @@
 import { PluginConfiguration } from '../../../config/nx-json';
 
+import { IS_WASM, nativeExperimentEnabled } from '../../../native';
 import type { LoadedNxPlugin } from '../loaded-nx-plugin';
 
-import { IsolatedPlugin } from './isolated-plugin';
+import type { IsolatedNxPlugin } from './isolated-nx-plugin';
+import { IsolatedPlugin, type WorkerFallback } from './isolated-plugin';
+import { NativeIsolatedPlugin } from './native-isolated-plugin';
 
-const loadedPlugins: Map<string, Promise<IsolatedPlugin>> = (global[
-  'nxLoadedPlugins'
-] ??= new Map());
+declare global {
+  var nxLoadedPlugins: Map<string, Promise<IsolatedNxPlugin>> | undefined;
+  var nxWantedPlugins: Map<string, Set<string>> | undefined;
+}
+
+const loadedPlugins: Map<
+  string,
+  Promise<IsolatedNxPlugin>
+> = (global.nxLoadedPlugins ??= new Map());
 
 /**
  * Keys each loader last asked for; a sweep keeps their union. Global like
  * `loadedPlugins`, or one copy of Nx would sweep another's workers.
  */
-const wantedBy: Map<string, Set<string>> = (global['nxWantedPlugins'] ??=
+const wantedBy: Map<string, Set<string>> = (global.nxWantedPlugins ??=
   new Map());
 
 /**
@@ -41,20 +50,33 @@ export function disposeIsolatedPlugins(): void {
 export function loadIsolatedNxPlugin(
   plugin: PluginConfiguration,
   root: string,
-  index?: number
+  index?: number,
+  fallBack?: WorkerFallback
 ): Promise<LoadedNxPlugin> {
   const cacheKey = getCacheKey(plugin, root, index);
 
   return (
     loadedPlugins.get(cacheKey) ??
-    register(cacheKey, IsolatedPlugin.load(plugin, root, index))
+    register(cacheKey, loadPlugin(plugin, root, index, fallBack))
   );
+}
+
+function loadPlugin(
+  plugin: PluginConfiguration,
+  root: string,
+  index?: number,
+  fallBack?: WorkerFallback
+): Promise<IsolatedNxPlugin> {
+  // The WASM build has no Rust plugin host.
+  return !IS_WASM && nativeExperimentEnabled()
+    ? NativeIsolatedPlugin.load(plugin, root, index)
+    : IsolatedPlugin.load(plugin, root, index, fallBack);
 }
 
 function register(
   cacheKey: string,
-  loading: Promise<IsolatedPlugin>
-): Promise<IsolatedPlugin> {
+  loading: Promise<IsolatedNxPlugin>
+): Promise<IsolatedNxPlugin> {
   const entry = loading.then(
     (plugin) => {
       // Swept while loading: nothing names it any more.
@@ -107,7 +129,7 @@ function getCacheKey(
   return JSON.stringify({ plugin, root, index });
 }
 
-function forget(cacheKey: string, entry: Promise<IsolatedPlugin>): void {
+function forget(cacheKey: string, entry: Promise<IsolatedNxPlugin>): void {
   if (loadedPlugins.get(cacheKey) === entry) {
     loadedPlugins.delete(cacheKey);
   }

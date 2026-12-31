@@ -5,6 +5,7 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::native::glob::plugin_globs::{PluginGlobMatcher, PluginGlobs};
 use crate::native::glob::{build_glob_set, glob_files::glob_files};
 use crate::native::hasher::hash;
 use crate::native::project_graph::utils::{ProjectRootMappings, find_project_for_path};
@@ -14,9 +15,9 @@ use crate::native::utils::file_lock::FileLock;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::native::utils::git::parent_gitignore_files;
 use crate::native::utils::{Normalize, NxCondvar, NxMutex, gather_stamp, path::get_child_files};
-use crate::native::walker::nx_walker;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::native::walker::nx_walker_with_ignore_files;
+use crate::native::walker::{IGNORE_FILE_NAMES, nx_walker};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::native::watch::types::{EventType, WatchEvent};
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,8 +29,13 @@ use crate::native::workspace::files_archive::archive_modified_at;
 use crate::native::workspace::files_archive::{
     FilesArchive, NxFileHashes, read_files_archive, write_files_archive,
 };
-use crate::native::workspace::files_hashing::{full_files_hash, selective_files_hash};
+use crate::native::workspace::files_hashing::{
+    GatheredHashes, full_files_hash, selective_files_hash,
+};
 use crate::native::workspace::glob_hashing::{hash_glob_groups, needs_scan};
+use crate::native::workspace::ignored_dotenv::{
+    find_ignored_dotenv_files, hash_dotenv_file, is_dotenv_path,
+};
 use crate::native::workspace::ignored_index::{IgnoredIndex, IgnoredIndexReader};
 use crate::native::workspace::outputs_tracking::{OutputRecords, TaskOutputs};
 use crate::native::workspace::types::{
@@ -65,7 +71,7 @@ pub struct WorkspaceContextOptions {
 
 #[napi]
 pub struct WorkspaceContext {
-    pub workspace_root: String,
+    workspace_root: String,
     workspace_root_path: PathBuf,
     /// Retained so a re-walk can re-gather through the same files archive the
     /// initial gather used, keeping the walk incremental.
@@ -188,24 +194,33 @@ fn hashes_to_files(hashes: NxFileHashes) -> Files {
 struct GatheredFiles {
     files: Files,
     ignore_files: Option<Vec<PathBuf>>,
+    gathered: GatheredHashes,
 }
 
+#[cfg(test)]
 impl From<Files> for GatheredFiles {
     fn from(files: Files) -> Self {
         GatheredFiles {
             files,
             ignore_files: None,
+            gathered: GatheredHashes::default(),
         }
     }
 }
 
-fn archive_to_files(archive: FilesArchive) -> Files {
-    let mut files: Vec<(PathBuf, String)> = archive
-        .iter()
-        .map(|(path, hash)| (PathBuf::from(path), hash.to_owned()))
-        .collect();
-    files.par_sort();
-    files.into_iter().collect()
+impl From<FilesArchive> for GatheredFiles {
+    fn from(archive: FilesArchive) -> Self {
+        let mut files: Vec<(PathBuf, String)> = archive
+            .iter()
+            .map(|(path, hash, _)| (PathBuf::from(path), hash.to_owned()))
+            .collect();
+        files.par_sort();
+        GatheredFiles {
+            files: files.into_iter().collect(),
+            ignore_files: None,
+            gathered: GatheredHashes::from_archive(&archive),
+        }
+    }
 }
 
 /// Produces this process's view of the workspace files while letting the
@@ -237,7 +252,7 @@ fn acquire_files(
 ) -> GatheredFiles {
     let gather = || gather_and_hash_files(workspace_root, cache_dir.to_owned(), find_ignore_files);
     let lock_path = Path::new(cache_dir).join(NX_FILES_LOCK);
-    let mut lock = match FileLock::new(lock_path.to_string_lossy().to_string()) {
+    let mut lock = match FileLock::new(lock_path.clone()) {
         Ok(lock) => lock,
         Err(e) => {
             trace!(
@@ -274,7 +289,7 @@ fn acquire_files(
                     "loaded {} files from the archive without walking",
                     archive.len()
                 );
-                return archive_to_files(archive).into();
+                return archive.into();
             }
         }
 
@@ -311,7 +326,7 @@ fn acquire_files(
                         "loaded {} files from the archive another process wrote",
                         archive.len()
                     );
-                    return archive_to_files(archive).into();
+                    return archive.into();
                 }
                 trace!("the other walk left no fresh archive, trying for the lock again");
                 if remaining().is_zero() {
@@ -375,6 +390,26 @@ impl Change {
             kind: ChangeKind::Rescan,
         }
     }
+
+    /// Whether this needs a re-walk: the reporter lost events, or it edits an
+    /// ignore file in a directory the walk enters, whose rules are fixed per walk.
+    /// `.git/info/exclude` and the global excludes file are never watched.
+    fn needs_walk(&self, policy: Option<&Policy>) -> bool {
+        if self.kind == ChangeKind::Rescan {
+            return true;
+        }
+        let Some(admits) = policy else {
+            return false;
+        };
+        if !is_ignore_file(&self.path) {
+            return false;
+        }
+        let dir = Path::new(&self.path)
+            .parent()
+            .and_then(Path::to_str)
+            .unwrap_or_default();
+        dir.is_empty() || admits(dir, true)
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -418,6 +453,28 @@ fn outcomes_to_batch(outcomes: Outcomes, seq: u64) -> ChangeBatch {
         }
     }
     batch
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn outcomes_to_events(outcomes: Outcomes) -> Vec<WatchEvent> {
+    outcomes
+        .into_iter()
+        .map(|(path, outcome)| WatchEvent {
+            path,
+            r#type: match outcome {
+                Outcome::Created(_) => EventType::create,
+                Outcome::Updated(_) => EventType::update,
+                Outcome::Deleted => EventType::delete,
+            },
+        })
+        .collect()
+}
+
+fn is_ignore_file(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| IGNORE_FILE_NAMES.contains(&name))
 }
 
 fn diff_files(before: &Files, after: &Files) -> Outcomes {
@@ -477,6 +534,7 @@ fn gather_and_hash_files(
 
     write_files_archive(&cache_dir, &file_hashes);
 
+    let gathered = GatheredHashes::from_hashes(&file_hashes);
     // Drain the map rather than clone it: the path and hash strings move into
     // the map, so the list is never held twice.
     let files = hashes_to_files(file_hashes);
@@ -485,6 +543,7 @@ fn gather_and_hash_files(
     GatheredFiles {
         files,
         ignore_files,
+        gathered,
     }
 }
 
@@ -497,15 +556,15 @@ enum Phase {
     Ready,
 }
 
-/// Whether a reported write to a workspace-relative path belongs in the
-/// files. A watching context has one: its watch admits more than the files
+/// Whether a workspace-relative path, a directory when the flag says so, is
+/// one a walk keeps. A watching context has one: its watch admits more than the files
 /// should hold, so the ignore rules apply here, at the one place a path enters
 /// the files, rather than at the watch. Caller-supplied updates are held to
 /// the same rule, so the files never diverge from what a walk would find. A
 /// context without a watch has none and trusts its callers as before. A
 /// watching context builds it from each walk's ignore files as the walk lands,
 /// so it is in place before anything is applied.
-type Policy = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+type Policy = Arc<dyn Fn(&str, bool) -> bool + Send + Sync>;
 
 struct State {
     phase: Phase,
@@ -515,6 +574,12 @@ struct State {
     ignored: Arc<IgnoredIndex>,
     /// Kept through a re-walk so its result can be diffed against it.
     files: Files,
+    /// The gitignored dotenv files, for a watching context, kept as `files`
+    /// is. Never part of the files.
+    dotenv: Files,
+    /// Hears of the dotenv files a re-walk found changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    events: Publisher<Vec<WatchEvent>>,
     /// Changes reported during a walk, applied on top of its result. A file
     /// the walk also saw is re-hashed, which lands on the same answer.
     queued: Vec<Change>,
@@ -561,6 +626,9 @@ impl FileState {
                 policy: None,
                 ignored,
                 files: Files::new(),
+                dotenv: Files::new(),
+                #[cfg(not(target_arch = "wasm32"))]
+                events: Publisher::default(),
                 queued: Vec::new(),
                 delivered: Vec::new(),
                 change_seq: 0,
@@ -568,6 +636,16 @@ impl FileState {
             }),
             NxCondvar::new(),
         ))))
+    }
+
+    /// Sends the dotenv files a re-walk finds changed to `events`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reporting_to(self, events: &Publisher<Vec<WatchEvent>>) -> Self {
+        if let Some(sync) = &self.0 {
+            let (lock, _) = sync.deref();
+            lock.lock().expect("Should be able to lock files").events = events.clone();
+        }
+        self
     }
 
     /// Runs the first walk off-thread. The state stays `Scanning` until it
@@ -618,7 +696,7 @@ impl FileState {
             .then(|| read_files_archive(&cache_dir))
             .flatten()
         {
-            Some(archive) => archive_to_files(archive).into(),
+            Some(archive) => archive.into(),
             None => gather_and_hash_files(workspace_root, cache_dir.clone(), false),
         };
         trace!("{} files retrieved", files.files.len());
@@ -651,9 +729,11 @@ impl FileState {
 
     /// Adopts a walk's result and reports what it changed: the diff against
     /// the list it replaces (none for the first walk), with the changes queued
-    /// during the walk applied on top. A rescan queued during the walk walks
-    /// again: the events it stands for may have been lost after the walk
-    /// passed their directories. Wakes every waiting reader once current.
+    /// during the walk applied on top. A queued change that needs a walk walks
+    /// again: the events a rescan stands for may have been lost after the walk
+    /// passed their directories, and the walk may have read an ignore file
+    /// before its edit. Once current, reports the gitignored dotenv files it
+    /// found changed as watch events, then wakes every waiting reader.
     fn finish_walk(
         &self,
         workspace_root: &Path,
@@ -666,6 +746,7 @@ impl FileState {
         };
         let (lock, cvar) = sync.deref();
         let mut outcomes = Outcomes::new();
+        let mut dotenv_outcomes = Outcomes::new();
         loop {
             // Built unlocked: when the files came from an archive and there is
             // no policy yet, building it walks the workspace for ignore files.
@@ -691,17 +772,30 @@ impl FileState {
                     Arc::clone(&lock.lock().expect("Should be able to lock files").ignored);
                 ignored.reseed(workspace_root);
             }
+            let dotenv = if self.watching() {
+                let known: Vec<PathBuf> = {
+                    let state = lock.lock().expect("Should be able to lock files");
+                    state.dotenv.keys().cloned().collect()
+                };
+                find_ignored_dotenv_files(workspace_root, &fresh.files, known)
+            } else {
+                Files::new()
+            };
             let mut state = lock.lock().expect("Should be able to lock files");
             if !initial {
                 outcomes.extend(diff_files(&state.files, &fresh.files));
+                dotenv_outcomes.extend(diff_files(&state.dotenv, &dotenv));
             }
             state.files = fresh.files;
+            state.dotenv = dotenv;
+            state.ignored.set_gathered(fresh.gathered);
             #[cfg(not(target_arch = "wasm32"))]
             if policy.is_some() {
                 state.policy = policy;
             }
-            if state.queued.iter().any(|c| c.kind == ChangeKind::Rescan) {
-                state.queued.retain(|c| c.kind != ChangeKind::Rescan);
+            let policy = state.policy.clone();
+            if state.queued.iter().any(|c| c.needs_walk(policy.as_ref())) {
+                state.queued.retain(|c| !c.needs_walk(policy.as_ref()));
                 let watching = state.watching;
                 drop(state);
                 initial = false;
@@ -711,6 +805,12 @@ impl FileState {
             let queued = std::mem::take(&mut state.queued);
             outcomes.extend(apply(&mut state, workspace_root, queued));
             let batch = seal(&mut state, outcomes);
+            // Locked, so no reader sees the files ready before these are out.
+            #[cfg(not(target_arch = "wasm32"))]
+            if !dotenv_outcomes.is_empty() {
+                let events = outcomes_to_events(dotenv_outcomes);
+                state.events.publish(Ok(events));
+            }
             state.phase = Phase::Ready;
             drop(state);
             cvar.notify_all();
@@ -790,7 +890,7 @@ impl FileState {
     }
 
     /// Applies reported changes, consulting the disk for each, and says what
-    /// really changed. A rescan re-walks instead, under `Scanning` so anything
+    /// really changed. A change that needs a walk re-walks instead, under `Scanning` so anything
     /// reported meanwhile queues rather than racing the walk.
     fn ingest(
         &self,
@@ -831,7 +931,7 @@ impl FileState {
         if changes.is_empty() {
             return ChangeBatch::default();
         }
-        if changes.iter().any(|c| c.kind == ChangeKind::Rescan) {
+        if changes.iter().any(|c| c.needs_walk(state.policy.as_ref())) {
             // Walk before locking: the walk is the slow part and readers should
             // not block on it any longer than the phase already makes them.
             state.phase = Phase::Scanning;
@@ -909,11 +1009,12 @@ fn seal(state: &mut State, outcomes: Outcomes) -> ChangeBatch {
 /// Applies changes to the list. Deletes first, so a path both deleted and
 /// rewritten in one batch ends up present. A path reported deleted that the
 /// list has no file for is taken as a directory and everything under it goes.
-/// A reported write is re-read and re-hashed; one that cannot be read (a
-/// directory, or a file gone again already) is skipped, and one whose bytes
-/// did not change is not reported: restoring a cached task output rewrites a
-/// file with identical content, and treating that as a change makes the
-/// daemon recompute the project graph for nothing.
+/// A reported write is re-read and re-hashed; one that cannot be read (a file
+/// gone again already) is skipped, and one that is no longer a regular file
+/// (a directory or a named pipe) is a delete, as a walk leaves those out. One
+/// whose bytes did not change is not reported: restoring a cached task output
+/// rewrites a file with identical content, and treating that as a change makes
+/// the daemon recompute the project graph for nothing.
 fn apply(state: &mut State, workspace_root: &Path, changes: Vec<Change>) -> Outcomes {
     let mut outcomes = Outcomes::new();
 
@@ -947,22 +1048,32 @@ fn apply(state: &mut State, workspace_root: &Path, changes: Vec<Change>) -> Outc
     }
 
     let policy = state.policy.clone();
-    let hashed: Vec<(&Change, String)> = changes
+    let hashed: Vec<(&Change, Option<String>)> = changes
         .par_iter()
         .filter(|c| matches!(c.kind, ChangeKind::Created | ChangeKind::Updated))
-        .filter(|c| policy.as_ref().is_none_or(|admits| admits(&c.path)))
+        .filter(|c| policy.as_ref().is_none_or(|admits| admits(&c.path, false)))
         .filter_map(|change| {
             let full_path = workspace_root.join(&change.path);
+            // Reading a named pipe waits for a writer.
+            if !std::fs::metadata(&full_path).ok()?.is_file() {
+                return Some((change, None));
+            }
             let Ok(content) = std::fs::read(&full_path) else {
                 trace!("could not read file: {full_path:?}");
                 return None;
             };
-            Some((change, hash(&content)))
+            Some((change, Some(hash(&content))))
         })
         .collect();
 
     for (change, new_hash) in hashed {
         let key = PathBuf::from(&change.path);
+        let Some(new_hash) = new_hash else {
+            if state.files.remove(&key).is_some() {
+                outcomes.insert(change.path.clone(), Outcome::Deleted);
+            }
+            continue;
+        };
         if state
             .files
             .get(&key)
@@ -980,7 +1091,37 @@ fn apply(state: &mut State, workspace_root: &Path, changes: Vec<Change>) -> Outc
         outcomes.insert(change.path.clone(), outcome);
     }
 
+    if state.watching {
+        note_dotenv_changes(state, workspace_root, &changes);
+    }
+
     outcomes
+}
+
+/// Keeps the gitignored dotenv hashes at what the watch last reported, so a
+/// re-walk is compared with what its listeners already heard.
+fn note_dotenv_changes(state: &mut State, workspace_root: &Path, changes: &[Change]) {
+    let deleted: HashSet<&Path> = changes
+        .iter()
+        .filter(|c| c.kind == ChangeKind::Deleted)
+        .map(|c| Path::new(&c.path))
+        .collect();
+    state
+        .dotenv
+        .retain(|file, _| !file.ancestors().any(|path| deleted.contains(path)));
+    for change in changes {
+        let path = Path::new(&change.path);
+        if change.kind == ChangeKind::Deleted || !is_dotenv_path(path) {
+            continue;
+        }
+        let hash = (!state.files.contains_key(path))
+            .then(|| hash_dotenv_file(&workspace_root.join(path)))
+            .flatten();
+        match hash {
+            Some(hash) => state.dotenv.insert(path.to_path_buf(), hash),
+            None => state.dotenv.remove(path),
+        };
+    }
 }
 
 /// Pulls what the watch pipeline holds into the files, after anything it
@@ -1115,19 +1256,37 @@ impl<T> Publisher<T> {
     }
 }
 
+fn legacy_options(
+    cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
+    options: Option<WorkspaceContextOptions>,
+) -> (Option<String>, WorkspaceContextOptions) {
+    match cache_directory {
+        Some(napi::Either::B(legacy)) => (None, legacy),
+        Some(napi::Either::A(dir)) => (Some(dir), options.unwrap_or_default()),
+        None => (None, options.unwrap_or_default()),
+    }
+}
+
 #[napi]
 impl WorkspaceContext {
+    /// No disk-backed walk enters the workspace data directory or the Nx
+    /// cache directory, given as absolute paths.
+    // TODO(v25): drop options in third place, the pre-24.2 signature Nx
+    // Console still uses.
     #[napi(constructor)]
     pub fn new(
         workspace_root: String,
-        cache_dir: String,
+        workspace_data_directory: String,
+        cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root);
+        let (cache_directory, options) = legacy_options(cache_directory, options);
         Self::build(
             workspace_root,
-            cache_dir,
-            options.unwrap_or_default(),
+            workspace_data_directory,
+            cache_directory,
+            options,
             false,
         )
     }
@@ -1137,11 +1296,19 @@ impl WorkspaceContext {
     #[napi(factory)]
     pub fn from_archive(
         workspace_root: String,
-        cache_dir: String,
+        workspace_data_directory: String,
+        cache_directory: Option<napi::Either<String, WorkspaceContextOptions>>,
         options: Option<WorkspaceContextOptions>,
     ) -> napi::Result<Self> {
         trace!(?workspace_root, "from archive");
-        Self::build(workspace_root, cache_dir, options.unwrap_or_default(), true)
+        let (cache_directory, options) = legacy_options(cache_directory, options);
+        Self::build(
+            workspace_root,
+            workspace_data_directory,
+            cache_directory,
+            options,
+            true,
+        )
     }
 
     /// Watching starts before the scan, in this order, on purpose: a write
@@ -1150,6 +1317,7 @@ impl WorkspaceContext {
     fn build(
         workspace_root: String,
         cache_dir: String,
+        nx_cache_dir: Option<String>,
         options: WorkspaceContextOptions,
         trust_archive: bool,
     ) -> napi::Result<Self> {
@@ -1157,23 +1325,36 @@ impl WorkspaceContext {
         let batches = Publisher::default();
         #[cfg(not(target_arch = "wasm32"))]
         let events = Publisher::default();
+        let mut skipped = vec![cache_dir.clone()];
+        skipped.extend(nx_cache_dir);
+        let skipped = crate::native::walker::skippable_dirs(&workspace_root_path, &skipped);
 
         #[cfg(not(target_arch = "wasm32"))]
         let (files, ignored, watch) =
             if options.watch.unwrap_or(false) && workspace_root_path.exists() {
                 let failed = |msg| napi::Error::new(napi::Status::GenericFailure, msg);
                 // A watch glob set is a list of ignores, so admitting a path is
-                // a negation in it.
-                let extra_globs: Vec<String> = options
-                    .always_watch
-                    .unwrap_or_default()
+                // a negation in it. The skipped directories come first so an
+                // admitted path inside one, the daemon's process file, wins.
+                let extra_globs: Vec<String> = skipped
                     .iter()
-                    .map(|path| format!("!{path}"))
+                    .map(|dir| format!("/{}", crate::native::glob::escape_glob_literal(dir)))
+                    .chain(
+                        options
+                            .always_watch
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|path| format!("!{path}")),
+                    )
                     .collect();
-                let ignored = Arc::new(IgnoredIndex::new(Some(
-                    Self::index_watch(&workspace_root_path, &extra_globs).map_err(failed)?,
-                )));
-                let files = FileState::new(&workspace_root_path, true, Arc::clone(&ignored));
+                let ignored = Arc::new(
+                    IgnoredIndex::new(Some(
+                        Self::index_watch(&workspace_root_path, &extra_globs).map_err(failed)?,
+                    ))
+                    .skipping(&skipped),
+                );
+                let files = FileState::new(&workspace_root_path, true, Arc::clone(&ignored))
+                    .reporting_to(&events);
                 let session = Self::start_watching(
                     workspace_root.clone(),
                     &workspace_root_path,
@@ -1186,7 +1367,7 @@ impl WorkspaceContext {
                 .map_err(failed)?;
                 (files, ignored, Some(session))
             } else {
-                let ignored = Arc::new(IgnoredIndex::new(None));
+                let ignored = Arc::new(IgnoredIndex::new(None).skipping(&skipped));
                 (
                     FileState::new(&workspace_root_path, false, Arc::clone(&ignored)),
                     ignored,
@@ -1196,7 +1377,7 @@ impl WorkspaceContext {
         #[cfg(target_arch = "wasm32")]
         let (files, ignored) = {
             let _ = options;
-            let ignored = Arc::new(IgnoredIndex::new(None));
+            let ignored = Arc::new(IgnoredIndex::new(None).skipping(&skipped));
             (
                 FileState::new(&workspace_root_path, false, Arc::clone(&ignored)),
                 ignored,
@@ -1243,8 +1424,8 @@ impl WorkspaceContext {
         ignore_files.extend(parent_gitignore_files(&origin).into_iter().flatten());
         let filter = create_filter(&origin_str, &globs, Some(ignore_files))
             .map_err(|e| format!("failed to build the workspace ignore rules: {e}"))?;
-        Ok(Arc::new(move |path: &str| {
-            filter.admits(&origin.join(path), false)
+        Ok(Arc::new(move |path: &str, is_dir: bool| {
+            filter.admits(&origin.join(path), is_dir)
         }))
     }
 
@@ -1269,9 +1450,10 @@ impl WorkspaceContext {
     }
 
     /// One watch serves both the files and the raw event stream, so it is
-    /// gated only by the hardcoded ignores and the caller's globs: everything
-    /// a walk would skip still reaches the stream, and the files apply the
-    /// walk's rules themselves (see `Policy`).
+    /// gated only by the hardcoded ignores and `extra_globs` (the skipped
+    /// directories and the caller's): everything else a walk would skip still
+    /// reaches the stream, and the files apply the walk's rules themselves
+    /// (see `Policy`).
     #[cfg(not(target_arch = "wasm32"))]
     fn start_watching(
         workspace_root: String,
@@ -1303,7 +1485,12 @@ impl WorkspaceContext {
         });
         let mut globs = default_watch_ignores();
         globs.extend(extra_globs);
-        WatchSession::start(workspace_root, &globs, callback)
+        WatchSession::start(
+            workspace_root,
+            &globs,
+            Some(Path::new(&cache_dir)),
+            callback,
+        )
     }
 
     /// Pulls what the watch pipeline holds into the files. Returns the batch
@@ -1383,6 +1570,13 @@ impl WorkspaceContext {
                 self.batches.publish(Ok(self.pending_changes()));
             }
         }
+    }
+
+    // A `&self` getter, not a pub field: napi field getters borrow exclusively,
+    // which throws while `ready()` holds its borrow.
+    #[napi(getter)]
+    pub fn workspace_root(&self) -> String {
+        self.workspace_root.clone()
     }
 
     /// Bumped once per applied batch that changed anything. Equal values
@@ -1501,6 +1695,33 @@ impl WorkspaceContext {
                 Ok(globbed_files.map(|file| file.file.to_owned()).collect())
             })
             .collect()
+    }
+
+    /// The files each plugin's `createNodes` pattern, `include` and `exclude`
+    /// select, one list per plugin in input order.
+    #[napi]
+    pub fn glob_plugin_files(&self, plugins: Vec<PluginGlobs>) -> napi::Result<Vec<Vec<String>>> {
+        let matchers = plugins
+            .iter()
+            .map(PluginGlobMatcher::new)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(self
+            .with_current_files(|files| {
+                matchers
+                    .par_iter()
+                    .map(|matcher| {
+                        let candidates = match matcher.literal_prefix() {
+                            Some(directory) => Either::Left(get_child_files(directory, files)),
+                            None => Either::Right(files.iter()),
+                        };
+                        candidates
+                            .filter(|(path, _)| matcher.is_match(path))
+                            .map(|(path, _)| path.to_normalized_string())
+                            .collect()
+                    })
+                    .collect()
+            })
+            .unwrap_or_else(|| vec![Vec::new(); matchers.len()]))
     }
 
     #[napi]
@@ -1690,7 +1911,8 @@ impl WorkspaceContext {
     /// Recover from dropped watch events: re-walk, and report what changed
     /// against the files this context was holding. The fresh files are
     /// adopted, so the caller only has to feed the returned changes through
-    /// its normal recomputation path; subscribers do not see them.
+    /// its normal recomputation path. `onChanges` gets them with its next
+    /// batch, unless `settle` or `takeAppliedChanges` takes them first.
     #[napi]
     pub fn rescan_and_diff(&self) -> ChangeBatch {
         self.files.ingest(
@@ -1730,6 +1952,24 @@ impl WorkspaceContext {
     pub fn outputs_unchanged(&self, entries: Vec<TaskOutputs>) -> Vec<bool> {
         self.outputs
             .unchanged(&self.workspace_root_path, &self.reader(), entries)
+    }
+
+    /// The files an `includeIgnored` fileset group matches on disk, sorted,
+    /// skipping what this context's index skips. Given the workspace's
+    /// project roots, an entry skips projects nested below the one it reads
+    /// from, as hashing does.
+    #[napi]
+    pub fn expand_files_input(
+        &self,
+        globs: Vec<String>,
+        project_roots: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<String>> {
+        crate::native::tasks::hashing::hashers::expand_files_input(
+            &self.workspace_root_path,
+            &globs,
+            project_roots,
+            &self.ignored,
+        )
     }
 
     #[napi]
@@ -1783,8 +2023,10 @@ impl WorkspaceContext {
 
     /// Subscribes to every event the watch delivers, whether or not it
     /// concerns the files: writes under ignored directories included, and
-    /// the `rescan` marker when the kernel dropped events. Replaces any
-    /// earlier subscriber. Batches applied to the files are `onChanges`.
+    /// the `rescan` marker when the kernel dropped events. A re-walk reports
+    /// the gitignored dotenv files it found changed here.
+    /// Replaces any earlier subscriber. Batches applied to the files are
+    /// `onChanges`.
     #[napi]
     pub fn on_watch_events(
         &self,
@@ -1887,7 +2129,7 @@ mod tests {
     }
 
     fn context(root: &TempDir, cache: &TempDir) -> WorkspaceContext {
-        WorkspaceContext::new(as_string(root), as_string(cache), None).unwrap()
+        WorkspaceContext::new(as_string(root), as_string(cache), None, None).unwrap()
     }
 
     fn files_of(ctx: &WorkspaceContext) -> Vec<(String, String)> {
@@ -1899,6 +2141,25 @@ mod tests {
 
     fn names_of(ctx: &WorkspaceContext) -> Vec<String> {
         files_of(ctx).into_iter().map(|(f, _)| f).collect()
+    }
+
+    #[cfg(unix)]
+    fn file_id(path: &std::path::Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).unwrap().ino()
+    }
+
+    /// `MetadataExt::file_index` is unstable, so ask the handle directly.
+    #[cfg(windows)]
+    fn file_id(path: &std::path::Path) -> u64 {
+        use std::os::windows::io::AsRawHandle;
+        use winapi::um::fileapi::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+
+        let file = std::fs::File::open(path).unwrap();
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+        assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)
     }
 
     #[test]
@@ -2054,7 +2315,8 @@ mod tests {
         temp.child("src/c.ts").write_str("c").unwrap();
 
         let loaded =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+                .unwrap();
         assert_eq!(files_of(&loaded), recorded);
         assert_eq!(
             loaded.glob(vec!["src/*.(ts|js)".into()], None).unwrap(),
@@ -2067,8 +2329,8 @@ mod tests {
         let temp = workspace_with(&["a.ts", "src/b.ts"]);
         let cache = TempDir::new().unwrap();
 
-        let ctx =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+        let ctx = WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+            .unwrap();
         assert_eq!(names_of(&ctx), vec!["a.ts", "src/b.ts"]);
     }
 
@@ -2078,22 +2340,13 @@ mod tests {
         let cache = TempDir::new().unwrap();
 
         context(&temp, &cache).all_file_data();
-        let first = std::fs::metadata(archive_path(cache.path())).unwrap();
+        let first = file_id(&archive_path(cache.path()));
         context(&temp, &cache).all_file_data();
-        let second = std::fs::metadata(archive_path(cache.path())).unwrap();
+        let second = file_id(&archive_path(cache.path()));
 
         // A rename gives the path a new file; truncating in place would keep
         // the old one, and a reader could see it half-written.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            assert_ne!(first.ino(), second.ino());
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            assert_ne!(first.file_index(), second.file_index());
-        }
+        assert_ne!(first, second);
 
         let mut entries: Vec<String> = std::fs::read_dir(cache.path())
             .unwrap()
@@ -2105,14 +2358,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn hold_lock(cache: &TempDir) -> FileLock {
-        let mut holder = FileLock::new(
-            cache
-                .path()
-                .join(NX_FILES_LOCK)
-                .to_string_lossy()
-                .to_string(),
-        )
-        .unwrap();
+        let mut holder = FileLock::new(cache.path().join(NX_FILES_LOCK)).unwrap();
         holder.lock().unwrap();
         holder
     }
@@ -2129,7 +2375,7 @@ mod tests {
         let root = as_string(temp);
         let cache_dir = as_string(cache);
         let handle = std::thread::spawn(move || {
-            files_of(&WorkspaceContext::new(root, cache_dir, None).unwrap())
+            files_of(&WorkspaceContext::new(root, cache_dir, None, None).unwrap())
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while waits_started_on(&lock_path) == waits_before {
@@ -2212,11 +2458,7 @@ mod tests {
         // It waited the timeout out and then walked around the holder, which
         // still holds; it did not take the lock itself.
         assert!(started.elapsed() >= Duration::from_millis(200));
-        let lock_path = cache
-            .path()
-            .join(NX_FILES_LOCK)
-            .to_string_lossy()
-            .to_string();
+        let lock_path = cache.path().join(NX_FILES_LOCK);
         assert!(FileLock::new(lock_path).unwrap().locked);
     }
 
@@ -2334,7 +2576,8 @@ mod tests {
         assert_ne!(after[0].1, before[0].1);
         // A plugin worker loading the archive now sees the same files.
         let loaded =
-            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None).unwrap();
+            WorkspaceContext::from_archive(as_string(&temp), as_string(&cache), None, None)
+                .unwrap();
         assert_eq!(files_of(&loaded), after);
     }
 
@@ -2400,6 +2643,45 @@ mod tests {
                 "multi_glob group {i} must be sorted regardless of file creation order"
             );
         }
+    }
+
+    #[test]
+    fn glob_plugin_files_matches_each_plugin_in_path_order() {
+        let temp = workspace_with(&[
+            "apps/web/src/main.ts",
+            "apps/api/src/z.ts",
+            "apps/api/src/a.ts",
+            "apps/api/project.json",
+            "libs/a/project.json",
+            "libs/a-e2e/project.json",
+            "project.json",
+        ]);
+        let cache = TempDir::new().unwrap();
+        let ctx = context(&temp, &cache);
+        let list = |l: &[&str]| Some(l.iter().map(|s| s.to_string()).collect());
+
+        let matched = ctx
+            .glob_plugin_files(vec![
+                PluginGlobs {
+                    pattern: Some("**/*.ts".into()),
+                    include: list(&["apps/api/src/*"]),
+                    ..Default::default()
+                },
+                PluginGlobs {
+                    pattern: Some("**/project.json".into()),
+                    exclude: list(&["**/*-e2e/**", "project.json"]),
+                    ..Default::default()
+                },
+            ])
+            .unwrap();
+
+        assert_eq!(
+            matched,
+            vec![
+                vec!["apps/api/src/a.ts", "apps/api/src/z.ts"],
+                vec!["apps/api/project.json", "libs/a/project.json"],
+            ]
+        );
     }
 
     /// Restoring a cached task output rewrites a file with identical bytes
@@ -2530,12 +2812,49 @@ mod tests {
         WorkspaceContext::new(
             root.to_string_lossy().to_string(),
             as_string(cache),
+            None,
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: None,
             }),
         )
         .unwrap()
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn the_index_skips_the_directories_the_context_was_given() {
+        let temp = workspace_with(&["tmp/keep.txt", "tmp/nx-cache/h0/code"]);
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let data = root.join("tmp/data");
+        for watch in [true, false] {
+            let ctx = WorkspaceContext::new(
+                root.to_string_lossy().to_string(),
+                data.to_string_lossy().to_string(),
+                Some(napi::Either::A(
+                    root.join("tmp/nx-cache").to_string_lossy().into_owned(),
+                )),
+                Some(WorkspaceContextOptions {
+                    watch: Some(watch),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                ctx.ignored.skipped_dirs(),
+                ["tmp/data", "tmp/nx-cache"],
+                "watch: {watch}"
+            );
+            assert_eq!(
+                ctx.expand_files_input(vec!["tmp/**".into()], None).unwrap(),
+                ["tmp/keep.txt"],
+                "watch: {watch}"
+            );
+            if watch {
+                assert!(ctx.ignored.track(&root, "tmp"));
+                assert_eq!(ctx.ignored.list(&root, "tmp").unwrap(), ["tmp/keep.txt"]);
+            }
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2569,6 +2888,46 @@ mod tests {
             names_of(&ctx) == vec!["src/b.ts"]
         });
         assert_eq!(ctx.change_seq(), scanned + 2);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn only_an_ignore_file_the_walk_reads_needs_a_walk() {
+        let temp = workspace_with(&["pkg/a.ts"]);
+        temp.child(".gitignore").write_str("cache\n").unwrap();
+        let policy = WorkspaceContext::workspace_policy(temp.path(), None).unwrap();
+        let change = |path: &str, kind| Change {
+            path: path.into(),
+            kind,
+        };
+        let needs = |path: &str| change(path, ChangeKind::Updated).needs_walk(Some(&policy));
+
+        assert!(needs(".gitignore"));
+        assert!(needs("pkg/.nxignore"));
+        assert!(change("pkg/.gitignore", ChangeKind::Deleted).needs_walk(Some(&policy)));
+        assert!(!needs("cache/.gitignore"), "the walk never enters cache");
+        assert!(!needs("node_modules/dep/.gitignore"));
+        assert!(!needs("pkg/.ignore"));
+        assert!(!needs("pkg/a.ts"));
+        assert!(
+            !change(".gitignore", ChangeKind::Updated).needs_walk(None),
+            "a context without a watch applies no rules of its own"
+        );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn editing_an_ignore_file_re_walks_under_the_new_rules() {
+        let temp = workspace_with(&["a.ts", "dist/out.js"]);
+        temp.child(".gitignore").write_str("dist\n").unwrap();
+        let cache = TempDir::new().unwrap();
+        let ctx = watching_context(&temp, &cache);
+        assert_eq!(names_of(&ctx), vec![".gitignore", "a.ts"]);
+
+        temp.child(".gitignore").write_str("a.ts\n").unwrap();
+        wait_until("the files never took up the new rules", || {
+            names_of(&ctx) == vec![".gitignore", "dist/out.js"]
+        });
     }
 
     #[test]
@@ -3162,6 +3521,25 @@ mod tests {
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
+    fn a_walk_hands_the_hashes_it_gathered_to_the_index() {
+        let temp = workspace_with(&["a.ts", "b.ts"]);
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let cache = as_string(&cache_dir);
+        let ignored = Arc::new(IgnoredIndex::new(None));
+        let files = FileState::new(&root, false, Arc::clone(&ignored));
+
+        let gathered = gather_and_hash_files(&root, cache.clone(), false);
+        files.finish_walk(&root, &cache, gathered, true);
+        assert_eq!(ignored.gathered_len(), 2);
+
+        let archived = acquire_files(&root, &cache, true, Duration::from_secs(1), false);
+        assert!(archived.ignore_files.is_none(), "loaded from the archive");
+        assert_eq!(archived.gathered.len(), 2);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn files_from_an_archive_still_get_rules_before_queued_writes_land() {
         // No ignore-file list comes with an archive, so the rules come from the
         // fallback walk.
@@ -3231,6 +3609,7 @@ mod tests {
         let ctx = WorkspaceContext::new(
             root.to_string_lossy().to_string(),
             as_string(&cache),
+            None,
             Some(WorkspaceContextOptions {
                 watch: Some(true),
                 always_watch: Some(vec![".nx/workspace-data/d/server-process.json".into()]),
@@ -3262,6 +3641,53 @@ mod tests {
             "only the admitted path punches through the hardcoded veto"
         );
         assert_eq!(names_of(&ctx), vec!["a.ts"], "the stream is not the files");
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn the_watch_ignores_the_skipped_directories_but_still_admits_a_path_inside() {
+        let temp = workspace_with(&["a.ts"]);
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let ctx = WorkspaceContext::new(
+            root.to_string_lossy().to_string(),
+            root.join("tmp/data").to_string_lossy().to_string(),
+            Some(napi::Either::A(
+                root.join("tmp/nx-cache").to_string_lossy().into_owned(),
+            )),
+            Some(WorkspaceContextOptions {
+                watch: Some(true),
+                always_watch: Some(vec!["tmp/data/d/server-process.json".into()]),
+            }),
+        )
+        .unwrap();
+        ctx.all_file_data();
+
+        let seen: Arc<Mutex<Vec<WatchEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink_seen = Arc::clone(&seen);
+        ctx.events.subscribe(Arc::new(move |result| {
+            sink_seen.lock().extend(result.expect("no watcher error"));
+        }));
+
+        temp.child("tmp/nx-cache/h1/code").write_str("x").unwrap();
+        temp.child("tmp/data/d/other.dat").write_str("x").unwrap();
+        temp.child("tmp/data/d/server-process.json")
+            .write_str("{}")
+            .unwrap();
+        temp.child("tmp/keep.txt").write_str("k").unwrap();
+        wait_until("the admitted and ordinary writes never arrived", || {
+            let seen = seen.lock();
+            ["tmp/keep.txt", "tmp/data/d/server-process.json"]
+                .iter()
+                .all(|path| seen.iter().any(|e| e.path == *path))
+        });
+        ctx.settle();
+        let seen = seen.lock();
+        assert!(
+            !seen
+                .iter()
+                .any(|e| e.path.starts_with("tmp/nx-cache") || e.path.ends_with("other.dat")),
+            "nothing else inside a skipped directory reaches the stream: {seen:?}"
+        );
     }
 
     #[test]
@@ -3332,5 +3758,123 @@ mod tests {
             batch.created_files.iter().any(|f| f.file == "b.ts"),
             "{batch:?}"
         );
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_rescan_reports_the_ignored_dotenv_files_that_changed() {
+        let temp = workspace_with(&["libs/foo/a.ts"]);
+        temp.child(".gitignore")
+            .write_str(".env*\n*.env\ndist\n")
+            .unwrap();
+        for name in ["edited", "deleted", "reverted", "same"] {
+            temp.child(format!("libs/foo/.env.{name}"))
+                .write_str("1")
+                .unwrap();
+        }
+        let cache = TempDir::new().unwrap();
+        let ctx = watching_context(&temp, &cache);
+        ctx.all_file_data();
+        // From here only the calls below reach the context.
+        *ctx.watch.lock() = None;
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let sink_seen = Arc::clone(&seen);
+        let files = ctx.files.clone();
+        ctx.events.subscribe(Arc::new(move |result| {
+            let state = files.0.as_ref().unwrap().0.try_lock();
+            assert!(!state.is_some_and(|state| state.phase == Phase::Ready));
+            let events = result.expect("no watcher error");
+            sink_seen
+                .lock()
+                .extend(events.iter().map(|e| format!("{:?} {}", e.r#type, e.path)));
+        }));
+        let write = |path: &str, content: &str| temp.child(path).write_str(content).unwrap();
+
+        // Deeper than a walk searches, so only the watch's report finds them.
+        let deep = |name: &str| format!("libs/foo/.next/standalone/libs/foo/.env{name}");
+        for name in ["", ".edited", ".deleted"] {
+            write(&deep(name), "1");
+            ctx.incremental_update(vec![deep(name)], vec![]);
+        }
+
+        write("dist/out.js", "1");
+        write("libs/foo/.env.same", "1");
+        assert!(ctx.rescan_and_diff().is_empty());
+        assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+
+        // The watch reports one edit, and drops the one that undoes it.
+        write("libs/foo/.env.reverted", "2");
+        ctx.incremental_update(vec!["libs/foo/.env.reverted".into()], vec![]);
+        write("libs/foo/.env.reverted", "1");
+        write("libs/foo/.env.edited", "2");
+        write("libs/foo/.env.ci/smoke", "1");
+        write("libs/foo/.ci/smoke.env", "1");
+        std::fs::remove_file(temp.child("libs/foo/.env.deleted").path()).unwrap();
+        write(&deep(".edited"), "2");
+        std::fs::remove_file(temp.child(deep(".deleted")).path()).unwrap();
+
+        assert!(ctx.rescan_and_diff().is_empty(), "none join the files");
+        let expected = [
+            "create libs/foo/.ci/smoke.env",
+            "create libs/foo/.env.ci/smoke",
+            "delete libs/foo/.env.deleted",
+            "update libs/foo/.env.edited",
+            "update libs/foo/.env.reverted",
+            "delete libs/foo/.next/standalone/libs/foo/.env.deleted",
+            "update libs/foo/.next/standalone/libs/foo/.env.edited",
+        ];
+        assert_eq!(*seen.lock(), expected);
+
+        ctx.rescan_and_diff();
+        assert_eq!(seen.lock().len(), expected.len(), "reported once");
+    }
+
+    // Reading the pipe would block for good, so this runs on its own thread.
+    #[cfg(unix)]
+    #[test]
+    fn reported_dotenv_pipes_are_not_read() {
+        use nix::sys::stat::Mode;
+
+        let temp = workspace_with(&["libs/foo/a.ts"]);
+        temp.child(".gitignore").write_str(".env*\n").unwrap();
+        let cache = TempDir::new().unwrap();
+        let ctx = watching_context(&temp, &cache);
+        ctx.all_file_data();
+        *ctx.watch.lock() = None;
+        // One gitignored, one that belongs to the workspace files.
+        let pipes = ["libs/foo/.env.local", "libs/foo/.local.env"].map(String::from);
+        for pipe in &pipes {
+            nix::unistd::mkfifo(temp.child(pipe).path(), Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+        }
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            sender.send(ctx.incremental_update(pipes.into(), vec![]).is_empty())
+        });
+        let unchanged = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the update should not wait for a writer");
+        assert!(unchanged);
+    }
+
+    // A walk leaves the pipe out, so the files must not keep the old hash.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_by_a_pipe_is_deleted() {
+        use nix::sys::stat::Mode;
+
+        let temp = workspace_with(&["libs/foo/.env"]);
+        let cache = TempDir::new().unwrap();
+        let ctx = context(&temp, &cache);
+        ctx.all_file_data();
+        let file = "libs/foo/.env";
+        let path = temp.child(file).path().to_path_buf();
+        std::fs::remove_file(&path).unwrap();
+        nix::unistd::mkfifo(&path, Mode::S_IRUSR | Mode::S_IWUSR).unwrap();
+
+        let batch = ctx.incremental_update(vec![file.into()], vec![]);
+
+        assert_eq!(batch.deleted_files, [file]);
+        assert!(ctx.all_file_data().iter().all(|data| data.file != file));
     }
 }

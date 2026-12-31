@@ -6,13 +6,12 @@ import { Task } from '../config/task-graph';
 import { setWorkspaceRoot, workspaceRoot } from '../utils/workspace-root';
 import {
   getEnvFilesForTask,
-  getEnvVariablesForBatchProcess,
   getEnvVariablesForTask,
   getForceColorForChild,
   getGraphTimeDotEnvForTask,
-  getInvocationAncestorPids,
-  getInvocationRootPid,
+  getTaskSpecificEnv,
   loadAndExpandDotEnvFile,
+  unloadDotEnvFile,
 } from './task-env';
 
 describe('invocation tracking env vars', () => {
@@ -20,7 +19,7 @@ describe('invocation tracking env vars', () => {
 
   beforeEach(() => {
     process.env = { ...originalEnv };
-    delete process.env.NX_INVOCATION_ANCESTOR_PIDS;
+    delete process.env.NX_INVOCATION_ANCESTORS;
   });
 
   afterAll(() => {
@@ -45,19 +44,31 @@ describe('invocation tracking env vars', () => {
     } as any as Task;
   }
 
-  it('should append the current PID to NX_INVOCATION_ANCESTOR_PIDS', () => {
+  it('should append the task it spawns to NX_INVOCATION_ANCESTORS', () => {
     const task = makeTask('workspace', 'dev');
+    const ancestorsFor = () =>
+      JSON.parse(
+        getEnvVariablesForTask(task, {}, 'true', false, false, '', false)
+          .NX_INVOCATION_ANCESTORS
+      );
 
-    expect(
-      getEnvVariablesForTask(task, {}, 'true', false, false, '', false)
-        .NX_INVOCATION_ANCESTOR_PIDS
-    ).toBe(String(process.pid));
+    expect(ancestorsFor()).toEqual([
+      {
+        workspaceRoot,
+        tasks: { 'workspace:dev': expect.any(String) },
+      },
+    ]);
 
-    process.env.NX_INVOCATION_ANCESTOR_PIDS = '123';
-    expect(
-      getEnvVariablesForTask(task, {}, 'true', false, false, '', false)
-        .NX_INVOCATION_ANCESTOR_PIDS
-    ).toBe(`123,${process.pid}`);
+    process.env.NX_INVOCATION_ANCESTORS = JSON.stringify([
+      { workspaceRoot: '/outer', tasks: { 'outer:build': 'h' } },
+    ]);
+    expect(ancestorsFor()).toEqual([
+      { workspaceRoot: '/outer', tasks: { 'outer:build': 'h' } },
+      {
+        workspaceRoot,
+        tasks: { 'workspace:dev': expect.any(String) },
+      },
+    ]);
   });
 
   it('drops the readiness variables an outer Nx run set for its own task', () => {
@@ -82,40 +93,6 @@ describe('invocation tracking env vars', () => {
     expect(env).not.toHaveProperty('NX_READY_SIGNAL_TASK');
     expect(env).not.toHaveProperty('NX_READY_URL');
     expect(env.KEPT).toBe('yes');
-  });
-
-  it('should append the current PID for batch processes too', () => {
-    expect(getEnvVariablesForBatchProcess(false, false)).toMatchObject({
-      NX_INVOCATION_ANCESTOR_PIDS: String(process.pid),
-    });
-
-    process.env.NX_INVOCATION_ANCESTOR_PIDS = '12345';
-    expect(getEnvVariablesForBatchProcess(false, false)).toMatchObject({
-      NX_INVOCATION_ANCESTOR_PIDS: `12345,${process.pid}`,
-    });
-  });
-
-  it('should read the root pid off the front of the ancestor chain', () => {
-    expect(getInvocationRootPid()).toBe(process.pid);
-
-    process.env.NX_INVOCATION_ANCESTOR_PIDS = `12345,${process.pid}`;
-    expect(getInvocationRootPid()).toBe(12345);
-  });
-
-  it('should read back the ancestor chain it writes', () => {
-    process.env.NX_INVOCATION_ANCESTOR_PIDS = '123';
-    const child = getEnvVariablesForTask(
-      makeTask('workspace', 'dev'),
-      {},
-      'true',
-      false,
-      false,
-      '',
-      false
-    );
-
-    process.env.NX_INVOCATION_ANCESTOR_PIDS = child.NX_INVOCATION_ANCESTOR_PIDS;
-    expect(getInvocationAncestorPids()).toEqual([123, process.pid]);
   });
 });
 
@@ -178,6 +155,185 @@ describe(loadAndExpandDotEnvFile.name, () => {
       API_URL: 'https://nx.dev/api',
       FULL_URL: 'https://nx.dev/api/v1',
     });
+  });
+
+  // The parse cache must hold the *raw* (pre-expansion) key=value pairs.
+  // `dotenv-expand` mutates the `parsed` object it is handed in place, so
+  // handing it the cached object would bake the first caller's substitutions
+  // into every subsequent read of the same file.
+  it('should expand against each callers env when the same file is read twice', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
+    const envFile = join(tempDir, '.env');
+    writeFileSync(
+      envFile,
+      'GREETING=hello-${WHO}\nENDPOINT=http://${HOST}:3000\n'
+    );
+
+    const first: NodeJS.ProcessEnv = { WHO: 'alice', HOST: 'alpha' };
+    loadAndExpandDotEnvFile(envFile, first);
+
+    // Second call hits the parse cache (same path, unchanged mtime).
+    const second: NodeJS.ProcessEnv = { WHO: 'bob', HOST: 'beta' };
+    loadAndExpandDotEnvFile(envFile, second);
+
+    expect(first).toMatchObject({
+      GREETING: 'hello-alice',
+      ENDPOINT: 'http://alpha:3000',
+    });
+    expect(second).toMatchObject({
+      GREETING: 'hello-bob',
+      ENDPOINT: 'http://beta:3000',
+    });
+  });
+
+  // Mirrors `run-commands`' `loadEnvVarsFile`, which unloads then loads the same
+  // file. `unloadDotEnvFile` expands against a throwaway empty env, so a cache
+  // that stored expanded values would leave every `${...}` resolved to ''.
+  it('should expand correctly when a file is unloaded and then loaded (envFile)', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
+    const envFile = join(tempDir, '.env');
+    writeFileSync(
+      envFile,
+      'GREETING=hello-${WHO}\nENDPOINT=http://${HOST}:3000\n'
+    );
+
+    const env: NodeJS.ProcessEnv = { WHO: 'alice', HOST: 'alpha' };
+    unloadDotEnvFile(envFile, env);
+    loadAndExpandDotEnvFile(envFile, env);
+
+    expect(env).toMatchObject({
+      GREETING: 'hello-alice',
+      ENDPOINT: 'http://alpha:3000',
+    });
+  });
+  it('lets the last file win a shared key only when overriding', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
+    const firstFile = join(tempDir, '.env');
+    const secondFile = join(tempDir, '.env.local');
+    writeFileSync(firstFile, 'SHARED=first\n');
+    writeFileSync(secondFile, 'SHARED=second\n');
+
+    const kept: NodeJS.ProcessEnv = {};
+    loadAndExpandDotEnvFile([firstFile, secondFile], kept, false);
+    expect(kept.SHARED).toBe('first');
+
+    const overridden: NodeJS.ProcessEnv = {};
+    loadAndExpandDotEnvFile([firstFile, secondFile], overridden, true);
+    expect(overridden.SHARED).toBe('second');
+  });
+
+  it('skips candidate files that do not exist and still loads the ones that do', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
+    const present = join(tempDir, '.env');
+    writeFileSync(present, 'FROM_FILE=yes\n');
+
+    const environmentVariables: NodeJS.ProcessEnv = {};
+    const result = loadAndExpandDotEnvFile(
+      [join(tempDir, '.env.build.local'), present, join(tempDir, '.env.build')],
+      environmentVariables
+    );
+
+    expect(environmentVariables.FROM_FILE).toBe('yes');
+    expect(result.error).toBeUndefined();
+
+    // The same list again is served from the parse cache.
+    const again: NodeJS.ProcessEnv = {};
+    loadAndExpandDotEnvFile(
+      [join(tempDir, '.env.build.local'), present],
+      again
+    );
+    expect(again.FROM_FILE).toBe('yes');
+  });
+
+  it('keeps the dotenv error for a single named file that is missing', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
+
+    const result = loadAndExpandDotEnvFile(join(tempDir, '.env.missing'), {});
+
+    expect((result.error as NodeJS.ErrnoException)?.code).toBe('ENOENT');
+  });
+
+  it('returns an empty parse when no file in the list exists', () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
+    const environmentVariables: NodeJS.ProcessEnv = { KEEP: '1' };
+
+    const result = loadAndExpandDotEnvFile(
+      [join(tempDir, '.env.a'), join(tempDir, '.env.b')],
+      environmentVariables
+    );
+
+    expect(result.parsed).toEqual({});
+    expect(result.error).toBeUndefined();
+    expect(environmentVariables).toEqual({ KEEP: '1' });
+  });
+});
+
+describe(getTaskSpecificEnv.name, () => {
+  const originalEnv = process.env;
+  const originalWorkspaceRoot = workspaceRoot;
+  let tempDir: string;
+
+  const graph = {
+    nodes: {
+      p: {
+        name: 'p',
+        type: 'lib',
+        data: { root: 'p', targets: { build: {} } },
+      },
+    },
+    dependencies: {},
+  } as unknown as ProjectGraph;
+  const task = (id: string) =>
+    ({
+      id,
+      target: { project: 'p', target: 'build' },
+      projectRoot: 'p',
+      overrides: {},
+      outputs: [],
+    }) as unknown as Task;
+
+  beforeEach(() => {
+    process.env = { ...originalEnv };
+    // Running under `nx test` inherits 'true', which reloads the root .env.
+    delete process.env.NX_LOAD_DOT_ENV_FILES;
+    tempDir = mkdtempSync(join(tmpdir(), 'nx-task-env-'));
+    setWorkspaceRoot(tempDir);
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+    setWorkspaceRoot(originalWorkspaceRoot);
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('unloads the root dotenv files, and re-reads them once they change', () => {
+    writeFileSync(join(tempDir, '.env'), 'ROOT_ONLY=first\n');
+    process.env.ROOT_ONLY = 'first';
+    expect(
+      getTaskSpecificEnv(task('p:build:a'), graph).ROOT_ONLY
+    ).toBeUndefined();
+
+    // The file now defines another key, so a stale snapshot would still drop
+    // ROOT_ONLY. A different length changes the stat signature within one tick.
+    writeFileSync(join(tempDir, '.env'), 'OTHER_ROOT=second\n');
+    process.env.OTHER_ROOT = 'second';
+    const reread = getTaskSpecificEnv(task('p:build:b'), graph);
+    expect(reread.ROOT_ONLY).toBe('first');
+    expect(reread.OTHER_ROOT).toBeUndefined();
+
+    // A value the file no longer defines is kept.
+    rmSync(join(tempDir, '.env'));
+    expect(getTaskSpecificEnv(task('p:build:c'), graph).OTHER_ROOT).toBe(
+      'second'
+    );
+  });
+
+  it('hands every task its own copy of the base env', () => {
+    const a = getTaskSpecificEnv(task('p:build:x'), graph);
+    const b = getTaskSpecificEnv(task('p:build:y'), graph);
+    expect(a).not.toBe(b);
+    a.MUTATED = '1';
+    expect(b.MUTATED).toBeUndefined();
   });
 });
 

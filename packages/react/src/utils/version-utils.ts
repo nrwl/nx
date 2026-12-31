@@ -3,6 +3,7 @@ import {
   createProjectGraphAsync,
   getDependencyVersionFromPackageJson,
 } from '@nx/devkit';
+import { getInstalledPackageVersionFromGraph } from '@nx/devkit/internal';
 import { clean, coerce, major } from 'semver';
 import {
   reactDomV18Version,
@@ -77,19 +78,19 @@ export function getInstalledReactVersion(tree: Tree): string {
     installedReactVersion === 'latest' ||
     installedReactVersion === 'next'
   ) {
-    return clean(reactVersion) ?? coerce(reactVersion).version;
+    return toSemverVersion(reactVersion);
   }
 
-  return clean(installedReactVersion) ?? coerce(installedReactVersion).version;
+  return toSemverVersion(installedReactVersion);
 }
 
 export async function getInstalledReactVersionFromGraph() {
   const graph = await createProjectGraphAsync();
-  const reactDep = graph.externalNodes?.['npm:react'];
-  if (!reactDep) {
+  const reactVersion = getInstalledPackageVersionFromGraph(graph, 'react');
+  if (!reactVersion) {
     return undefined;
   }
-  return clean(reactDep.data.version) ?? coerce(reactDep.data.version).version;
+  return toSemverVersion(reactVersion);
 }
 
 export function getInstalledReactRouterDevVersion(
@@ -117,4 +118,16 @@ export function reactRouterSupportsVite8(tree: Tree): boolean {
     return true;
   }
   return coerced.major > 7 || (coerced.major === 7 && coerced.minor >= 14);
+}
+
+function toSemverVersion(version: string): string {
+  const cleaned = clean(version);
+  if (cleaned) {
+    return cleaned;
+  }
+  const coerced = coerce(version);
+  if (!coerced) {
+    throw new Error(`Invalid version: ${version}`);
+  }
+  return coerced.version;
 }

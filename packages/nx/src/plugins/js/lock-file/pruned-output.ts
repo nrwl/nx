@@ -130,8 +130,8 @@ type PrunedPnpmConfig = {
  * On pnpm 11+, this file carries declared `minimumReleaseAge`,
  * `minimumReleaseAgeExclude`, `minimumReleaseAgeStrict`,
  * `minimumReleaseAgeIgnoreMissingTime`, `trustPolicy`, `trustPolicyExclude`,
- * `trustPolicyIgnoreAfter`, `trustLockfile`, build approvals,
- * `supportedArchitectures`, and applicable `patchedDependencies` from the
+ * `trustPolicyIgnoreAfter`, `trustLockfile`, `blockExoticSubdeps`, build
+ * approvals, `supportedArchitectures`, and applicable `patchedDependencies` from the
  * workspace root. Approvals and patches are scoped to the pruned lockfile.
  *
  * On pnpm <=10, only build approvals, `supportedArchitectures`, and
@@ -173,6 +173,7 @@ type PnpmRootWorkspaceSettings = {
   trustPolicyExclude?: string[];
   trustPolicyIgnoreAfter?: number;
   trustLockfile?: boolean;
+  blockExoticSubdeps?: boolean;
 };
 
 /**
@@ -201,12 +202,15 @@ type PnpmRootWorkspaceSettings = {
  * - `trustLockfile`: turns that same per-entry `minimumReleaseAge`/
  *   `trustPolicy` re-verification off; dropping it would force a pruned
  *   output to redo a check the source workspace opted out of.
+ * - `blockExoticSubdeps`: starting with pnpm 12.23.0, a frozen install
+ *   checks it against the entries already in the lockfile. Dropping an
+ *   explicit `false` would make the pruned output's install reject the
+ *   git or tarball subdependencies the source workspace allows.
  *
- * `trustPolicyExcludePrune`, `minimumReleaseAgeExcludePrune`, and
- * `blockExoticSubdeps` are deliberately not copied: they only affect
- * resolving or rewriting a fresh lockfile (pruning stale exclude entries,
- * restricting exotic sources for newly resolved transitive deps), which a
- * pruned output's `--frozen-lockfile` install never does.
+ * `trustPolicyExcludePrune` and `minimumReleaseAgeExcludePrune` are
+ * deliberately not copied: they only affect rewriting a fresh lockfile
+ * (pruning stale exclude entries), which a pruned output's
+ * `--frozen-lockfile` install never does.
  */
 const STRAIGHT_COPY_WORKSPACE_SETTINGS: readonly Exclude<
   keyof PnpmRootWorkspaceSettings,
@@ -221,6 +225,7 @@ const STRAIGHT_COPY_WORKSPACE_SETTINGS: readonly Exclude<
   'trustPolicyExclude',
   'trustPolicyIgnoreAfter',
   'trustLockfile',
+  'blockExoticSubdeps',
 ];
 
 /**
@@ -295,8 +300,9 @@ const pnpmMajorByWorkspaceRoot = new Map<string, number | null>();
  * it on every rebuild.
  */
 function getPnpmMajor(workspaceRootPath: string): number | null {
-  if (pnpmMajorByWorkspaceRoot.has(workspaceRootPath)) {
-    return pnpmMajorByWorkspaceRoot.get(workspaceRootPath);
+  const cachedMajor = pnpmMajorByWorkspaceRoot.get(workspaceRootPath);
+  if (cachedMajor !== undefined) {
+    return cachedMajor;
   }
   let major: number | null;
   try {
@@ -1684,11 +1690,26 @@ export function resolveWorkspaceModuleDependency(
  * lockfile snapshot refs) relocates through this one function so the layers
  * cannot disagree.
  */
+type PrunedLocalPathRelocation = {
+  spec: string;
+  reason?: 'outside-workspace' | 'workspace-root';
+};
+
+export function relocatePrunedLocalPathSpec(
+  spec: `file:${string}` | `link:${string}`,
+  sourceDir: string,
+  destDir: string
+): PrunedLocalPathRelocation;
 export function relocatePrunedLocalPathSpec(
   spec: string,
   sourceDir: string,
   destDir: string
-): { spec: string; reason?: 'outside-workspace' | 'workspace-root' } | null {
+): PrunedLocalPathRelocation | null;
+export function relocatePrunedLocalPathSpec(
+  spec: string,
+  sourceDir: string,
+  destDir: string
+): PrunedLocalPathRelocation | null {
   const protocol = spec.startsWith('link:')
     ? 'link:'
     : spec.startsWith('file:')

@@ -2,13 +2,18 @@ import { getPackageManagerCommand } from '../../../utils/package-manager';
 import { execSync } from 'child_process';
 import { isNxCloudUsed } from '../../../utils/nx-cloud-utils';
 import { output } from '../../../utils/output';
+import {
+  getNxCloudConnectCommand,
+  isNxCloudLoginError,
+  withNxCloudApiFromEnv,
+} from '../../../nx-cloud/utilities/nx-cloud-login-error';
 import { readNxJson } from '../../../config/nx-json';
 import {
   connectExistingRepoToNxCloudPrompt,
   connectWorkspaceToCloud,
 } from './connect-to-nx-cloud';
 
-export async function viewLogs(): Promise<number> {
+export async function viewLogs(): Promise<number | undefined> {
   const cloudUsed = isNxCloudUsed(readNxJson());
   if (cloudUsed) {
     output.error({
@@ -37,6 +42,18 @@ export async function viewLogs(): Promise<number> {
       generateToken: true,
     });
   } catch (e) {
+    if (isNxCloudLoginError(e)) {
+      // Connecting first would leave view-logs refusing a connected workspace.
+      const connectLine = `  ${getNxCloudConnectCommand({ generateToken: true })}`;
+      const viewLogsLine = `  ${withNxCloudApiFromEnv('npx nx view-logs')}`;
+      output.error({
+        title: e.title,
+        bodyLines: e.bodyLines.map((line) =>
+          line === connectLine ? viewLogsLine : line
+        ),
+      });
+      return 1;
+    }
     output.log({
       title: 'Failed to connect to Nx Cloud',
     });

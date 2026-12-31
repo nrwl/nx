@@ -6,21 +6,36 @@ import {
 } from '../../utils/consume-messages-from-socket';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { clientLogger } from '../logger';
-import { DaemonMessage } from '../message-types/daemon-message';
+import type { DaemonMessage } from '../message-types/messages';
 import { serialize } from '../socket-utils';
 
-export class VersionMismatchError extends Error {
+/** The running daemon cannot serve this client and has to be replaced. */
+export class DaemonMismatchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = new.target.name;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export class VersionMismatchError extends DaemonMismatchError {
   constructor() {
-    super('Version mismatch with daemon server');
-    this.name = 'VersionMismatchError';
-    Object.setPrototypeOf(this, VersionMismatchError.prototype);
+    super('Nx version changed. Please restart your command.');
+  }
+}
+
+export class DaemonModeMismatchError extends DaemonMismatchError {
+  constructor(daemonNativeExperiment: boolean) {
+    super(
+      `The Nx Daemon now runs with NX_NATIVE_EXPERIMENT=${daemonNativeExperiment}, so it no longer serves this command. Please restart your command.`
+    );
   }
 }
 
 export class DaemonSocketMessenger {
   constructor(private socket: Socket) {}
 
-  sendMessage<T extends DaemonMessage>(messageToDaemon: T) {
+  sendMessage(messageToDaemon: DaemonMessage) {
     if (!this.socket) {
       throw new Error('Socket not initialized.');
     }

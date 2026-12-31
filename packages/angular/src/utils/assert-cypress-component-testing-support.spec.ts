@@ -24,40 +24,66 @@ describe('assertCypressComponentTestingSupport', () => {
     );
   });
 
-  it.each(['~22.2.0', '~23.0.0'])(
-    'throws when Angular is `%s` whatever the Cypress version',
-    (angular) => {
-      setVersions({ '@angular/core': angular, cypress: '^16.0.0' });
+  it.each([
+    ['~22.2.0', '~16.3.0'],
+    ['~23.0.0', '^15.20.1'],
+    ['~22.2.0', 'npm:cypress@~16.3.0'],
+  ])(
+    'throws when Angular is `%s` and the Cypress range `%s` can only resolve below 16.4.0',
+    (angular, cypress) => {
+      setVersions({ '@angular/core': angular, cypress });
 
       expect(() => assertCypressComponentTestingSupport(tree)).toThrow(
-        /doesn't support Angular 22\.2 and higher/
+        `Cypress Component Testing with Angular 22.2 and higher requires Cypress 16.4.0 or higher. Found Cypress ${cypress}.`
       );
     }
   );
+
+  it('throws when Angular is 22.2 and the installed Cypress is below 16.4.0', () => {
+    setVersions({ '@angular/core': '~22.2.0', cypress: '^16.0.0' });
+    installCypress('16.3.0');
+
+    expect(() => assertCypressComponentTestingSupport(tree)).toThrow(
+      /requires Cypress 16\.4\.0 or higher\. Found Cypress 16\.3\.0\./
+    );
+  });
+
+  it('does not throw when Angular is 22.2 and the installed Cypress is 16.4.0', () => {
+    setVersions({ '@angular/core': '~22.2.0', cypress: '^16.0.0' });
+    installCypress('16.4.0');
+
+    expect(() => assertCypressComponentTestingSupport(tree)).not.toThrow();
+  });
+
+  it('does not throw when Angular is 22.2 and Cypress is not declared', () => {
+    setVersions({ '@angular/core': '~22.2.0' });
+
+    expect(() => assertCypressComponentTestingSupport(tree)).not.toThrow();
+  });
 
   it.each([
     ['~22.0.0', '~22.2.0'],
     ['~22.1.0', '~22.2.0'],
   ])(
-    'throws when Angular is `%s` and build-angular is `%s`',
+    'throws when Angular is `%s`, build-angular is `%s` and Cypress is below 16.4.0',
     (angular, buildAngular) => {
       setVersions({
         '@angular/core': angular,
         '@angular-devkit/build-angular': buildAngular,
-        cypress: '^16.0.0',
+        cypress: '~16.3.0',
       });
 
       expect(() => assertCypressComponentTestingSupport(tree)).toThrow(
-        /doesn't support Angular 22\.2 and higher/
+        /requires Cypress 16\.4\.0 or higher/
       );
     }
   );
 
-  it('does not throw when Angular is 22.2 and build-angular is 22.1', () => {
+  it('does not throw when Angular is 22.2, build-angular is 22.1 and Cypress is below 16.4.0', () => {
     setVersions({
       '@angular/core': '~22.2.0',
       '@angular-devkit/build-angular': '~22.1.0',
-      cypress: '^16.0.0',
+      cypress: '~16.3.0',
     });
 
     expect(() => assertCypressComponentTestingSupport(tree)).not.toThrow();

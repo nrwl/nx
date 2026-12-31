@@ -1,19 +1,21 @@
+use indexmap::IndexMap;
 use std::fmt::Formatter;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::HashMap, fmt, ptr};
 
+use crate::native::config::project::TaskUltracacheSettings;
 use crate::native::glob::partition_glob;
 use dashmap::DashMap;
 use napi::{
     bindgen_prelude::{ToNapiValue, check_status},
     sys,
 };
-use parking_lot::RwLock;
 
 /// A representation of the invocation of an Executor
 #[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq)]
+#[derive(Default, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Task {
     /// Unique ID
     pub id: String,
@@ -25,68 +27,31 @@ pub struct Task {
     /// The outputs the task may produce
     pub outputs: Vec<String>,
     /// Root of the project the task belongs to
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_root: Option<String>,
     /// Hash of the task which is used for caching.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
     /// Details about the composition of the hash
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash_details: Option<TaskHashDetails>,
     /// Unix timestamp of when a Batch Task starts
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_time: Option<i64>,
     /// Unix timestamp of when a Batch Task ends
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_time: Option<i64>,
     /// Determines if a given task should be cacheable.
     pub cache: bool,
     /// Determines if a given task should be parallelizable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parallelism: Option<bool>,
     /// This denotes if the task runs continuously
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuous: Option<bool>,
     /// The target's Ultracache settings, if declared
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ultracache: Option<TaskUltracacheSettings>,
-}
-
-/// How a target's tasks participate in Ultracache. Nx Cloud only: nothing in
-/// the OSS runner records or applies IO, so every mode behaves as `Off` without
-/// it.
-#[napi(string_enum = "lowercase")]
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
-pub enum UltracacheMode {
-    /// Record IO and let the recording stand in for the target's declared
-    /// inputs and outputs. The default.
-    #[default]
-    On,
-    /// Record IO and report undeclared reads and writes, but hash and cache
-    /// from what the target declared.
-    Warn,
-    /// Reserved for failing the task on an undeclared read or write. Nothing
-    /// enforces that per target yet, so it behaves as `Warn` today.
-    Error,
-    /// Record nothing, so no report is produced and nothing is applied.
-    Off,
-}
-
-/// Ultracache settings of a task's target
-#[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
-pub struct TaskUltracacheSettings {
-    /// How this target's tasks participate. Defaults to `on`.
-    #[napi(ts_type = "'on' | 'warn' | 'error' | 'off'")]
-    pub mode: Option<UltracacheMode>,
-    /// Collect successful stat metadata accesses as inputs. Defaults to `false`.
-    /// Missing-path probes are tracked independently of this setting.
-    pub collect_stats: Option<bool>,
-    /// Workspace-relative glob patterns for reads that should be excluded
-    /// from ultracache reports. The first path segment cannot contain `*`,
-    /// and `?`, `!`, `[`, `]` and extglobs are not supported; anchor the
-    /// pattern to a directory instead of leading with `**`.
-    pub ignore_reads: Option<Vec<String>>,
-    /// Workspace-relative glob patterns for writes that should be excluded
-    /// from ultracache reports. The first path segment cannot contain `*`,
-    /// and `?`, `!`, `[`, `]` and extglobs are not supported; anchor the
-    /// pattern to a directory instead of leading with `**`.
-    pub ignore_writes: Option<Vec<String>>,
-    /// Hash recorded reads of unstable files too: those `.gitignore` or
-    /// `.nxignore` exclude, such as dependency outputs. Defaults to `true`.
-    pub include_unstable_files: Option<bool>,
 }
 
 impl Task {
@@ -132,27 +97,37 @@ impl Task {
 
 /// Details about the composition of a task's hash
 #[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskHashDetails {
     /// Command of the task
     pub command: String,
     /// Hashes of inputs used in the hash
     pub nodes: HashMap<String, String>,
     /// Hashes of implicit dependencies which are included in the hash
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit_deps: Option<HashMap<String, String>>,
     /// Hash of the runtime environment which the task was executed
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<HashMap<String, String>>,
 }
 
 #[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskTarget {
     /// The project for which the task belongs to
     pub project: String,
     /// The target name which the task should invoke
     pub target: String,
     /// The configuration of the target which the task invokes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configuration: Option<String>,
+}
+
+/// Windows reports a crash as an unsigned code past `i32::MAX`. It wraps, as
+/// it does when napi converts the number.
+fn exit_code<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
+    <i64 as serde::Deserialize>::deserialize(deserializer).map(|code| code as i32)
 }
 
 /// The result of a completed Task.
@@ -160,40 +135,48 @@ pub struct TaskTarget {
 /// Task timing information (start and end timestamps) is available
 /// on the Task object itself via `Task.startTime` and `Task.endTime`.
 #[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq)]
+#[derive(Default, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskResult {
     pub task: Task,
     #[napi(
         ts_type = "'success' | 'failure' | 'skipped' | 'stopped' | 'local-cache-kept-existing' | 'local-cache' | 'remote-cache'"
     )]
     pub status: String,
+    #[serde(deserialize_with = "exit_code")]
     pub code: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_output: Option<String>,
 }
 
 // Nx Cloud decodes this shape by `TASK_GRAPH_FORMAT` in `nx-cloud-internals.ts`; bump it when the shape changes.
 /// An edge from a task to one of the tasks it depends on
 #[napi(object)]
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskGraphEdge {
     /// ID of the task depended on
     pub id: String,
     /// What the dependent waits for on a continuous dependency. Defaults to `started`.
     #[napi(ts_type = "'started' | 'ready'")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_for: Option<String>,
     /// `false` on a continuous dependency whose inputs the dependent does not hash
     #[napi(ts_type = "false")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<bool>,
 }
 
 // Nx Cloud decodes this shape by `TASK_GRAPH_FORMAT` in `nx-cloud-internals.ts`; bump it when the shape changes.
 /// Graph of Tasks to be executed
 #[napi(object)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskGraph {
     /// IDs of Tasks which do not have any dependencies and are thus ready to execute immediately
     pub roots: Vec<String>,
     /// Map of Task IDs to Tasks
-    pub tasks: HashMap<String, Task>,
+    pub tasks: IndexMap<String, Task>,
     /// Map of Task IDs to the edges to tasks which the task depends on
     pub dependencies: HashMap<String, Vec<TaskGraphEdge>>,
     pub continuous_dependencies: HashMap<String, Vec<TaskGraphEdge>>,
@@ -247,6 +230,36 @@ pub enum HashInstruction {
     /// hash moves when its own observations do. Hashed as the text `Display`
     /// renders, which also keeps it from colliding with a native key.
     UltracacheConfiguration(String),
+    /// The folder state under a normalized workspace-relative folder (`.`
+    /// for the workspace root): for each folder of the file map's files under
+    /// it, minus those of projects nested below it, the kinds of files
+    /// directly in it (see `hashers::hash_folder_state`). Added beside an
+    /// Ultracache configuration with the task's project root, so a new kind of
+    /// file the recorded globs miss still changes the task's hash. Build it
+    /// with `folder_state`.
+    FolderState(String),
+}
+
+pub type InstructionFlags = u16;
+
+/// See `HashInstruction::flags`. The bits within `CLASSES` hold exactly one
+/// class, the instruction's class in a `Plan`; the bits above it are extras.
+pub(crate) mod flag {
+    use super::InstructionFlags;
+
+    pub const OTHER: InstructionFlags = 1;
+    pub const TRACKED: InstructionFlags = 2;
+    pub const TS: InstructionFlags = 4;
+    pub const JSON: InstructionFlags = 8;
+    pub const OUTPUT: InstructionFlags = 16;
+    pub const DECLARED_DISK: InstructionFlags = 32;
+    pub const RECORDED_DISK: InstructionFlags = 64;
+    pub const ABSOLUTE_CWD: InstructionFlags = 128;
+    pub const EXTERNAL: InstructionFlags = 256;
+    pub const CLASSES: InstructionFlags = 511;
+    pub const ULTRACACHE_CONFIGURATION: InstructionFlags = 512;
+    /// Hashes to a value that depends on the task's env.
+    pub const ENV_DEPENDENT: InstructionFlags = 1024;
 }
 
 /// Hashed into every task regardless of its inputs (see `HashPlanner::get_plans_internal`).
@@ -261,17 +274,15 @@ pub(crate) const ALWAYS_ON_WORKSPACE_FILES: [&str; 3] = [
 /// instead of once per task that references it.
 #[derive(Default)]
 pub struct InstructionPool {
-    ids: DashMap<HashInstruction, u32>,
+    ids: DashMap<HashInstruction, u32, hashbrown::hash_map::DefaultHashBuilder>,
     items: DashMap<u32, HashInstruction>,
     /// Split brace alternatives, declared globs and records from different
     /// handles can all produce the same text in otherwise distinct groups.
-    disk_globs: DashMap<Arc<str>, ()>,
+    disk_globs: DashMap<Arc<str>, (), hashbrown::hash_map::DefaultHashBuilder>,
     /// Compact display labels shared by every task that references the instruction.
     labels: DashMap<u32, Arc<str>>,
+    flags: DashMap<u32, InstructionFlags>,
     next_id: AtomicU32,
-    // Id-indexed `HashInstruction::lists_ignored_files`. Grows only when such an
-    // instruction is interned, so an id past the end does not list them.
-    lists_ignored_files: RwLock<Vec<bool>>,
 }
 
 impl InstructionPool {
@@ -288,12 +299,15 @@ impl InstructionPool {
         }
         if let HashInstruction::IgnoredFileSet { globs, .. } = &mut instruction {
             for glob in Arc::make_mut(globs) {
-                *glob = self
-                    .disk_globs
-                    .entry(glob.clone())
-                    .or_insert(())
-                    .key()
-                    .clone();
+                // Most globs are already pooled; `entry` would write-lock their shard.
+                let pooled = self.disk_globs.get(glob).map(|hit| hit.key().clone());
+                *glob = pooled.unwrap_or_else(|| {
+                    self.disk_globs
+                        .entry(glob.clone())
+                        .or_insert(())
+                        .key()
+                        .clone()
+                });
             }
         }
         match self.ids.entry(instruction) {
@@ -302,14 +316,7 @@ impl InstructionPool {
                 let id = self.next_id.fetch_add(1, Ordering::Relaxed);
                 self.items.insert(id, vacant.key().clone());
                 self.labels.insert(id, Arc::from(vacant.key().label()));
-                if vacant.key().lists_ignored_files() {
-                    // Before the id is published below, so whoever holds it sees the mark.
-                    let mut marks = self.lists_ignored_files.write();
-                    if marks.len() <= id as usize {
-                        marks.resize(id as usize + 1, false);
-                    }
-                    marks[id as usize] = true;
-                }
+                self.flags.insert(id, vacant.key().flags());
                 vacant.insert(id);
                 id
             }
@@ -325,24 +332,33 @@ impl InstructionPool {
         keep_tsconfig: bool,
         read: impl Fn(&str) -> bool,
     ) -> bool {
+        let flags = self.flags(id);
         // The configuration's own reads are filesets too; the caller keeps those.
-        match &*self.get(id) {
-            HashInstruction::ProjectFileSet(..)
-            | HashInstruction::WorkspaceFileSet(_)
-            | HashInstruction::IgnoredFileSet { .. } => true,
-            HashInstruction::TsConfiguration(_) => !keep_tsconfig,
-            HashInstruction::JsonFileSet(json) => {
-                let glob = json
-                    .json_path
-                    .strip_prefix("{workspaceRoot}/")
-                    .unwrap_or(&json.json_path);
-                match partition_glob(glob) {
-                    (path, None) => !read(&path),
-                    _ => !read(glob),
-                }
-            }
-            _ => false,
+        if flags & (flag::TRACKED | flag::DECLARED_DISK | flag::RECORDED_DISK) != 0 {
+            return true;
         }
+        if flags & flag::TS != 0 {
+            return !keep_tsconfig;
+        }
+        if flags & flag::JSON == 0 {
+            return false;
+        }
+        let instruction = self.get(id);
+        let HashInstruction::JsonFileSet(json) = &*instruction else {
+            unreachable!("only a JsonFileSet is flagged JSON")
+        };
+        let glob = json
+            .json_path
+            .strip_prefix("{workspaceRoot}/")
+            .unwrap_or(&json.json_path);
+        match partition_glob(glob) {
+            (path, None) => !read(&path),
+            _ => !read(glob),
+        }
+    }
+
+    pub(super) fn id_of(&self, instruction: &HashInstruction) -> Option<u32> {
+        self.ids.get(instruction).map(|id| *id)
     }
 
     pub fn get(&self, id: u32) -> dashmap::mapref::one::Ref<'_, u32, HashInstruction> {
@@ -358,13 +374,15 @@ impl InstructionPool {
             .clone()
     }
 
-    pub fn len(&self) -> usize {
-        self.items.len()
+    pub fn flags(&self, id: u32) -> InstructionFlags {
+        *self
+            .flags
+            .get(&id)
+            .expect("instruction ids are only handed out by intern()")
     }
 
-    pub fn any_list_ignored_files(&self, mut ids: impl Iterator<Item = u32>) -> bool {
-        let marks = self.lists_ignored_files.read();
-        !marks.is_empty() && ids.any(|id| marks.get(id as usize).is_some_and(|&lists| lists))
+    pub fn len(&self) -> usize {
+        self.items.len()
     }
 }
 
@@ -372,12 +390,14 @@ impl InstructionPool {
 /// them. This is what crosses from the HashPlanner to the TaskHasher.
 pub struct HashPlans {
     pub pool: Arc<InstructionPool>,
-    pub plans: HashMap<String, Vec<u32>>,
+    pub plans: HashMap<String, super::hashing::plan::Plan>,
     /// Tasks the up-front batch leaves out: they read a dependent task's
     /// outputs, the directory a disk-backed fileset of theirs reads from
     /// contains, or sits inside, an output a task they depend on declares, or
     /// they hash their absolute cwd.
     pub deferred: std::collections::HashSet<String>,
+    /// Each task that failed to plan, with its error
+    pub failed: HashMap<String, String>,
 }
 
 /// Entries above which a disk-backed group's label lists only its first
@@ -385,6 +405,14 @@ pub struct HashPlans {
 pub const COMPACT_FILES_LABEL_ABOVE: usize = 8;
 
 impl HashInstruction {
+    /// The folder state under `root`, a project root as the project graph
+    /// spells it: no trailing `/`, and `.` for the workspace root.
+    pub fn folder_state(root: &str) -> Self {
+        HashInstruction::FolderState(crate::native::project_graph::utils::normalize_project_root(
+            root,
+        ))
+    }
+
     /// An `IgnoredFileSet` that no project scopes.
     pub fn ignored_files(globs: Vec<String>) -> Self {
         HashInstruction::IgnoredFileSet {
@@ -394,24 +422,29 @@ impl HashInstruction {
         }
     }
 
-    /// Whether hashing it lists directories through the ignored-file index,
-    /// which then has to catch up before the parallel section.
-    pub fn lists_ignored_files(&self) -> bool {
-        match self {
-            HashInstruction::IgnoredFileSet { .. } => true,
-            HashInstruction::WorkspaceFileSet(_)
-            | HashInstruction::Runtime(_)
-            | HashInstruction::Environment(_)
-            | HashInstruction::Cwd(_)
-            | HashInstruction::ProjectFileSet(_, _)
-            | HashInstruction::ProjectConfiguration(_)
-            | HashInstruction::TsConfiguration(_)
-            | HashInstruction::TaskOutput(_, _)
-            | HashInstruction::External(_)
-            | HashInstruction::AllExternalDependencies
-            | HashInstruction::JsonFileSet(_)
-            | HashInstruction::UltracacheConfiguration(_) => false,
-        }
+    /// No wildcard arm, so a new variant does not compile until it is classified.
+    pub fn flags(&self) -> InstructionFlags {
+        use HashInstruction::*;
+        let (class, extra) = match self {
+            WorkspaceFileSet(_) | ProjectFileSet(..) => (flag::TRACKED, 0),
+            TsConfiguration(_) => (flag::TS, 0),
+            JsonFileSet(_) => (flag::JSON, 0),
+            TaskOutput(..) => (flag::OUTPUT, 0),
+            Cwd(CwdMode::Absolute) => (flag::ABSOLUTE_CWD, 0),
+            IgnoredFileSet {
+                from_ultracache: true,
+                ..
+            } => (flag::RECORDED_DISK, 0),
+            IgnoredFileSet { .. } => (flag::DECLARED_DISK, 0),
+            Runtime(_) | Environment(_) => (flag::OTHER, flag::ENV_DEPENDENT),
+            UltracacheConfiguration(_) => (flag::OTHER, flag::ULTRACACHE_CONFIGURATION),
+            External(_) => (flag::EXTERNAL, 0),
+            Cwd(CwdMode::Relative)
+            | ProjectConfiguration(_)
+            | AllExternalDependencies
+            | FolderState(_) => (flag::OTHER, 0),
+        };
+        class | extra
     }
 
     /// What hash details name this instruction: its Display, except that a
@@ -506,6 +539,7 @@ impl fmt::Display for HashInstruction {
                 HashInstruction::ProjectConfiguration(project_name) => {
                     format!("{project_name}:ProjectConfiguration")
                 }
+                HashInstruction::FolderState(root) => format!("folder-state:{root}"),
                 HashInstruction::TsConfiguration(project_name) => {
                     format!("{project_name}:TsConfig")
                 }
@@ -535,6 +569,27 @@ impl fmt::Display for HashInstruction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_windows_crash_code_as_napi_does() {
+        let result = |code: u32| {
+            serde_json::from_value::<TaskResult>(serde_json::json!({
+                "task": {
+                    "id": "a:b",
+                    "target": { "project": "a", "target": "b" },
+                    "overrides": {},
+                    "outputs": [],
+                    "cache": false,
+                },
+                "status": "failure",
+                "code": code,
+            }))
+            .unwrap()
+            .code
+        };
+        assert_eq!(result(1), 1);
+        assert_eq!(result(0xC000_0005), 0xC000_0005_u32 as i32);
+    }
 
     #[test]
     fn label_folds_a_large_disk_backed_group_and_keeps_small_ones_verbatim() {
@@ -613,6 +668,18 @@ mod tests {
             !pool.replaced_by_configuration(workspace, true, |path| path
                 == "tools/[s]/package.json")
         );
+    }
+
+    #[test]
+    fn the_folder_state_renders_its_folder_and_is_never_replaced() {
+        let pool = InstructionPool::new();
+        let id = pool.intern(HashInstruction::folder_state("libs/app/"));
+        assert_eq!(&*pool.label(id), "folder-state:libs/app");
+        assert_eq!(
+            HashInstruction::folder_state(""),
+            HashInstruction::FolderState(".".into())
+        );
+        assert!(!pool.replaced_by_configuration(id, false, |_| false));
     }
 
     #[test]

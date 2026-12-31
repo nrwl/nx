@@ -31,7 +31,12 @@ export function applyTestFileDirectives(
   try {
     content = readFileSync(join(workspaceRoot, file), 'utf-8');
   } catch (e) {
-    if (e?.code === 'ENOENT') {
+    if (
+      typeof e === 'object' &&
+      e !== null &&
+      'code' in e &&
+      e.code === 'ENOENT'
+    ) {
       return target;
     }
     throw e;

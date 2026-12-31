@@ -10,7 +10,11 @@ import { getLeafTasks } from '../task-graph-utils';
 import { viewLogsFooterRows } from './view-logs-utils';
 import * as figures from 'figures';
 import * as pc from 'picocolors';
-import { getTasksHistoryLifeCycle } from './task-history-life-cycle';
+import {
+  getTasksHistoryLifeCycle,
+  printNativeFlakyTasksMessage,
+} from './task-history-life-cycle';
+import { nativeOrchestratorEnabled } from '../native-task-orchestrator';
 
 const LEFT_PAD = `   `;
 const SPACER = `  `;
@@ -31,7 +35,7 @@ export function getTuiTerminalSummaryLifeCycle({
   taskGraph: TaskGraph;
   args: { targets?: string[]; configuration?: string; parallel?: number };
   overrides: Record<string, unknown>;
-  initiatingProject: string;
+  initiatingProject: string | null;
   initiatingTasks: Task[];
   resolveRenderIsDonePromise: (value: void) => void;
 }) {
@@ -187,6 +191,8 @@ export function getTuiTerminalSummaryLifeCycle({
       printRunOneSummary({
         failure,
         cancelled,
+        initiatingProject,
+        targets,
       });
     } else {
       printRunManySummary({
@@ -194,15 +200,23 @@ export function getTuiTerminalSummaryLifeCycle({
         cancelled,
       });
     }
-    getTasksHistoryLifeCycle().printFlakyTasksMessage();
+    if (nativeOrchestratorEnabled()) {
+      printNativeFlakyTasksMessage();
+    } else {
+      getTasksHistoryLifeCycle().printFlakyTasksMessage();
+    }
   };
 
   const printRunOneSummary = ({
     failure,
     cancelled,
+    initiatingProject,
+    targets,
   }: {
     failure: boolean;
     cancelled: boolean;
+    initiatingProject: string;
+    targets: string[];
   }) => {
     // Print task outputs in start order above the summary.
     for (const taskId of taskIdsInTheOrderTheyStart) {

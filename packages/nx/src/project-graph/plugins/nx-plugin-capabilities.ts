@@ -10,7 +10,7 @@ export type NxPluginCapabilities = CachedPluginCapabilities;
 let store: NxPluginCapabilitiesStore;
 
 export function getNxPluginCapabilitiesStore(): NxPluginCapabilitiesStore | null {
-  // The database is not part of the WASM build.
+  // The WASM build has no `NxPluginCapabilities`.
   if (IS_WASM) {
     return null;
   }

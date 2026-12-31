@@ -16,12 +16,12 @@ import {
   isUsingTsSolutionSetup,
 } from '@nx/js/internal';
 import { typeDefinitions } from './type-definitions';
-import { resolvePathsBaseUrl } from '@nx/js';
+import { readTsConfig, resolvePathsBaseUrl } from '@nx/js';
 import { getBabelInputPlugin } from '@rollup/plugin-babel';
 import nodeResolve from '@rollup/plugin-node-resolve';
 import autoprefixer from 'autoprefixer';
 import { existsSync } from 'node:fs';
-import { dirname, join, parse } from 'node:path';
+import { join, parse } from 'node:path';
 import * as rollup from 'rollup';
 import { analyze } from '../analyze';
 import { deleteOutput } from '../delete-output';
@@ -41,7 +41,7 @@ const json = require('@rollup/plugin-json');
 
 // Use our inlined postcss plugin instead of external rollup-plugin-postcss
 import { postcss } from '../postcss';
-import { PackageJson } from '@nx/devkit/internal';
+import { tsEnums, PackageJson } from '@nx/devkit/internal';
 
 const fileExtensions = ['.js', '.jsx', '.ts', '.tsx'];
 
@@ -78,13 +78,17 @@ export function withNx(
     : readCachedProjectGraph();
 
   // If dependencies are not passed from executor, calculate them from project graph.
-  if (!dependencies && !global.NX_GRAPH_CREATION) {
+  if (!dependencies && projectGraph) {
+    const targetName = process.env.NX_TASK_TARGET_TARGET;
+    if (!targetName) {
+      throw new Error('Cannot determine the target being run.');
+    }
     const result = calculateProjectBuildableDependencies(
       undefined,
       projectGraph,
       workspaceRoot,
       projectNode.name,
-      process.env.NX_TASK_TARGET_TARGET,
+      targetName,
       process.env.NX_TASK_TARGET_CONFIGURATION,
       true
     );
@@ -108,26 +112,19 @@ export function withNx(
           options.tsConfig,
           workspaceRoot,
           projectNode.data.root,
-          dependencies
+          dependencies ?? []
         );
 
   // Graph creation only reads output dirs. Its unnormalized tsConfig path
   // usually doesn't exist, and parsing that scans the whole workspace.
-  let tsConfig: ReturnType<typeof ts.parseJsonConfigFileContent>;
+  let tsConfig: ReturnType<typeof ts.parseJsonConfigFileContent> | undefined;
   if (!global.NX_GRAPH_CREATION) {
     ensureTypeScript();
-    const tsConfigFile = ts.readConfigFile(tsConfigPath, ts.sys.readFile);
-    tsConfig = ts.parseJsonConfigFileContent(
-      tsConfigFile.config,
-      ts.sys,
-      dirname(tsConfigPath)
-    );
+    tsConfig = readTsConfig(tsConfigPath);
   }
 
   if (!options.format || !options.format.length) {
-    options.format = global.NX_GRAPH_CREATION
-      ? ['esm']
-      : readCompatibleFormats(tsConfig);
+    options.format = tsConfig ? readCompatibleFormats(tsConfig) : ['esm'];
   }
 
   if (
@@ -170,7 +167,7 @@ export function withNx(
     }));
   }
 
-  let packageJson: PackageJson;
+  let packageJson: PackageJson | undefined;
   if (!global.NX_GRAPH_CREATION) {
     const packageJsonPath = options.project
       ? join(workspaceRoot, options.project)
@@ -199,10 +196,14 @@ export function withNx(
   }
 
   // User may wish to customize how external behaves by overriding our default.
-  if (!rollupConfig.external && !global.NX_GRAPH_CREATION) {
+  if (!rollupConfig.external && projectGraph && packageJson) {
     const npmDeps = (projectGraph.dependencies[projectNode.name] ?? [])
       .filter((d) => d.target.startsWith('npm:'))
-      .map((d) => d.target.slice(4));
+      .map(
+        (d) =>
+          projectGraph.externalNodes?.[d.target]?.data.packageName ??
+          d.target.slice(4)
+      );
     let externalPackages = [
       ...Object.keys(packageJson.dependencies || {}),
       ...Object.keys(packageJson.peerDependencies || {}),
@@ -220,7 +221,7 @@ export function withNx(
     };
   }
 
-  if (!global.NX_GRAPH_CREATION) {
+  if (tsConfig && packageJson) {
     // Ensure TypeScript is available before any plugin initialization
     ensureTypeScript();
 
@@ -250,7 +251,7 @@ export function withNx(
     );
     compilerOptions.outDir = Array.isArray(finalConfig.output)
       ? finalConfig.output[0].dir
-      : finalConfig.output.dir;
+      : finalConfig.output?.dir;
 
     finalConfig.plugins = [
       nxCopyAssetsPlugin({
@@ -266,7 +267,7 @@ export function withNx(
           compilerOptions;
         const rollupOutputDir = Array.isArray(finalConfig.output)
           ? finalConfig.output[0].dir
-          : finalConfig.output.dir;
+          : finalConfig.output?.dir;
         return require('@rollup/plugin-typescript')({
           tsconfig: tsConfigPath,
           typescript: clearTimersOnClose(ts),
@@ -319,7 +320,11 @@ export function withNx(
         }),
       commonjs(),
       analyze(),
-      options.generatePackageJson && generatePackageJson(options, packageJson),
+      options.generatePackageJson &&
+        generatePackageJson(
+          { ...options, format: options.format },
+          packageJson
+        ),
     ].filter(Boolean);
     if (Array.isArray(rollupConfig.plugins)) {
       finalConfig.plugins.push(...rollupConfig.plugins);
@@ -327,9 +332,10 @@ export function withNx(
     if (options.deleteOutputPath) {
       finalConfig.plugins.push(
         deleteOutput({
-          dirs: Array.isArray(finalConfig.output)
+          dirs: (Array.isArray(finalConfig.output)
             ? finalConfig.output.map((o) => o.dir)
-            : [finalConfig.output.dir],
+            : [finalConfig.output?.dir]
+          ).filter((dir) => dir !== undefined),
         })
       );
     }
@@ -378,14 +384,13 @@ function createTsCompilerOptions(
       return resolve(pathsBase, stripped).replace(/\\/g, '/');
     });
   }
-  const compilerOptions = {
+  const compilerOptions: Record<string, unknown> = {
     rootDir: projectRoot,
     allowJs: options.allowJs,
     declaration: true,
     paths: compilerOptionPaths,
   };
-  ensureTypeScript();
-  if (config.options.module === ts.ModuleKind.CommonJS) {
+  if (config.options.module === tsEnums.ModuleKind.CommonJS) {
     compilerOptions['module'] = 'ESNext';
   }
   if (options.compiler === 'swc') {
@@ -397,11 +402,10 @@ function createTsCompilerOptions(
 function readCompatibleFormats(
   config: ReturnType<typeof ts.parseJsonConfigFileContent>
 ): ('cjs' | 'esm')[] {
-  ensureTypeScript();
   switch (config.options.module) {
-    case ts.ModuleKind.CommonJS:
-    case ts.ModuleKind.UMD:
-    case ts.ModuleKind.AMD:
+    case tsEnums.ModuleKind.CommonJS:
+    case tsEnums.ModuleKind.UMD:
+    case tsEnums.ModuleKind.AMD:
       return ['cjs'];
     default:
       return ['esm'];

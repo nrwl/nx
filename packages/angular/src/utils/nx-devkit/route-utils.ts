@@ -2,8 +2,9 @@ import { Tree } from '@nx/devkit';
 import { insertImport } from '@nx/js';
 import { addRouteToNgModule } from './ast-utils';
 import { ensureTypescript } from '@nx/js/internal';
+import type { TypescriptAst } from '@nx/devkit/internal';
 
-let tsModule: typeof import('typescript');
+let tsModule: TypescriptAst;
 
 /**
  * Add a new route to a routes definition
@@ -22,19 +23,18 @@ export function addRoute(
   routesConst?: string,
   importPath?: string
 ) {
-  if (!tree.exists(routesFile)) {
-    throw new Error(
-      `Path to parent routing declaration (${routesFile}) does not exist. Please ensure path is correct.`
-    );
-  }
+  let routesFileContents = readRoutesFile(tree, routesFile);
   if (!tsModule) {
     tsModule = ensureTypescript();
   }
-  const { ast, query } = require('@phenomnomnominal/tsquery');
-
-  let routesFileContents = tree.read(routesFile, 'utf-8');
+  const { tsquery } = require('@nx/devkit/internal');
 
   if (!lazy) {
+    if (!routesConst || !importPath) {
+      throw new Error(
+        'The "routesConst" and "importPath" arguments are required when "lazy" is false.'
+      );
+    }
     let parentSourceFile = tsModule.createSourceFile(
       routesFile,
       routesFileContents,
@@ -50,15 +50,15 @@ export function addRoute(
       importPath
     );
 
-    routesFileContents = tree.read(routesFile, 'utf-8');
+    routesFileContents = readRoutesFile(tree, routesFile);
   }
 
-  const sourceFile = ast(routesFileContents);
+  const sourceFile = tsquery.ast(routesFileContents);
 
   const ROUTES_ARRAY_SELECTOR =
     'VariableDeclaration:has(ArrayType > TypeReference > Identifier[name=Route], Identifier[name=Routes]) > ArrayLiteralExpression';
 
-  const routesArrayNodes = query(sourceFile, ROUTES_ARRAY_SELECTOR);
+  const routesArrayNodes = tsquery.query(sourceFile, ROUTES_ARRAY_SELECTOR);
   const isRoutesArray = routesArrayNodes.length > 0;
 
   if (!isRoutesArray) {
@@ -101,22 +101,17 @@ export function addProviderToRoute(
   routeToAddProviderTo: string,
   providerToAdd: string
 ) {
-  if (!tree.exists(routesFile)) {
-    throw new Error(
-      `Path to parent routing declaration (${routesFile}) does not exist. Please ensure path is correct.`
-    );
-  }
+  let routesFileContents = readRoutesFile(tree, routesFile);
 
   ensureTypescript();
-  const { ast, query } = require('@phenomnomnominal/tsquery');
-  let routesFileContents = tree.read(routesFile, 'utf-8');
+  const { tsquery } = require('@nx/devkit/internal');
 
-  const sourceFile = ast(routesFileContents);
+  const sourceFile = tsquery.ast(routesFileContents);
 
   const ROUTES_ARRAY_SELECTOR =
     'VariableDeclaration:has(ArrayType > TypeReference > Identifier[name=Route], Identifier[name=Routes]) > ArrayLiteralExpression';
 
-  const routesArrayNodes = query(sourceFile, ROUTES_ARRAY_SELECTOR);
+  const routesArrayNodes = tsquery.query(sourceFile, ROUTES_ARRAY_SELECTOR);
   const isRoutesArray = routesArrayNodes.length > 0;
 
   if (!isRoutesArray) {
@@ -129,7 +124,7 @@ export function addProviderToRoute(
   const ROUTE_PATH_PROVIDERS_SELECTOR =
     'ObjectLiteralExpression > PropertyAssignment:has(Identifier[name=providers])';
 
-  const selectedRouteNodes = query(routesArrayNodes[0], ROUTE_SELECTOR);
+  const selectedRouteNodes = tsquery.query(routesArrayNodes[0], ROUTE_SELECTOR);
   if (selectedRouteNodes.length === 0) {
     throw new Error(
       `Could not find '${routeToAddProviderTo}' in routes definition.`
@@ -137,7 +132,7 @@ export function addProviderToRoute(
   }
 
   for (const selectedRouteNode of selectedRouteNodes) {
-    const routeProivdersNodes = query(
+    const routeProivdersNodes = tsquery.query(
       selectedRouteNode,
       ROUTE_PATH_PROVIDERS_SELECTOR
     );
@@ -171,4 +166,14 @@ export function addProviderToRoute(
       tree.write(routesFile, newFileContents);
     }
   }
+}
+
+function readRoutesFile(tree: Tree, routesFile: string): string {
+  const contents = tree.read(routesFile, 'utf-8');
+  if (contents === null) {
+    throw new Error(
+      `Path to parent routing declaration (${routesFile}) does not exist. Please ensure path is correct.`
+    );
+  }
+  return contents;
 }

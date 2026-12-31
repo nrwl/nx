@@ -116,6 +116,16 @@ export interface LifeCycle {
 export class CompositeLifeCycle implements LifeCycle {
   constructor(private readonly lifeCycles: LifeCycle[]) {}
 
+  /** The first life cycle, nested composites included, that `matches` */
+  find(matches: (lifeCycle: LifeCycle) => boolean): LifeCycle | undefined {
+    for (const l of this.lifeCycles) {
+      const found =
+        l instanceof CompositeLifeCycle ? l.find(matches) : undefined;
+      if (found ?? matches(l)) return found ?? l;
+    }
+    return undefined;
+  }
+
   async startCommand(threadCount?: number, parallel?: number): Promise<void> {
     for (let l of this.lifeCycles) {
       if (l.startCommand) {
@@ -161,7 +171,9 @@ export class CompositeLifeCycle implements LifeCycle {
       if (l.startTasks) {
         await l.startTasks(tasks, metadata);
       } else if (l.startTask) {
-        tasks.forEach((t) => l.startTask(t));
+        for (const t of tasks) {
+          l.startTask(t);
+        }
       }
     }
   }
@@ -174,7 +186,9 @@ export class CompositeLifeCycle implements LifeCycle {
       if (l.endTasks) {
         await l.endTasks(taskResults, metadata);
       } else if (l.endTask) {
-        taskResults.forEach((t) => l.endTask(t.task, t.code));
+        for (const t of taskResults) {
+          l.endTask(t.task, t.code);
+        }
       }
     }
   }
