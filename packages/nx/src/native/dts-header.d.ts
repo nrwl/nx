@@ -29,6 +29,20 @@ interface DaemonProjectGraph {
   readonly __brand: unique symbol;
 }
 
+interface UpfrontHashing {
+  readonly __brand: unique symbol;
+}
+
+/** A `Hash` whose `details` stay in Rust when nothing reads them */
+type UpfrontHash = Omit<import('../hasher/task-hasher').Hash, 'details'> &
+  Partial<Pick<import('../hasher/task-hasher').Hash, 'details'>>;
+
+/** What `hashTasksUpfront` hashed, and its handle for the native orchestrator */
+interface UpfrontHashes {
+  hashes: Record<string, UpfrontHash>;
+  handle: ExternalObject<UpfrontHashing>;
+}
+
 /**
  * @deprecated Use `expandFilesInputUsingContext` from
  * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.

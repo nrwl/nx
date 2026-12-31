@@ -1,20 +1,38 @@
 import { NxJsonConfiguration, readNxJson } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import { Task, TaskGraph } from '../config/task-graph';
+import { toClientError } from '../daemon/client/native-client';
 import {
   getUltracacheDeferredTaskIds,
   type UltracacheConfigurations,
+  IS_WASM,
   TaskDetails,
+  hashTasksUpfront,
   hasTaskInputSubscribers,
+  nativeExperimentEnabled,
   notifyTaskInputs,
 } from '../native';
 import { readProjectsConfigurationFromProjectGraph } from '../project-graph/project-graph';
+import { pruneTaskGraph } from '../tasks-runner/prune-task-graph';
 import { getTaskSpecificEnv } from '../tasks-runner/task-env';
 // TODO(v25): remove custom hasher support (NXC-5052).
 import { getCustomHasher } from '../tasks-runner/utils';
 import type { CustomHasher } from '../config/misc-interfaces';
+import { ultracacheEligibilityOptions } from '../ultracache/overrides';
 import { getDbConnection } from '../utils/db-connection';
-import { getInputs, TaskHasher } from './task-hasher';
+import { workspaceRoot } from '../utils/workspace-root';
+import {
+  nativeTaskGraph,
+  nativeTaskGraphWithoutOverrides,
+} from './native-task-hasher-impl';
+import {
+  getInputs,
+  type Hash,
+  type GlobalTaskHasherKind,
+  globalTaskHasherKind,
+  sortedOverridesJson,
+  TaskHasher,
+} from './task-hasher';
 
 let taskDetails: TaskDetails;
 
@@ -33,10 +51,166 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   tasksDetails: TaskDetails | null,
   ultracacheConfigurations?: UltracacheConfigurations,
   /** The tasks to hash; an agent runs a few tasks of a larger task graph. */
-  tasks: Task[] = Object.values(taskGraph.tasks)
+  tasks?: Task[],
+  /** For a run where nothing reads `task.hashDetails`, which the Rust driver then leaves unset. */
+  skipHashDetails = false
 ): Promise<Set<string>> {
   performance.mark('hashMultipleTasks:start');
 
+  // The Rust driver hands over to the native orchestrator, which WASM lacks. The JS orchestrator
+  // would also need its envs in the `getTaskSpecificEnv` cache, or tasks run with a `.env` changed after hashing.
+  const inRust = nativeExperimentEnabled() && !IS_WASM;
+  const hasherKind = inRust ? globalTaskHasherKind(hasher) : null;
+  const deferred = hasherKind
+    ? await hashTasksUpfrontInRust(
+        hasherKind,
+        projectGraph,
+        taskGraph,
+        tasksDetails,
+        ultracacheConfigurations,
+        tasks,
+        skipHashDetails
+      )
+    : await hashTasksUpfrontInJs(
+        hasher,
+        projectGraph,
+        taskGraph,
+        nxJson,
+        tasksDetails,
+        ultracacheConfigurations,
+        tasks
+      );
+
+  performance.mark('hashMultipleTasks:end');
+  performance.measure(
+    'hashMultipleTasks',
+    'hashMultipleTasks:start',
+    'hashMultipleTasks:end'
+  );
+
+  return deferred;
+}
+
+/**
+ * The driver in Rust: JS hands over only what Rust cannot read itself. Rust
+ * hashes with its global task hasher, here or through the daemon. Nothing may
+ * await before the Rust call, or another hasher could replace it.
+ */
+async function hashTasksUpfrontInRust(
+  hasherKind: GlobalTaskHasherKind,
+  projectGraph: ProjectGraph,
+  taskGraph: TaskGraph,
+  tasksDetails: TaskDetails | null,
+  ultracacheConfigurations: UltracacheConfigurations | undefined,
+  subset: Task[] | undefined,
+  skipHashDetails: boolean
+): Promise<Set<string>> {
+  const inProcess = hasherKind.through === 'process';
+  const tasks = subset ?? Object.values(taskGraph.tasks);
+  const projects =
+    readProjectsConfigurationFromProjectGraph(projectGraph).projects;
+  const customHasherTaskIds: string[] = [];
+  const overrides: Record<string, string> = {};
+  for (const task of tasks) {
+    // TODO(v25): remove custom hasher support (NXC-5052).
+    if (getCustomHasher(task, projects)) {
+      customHasherTaskIds.push(task.id);
+      continue;
+    }
+    // The daemon reads them off the task graph it is sent
+    if (inProcess) {
+      const json = sortedOverridesJson(task);
+      if (json !== '{}') {
+        overrides[task.id] = json;
+      }
+    }
+  }
+  const nativeGraph = inProcess
+    ? nativeTaskGraph(taskGraph)
+    : nativeTaskGraphWithoutOverrides(taskGraph);
+  const daemonTaskGraph = inProcess ? undefined : pruneTaskGraph(taskGraph);
+  let upfront: UpfrontHashes;
+  try {
+    upfront = await hashTasksUpfront(
+      nativeGraph,
+      {
+        taskIds: subset?.map((task) => task.id),
+        customHasherTaskIds,
+        planCustomHasherTaskIds:
+          inProcess && hasherKind.plansFromUltracache
+            ? ultracacheEligibilityOptions(projectGraph, taskGraph)
+                .customHasherTaskIds
+            : undefined,
+        overrides,
+        env: process.env as Record<string, string>,
+        cwd: process.cwd(),
+        workspaceRoot,
+        skipHashDetails,
+        daemonTaskGraph,
+      },
+      ultracacheConfigurations,
+      tasksDetails ?? undefined
+    );
+  } catch (e) {
+    throw toClientError(e);
+  }
+  return applyUpfrontHashes(tasks, upfront);
+}
+
+/** What the Rust driver returns: each hashed task's hash, and its handle in Rust */
+export type UpfrontHashes = Awaited<ReturnType<typeof hashTasksUpfront>>;
+
+const upfrontHashesOfDeferred = new WeakMap<
+  ReadonlySet<string>,
+  UpfrontHashes
+>();
+
+/**
+ * What the Rust driver that returned `hashingDeferredTaskIds` hashed, for the
+ * native orchestrator to take over.
+ */
+export function upfrontHashesOf(
+  hashingDeferredTaskIds: ReadonlySet<string> | undefined
+): UpfrontHashes | undefined {
+  return (
+    hashingDeferredTaskIds &&
+    upfrontHashesOfDeferred.get(hashingDeferredTaskIds)
+  );
+}
+
+/** Puts each hash on its task, and returns the tasks left to hash at run time */
+function applyUpfrontHashes(
+  tasks: Task[],
+  upfront: UpfrontHashes
+): Set<string> {
+  const { hashes } = upfront;
+  const hasInputSubscribers = hasTaskInputSubscribers();
+  const deferred = new Set<string>();
+  for (const task of tasks) {
+    const hash = hashes[task.id];
+    if (!hash) {
+      deferred.add(task.id);
+      continue;
+    }
+    task.hash = hash.value;
+    task.hashDetails = hash.details;
+    if (hasInputSubscribers && hash.inputs) {
+      notifyTaskInputs(task.id, hash.inputs);
+    }
+  }
+  upfrontHashesOfDeferred.set(deferred, upfront);
+  return deferred;
+}
+
+async function hashTasksUpfrontInJs(
+  hasher: TaskHasher,
+  projectGraph: ProjectGraph,
+  taskGraph: TaskGraph,
+  nxJson: NxJsonConfiguration,
+  tasksDetails: TaskDetails | null,
+  ultracacheConfigurations: UltracacheConfigurations | undefined,
+  tasks: Task[] = Object.values(taskGraph.tasks)
+): Promise<Set<string>> {
   const projects =
     readProjectsConfigurationFromProjectGraph(projectGraph).projects;
   // An Ultracache configuration can make a task depend on producer outputs its declared
@@ -56,7 +230,7 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
   // and so does a task whose own inputs read them. The hasher still decides
   // for the rest: outputs also arrive through a dependency's named input or
   // a continuous server, which only planning reveals.
-  const candidates = tasksWithHashers
+  const tasksToPlan = tasksWithHashers
     .filter(
       ({ task, customHasher }) =>
         !customHasher &&
@@ -66,15 +240,15 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
     .map((t) => t.task);
 
   const perTaskEnvs: Record<string, NodeJS.ProcessEnv> = {};
-  for (const task of candidates) {
+  for (const task of tasksToPlan) {
     perTaskEnvs[task.id] = getTaskSpecificEnv(task, projectGraph);
   }
   const hashes = await hasher.hashTasksUpfront(
-    candidates,
+    tasksToPlan,
     taskGraph,
     perTaskEnvs
   );
-  const tasksToHash = candidates.filter((task) => task.id in hashes);
+  const tasksToHash = tasksToPlan.filter((task) => task.id in hashes);
   const hasInputSubscribers = hasTaskInputSubscribers();
   for (const task of tasksToHash) {
     const hash = hashes[task.id];
@@ -96,13 +270,6 @@ export async function hashTasksThatDoNotDependOnOutputsOfOtherTasks(
       }))
     );
   }
-
-  performance.mark('hashMultipleTasks:end');
-  performance.measure(
-    'hashMultipleTasks',
-    'hashMultipleTasks:start',
-    'hashMultipleTasks:end'
-  );
 
   return new Set(tasks.filter((t) => !(t.id in hashes)).map((t) => t.id));
 }

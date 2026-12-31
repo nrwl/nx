@@ -13,7 +13,12 @@ import type {
 } from '../config/workspace-json-project-json';
 import { minimatch } from 'minimatch';
 import { escapeGlob } from '../utils/globs';
-import { NativeTaskHasherImpl } from './native-task-hasher-impl';
+import {
+  BuiltNativeTaskHasherImpl,
+  NativeTaskHasherImpl,
+  readRootTsConfig,
+} from './native-task-hasher-impl';
+import { buildGlobalTaskHasherOverGraph } from '../native/transform-objects';
 import type { TaskPlanningContext } from './task-planning-context';
 import { workspaceRoot } from '../utils/workspace-root';
 import {
@@ -22,6 +27,7 @@ import {
   NxWorkspaceFilesExternals,
   hasTaskInputSubscribers,
 } from '../native';
+import type { TaskHasher as NativeTaskHasher } from '../native';
 import type { UltracacheConfigurationVersion } from '../daemon/message-types/messages';
 
 // Re-export HashInputs from native module for public API
@@ -220,15 +226,9 @@ export class DaemonBasedTaskHasher implements TaskHasher {
     );
   }
 
-  nativeDaemonHashing() {
-    const client = this.daemonClient.nativeBinding?.();
-    return client
-      ? {
-          client,
-          runnerOptions: this.runnerOptions,
-          ultracacheConfigurationsVersion: this.ultracacheConfigurationsVersion,
-        }
-      : null;
+  /** Makes the Rust client, which Rust then reaches itself */
+  reachesDaemonFromRust() {
+    return !!this.daemonClient.nativeBinding?.();
   }
 
   async hashTasksUpfront(
@@ -272,27 +272,93 @@ export function forwardsTo<T extends TaskHasher>(
   return forwarder;
 }
 
-/**
- * The native hasher and planner behind `hasher`, when Rust hashes as it would.
- * Only the plain in-process hasher: a subclass may hash differently.
- */
-export function nativeHashingOf(hasher: TaskHasher) {
-  const inner = forwarders.get(hasher) ?? hasher;
-  return inner.constructor === InProcessTaskHasher
-    ? (inner as InProcessTaskHasher).nativeHashing()
-    : null;
+let globalTaskHasher: TaskHasher | undefined;
+
+/** What tells the daemon which of the commit's Ultracache configurations a run hashes from */
+export function ultracacheConfigurationsVersionOf(
+  ultracacheConfigurations?: UltracacheConfigurations
+): UltracacheConfigurationVersion | undefined {
+  return ultracacheConfigurations
+    ? {
+        commit: ultracacheConfigurations.commit,
+        fetchedAt: ultracacheConfigurations.resolution.fetchedAt,
+      }
+    : undefined;
 }
 
-/** The native daemon client and request behind `hasher`, when Rust can send it */
-export function daemonHashingOf(hasher: TaskHasher) {
+/**
+ * Has Rust build its global task hasher, where its driver and orchestrator run, and returns
+ * the JS hasher over the one it picked: the daemon's, or one in this process.
+ * For `createTaskHasher` alone: a hasher made with `new`, as the daemon and
+ * Nx Cloud's hasher adapter make theirs, must not replace the run's.
+ */
+export function createGlobalTaskHasher(
+  daemonClient: DaemonClient,
+  projectGraph: ProjectGraph,
+  nxJson: NxJsonConfiguration,
+  runnerOptions?: any,
+  ultracacheConfigurations?: UltracacheConfigurations,
+  planningContext?: TaskPlanningContext
+): InProcessTaskHasher | DaemonBasedTaskHasher {
+  const inProcess = buildGlobalTaskHasherOverGraph(
+    {
+      workspaceRoot,
+      nxJson,
+      runnerOptions: runnerOptions ?? null,
+      selectivelyHashTsConfig: runnerOptions?.selectivelyHashTsConfig ?? false,
+    },
+    projectGraph,
+    readRootTsConfig,
+    ultracacheConfigurations,
+    planningContext?.planner
+  );
+  const hasher = inProcess
+    ? new InProcessTaskHasher(
+        projectGraph,
+        nxJson,
+        null,
+        runnerOptions,
+        planningContext,
+        ultracacheConfigurations,
+        inProcess
+      )
+    : new DaemonBasedTaskHasher(
+        daemonClient,
+        runnerOptions,
+        ultracacheConfigurationsVersionOf(ultracacheConfigurations)
+      );
+  globalTaskHasher = hasher;
+  return hasher;
+}
+
+export type GlobalTaskHasherKind =
+  | { through: 'process'; plansFromUltracache: boolean }
+  | { through: 'daemon' };
+
+/**
+ * Which kind of global task hasher `hasher` is, or null where Rust has another.
+ * Ask right before the Rust call that reads it.
+ */
+export function globalTaskHasherKind(
+  hasher: TaskHasher
+): GlobalTaskHasherKind | null {
   const inner = forwarders.get(hasher) ?? hasher;
-  return inner.constructor === DaemonBasedTaskHasher
-    ? (inner as DaemonBasedTaskHasher).nativeDaemonHashing()
+  if (inner !== globalTaskHasher) {
+    return null;
+  }
+  if (inner instanceof InProcessTaskHasher) {
+    return {
+      through: 'process',
+      plansFromUltracache: inner.plansFromUltracache(),
+    };
+  }
+  return (inner as DaemonBasedTaskHasher).reachesDaemonFromRust()
+    ? { through: 'daemon' }
     : null;
 }
 
 export class InProcessTaskHasher implements TaskHasher {
-  private taskHasher: TaskHasherImpl;
+  private taskHasher: BuiltNativeTaskHasherImpl;
 
   constructor(
     private readonly projectGraph: ProjectGraph,
@@ -301,8 +367,17 @@ export class InProcessTaskHasher implements TaskHasher {
     private readonly options: any,
     private readonly planningContext?: TaskPlanningContext,
     /** This run's Ultracache configurations; the daemon passes them per request instead. */
-    private readonly ultracacheConfigurations?: UltracacheConfigurations
+    private readonly ultracacheConfigurations?: UltracacheConfigurations,
+    /** Rust's global task hasher, which this then hashes through instead of building one */
+    builtInRust?: NativeTaskHasher
   ) {
+    if (builtInRust) {
+      this.taskHasher = new BuiltNativeTaskHasherImpl(
+        builtInRust,
+        projectGraph
+      );
+      return;
+    }
     if (!externalRustReferences) {
       throw new Error('Task hashing requires workspace file references.');
     }
@@ -318,23 +393,9 @@ export class InProcessTaskHasher implements TaskHasher {
     );
   }
 
-  /**
-   * The native hasher and planner, and the run's Ultracache configurations
-   * they plan from, for the native orchestrator to hash with off the JS thread.
-   */
-  nativeHashing(): {
-    hasher: NativeTaskHasherImpl['hasher'];
-    planner: NativeTaskHasherImpl['planner'];
-    ultracacheConfigurations?: UltracacheConfigurations;
-  } | null {
-    if (!(this.taskHasher instanceof NativeTaskHasherImpl)) {
-      return null;
-    }
-    return {
-      hasher: this.taskHasher.hasher,
-      planner: this.taskHasher.planner,
-      ultracacheConfigurations: this.ultracacheConfigurations,
-    };
+  /** Whether this hasher's planner plans from this run's Ultracache configurations */
+  plansFromUltracache() {
+    return !!this.ultracacheConfigurations;
   }
 
   async hashTasks(
@@ -448,19 +509,23 @@ export class InProcessTaskHasher implements TaskHasher {
 
 /** The part of a task's hash that `createHashDetails` adds to the planned hash */
 export function hashTaskCommand(task: Task): string {
+  return hashArray([
+    task.target.project ?? '',
+    task.target.target ?? '',
+    task.target.configuration ?? '',
+    sortedOverridesJson(task),
+  ]);
+}
+
+/** A task's overrides as `hashTaskCommand` hashes them */
+export function sortedOverridesJson(task: Task): string {
   const overrides = { ...task.overrides };
   delete overrides['__overrides_unparsed__'];
   const sortedOverrides: Record<string, unknown> = {};
   for (let k of Object.keys(overrides).sort()) {
     sortedOverrides[k] = overrides[k];
   }
-
-  return hashArray([
-    task.target.project ?? '',
-    task.target.target ?? '',
-    task.target.configuration ?? '',
-    JSON.stringify(sortedOverrides),
-  ]);
+  return JSON.stringify(sortedOverrides);
 }
 
 export type ExpandedSelfInput =

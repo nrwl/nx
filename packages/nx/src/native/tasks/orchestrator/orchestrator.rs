@@ -69,7 +69,10 @@ impl Orchestrator {
             config.probed_producers.clone(),
             task_history,
         );
-        let task_envs = TaskEnvs::new(config.workspace_root.clone(), config.process_env.clone());
+        let read_upfront = (config.envs_read_upfront.0.iter())
+            .filter_map(|(id, env)| Some((graph.idx(id)?, Arc::clone(env))));
+        let task_envs = TaskEnvs::new(config.workspace_root.clone(), config.process_env.clone())
+            .with(read_upfront);
         let task_envs = Arc::new(task_envs);
         let statics = Rc::new(statics);
         let launch_config = LaunchConfig {
@@ -125,6 +128,7 @@ impl Orchestrator {
                 Rc::clone(&statics),
                 hashing,
                 config.collect_task_inputs,
+                config.skip_hash_details,
                 task_envs,
                 Rc::clone(&background),
             ));

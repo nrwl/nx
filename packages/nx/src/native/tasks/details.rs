@@ -55,3 +55,13 @@ impl TaskDetails {
         Ok(())
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+impl TaskDetails {
+    /// Another handle on the same database
+    pub(crate) fn share(&self) -> Self {
+        Self {
+            db: Arc::clone(&self.db),
+        }
+    }
+}

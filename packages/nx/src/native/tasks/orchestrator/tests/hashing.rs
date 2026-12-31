@@ -67,6 +67,37 @@ fn tasks_without_a_custom_hasher_hash_in_rust() {
 }
 
 #[test]
+fn a_hash_keeps_its_details_in_rust_when_nothing_reads_them() {
+    let host = FakeHost {
+        hashing: Some(Arc::default()),
+        ..Default::default()
+    };
+    let (host, o) = orchestrator_with(
+        host,
+        Arc::default(),
+        true,
+        false,
+        &[("unhashed", NONE)],
+        1,
+        false,
+        |config, _| config.skip_hash_details = true,
+    );
+    block_on(async {
+        o.init().await.unwrap();
+        o.run_loops(1, 0).await.unwrap();
+    });
+
+    let value = crate::native::hasher::hash_array(vec![
+        Some("p-unhashed".to_string()),
+        Some("cmd-unhashed".to_string()),
+    ]);
+    assert_eq!(
+        *host.set_hashes.borrow(),
+        [json!({ "taskId": "unhashed", "value": value, "command": "cmd-unhashed" })]
+    );
+}
+
+#[test]
 fn a_task_whose_input_rust_cannot_read_fails_with_why() {
     let unparsed = r#"{"run":1,"overrides":{"__overrides_unparsed__":5}}"#;
     type Set = fn(&mut TaskStatic, &str);

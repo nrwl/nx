@@ -7,13 +7,20 @@ import type { ProjectGraph } from '../config/project-graph';
 import type { Task, TaskGraph } from '../config/task-graph';
 import type { DaemonClient } from '../daemon/client/daemon-client';
 import { toClientError } from '../daemon/client/native-client';
-import { getTaskDetails, hashTasks } from '../hasher/hash-task';
-import { nativeTaskGraph } from '../hasher/native-task-hasher-impl';
+import {
+  getTaskDetails,
+  hashTasks,
+  upfrontHashesOf,
+  type UpfrontHashes,
+} from '../hasher/hash-task';
+import {
+  nativeTaskGraph,
+  nativeTaskGraphWithoutOverrides,
+} from '../hasher/native-task-hasher-impl';
 import { transformProjectGraphForRust } from '../native/transform-objects';
 import {
   hashTaskCommand,
-  daemonHashingOf,
-  nativeHashingOf,
+  globalTaskHasherKind,
   type TaskHasher,
 } from '../hasher/task-hasher';
 import {
@@ -29,7 +36,6 @@ import {
   type ScheduledBatch,
   killProcessesLeftRunning,
   silenceTerminal,
-  taskGraphReference,
   TuiSummary,
   type TuiOptions,
 } from '../native';
@@ -155,6 +161,16 @@ function toBatch(
   return { id, executorName, taskGraph };
 }
 
+/** The tasks whose `hash` is no longer the one the up-front hashing gave them */
+export function hashesChangedSince(
+  { hashes }: UpfrontHashes,
+  tasks: Task[]
+): Array<{ taskId: string; hash?: string }> {
+  return tasks
+    .filter((task) => task.hash !== hashes[task.id]?.value)
+    .map((task) => ({ taskId: task.id, hash: task.hash }));
+}
+
 // Rust reads overrides from each fork message, so values N-API cannot
 // convert never reach it
 function forRust(task: Task): Task {
@@ -253,21 +269,21 @@ export class NativeTaskOrchestrator {
     private readonly fullTaskGraph: TaskGraph = taskGraph,
     private readonly hashingDeferredTaskIds?: ReadonlySet<string>
   ) {
-    const nativeHashing = nativeHashingOf(hasher);
-    // Rust calls the daemon itself, through the client it is handed
-    const nativeDaemon =
-      (daemon?.enabled() && daemon.nativeBinding?.()) || null;
-    const hashingRequest = nativeHashing ? null : daemonHashingOf(hasher);
-    const daemonHashing =
-      hashingRequest?.client === nativeDaemon ? hashingRequest : null;
+    // Rust hashes with its global task hasher; nothing below awaits before it reads it
+    const hasherKind = globalTaskHasherKind(hasher);
+    const upfront = upfrontHashesOf(hashingDeferredTaskIds);
+    // Rust reads `enabled()`'s answer itself, and calls the daemon through the client `nativeBinding` makes
+    const daemonEnabled = !!(daemon?.enabled() && daemon.nativeBinding?.());
+    const inProcess = hasherKind?.through === 'process';
+    const throughDaemon = daemonEnabled && hasherKind?.through === 'daemon';
     const tasks = Object.values(taskGraph.tasks);
     const statics = tasks.map((task) =>
-      this.readTaskStatic(task, !!nativeHashing || !!daemonHashing)
+      this.readTaskStatic(task, inProcess || throughDaemon)
     );
     // Hashing and readiness read the full graph; without either, the run's will do
     const runsOnFullGraph =
       fullTaskGraph !== taskGraph &&
-      (!!nativeHashing ||
+      (inProcess ||
         Object.values(fullTaskGraph.continuousDependencies).some((edges) =>
           edges.some((e) => e.waitFor === 'ready')
         ));
@@ -290,14 +306,9 @@ export class NativeTaskOrchestrator {
     const graph = runsOnFullGraph ? fullTaskGraph : taskGraph;
     this.native = new RustTaskOrchestrator(
       // The hasher's, when it hashes here
-      nativeHashing
+      inProcess
         ? nativeTaskGraph(graph)
-        : taskGraphReference({
-            ...graph,
-            tasks: Object.fromEntries(
-              Object.entries(graph.tasks).map(([id, t]) => [id, forRust(t)])
-            ),
-          }),
+        : nativeTaskGraphWithoutOverrides(graph),
       transformProjectGraphForRust(projectGraph),
       statics,
       {
@@ -326,25 +337,22 @@ export class NativeTaskOrchestrator {
         tui: tui?.options,
         hashingDeferredTaskIds: [...(hashingDeferredTaskIds ?? [])],
         customHasherTaskIds:
-          nativeHashing?.ultracacheConfigurations &&
-          ultracacheEligibilityOptions(projectGraph, fullTaskGraph)
-            .customHasherTaskIds,
+          inProcess && hasherKind.plansFromUltracache
+            ? ultracacheEligibilityOptions(projectGraph, fullTaskGraph)
+                .customHasherTaskIds
+            : undefined,
+        hashesInRust: inProcess || throughDaemon,
+        daemonTaskGraph: throughDaemon
+          ? pruneTaskGraph(fullTaskGraph)
+          : undefined,
         runTasks: runsOnFullGraph ? tasks.map(forRust) : undefined,
         // Hashed before the run, as `hashTasksThatDoNotDependOnOutputsOfOtherTasks` does
-        hashes: tasks.map((t) => t.hash ?? null),
+        hashes: upfront ? undefined : tasks.map((t) => t.hash ?? null),
+        changedHashes: upfront && hashesChangedSince(upfront, tasks),
         producerStatics,
         executorSchemas: this.executorSchemas,
       },
-      nativeHashing?.hasher ?? null,
-      nativeHashing?.planner ?? null,
-      nativeHashing?.ultracacheConfigurations ?? null,
-      nativeDaemon,
-      daemonHashing && {
-        runnerOptions: daemonHashing.runnerOptions ?? null,
-        taskGraph: pruneTaskGraph(fullTaskGraph),
-        ultracacheConfigurationsVersion:
-          daemonHashing.ultracacheConfigurationsVersion,
-      },
+      upfront?.handle,
       (call) => this.host(call),
       findLifeCycle(this.options.lifeCycle, TuiSummary),
       tui ? () => tui.resolve() : undefined
@@ -791,13 +799,13 @@ export class NativeTaskOrchestrator {
         taskId: string;
         value: string;
         command: string;
-        details: Record<string, string>;
+        details?: Record<string, string>;
       }[];
     }) => {
       for (const { taskId, value, command, details } of hashes) {
         const task = this.task(taskId);
         task.hash = value;
-        task.hashDetails = {
+        task.hashDetails = details && {
           command,
           nodes: details,
           implicitDeps: {},

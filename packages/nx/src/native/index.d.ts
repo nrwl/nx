@@ -29,6 +29,20 @@ interface DaemonProjectGraph {
   readonly __brand: unique symbol;
 }
 
+interface UpfrontHashing {
+  readonly __brand: unique symbol;
+}
+
+/** A `Hash` whose `details` stay in Rust when nothing reads them */
+type UpfrontHash = Omit<import('../hasher/task-hasher').Hash, 'details'> &
+  Partial<Pick<import('../hasher/task-hasher').Hash, 'details'>>;
+
+/** What `hashTasksUpfront` hashed, and its handle for the native orchestrator */
+interface UpfrontHashes {
+  hashes: Record<string, UpfrontHash>;
+  handle: ExternalObject<UpfrontHashing>;
+}
+
 /**
  * @deprecated Use `expandFilesInputUsingContext` from
  * `nx/src/utils/workspace-context` instead. This will be removed in Nx 25.
@@ -458,7 +472,9 @@ export declare class TaskDetails {
 
 /** Shares its state, caches included, with clones such as the native orchestrator's */
 export declare class TaskHasher {
-  constructor(workspaceRoot: string, projectGraph: ExternalObject<HashingProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>)
+  constructor(workspaceRoot: string, projectGraph: ExternalObject<HashingProjectGraph>, projectFileMap: ExternalObject<Record<string, Array<FileData>>>, allWorkspaceFiles: ExternalObject<Array<FileData>>, tsConfig: Buffer, tsConfigPaths: Record<string, Array<string>>, rootTsconfigPath: string | undefined | null, options: HasherOptions | undefined | null, ignoredIndex: ExternalObject<IgnoredIndexReader>, planner: HashPlanner)
+  /** For JS that plans with the planner of a hasher Rust built */
+  get planner(): HashPlanner
   /**
    * Hash each task's instructions using the env map keyed by `task.id`.
    * Every task in `hash_plans` must have an entry in `per_task_envs` —
@@ -499,7 +515,7 @@ export declare class TaskIOService {
 export type TaskIoService = TaskIOService
 
 export declare class TaskOrchestrator {
-  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, hasher: TaskHasher | undefined | null, planner: HashPlanner | undefined | null, ultracacheConfigurations: UltracacheConfigurations | undefined | null, daemon: NativeDaemonClient | undefined | null, daemonHashing: DaemonHashing | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
+  constructor(graph: ExternalObject<TaskGraph>, projectGraph: ExternalObject<HashingProjectGraph>, statics: Array<TaskStatic>, options: OrchestratorOptions, upfront: ExternalObject<UpfrontHashing> | undefined | null, host: (call: HostCall) => Promise<any>, tuiSummary?: TuiSummary | undefined | null, tuiDone?: () => void)
   /** Nx Cloud's latest message, for the TUI to show */
   setCloudMessage(message: string): void
   /** Starts and ends the TUI's command, for a run that failed before it started one */
@@ -836,6 +852,18 @@ export declare const enum BatchStatus {
   Failure = 'Failure',
 }
 
+/**
+ * Builds the global task hasher, for Rust that hashes without being handed one. Returns the
+ * in-process hasher for JS to hash with too, or nothing where the daemon hashes.
+ */
+export declare function buildGlobalTaskHasher(options: GlobalTaskHasherOptions, projectGraph: ExternalObject<HashingProjectGraph>, readRootTsConfig: () => RootTsConfig, ultracacheConfigurations?: UltracacheConfigurations | undefined | null, planner?: HashPlanner | undefined | null): TaskHasher | null
+
+/**
+ * `build_global_task_hasher` over the native client's graph. Where the daemon hashes it is
+ * read when first needed, so a graph still building off the JS thread is not waited on here.
+ */
+export declare function buildGlobalTaskHasherOverDaemonGraph(options: GlobalTaskHasherOptions, graph: ExternalObject<DaemonProjectGraph>, executorProjects: Record<string, string>, readRootTsConfig: () => RootTsConfig, ultracacheConfigurations?: UltracacheConfigurations | undefined | null, planner?: HashPlanner | undefined | null): TaskHasher | null
+
 /** What `put` copied into the cache. */
 export interface CachedOutputs {
   /** The output entries that exist, as `expand_outputs` finds them. */
@@ -903,6 +931,13 @@ export declare const enum ChangedFileStatus {
   Deleted = 'deleted',
 }
 
+/** A run task whose `hash` JS changed after the up-front hashing */
+export interface ChangedHash {
+  taskId: string
+  /** Absent where JS cleared it */
+  hash?: string
+}
+
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
 
 /**
@@ -960,6 +995,23 @@ export interface CreateNodesPayload {
 /** The renderer a run's output style needs */
 export declare function createOutput(settings: OutputSettings): TerminalOutput | DynamicOutput | TuiSummary
 
+/** The on-disk marker's reason, when the marker is what turned the daemon off in that decision */
+export declare function daemonDisabledMarkerReason(): string | null
+
+/**
+ * Whether this process uses the daemon. `facts` is called only to decide, which happens
+ * when no decision is kept.
+ */
+export declare function daemonEnabled(workspaceRoot: string, facts: () => DaemonEnablementFacts): boolean
+
+/** What takes Node's module resolution to work out */
+export interface DaemonEnablementFacts {
+  /** `isNxVersionMismatch()` */
+  versionMismatch: boolean
+  /** `useDaemonProcess` of `readNxJson()`, which follows `extends` */
+  useDaemonProcess?: unknown
+}
+
 /** `daemon_env` over `process.env`. */
 export declare function daemonEnv(env: NodeJS.ProcessEnv): Record<string, string>
 
@@ -1014,14 +1066,6 @@ export interface DaemonErrorDetails {
   tail?: string
   /** The error the daemon answered with. */
   daemonError?: unknown
-}
-
-/** What every daemon hashing request sends, as `DaemonBasedTaskHasher` would */
-export interface DaemonHashing {
-  runnerOptions: any
-  /** `pruneTaskGraph(fullTaskGraph)` */
-  taskGraph: TaskGraph
-  ultracacheConfigurationsVersion?: UltracacheConfigurationVersion
 }
 
 /**
@@ -1144,6 +1188,13 @@ export declare function diffJson(lhs: string, rhs: string): Array<JsonChange> | 
  * order. `nx release` version plans ignore implicit and config-derived touches.
  */
 export declare function directlyTouchedProjects(projectGraph: ExternalObject<HashingProjectGraph>, touchedFiles: Array<string>): Array<string>
+
+/**
+ * Turns the daemon off for this process only, leaving no marker behind.
+ * For a cause in the environment, not the workspace: a sandbox refusing the
+ * socket says nothing about the next run, which the marker would turn off too.
+ */
+export declare function disableDaemonForThisProcess(reason: string): void
 
 /** A log line that the daemon or a plugin worker sent this process to print. */
 export interface EmitLog {
@@ -1268,6 +1319,9 @@ export declare function flushTerminal(): Promise<void>
  */
 export declare function flushTerminalAtExit(): void
 
+/** Forgets the decision, so the next ask decides again */
+export declare function forgetDaemonEnablement(): void
+
 /**
  * The single duration formatter — used by the task list, terminal report, and TUI
  * popup. Exposed to JS as `formatDuration` so all three share one implementation.
@@ -1353,6 +1407,14 @@ export declare function getUltracacheDeferredTaskIds(configurations: UltracacheC
 /** The eligibility report, for the run summary and the skipped task report. */
 export declare function getUltracacheReport(configurations: UltracacheConfigurations, tasks: Record<string, TaskUltracacheSettings | null>, options?: UltracacheEligibilityOptions | undefined | null): UltracacheReport
 
+/** What JS knows of the run that the global task hasher is built from */
+export interface GlobalTaskHasherOptions {
+  workspaceRoot: string
+  nxJson: NxJson
+  runnerOptions: any
+  selectivelyHashTsConfig: boolean
+}
+
 /**
  * Group information - union of different process group types
  * Use group_type to discriminate which optional fields are present
@@ -1420,6 +1482,12 @@ export interface HashInputs {
   external: Array<string>
 }
 
+/**
+ * Hashes the tasks that need no other task's outputs and records their
+ * details. A task left out of `hashes` hashes at run time.
+ */
+export declare function hashTasksUpfront(taskGraph: ExternalObject<TaskGraph>, options: UpfrontHashingOptions, deferralConfigurations?: UltracacheConfigurations | undefined | null, taskDetails?: TaskDetails | undefined | null): UpfrontHashes | Promise<UpfrontHashes>
+
 /** Lets the hasher skip collecting inputs nobody reads */
 export declare function hasTaskInputSubscribers(): boolean
 
@@ -1470,6 +1538,8 @@ export declare const IS_WASM: boolean
  * the client that connected to it.
  */
 export declare function isAiAgent(): boolean
+
+export declare function isDaemonDisabledForThisProcess(): boolean
 
 export declare function isEditorInstalled(editor: SupportedEditor): Promise<boolean>
 
@@ -1746,12 +1816,21 @@ export interface OrchestratorOptions {
   /** `initiatingProject` */
   initiatingProject?: string
   hashingDeferredTaskIds: Array<string>
-  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, with `ultracache_configurations` */
+  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, where the global task hasher plans from Ultracache */
   customHasherTaskIds?: Array<string>
+  /** Rust hashes with its global task hasher, so tasks without a custom hasher hash with it */
+  hashesInRust: boolean
+  /** `pruneTaskGraph(fullTaskGraph)`, which the daemon is sent where it hashes */
+  daemonTaskGraph?: TaskGraph
   /** The run's own tasks, where `graph` is the full task graph of an agent */
   runTasks?: Array<Task>
-  /** Each run task's hash, if hashed before the run */
-  hashes: Array<string | undefined | null>
+  /**
+   * Each run task's hash, if hashed before the run. Left out with the
+   * up-front hashing's handle, which holds them.
+   */
+  hashes?: Array<string | undefined | null>
+  /** With the handle: the run tasks whose hash is no longer the one it holds */
+  changedHashes?: Array<ChangedHash>
   /** What JS reads of each producer outside the run that a task here waits on */
   producerStatics: Record<string, TaskStatic>
   /** The executor schemas tasks name by index */
@@ -2115,6 +2194,13 @@ export declare function resolveNxConsoleSocketPath(workspaceRoot: string, env?: 
 export declare function resolvePluginSocketPath(workspaceRoot: string, id: string, env?: Record<string, string> | undefined | null): SocketDirDetails
 
 export declare function restoreTerminal(): void
+
+/** The root tsconfig. `contents` is hashed, so it is JS's serialization, without its `paths`. */
+export interface RootTsConfig {
+  contents: Buffer
+  paths: Record<string, Array<string>>
+  path?: string
+}
 
 export declare const enum RunMode {
   RunOne = 0,
@@ -2687,6 +2773,30 @@ export declare function unmatchedProjectPatterns(projectGraph: ExternalObject<Ha
 export interface UpdatedWorkspaceFiles {
   fileMap: FileMap
   externalReferences: NxWorkspaceFilesExternals
+}
+
+/** What only JS knows of the tasks to hash */
+export interface UpfrontHashingOptions {
+  /** The tasks to hash when not the whole graph: an agent runs a few of them */
+  taskIds?: Array<string>
+  /** Tasks whose executor has a custom hasher, which hash at run time */
+  customHasherTaskIds: Array<string>
+  /** `ultracacheEligibilityOptions`' `customHasherTaskIds`, when the hasher has configurations */
+  planCustomHasherTaskIds?: Array<string>
+  /**
+   * `JSON.stringify` of the sorted overrides of each task that has any. The
+   * daemon reads them off its request's tasks instead.
+   */
+  overrides: Record<string, string>
+  /** `process.env` */
+  env: Record<string, string>
+  /** `process.cwd()` */
+  cwd: string
+  workspaceRoot: string
+  /** Nothing reads `task.hashDetails`: no Nx Cloud runner, no `postTasksExecution` */
+  skipHashDetails: boolean
+  /** `pruneTaskGraph(taskGraph)`, which the daemon is sent where it hashes */
+  daemonTaskGraph?: TaskGraph
 }
 
 export declare function validateOutputs(outputs: Array<string>): void

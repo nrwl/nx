@@ -23,6 +23,7 @@ pub mod ai;
 pub mod atomics;
 pub mod ci;
 pub mod command;
+pub mod daemon_enablement;
 pub mod file_lock;
 pub mod git;
 pub mod open_url;

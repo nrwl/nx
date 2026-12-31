@@ -40,17 +40,6 @@ pub struct RunOptions {
     pub verbose: Option<bool>,
 }
 
-/// What every daemon hashing request sends, as `DaemonBasedTaskHasher` would
-#[napi(object, object_to_js = false)]
-pub struct DaemonHashing {
-    #[napi(ts_type = "any")]
-    pub runner_options: DaemonValue,
-    /// `pruneTaskGraph(fullTaskGraph)`
-    #[napi(ts_type = "TaskGraph")]
-    pub task_graph: DaemonValue,
-    pub ultracache_configurations_version: Option<UltracacheConfigurationVersion>,
-}
-
 #[napi(object, object_to_js = false)]
 pub struct OrchestratorOptions {
     pub options: RunOptions,
@@ -90,12 +79,20 @@ pub struct OrchestratorOptions {
     /// `initiatingProject`
     pub initiating_project: Option<String>,
     pub hashing_deferred_task_ids: Vec<String>,
-    /// `ultracacheEligibilityOptions`' `customHasherTaskIds`, with `ultracache_configurations`
+    /// `ultracacheEligibilityOptions`' `customHasherTaskIds`, where the global task hasher plans from Ultracache
     pub custom_hasher_task_ids: Option<Vec<String>>,
+    /// Rust hashes with its global task hasher, so tasks without a custom hasher hash with it
+    pub hashes_in_rust: bool,
+    /// `pruneTaskGraph(fullTaskGraph)`, which the daemon is sent where it hashes
+    #[napi(ts_type = "TaskGraph")]
+    pub daemon_task_graph: Option<DaemonValue>,
     /// The run's own tasks, where `graph` is the full task graph of an agent
     pub run_tasks: Option<Vec<Task>>,
-    /// Each run task's hash, if hashed before the run
-    pub hashes: Vec<Option<String>>,
+    /// Each run task's hash, if hashed before the run. Left out with the
+    /// up-front hashing's handle, which holds them.
+    pub hashes: Option<Vec<Option<String>>>,
+    /// With the handle: the run tasks whose hash is no longer the one it holds
+    pub changed_hashes: Option<Vec<ChangedHash>>,
     /// What JS reads of each producer outside the run that a task here waits on
     pub producer_statics: HashMap<String, TaskStatic>,
     /// The executor schemas tasks name by index
@@ -245,6 +242,38 @@ impl Streams<'_> {
             || target.ends_with("-watch")
             || matches!(target, "serve" | "dev" | "start")
             || Some(task.target.project.as_str()) == self.initiating_project
+    }
+}
+
+/// A run task whose `hash` JS changed after the up-front hashing
+#[napi(object)]
+pub struct ChangedHash {
+    pub task_id: String,
+    /// Absent where JS cleared it
+    pub hash: Option<String>,
+}
+
+/// `task.hash` of each run task, in order: as JS lists them, else as the
+/// up-front hashing left them but for the ones JS changed since
+pub(super) fn run_hashes(
+    full: &TaskGraph,
+    run_tasks: Option<&[Task]>,
+    listed: Option<Vec<Option<String>>>,
+    upfront: Option<&UpfrontHashing>,
+    changed: Vec<ChangedHash>,
+) -> Vec<Option<String>> {
+    if let Some(listed) = listed {
+        return listed;
+    }
+    let mut changed: HashMap<String, Option<String>> =
+        (changed.into_iter().map(|c| (c.task_id, c.hash))).collect();
+    let mut hash = |id: &String| match changed.remove(id) {
+        Some(hash) => hash,
+        None => upfront.and_then(|upfront| upfront.hashes.get(id).cloned()),
+    };
+    match run_tasks {
+        Some(tasks) => tasks.iter().map(|task| hash(&task.id)).collect(),
+        None => full.tasks.keys().map(hash).collect(),
     }
 }
 

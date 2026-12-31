@@ -135,6 +135,80 @@ fn streams_output_as_should_stream_output_does() {
     assert!(!static_style.of(&task("lib:serve", true), false));
 }
 
+fn upfront(hashes: &[(&str, &str)]) -> UpfrontHashing {
+    UpfrontHashing {
+        envs: Default::default(),
+        hashes: (hashes.iter())
+            .map(|(id, hash)| (id.to_string(), hash.to_string()))
+            .collect(),
+        skip_hash_details: false,
+    }
+}
+
+fn graph_of(ids: &[&str]) -> TaskGraph {
+    TaskGraph {
+        roots: vec![],
+        tasks: ids
+            .iter()
+            .map(|id| (id.to_string(), task(id, false)))
+            .collect(),
+        dependencies: HashMap::new(),
+        continuous_dependencies: HashMap::new(),
+    }
+}
+
+#[test]
+fn takes_the_hashes_js_lists_over_the_up_front_ones() {
+    let full = graph_of(&["a:b", "c:b"]);
+    let listed = vec![None, Some("listed".to_string())];
+    let upfront = upfront(&[("a:b", "upfront")]);
+
+    let hashes = run_hashes(&full, None, Some(listed.clone()), Some(&upfront), vec![]);
+
+    assert_eq!(hashes, listed);
+}
+
+#[test]
+fn takes_the_up_front_hashes_but_for_the_ones_js_changed_since() {
+    let full = graph_of(&["a:b", "c:b", "d:b", "e:b"]);
+    let upfront = upfront(&[("a:b", "kept"), ("c:b", "stale"), ("d:b", "cleared")]);
+    let changed = |task_id: &str, hash: Option<&str>| ChangedHash {
+        task_id: task_id.into(),
+        hash: hash.map(Into::into),
+    };
+    let changed = vec![
+        changed("c:b", Some("set-in-js")),
+        changed("d:b", None),
+        changed("e:b", Some("only-in-js")),
+    ];
+
+    let hashes = run_hashes(&full, None, None, Some(&upfront), changed);
+
+    let hash = |h: &str| Some(h.to_string());
+    assert_eq!(
+        hashes,
+        [hash("kept"), hash("set-in-js"), None, hash("only-in-js")]
+    );
+}
+
+#[test]
+fn lists_the_up_front_hashes_in_the_order_of_the_run_tasks() {
+    let full = graph_of(&["a:b", "c:b", "d:b"]);
+    let upfront = upfront(&[("a:b", "ha"), ("d:b", "hd")]);
+    let run = [task("d:b", false), task("x:b", false), task("a:b", false)];
+
+    let hashes = run_hashes(&full, Some(&run), None, Some(&upfront), vec![]);
+
+    assert_eq!(
+        hashes,
+        [Some("hd".to_string()), None, Some("ha".to_string())]
+    );
+    assert_eq!(
+        run_hashes(&full, Some(&run), None, None, vec![]),
+        [None, None, None]
+    );
+}
+
 #[test]
 fn selects_the_run_graph_as_prune_to_selected_tasks_does() {
     let mut full = TaskGraph {

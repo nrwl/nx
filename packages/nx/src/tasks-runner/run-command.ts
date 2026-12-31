@@ -38,6 +38,7 @@ import {
 } from '../native';
 import { prepareProjectGraphForRust } from '../native/transform-objects';
 import {
+  postTasksExecutionReadsTasks,
   runPostTasksExecution,
   runPreTasksExecution,
 } from '../project-graph/plugins/tasks-execution-hooks';
@@ -671,6 +672,10 @@ export async function runCommand(
   const status = await handleErrors(
     process.env.NX_VERBOSE_LOGGING === 'true',
     async () => {
+      if (nativeOrchestratorEnabled()) {
+        // This early, the up-front hashing finds it built
+        prepareProjectGraphForRust(currentProjectGraph);
+      }
       const id = hashArray([...process.argv, Date.now().toString()]);
       await runPreTasksExecution({
         id,
@@ -1182,7 +1187,10 @@ export async function invokeTasksRunner({
   // this needs to be done before we start to run the tasks
   const taskDetails = getTaskDetails();
 
-  const { tasksRunner, runnerOptions } = getRunner(nxArgs, nxJson);
+  const { tasksRunner, runnerOptions, isCloudRunner } = getRunner(
+    nxArgs,
+    nxJson
+  );
 
   // Must precede hashing: the Ultracache configurations are a source for task hashes.
   const ultracacheConfigurationOutcome =
@@ -1202,7 +1210,7 @@ export async function invokeTasksRunner({
   );
 
   if (nativeOrchestratorEnabled()) {
-    // Built while the tasks hash, for the native orchestrator
+    // For a graph `runCommand` did not start on, as when a sync generator replaced it
     prepareProjectGraphForRust(projectGraph);
   }
 
@@ -1210,6 +1218,11 @@ export async function invokeTasksRunner({
   // to submit everything that is known in advance to Nx Cloud to run in
   // a distributed fashion
 
+  // `task.hashDetails` has two readers: Nx Cloud's runner and `postTasksExecution`
+  const skipHashDetails =
+    nativeOrchestratorEnabled() &&
+    !isCloudRunner &&
+    !(await postTasksExecutionReadsTasks());
   const hashingDeferredTaskIds =
     await hashTasksThatDoNotDependOnOutputsOfOtherTasks(
       hasher,
@@ -1217,7 +1230,9 @@ export async function invokeTasksRunner({
       taskGraph,
       nxJson,
       taskDetails,
-      ultracacheConfigurations
+      ultracacheConfigurations,
+      undefined,
+      skipHashDetails
     );
   reportUltracacheConfigurations(
     ultracacheConfigurationOutcome,
@@ -1508,6 +1523,7 @@ export function getRunner(
 ): {
   tasksRunner: TasksRunner;
   runnerOptions: any;
+  isCloudRunner: boolean;
 } {
   let runner = nxArgs.runner;
   runner = runner ?? 'default';
@@ -1521,14 +1537,11 @@ export function getRunner(
   try {
     const tasksRunner = loadTasksRunner(modulePath);
 
+    const isCloudRunner = modulePath === 'nx-cloud';
     return {
       tasksRunner,
-      runnerOptions: getRunnerOptions(
-        runner,
-        nxJson,
-        nxArgs,
-        modulePath === 'nx-cloud'
-      ),
+      runnerOptions: getRunnerOptions(runner, nxJson, nxArgs, isCloudRunner),
+      isCloudRunner,
     };
   } catch {
     throw new Error(`Could not find runner configuration for ${runner}`);

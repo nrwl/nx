@@ -6,6 +6,7 @@
 
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -89,11 +90,15 @@ pub struct NativeDaemonClient {
     client: DaemonClient,
 }
 
-impl NativeDaemonClient {
-    /// The Rust client, for the native task orchestrator's hashing
-    pub(crate) fn client(&self) -> DaemonClient {
-        self.client.clone()
-    }
+/// The client JS made last. A run makes one, on its first daemon call.
+static GLOBAL_DAEMON_CLIENT: Mutex<Option<DaemonClient>> = Mutex::new(None);
+
+/// The client JS made last, for Rust that calls the daemon itself
+pub(crate) fn global_daemon_client() -> Result<DaemonClient> {
+    GLOBAL_DAEMON_CLIENT
+        .lock()
+        .clone()
+        .ok_or_else(|| Error::from_reason("This process has not made its daemon client"))
 }
 
 /// One registration; `unsubscribe` ends it.
@@ -147,9 +152,9 @@ impl NativeDaemonClient {
                 }) as super::client::ConnectedHandler
             }),
         };
-        Ok(Self {
-            client: DaemonClient::new(client_options(options)?, hooks),
-        })
+        let client = DaemonClient::new(client_options(options)?, hooks);
+        *GLOBAL_DAEMON_CLIENT.lock() = Some(client.clone());
+        Ok(Self { client })
     }
 
     #[napi(ts_return_type = "Promise<void>")]
@@ -583,6 +588,19 @@ impl<T> Reply<T> {
     }
 }
 
+impl<T> Reply<T> {
+    pub(crate) fn of(result: std::result::Result<T, DaemonClientError>) -> Self {
+        Reply(result)
+    }
+}
+
+impl From<Vec<u8>> for Payload {
+    /// A response's bytes, as `request_raw` returns them
+    fn from(response: Vec<u8>) -> Self {
+        Payload(response)
+    }
+}
+
 /// A value, or `None` for `undefined`, which JSON leaves out of a request
 /// where napi's `Option` would also take `null`.
 pub struct Omittable(Option<DaemonValue>);
@@ -703,6 +721,23 @@ pub struct DaemonProjectGraph {
     hashing: Arc<OnceLock<std::result::Result<Arc<HashingProjectGraph>, String>>>,
 }
 
+impl DaemonProjectGraph {
+    /// What builds the hasher's graph, or waits for whoever already is. Made on
+    /// the JS thread, where the environment is read.
+    pub(crate) fn hashing_graph_builder(
+        &self,
+        executor_projects: HashMap<String, String>,
+    ) -> impl FnOnce() -> std::result::Result<Arc<HashingProjectGraph>, String> + Send + 'static
+    {
+        let (bytes, hashing) = (Arc::clone(&self.bytes), Arc::clone(&self.hashing));
+        let max_message_size = max_message_size();
+        move || {
+            let build = || build_hashing_graph(&bytes, max_message_size, &executor_projects);
+            hashing.get_or_init(build).clone()
+        }
+    }
+}
+
 /// The graph reply: its value, and a `handle` to the same graph in Rust.
 pub struct GraphReply(Arc<Vec<u8>>);
 
@@ -792,12 +827,7 @@ pub fn project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
 ) -> Result<External<Arc<HashingProjectGraph>>> {
-    // A sync call, so the environment is read on the JS thread.
-    let max_message_size = max_message_size();
-    graph
-        .hashing
-        .get_or_init(|| build_hashing_graph(&graph.bytes, max_message_size, &executor_projects))
-        .clone()
+    graph.hashing_graph_builder(executor_projects)()
         .map(External::new)
         .map_err(napi::Error::from_reason)
 }
@@ -809,11 +839,8 @@ pub fn prepare_project_graph_for_hashing(
     graph: &External<DaemonProjectGraph>,
     executor_projects: HashMap<String, String>,
 ) {
-    let (bytes, hashing) = (Arc::clone(&graph.bytes), Arc::clone(&graph.hashing));
-    let max_message_size = max_message_size();
-    std::thread::spawn(move || {
-        hashing.get_or_init(|| build_hashing_graph(&bytes, max_message_size, &executor_projects));
-    });
+    let build = graph.hashing_graph_builder(executor_projects);
+    std::thread::spawn(move || drop(build()));
 }
 
 fn build_hashing_graph(
@@ -932,6 +959,17 @@ mod tests {
     #[test]
     fn a_plugin_worker_gets_no_launcher() {
         assert!(client_options(options(true)).unwrap().launcher.is_none());
+    }
+
+    // The only test that makes a client: a second one would race this over the slot
+    #[test]
+    fn rust_reaches_the_client_js_made_last() {
+        NativeDaemonClient::new(options(true), None, None).unwrap();
+        let last = NativeDaemonClient::new(options(true), None, None).unwrap();
+
+        let reached = global_daemon_client().unwrap();
+
+        assert!(Arc::ptr_eq(&reached.inner, &last.client.inner));
     }
 
     #[test]

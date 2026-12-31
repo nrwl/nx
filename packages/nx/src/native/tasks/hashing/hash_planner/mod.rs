@@ -132,6 +132,16 @@ impl HashPlanner {
             .get_or_init(|| self.project_by_root().keys().cloned().collect())
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn project_graph(&self) -> &Arc<HashingProjectGraph> {
+        &self.project_graph
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn nx_json(&self) -> &NxJson {
+        &self.nx_json
+    }
+
     pub fn get_plans_internal(
         &self,
         task_ids: Vec<&str>,

@@ -16,20 +16,18 @@ use tokio::sync::{mpsc, oneshot};
 use crate::native::cache::cache::NxCache;
 use crate::native::cache::http_remote_cache::HttpRemoteCache;
 use crate::native::daemon::error::DaemonClientError;
-use crate::native::daemon::messages::UltracacheConfigurationVersion;
-use crate::native::daemon::napi::{NativeDaemonClient, rejection as daemon_rejection};
+use crate::native::daemon::napi::{global_daemon_client, rejection as daemon_rejection};
 use crate::native::db::connection::NxDbConnection;
 use crate::native::ipc::value::DaemonValue;
 use crate::native::project_graph::hashing::HashingProjectGraph;
 use crate::native::tasks::details::TaskDetails;
-use crate::native::tasks::hashing::hash_planner::HashPlanner;
-use crate::native::tasks::hashing::task_hasher::TaskHasher;
+use crate::native::tasks::hashing::upfront::UpfrontHashing;
 use crate::native::tasks::task_io::{
     self, TaskInputInfo, TaskOutputsUpdate, TaskPidUpdate, ThreadedSubscribers,
     threaded_subscribers,
 };
 use crate::native::tasks::types::{Task, TaskGraph, TaskGraphEdge};
-use crate::native::ultracache::UltracacheConfigurations;
+use crate::native::utils::daemon_enablement::daemon_decided_enabled;
 use crate::native::utils::socket_path::forked_process_socket_path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -47,7 +45,9 @@ use super::{
     ReadyWhenInputs, RemoteCache, RemoteCacheSource, RunningTasksTable, kill_live_pids,
 };
 use crate::native::tasks::graph::{IndexedTaskGraph, PerTask};
-use crate::native::tasks::hashing::task_hashing::{DaemonHasher, NativeHasher, TaskHashing};
+use crate::native::tasks::hashing::task_hashing::{
+    DaemonHasher, GlobalTaskHasher, NativeHasher, TaskHashing, global_task_hasher,
+};
 use crate::native::tasks::life_cycles::{
     CommandEnd, LifeCycleSet, LifeCyclesOptions, PerformanceEnv, PerformanceSummary,
 };
@@ -159,15 +159,10 @@ impl TaskOrchestrator {
         >,
         statics: Vec<TaskStatic>,
         options: OrchestratorOptions,
-        // The in-process hasher's, so tasks without a custom hasher hash here
-        hasher: Option<&TaskHasher>,
-        planner: Option<&HashPlanner>,
-        // The run's, which the in-process hasher plans from
-        ultracache_configurations: Option<&UltracacheConfigurations>,
-        // The daemon, where it is on: it checks and records outputs, and
-        // hashes where `daemon_hashing` says how
-        daemon: Option<&NativeDaemonClient>,
-        daemon_hashing: Option<DaemonHashing>,
+        // What `hashTasksThatDoNotDependOnOutputsOfOtherTasks` left, where Rust drove it
+        #[napi(ts_arg_type = "ExternalObject<UpfrontHashing> | undefined | null")] upfront: Option<
+            &External<UpfrontHashing>,
+        >,
         #[napi(ts_arg_type = "(call: HostCall) => Promise<any>")] host: HostFn,
         tui_summary: Option<&TuiSummary>,
         // Called once the TUI has closed
@@ -203,7 +198,15 @@ impl TaskOrchestrator {
         );
         let project_graph = Arc::clone(project_graph);
         let full_graph: &TaskGraph = graph;
-        let graph = run_graph(full_graph, options.run_tasks, options.hashes)
+        let upfront = upfront.map(|upfront| &**upfront);
+        let hashes = run_hashes(
+            full_graph,
+            options.run_tasks.as_deref(),
+            options.hashes,
+            upfront,
+            options.changed_hashes.unwrap_or_default(),
+        );
+        let graph = run_graph(full_graph, options.run_tasks, hashes)
             .map_err(|e| Error::from_reason(e.to_string()))?;
         let tui_graph = options.tui.is_some().then(|| graph.clone());
         let graph = IndexedTaskGraph::new(graph)
@@ -380,7 +383,9 @@ impl TaskOrchestrator {
             fork_cwd: cwd.to_string_lossy().into_owned(),
             batch_worker,
             process_env,
+            envs_read_upfront: upfront.map(|u| u.envs.clone()).unwrap_or_default(),
             collect_task_inputs: task_io::has_task_input_subscribers(),
+            skip_hash_details: upfront.is_some_and(|u| u.skip_hash_details),
             cache_failures: std::env::var("NX_CACHE_FAILURES").as_deref() == Ok("true"),
             batch_option: run.batch,
             initiating_task_ids,
@@ -417,22 +422,37 @@ impl TaskOrchestrator {
         );
         let details = TaskDetails::new(&External::new(Arc::clone(&history_db)))?;
         let task_history = NxTaskHistory::new(&External::new(history_db))?;
-        let daemon = daemon.map(NativeDaemonClient::client);
-        let hashing = match (hasher, planner, &daemon, daemon_hashing) {
-            (Some(hasher), Some(planner), ..) => Some(Arc::new(NativeHasher {
-                hasher: hasher.clone(),
-                planner: planner.clone(),
+        let daemon = daemon_decided_enabled()
+            .then(global_daemon_client)
+            .transpose()?;
+        let global = options
+            .hashes_in_rust
+            .then(global_task_hasher)
+            .transpose()?;
+        let hashing = match (global, &daemon, options.daemon_task_graph) {
+            (
+                Some(GlobalTaskHasher::InProcess {
+                    hasher,
+                    ultracache_configurations,
+                }),
+                ..,
+            ) => Some(Arc::new(NativeHasher {
+                hasher,
                 graph: full_graph.clone(),
                 cwd: cwd.to_string_lossy().into_owned(),
                 ultracache_configurations: ultracache_configurations
-                    .map(UltracacheConfigurations::reopened),
+                    .map(|configurations| configurations.reopened()),
                 custom_hasher_task_ids: options.custom_hasher_task_ids.unwrap_or_default(),
                 details,
             }) as Arc<dyn TaskHashing>),
-            (_, _, Some(daemon), Some(request)) => Some(Arc::new(DaemonHasher {
+            (
+                Some(GlobalTaskHasher::ThroughDaemon { request, .. }),
+                Some(daemon),
+                Some(task_graph),
+            ) => Some(Arc::new(DaemonHasher {
                 client: daemon.clone(),
                 runner_options: request.runner_options,
-                task_graph: request.task_graph,
+                task_graph,
                 cwd: cwd.to_string_lossy().into_owned(),
                 ultracache_configurations_version: request.ultracache_configurations_version,
                 details,

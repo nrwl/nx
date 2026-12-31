@@ -110,7 +110,10 @@ impl DotEnvFiles {
 
     /// A file's variables; none when it is missing or unreadable, as dotenv skips it
     fn read(&mut self, path: &Path) -> Option<JsObject> {
-        let signature = signature(path).ok().flatten();
+        let signature = match signature(path) {
+            Ok(None) => return None,
+            signature => signature.ok().flatten(),
+        };
         if let Some(signature) = signature
             && let Some((cached, parsed)) = self.parsed.get(path)
             && *cached == signature
@@ -130,7 +133,9 @@ impl DotEnvFiles {
     /// and `env` wins over them all
     pub fn load(&mut self, files: &[PathBuf], env: &mut impl EnvVars) -> anyhow::Result<()> {
         // dotenv is given the files that exist
-        if let Some(last) = files.iter().rfind(|f| f.exists()) {
+        if self.vault_key
+            && let Some(last) = files.iter().rfind(|f| f.exists())
+        {
             self.refuse_vault(last)?;
         }
         let parsed: Vec<JsObject> = files.iter().filter_map(|f| self.read(f)).collect();

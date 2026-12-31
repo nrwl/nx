@@ -2,8 +2,11 @@ import type { Mock } from 'vitest';
 
 vi.mock('../tmp-dir', async () => ({
   ...(await vi.importActual('../tmp-dir')),
-  isDaemonDisabledForThisProcess: vi.fn(),
   readDaemonDisabledMarker: vi.fn(),
+}));
+vi.mock('../../native', async () => ({
+  ...(await vi.importActual('../../native')),
+  isDaemonDisabledForThisProcess: vi.fn(),
 }));
 vi.mock('../../utils/is-ci', () => ({ isCI: () => false }));
 vi.mock('../is-nx-version-mismatch', () => ({
@@ -29,10 +32,8 @@ vi.mock('node:fs', async () => {
 });
 
 import { output } from '../../utils/output';
-import {
-  isDaemonDisabledForThisProcess,
-  readDaemonDisabledMarker,
-} from '../tmp-dir';
+import { isDaemonDisabledForThisProcess } from '../../native';
+import { readDaemonDisabledMarker } from '../tmp-dir';
 import { TsDaemonClient } from './ts-client';
 import { resetDisabledMarkerWarningForTesting } from './enablement';
 

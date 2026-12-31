@@ -1,15 +1,18 @@
 import { readFileSync, statSync } from 'node:fs';
 import { readNxJson } from '../../config/configuration';
 import { hasNxJson, type NxJsonConfiguration } from '../../config/nx-json';
-import { IS_WASM } from '../../native';
+import {
+  daemonDisabledMarkerReason,
+  daemonEnabled,
+  forgetDaemonEnablement,
+  IS_WASM,
+  isDaemonDisabledForThisProcess,
+} from '../../native';
 import { isCI } from '../../utils/is-ci';
 import { output } from '../../utils/output';
 import { workspaceRoot } from '../../utils/workspace-root';
 import { isNxVersionMismatch } from '../is-nx-version-mismatch';
-import {
-  isDaemonDisabledForThisProcess,
-  readDaemonDisabledMarker,
-} from '../tmp-dir';
+import { readDaemonDisabledMarker } from '../tmp-dir';
 
 /** Whether this process uses the daemon, worked out once per reset. */
 export class DaemonEnablement {
@@ -17,7 +20,8 @@ export class DaemonEnablement {
   private _enabled: boolean | undefined;
   private _disabledMarkerReason: string | undefined;
 
-  constructor() {
+  /** Pass false on WASM: only the rules below turn the daemon off there */
+  constructor(private readonly decidesInRust: boolean) {
     try {
       this.nxJson = readNxJson();
     } catch {
@@ -26,6 +30,13 @@ export class DaemonEnablement {
   }
 
   enabled() {
+    if (this.decidesInRust) {
+      // No copy here: Rust keeps the decision, and asks for the facts only to make one
+      return daemonEnabled(workspaceRoot, () => ({
+        versionMismatch: isNxVersionMismatch(),
+        useDaemonProcess: this.nxJson?.useDaemonProcess,
+      }));
+    }
     if (this._enabled === undefined) {
       this._disabledMarkerReason = undefined;
       const useDaemonProcessOption = this.nxJson?.useDaemonProcess;
@@ -84,13 +95,19 @@ export class DaemonEnablement {
    */
   warnIfDisabledByMarker() {
     this.enabled();
-    if (this._disabledMarkerReason !== undefined) {
-      warnDaemonDisabledByMarker(this._disabledMarkerReason);
+    const reason = this.decidesInRust
+      ? daemonDisabledMarkerReason()
+      : this._disabledMarkerReason;
+    if (reason != null) {
+      warnDaemonDisabledByMarker(reason);
     }
   }
 
   reset() {
     this._enabled = undefined;
+    if (this.decidesInRust) {
+      forgetDaemonEnablement();
+    }
   }
 }
 

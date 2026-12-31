@@ -288,8 +288,9 @@ describe('native daemon client binding', () => {
       },
       []
     );
-    const hash = (graphRef: typeof copied) =>
-      new TaskHasher(
+    const hash = (graphRef: typeof copied) => {
+      const planner = new HashPlanner({}, graphRef);
+      return new TaskHasher(
         join(dir, 'workspace'),
         graphRef,
         files.projectFiles,
@@ -298,16 +299,15 @@ describe('native daemon client binding', () => {
         {},
         undefined,
         { selectivelyHashTsConfig: false },
-        files.ignoredIndex
+        files.ignoredIndex,
+        planner
       ).hashPlans(
-        new HashPlanner({}, graphRef).getPlansReference(
-          ids,
-          taskGraphReference(tasks)
-        ),
+        planner.getPlansReference(ids, taskGraphReference(tasks)),
         Object.fromEntries(ids.map((id) => [id, {}])),
         join(dir, 'workspace'),
         true
       );
+    };
 
     expect(hash(received)).toEqual(hash(copied));
 

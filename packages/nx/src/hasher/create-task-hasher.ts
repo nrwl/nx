@@ -1,13 +1,19 @@
 import { NxJsonConfiguration } from '../config/nx-json';
 import { ProjectGraph } from '../config/project-graph';
 import { daemonClient } from '../daemon/client';
-import type { UltracacheConfigurations } from '../native';
+import {
+  IS_WASM,
+  nativeExperimentEnabled,
+  type UltracacheConfigurations,
+} from '../native';
 import type { TaskPlanningContext } from './task-planning-context';
 import { getFileMap } from '../project-graph/build-project-graph';
 import {
+  createGlobalTaskHasher,
   DaemonBasedTaskHasher,
   InProcessTaskHasher,
   TaskHasher,
+  ultracacheConfigurationsVersionOf,
 } from './task-hasher';
 
 /**
@@ -22,16 +28,23 @@ export function createTaskHasher(
   ultracacheConfigurations?: UltracacheConfigurations,
   planningContext?: TaskPlanningContext
 ): TaskHasher {
+  // Rust picks from the daemon decision, and only the native daemon client makes that in Rust
+  if (nativeExperimentEnabled() && !IS_WASM && daemonClient.nativeBinding) {
+    daemonClient.enabled();
+    return createGlobalTaskHasher(
+      daemonClient,
+      projectGraph,
+      nxJson,
+      runnerOptions,
+      ultracacheConfigurations,
+      planningContext
+    );
+  }
   if (daemonClient.enabled()) {
     return new DaemonBasedTaskHasher(
       daemonClient,
       runnerOptions,
-      ultracacheConfigurations
-        ? {
-            commit: ultracacheConfigurations.commit,
-            fetchedAt: ultracacheConfigurations.resolution.fetchedAt,
-          }
-        : undefined
+      ultracacheConfigurationsVersionOf(ultracacheConfigurations)
     );
   } else {
     const { rustReferences } = getFileMap();
