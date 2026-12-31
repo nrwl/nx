@@ -284,9 +284,14 @@ While iterating, disable the caching layers that would otherwise hide your chang
 # The daemon caches your plugin code, so changes won't take effect until it restarts.
 NX_DAEMON=false nx graph
 
-# Bypass the project graph cache so your createNodes logic always re-runs.
+# Bypass the project graph cache so your createNodes and createDependencies logic always re-runs.
 NX_CACHE_PROJECT_GRAPH=false nx graph
 ```
+
+Nx skips `createDependencies` when no workspace file, project configuration, or environment variable has changed since the last project graph.
+Variables that Nx doesn't pass to the daemon, such as `GITHUB_*` and `npm_*`, don't count.
+Nx still calls the hook if your plugin has `createMetadata` or doesn't have `createNodes`.
+If your dependencies come from a file that Git ignores or that's outside the workspace, run `nx reset` after that file changes.
 
 To find where graph-creation time is actually going, turn on performance logging. Nx prints the duration of each internal step, including project-graph construction:
 

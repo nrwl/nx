@@ -399,7 +399,7 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
         expect(second.dependencies).toEqual(first.dependencies);
       });
 
-      it('saves the file map again only when a file gained a dependency', async () => {
+      it('saves the file map again only when a file gained its first dependency', async () => {
         const plugins = [createPlugin(), other()];
         const first = await build(null, { plugins });
         expect((await build(first.cache, { plugins })).reusedCache).toBe(true);
