@@ -108,7 +108,7 @@ export function writeWithOxfmt(
 ): void {
   const oxfmtPath = getOxfmtBinPath();
   execFileSync(
-    'node',
+    process.execPath,
     [oxfmtPath, ...OXFMT_BASE_ARGS, '--write', '--', ...patterns],
     {
       cwd,
@@ -122,7 +122,7 @@ export function checkWithOxfmt(patterns: string[]): Promise<string[]> {
   const oxfmtPath = getOxfmtBinPath();
   return new Promise((resolve, reject) => {
     execFile(
-      'node',
+      process.execPath,
       [oxfmtPath, ...OXFMT_BASE_ARGS, '--list-different', '--', ...patterns],
       {
         encoding: 'utf-8' as const,
