@@ -172,20 +172,17 @@ function isNpmLockFileRootVersionStale(cwd: string): boolean {
  */
 function getGitModifiedFiles(cwd: string): Set<string> {
   try {
-    // Do not trim the result: porcelain lines for working-tree-only changes
-    // start with a leading space (e.g. " M path"), and stripping it would
-    // make substring(3) drop the first character of the path on the first line.
-    const result = execSync('git status --porcelain', {
-      cwd,
-      encoding: 'utf-8',
-      windowsHide: true,
-    });
-    return new Set(
-      result
-        .split('\n')
-        .filter((l) => l.length >= 4)
-        .map((l) => l.substring(3))
+    // `git status --porcelain` prints paths relative to the git root and quotes
+    // special characters. `ls-files -z` prints them verbatim, relative to cwd.
+    const result = execSync(
+      'git ls-files -z --modified --others --exclude-standard --directory --no-empty-directory',
+      {
+        cwd,
+        encoding: 'utf-8',
+        windowsHide: true,
+      }
     );
+    return new Set(result.split('\0').filter(Boolean));
   } catch {
     // git may not be available or this may not be a git repo
     return new Set();
