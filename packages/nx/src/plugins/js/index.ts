@@ -32,11 +32,10 @@ import {
 } from './lock-file/lock-file-snapshot';
 import { foldLocalPathHashes } from './lock-file/utils/local-path-hashes';
 import { getExternalNodes } from './lock-file/project-graph-pruning';
-import { JS_PLUGIN_NAME } from './plugin-name';
 import { buildExplicitDependencies } from './project-graph/build-dependencies/build-dependencies';
 import { jsPluginConfig } from './utils/config';
 
-export const name = JS_PLUGIN_NAME;
+export const name = 'nx/js/dependencies-and-lockfile';
 
 // An install can rewrite the lockfile between createNodes and
 // createDependencies, so both parse the one createNodes read.

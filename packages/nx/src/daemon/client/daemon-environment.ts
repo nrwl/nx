@@ -213,6 +213,11 @@ export function normalizeDaemonEnvironmentForGraph(
   return normalized;
 }
 
+/** Digest of the env variables whose change makes the daemon rebuild the graph. */
+export function hashGraphEnv(): string {
+  return hashObject(normalizeDaemonEnvironmentForGraph(getDaemonEnv()));
+}
+
 export function getChangedEnvKeys(
   before: NodeJS.ProcessEnv,
   after: NodeJS.ProcessEnv

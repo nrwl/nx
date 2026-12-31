@@ -41,7 +41,7 @@ export interface FileMapCache {
   typescriptResolvable?: boolean;
   catalogsHash?: string;
   dependencyInputsHash?: string;
-  /** Dependencies with no `sourceFile`, from the plugin that can be skipped. */
+  /** Dependencies with no `sourceFile`, from the plugins that can be skipped. */
   dependenciesWithoutFile?: RawProjectGraphDependency[];
 }
 

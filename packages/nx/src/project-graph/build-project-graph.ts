@@ -10,10 +10,10 @@ import {
   ProjectGraphExternalNode,
 } from '../config/project-graph';
 import { ProjectConfiguration } from '../config/workspace-json-project-json';
+import { hashGraphEnv } from '../daemon/client/daemon-environment';
 import { hashArray, hashFile, hashObject } from '../hasher/file-hasher';
 import { NxWorkspaceFilesExternals } from '../native';
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
-import { JS_PLUGIN_NAME } from '../plugins/js/plugin-name';
 import {
   getRootTsConfigPath,
   isTypeScriptResolvable,
@@ -153,9 +153,10 @@ export async function buildProjectGraphUsingProjectFileMap(
   const lockFileHash = await hashWithWorkspaceContext(workspaceRoot, LOCKFILES);
   const typescriptResolvable = isTypeScriptResolvable();
   const catalogsHash = hashCatalogDefinitions();
-  // The JS plugin is given these besides the files, so it runs when one changed.
+  // What the daemon rebuilds the graph for, besides the files.
   const dependencyInputsHash = hashArray([
     JSON.stringify([projectRootMap, nxJson, rootTsConfig]),
+    hashGraphEnv(),
   ]);
 
   let filesToProcess: FileMap;
@@ -355,12 +356,12 @@ function restoreFileDependencies(
 }
 
 /**
- * Whether the plugin's `createDependencies` can be skipped when no file or
- * setting changed. The JS plugin then returns only lockfile dependencies. Other
- * plugins can read the environment or files that Nx does not watch.
+ * Whether the plugin's `createDependencies` can be skipped when its inputs did
+ * not change. A `createMetadata` can read state that it leaves behind, and
+ * without a `createNodes` there is no open session to release.
  */
 function canSkipDependencies(plugin: LoadedNxPlugin): boolean {
-  return plugin.name === JS_PLUGIN_NAME;
+  return !!plugin.createNodes && !plugin.createMetadata;
 }
 
 function createContext(
@@ -497,7 +498,7 @@ async function updateProjectGraphWithPlugins(
     }
   }
   if (unchangedDependencies) {
-    // The skipped plugin does not add these, and createMetadata reads them.
+    // The skipped plugins do not add these, and createMetadata reads them.
     restoreFileDependencies(context.fileMap, cachedFileData);
   }
   performance.mark('createDependencies:end');

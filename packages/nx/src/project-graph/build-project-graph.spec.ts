@@ -1,3 +1,4 @@
+import { delimiter } from 'node:path';
 import type { FileMap, ProjectGraph } from '../config/project-graph';
 import type { ProjectConfiguration } from '../config/workspace-json-project-json';
 import { TempFs } from '../internal-testing-utils/temp-fs';
@@ -8,7 +9,6 @@ import {
   getFileMap,
   hydrateFileMap,
 } from './build-project-graph';
-import { JS_PLUGIN_NAME } from '../plugins/js/plugin-name';
 import type { FileMapCache } from './nx-deps-cache';
 import type { NxPlugin } from './plugins';
 import { LoadedNxPlugin } from './plugins/loaded-nx-plugin';
@@ -188,11 +188,10 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
       },
       { source: 'b', target: 'c', type: 'implicit' as const },
     ]);
-    /** Stands in for the only plugin whose `createDependencies` is skipped. */
     const createPlugin = (hooks: Partial<NxPlugin> = {}) => {
       const plugin = new LoadedNxPlugin(
         {
-          name: JS_PLUGIN_NAME,
+          name: 'plugin',
           createNodes: ['**/x.ts', () => []],
           createDependencies,
           ...hooks,
@@ -305,13 +304,64 @@ describe('buildProjectGraphUsingProjectFileMap', () => {
       }
     );
 
-    describe('for any other plugin', () => {
+    describe('when the environment changed', () => {
+      afterEach(() => vi.unstubAllEnvs());
+
+      it('calls createDependencies, which can read it', async () => {
+        const plugins = [
+          createPlugin({
+            createDependencies: () => [
+              { source: 'a', target: process.env.MY_TARGET, type: 'implicit' },
+            ],
+          }),
+        ];
+        vi.stubEnv('MY_TARGET', 'b');
+        const first = await build(null, { plugins });
+        expect(first.dependencies.a[0].target).toBe('b');
+
+        vi.stubEnv('MY_TARGET', 'c');
+        const second = await build(first.cache, { plugins });
+        expect(second.reusedCache).toBe(false);
+        expect(second.dependencies.a).toEqual([
+          { source: 'a', target: 'c', type: 'implicit' },
+        ]);
+        expect((await build(second.cache, { plugins })).reusedCache).toBe(true);
+      });
+
+      it.each([
+        ['TERM_SESSION_ID', 'another-terminal'],
+        ['PATH', ['/repo/node_modules/.bin', process.env.PATH].join(delimiter)],
+      ])(
+        'skips createDependencies when only %s differs by how Nx was started',
+        async (name, value) => {
+          const { cache } = await build(null);
+          vi.stubEnv(name, value);
+          await build(cache);
+          expect(createDependencies).not.toHaveBeenCalled();
+        }
+      );
+    });
+
+    it.each<[string, Partial<NxPlugin>]>([
+      ['has createMetadata', { createMetadata: () => ({}) }],
+      ['has no createNodes', { createNodes: undefined }],
+    ])('calls createDependencies of a plugin that %s', async (_, hooks) => {
+      const plugins = [createPlugin(hooks)];
+      const first = await build(null, { plugins });
+      const second = await build(first.cache, { plugins });
+      expect(createDependencies).toHaveBeenCalledTimes(1);
+      expect(plugins[0].notifyPhaseAborted).not.toHaveBeenCalled();
+      expect(second.dependencies).toEqual(first.dependencies);
+    });
+
+    describe('for a plugin that is not skipped', () => {
       let target: string;
       let sourceFile: string | undefined;
       let seen: FileMap;
       const other = () =>
         createPlugin({
           name: 'other',
+          createMetadata: () => ({}),
           createDependencies: (_, { fileMap }) => {
             seen = structuredClone(fileMap);
             const type = sourceFile ? 'static' : 'implicit';
