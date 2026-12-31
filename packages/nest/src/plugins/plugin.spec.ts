@@ -48,15 +48,15 @@ describe('@nx/nest/plugin', () => {
       },
     };
 
-    vi.mocked(childProcess.execSync).mockImplementation((() => {
+    vi.mocked(childProcess.execSync).mockImplementation(() => {
       throw new Error('execSync should not be called by @nx/nest/plugin');
-    }) as any);
-    vi.mocked(childProcess.spawn).mockImplementation((() => {
+    });
+    vi.mocked(childProcess.spawn).mockImplementation(() => {
       throw new Error('spawn should not be called by @nx/nest/plugin');
-    }) as any);
-    vi.mocked(childProcess.spawnSync).mockImplementation((() => {
+    });
+    vi.mocked(childProcess.spawnSync).mockImplementation(() => {
       throw new Error('spawnSync should not be called by @nx/nest/plugin');
-    }) as any);
+    });
   });
 
   afterEach(() => {
@@ -130,7 +130,7 @@ describe('@nx/nest/plugin', () => {
       context
     );
 
-    expect(results[0][1].projects['apps/api']).toMatchObject({
+    expect(results[0][1].projects?.['apps/api']).toMatchObject({
       root: 'apps/api',
       metadata: {
         technologies: ['nest'],
@@ -287,6 +287,101 @@ describe('@nx/nest/plugin', () => {
       const project = await createProject('apps/api/nest-cli.json');
 
       expect(project.targets.build.outputs).toEqual(['{projectRoot}/dist']);
+    }
+  );
+
+  it.each([
+    { builder: 'webpack', assets: ['**/*.txt'] },
+    { builder: { type: 'rspack' }, assets: [{ include: '**/*.txt' }] },
+  ])(
+    'tracks both the bundle and separately copied assets for $builder',
+    async (compilerOptions) => {
+      await tempFs.createFiles(
+        createNestProjectFiles(
+          'apps/api',
+          { compilerOptions },
+          {
+            'tsconfig.json': { compilerOptions: { outDir: 'compiled' } },
+            'tsconfig.build.json': { extends: './tsconfig.json' },
+          }
+        )
+      );
+
+      const { targets } = await createProject('apps/api/nest-cli.json');
+      expect(targets.build.outputs).toEqual([
+        '{projectRoot}/dist',
+        '{projectRoot}/compiled',
+      ]);
+      expect(targets.build.cache).toBe(true);
+    }
+  );
+
+  it('uses explicit asset destinations without claiming the unused TypeScript output', async () => {
+    await tempFs.createFiles(
+      createNestProjectFiles(
+        'apps/api',
+        {
+          compilerOptions: {
+            webpack: true,
+            assets: [
+              { include: '**/*.txt', outDir: 'dist/data' },
+              { include: '**/*.html', outDir: 'templates' },
+            ],
+          },
+        },
+        { 'tsconfig.build.json': { compilerOptions: { outDir: 'unused' } } }
+      )
+    );
+
+    const { targets } = await createProject('apps/api/nest-cli.json');
+    expect(targets.build.outputs).toEqual([
+      '{projectRoot}/dist',
+      '{projectRoot}/templates',
+    ]);
+  });
+
+  it.each([
+    { builder: 'webpack', webpackConfigPath: 'custom.js' },
+    { builder: { type: 'rspack', options: { configPath: 'custom.js' } } },
+    { builder: 'rspack' },
+  ])(
+    'does not guess outputs or run custom bundler config for $builder',
+    async (compilerOptions) => {
+      await tempFs.createFiles({
+        ...createNestProjectFiles('apps/api', { compilerOptions }),
+        'apps/api/custom.js': 'throw new Error("unexpected config load")',
+        ...(compilerOptions.builder === 'rspack'
+          ? {
+              'apps/api/rspack.config.js':
+                'throw new Error("unexpected config load")',
+            }
+          : {}),
+      });
+
+      const { targets } = await createProject('apps/api/nest-cli.json');
+      expect(targets.build.cache).toBe(false);
+      expect(targets.build.outputs).toEqual([]);
+    }
+  );
+
+  it.each([
+    { webpack: true },
+    { builder: 'webpack' },
+    { builder: 'rspack' },
+    { builder: 'swc' },
+  ])(
+    'lets Nx hash optional builder dependencies for %o',
+    async (compilerOptions) => {
+      await tempFs.createFiles(
+        createNestProjectFiles('apps/api', { compilerOptions })
+      );
+
+      const { targets } = await createProject('apps/api/nest-cli.json');
+      expect(targets.build.inputs).toEqual([
+        'production',
+        '^production',
+        TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+      ]);
     }
   );
 
@@ -677,7 +772,11 @@ describe('@nx/nest/plugin', () => {
       configFilePath === 'nest-cli.json'
         ? '.'
         : configFilePath.replace('/nest-cli.json', '');
-    return results[0][1].projects[projectRoot];
+    const project = results[0][1].projects?.[projectRoot];
+    if (!project?.targets) {
+      throw new Error(`Expected targets for ${projectRoot}`);
+    }
+    return { ...project, targets: project.targets };
   }
 });
 

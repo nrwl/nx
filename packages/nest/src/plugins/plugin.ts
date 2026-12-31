@@ -6,7 +6,6 @@ import {
   detectPackageManager,
   type CreateNodes,
   type CreateNodesContext,
-  type NxJsonConfiguration,
   type TargetConfiguration,
 } from '@nx/devkit';
 import {
@@ -14,11 +13,12 @@ import {
   getNamedInputs,
   hashObject,
   PluginCache,
+  readTsConfigWithoutFiles,
   workspaceDataDirectory,
 } from '@nx/devkit/internal';
-import { getLockFileName, readTsConfig } from '@nx/js';
+import { getLockFileName } from '@nx/js';
 import { TS_SOLUTION_SETUP_TSCONFIG_INPUT } from '@nx/js/internal';
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export interface NestPluginOptions {
@@ -31,16 +31,21 @@ export interface NestPluginOptions {
 }
 
 type NestCliConfig = {
+  monorepo?: boolean;
+  type?: string;
+  projects?: Record<string, unknown>;
   compilerOptions?: {
     tsConfigPath?: string;
     builder?: string | { type?: string; options?: { configPath?: string } };
     webpack?: boolean;
+    webpackConfigPath?: string;
+    assets?: (string | { outDir?: string })[];
   };
 };
 
 const nestCliConfigGlob = '**/nest-cli.json';
 
-type NestTargets = Record<string, TargetConfiguration<NestPluginOptions>>;
+type NestTargets = Record<string, TargetConfiguration>;
 
 type ResolvedTsConfig = {
   outDir?: string;
@@ -53,10 +58,10 @@ type ResolvedTsConfig = {
 export const createNodes: CreateNodes<NestPluginOptions> = [
   nestCliConfigGlob,
   async (configFilePaths, options, context) => {
-    const optionsHash = hashObject(options);
+    const normalizedOptions = normalizeOptions(options);
+    const optionsHash = hashObject(normalizedOptions);
     const cachePath = join(workspaceDataDirectory, `nest-${optionsHash}.hash`);
     const targetsCache = new PluginCache<NestTargets>(cachePath);
-    const normalizedOptions = normalizeOptions(options);
     const packageManager = detectPackageManager(context.workspaceRoot);
     const lockFileName = getLockFileName(packageManager);
     const validConfigFiles = configFilePaths.filter((configFilePath) =>
@@ -95,7 +100,7 @@ export const createNodesV2 = createNodes;
 
 function createNodesInternal(
   configFilePath: string,
-  options: NestPluginOptions,
+  options: ReturnType<typeof normalizeOptions>,
   context: CreateNodesContext,
   targetsCache: PluginCache<NestTargets>,
   hash: string
@@ -133,13 +138,21 @@ function buildNestTargets(
   projectRoot: string,
   nestCliConfig: NestCliConfig,
   tsConfig: ResolvedTsConfig,
-  options: NestPluginOptions,
+  options: ReturnType<typeof normalizeOptions>,
   context: CreateNodesContext
 ): Record<string, TargetConfiguration> {
   const namedInputs = getNamedInputs(projectRoot, context);
-  const buildOutputs = usesBundler(nestCliConfig)
-    ? joinPathFragments('{projectRoot}', 'dist')
-    : normalizeOutputPath(tsConfig.outDir, projectRoot, context.workspaceRoot);
+  const { builder, webpack } = nestCliConfig.compilerOptions ?? {};
+  const builderType = webpack
+    ? 'webpack'
+    : ((typeof builder === 'object' ? builder?.type : builder) ?? 'tsc');
+  const outputs = getBuildOutputs(
+    nestCliConfig,
+    builderType,
+    tsConfig.outDir,
+    projectRoot,
+    context.workspaceRoot
+  );
 
   return {
     [options.buildTargetName]: {
@@ -147,10 +160,28 @@ function buildNestTargets(
       options: {
         cwd: projectRoot,
       },
-      cache: tsConfig.cacheable,
+      cache: tsConfig.cacheable && outputs.length > 0,
       dependsOn: [`^${options.buildTargetName}`],
-      inputs: getBuildInputs(namedInputs, tsConfig),
-      outputs: buildOutputs ? [buildOutputs] : [],
+      inputs: [
+        ...('production' in namedInputs
+          ? ['production', '^production']
+          : ['default', '^default']),
+        // Other builders load optional tools. Let Nx hash all external
+        // dependencies so removing one cannot replay a successful build.
+        ...(builderType === 'tsc'
+          ? [
+              {
+                externalDependencies: [
+                  '@nestjs/cli',
+                  ...tsConfig.externalDependencies,
+                ],
+              },
+            ]
+          : []),
+        TS_SOLUTION_SETUP_TSCONFIG_INPUT,
+        ...tsConfig.inputs,
+      ],
+      outputs,
       metadata: {
         technologies: ['nest'],
         description: 'Build the Nest project.',
@@ -170,30 +201,62 @@ function buildNestTargets(
   };
 }
 
-function getBuildInputs(
-  namedInputs: NxJsonConfiguration['namedInputs'],
-  tsConfig: ResolvedTsConfig
-): TargetConfiguration['inputs'] {
-  return [
-    ...('production' in namedInputs
-      ? ['production', '^production']
-      : ['default', '^default']),
-    {
-      externalDependencies: ['@nestjs/cli', ...tsConfig.externalDependencies],
-    },
-    TS_SOLUTION_SETUP_TSCONFIG_INPUT,
-    ...tsConfig.inputs,
-  ];
-}
+function getBuildOutputs(
+  config: NestCliConfig,
+  builderType: string,
+  outDir: string | undefined,
+  projectRoot: string,
+  workspaceRoot: string
+): string[] {
+  const {
+    builder,
+    webpackConfigPath,
+    assets = [],
+  } = config.compilerOptions ?? {};
+  const root = join(workspaceRoot, projectRoot);
+  const bundled = builderType === 'webpack' || builderType === 'rspack';
+  // A custom config can change output.path. Never execute it during discovery.
+  if (
+    bundled &&
+    (config.monorepo ||
+      config.type === 'library' ||
+      Object.keys(config.projects ?? {}).length ||
+      (builderType === 'webpack' && webpackConfigPath) ||
+      (typeof builder === 'object' && builder?.options?.configPath) ||
+      existsSync(join(root, `${builderType}.config.js`)))
+  ) {
+    return [];
+  }
 
-// The Nest CLI never sets `output.path` for webpack or rspack, so both write
-// to their own default, `dist` in the project root, whatever `outDir` says.
-function usesBundler(nestCliConfig: NestCliConfig): boolean {
-  const { builder, webpack } = nestCliConfig.compilerOptions ?? {};
-  const builderType = typeof builder === 'object' ? builder?.type : builder;
-  return (
-    webpack === true || builderType === 'webpack' || builderType === 'rspack'
-  );
+  // Default bundlers write to dist, but the CLI copies assets independently
+  // to the TypeScript outDir unless an asset specifies its own destination.
+  const compilerOutput = outDir ?? join(root, 'dist');
+  const directories = new Set([bundled ? join(root, 'dist') : compilerOutput]);
+  for (const asset of assets) {
+    directories.add(
+      typeof asset === 'object' && asset.outDir
+        ? resolve(root, asset.outDir)
+        : compilerOutput
+    );
+  }
+
+  const outputs: string[] = [];
+  for (const dir of directories) {
+    if (isOutside(workspaceRoot, dir) || !isOutside(dir, root)) {
+      return [];
+    }
+    if (
+      [...directories].some((other) => other !== dir && !isOutside(other, dir))
+    ) {
+      continue;
+    }
+    outputs.push(
+      isOutside(root, dir)
+        ? joinPathFragments('{workspaceRoot}', relative(workspaceRoot, dir))
+        : joinPathFragments('{projectRoot}', relative(root, dir))
+    );
+  }
+  return outputs;
 }
 
 function getProjectRootFromConfigFilePath(configFilePath: string): string {
@@ -243,18 +306,17 @@ function readNestTsConfig(
   let outDir: string | undefined;
 
   try {
-    const { sys }: typeof import('typescript') = require('typescript');
     // `readFile` compares real paths, so a symlinked workspace root must be
     // resolved too, or every config in it looks like it is outside.
     const realWorkspaceRoot = realpathSync(workspaceRoot);
     const realProjectRoot = realpathSync(join(workspaceRoot, projectRoot));
     // Let TypeScript resolve relative, package and array-form extends. Record
     // the files it reads so both inference and build caches follow that chain.
-    outDir = readTsConfig(tsConfigPath, {
-      ...sys,
-      readDirectory: () => [],
+    outDir = readTsConfigWithoutFiles(tsConfigPath, {
       readFile: (filePath) => {
-        const contents = sys.readFile(filePath);
+        const contents = existsSync(filePath)
+          ? readFileSync(filePath, 'utf8')
+          : undefined;
         files[normalizePath(filePath)] = contents;
         if (contents !== undefined) {
           const actualPath = realpathSync(filePath);
@@ -286,7 +348,9 @@ function readNestTsConfig(
         return contents;
       },
     }).options.outDir;
-  } catch {}
+  } catch {
+    cacheable = false;
+  }
 
   return {
     outDir,
@@ -302,30 +366,12 @@ function isOutside(root: string, filePath: string): boolean {
   return path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path);
 }
 
-// `readTsConfig` always resolves `outDir` to an absolute path, so the output
-// is expressed against whichever of the two roots actually contains it.
-function normalizeOutputPath(
-  outDir: string | undefined,
-  projectRoot: string,
-  workspaceRoot: string
-): string {
-  if (!outDir) {
-    return joinPathFragments('{projectRoot}', 'dist');
-  }
-
-  const fromProjectRoot = relative(join(workspaceRoot, projectRoot), outDir);
-  if (fromProjectRoot && !fromProjectRoot.startsWith('..')) {
-    return joinPathFragments('{projectRoot}', fromProjectRoot);
-  }
-
-  return joinPathFragments('{workspaceRoot}', relative(workspaceRoot, outDir));
-}
-
-function normalizeOptions(options: NestPluginOptions): NestPluginOptions {
-  options ??= {};
-  options.buildTargetName ??= 'build';
-  options.startTargetName ??= options.serveTargetName ?? 'start';
-  return options;
+function normalizeOptions(options: NestPluginOptions = {}) {
+  return {
+    buildTargetName: options.buildTargetName ?? 'build',
+    startTargetName:
+      options.startTargetName ?? options.serveTargetName ?? 'start',
+  };
 }
 
 function readNestCliConfig(
