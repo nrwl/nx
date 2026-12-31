@@ -3,7 +3,7 @@ import { hashObject, hashWithWorkspaceContext } from '@nx/devkit/internal';
 import { relative } from 'path';
 import { nxVersion } from '../utils/versions';
 import { DEFAULT_OPTIONS, MavenPluginOptions } from './types';
-import { runMavenAnalysis } from './maven-analyzer';
+import { isAnalysisCurrent, runMavenAnalysis } from './maven-analyzer';
 import {
   getCachePath,
   readMavenCache,
@@ -60,11 +60,12 @@ export const createNodes: CreateNodes<MavenPluginOptions> = [
     ]);
 
     try {
-      // Try to get cached data first (skip cache if in verbose mode)
-      let mavenData = isVerbose ? null : mavenCache.get(hash);
+      // Asking the plugin for its output runs the analysis. The daemon logs
+      // verbosely all the time, so that alone does not.
+      let mavenData = opts.verbose ? null : mavenCache.get(hash);
 
       // If no cached data or cache is stale, run fresh Maven analysis
-      if (!mavenData) {
+      if (!mavenData || !isAnalysisCurrent(mavenData)) {
         try {
           mavenData = await runMavenAnalysis(context.workspaceRoot, {
             ...opts,

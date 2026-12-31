@@ -74,14 +74,58 @@ static HMODULE g_self;
 static WCHAR g_dll[MAX_PATH];
 static __declspec(thread) int t_busy;
 
+// The log starts with `!calls: <8 digits>`, which the worker rewrites once a call's `!begin`
+// is in the log. It is read rather than mapped, because Windows will not delete a mapped file.
+static const char CALLS_LABEL[] = "!calls: ";
+#define CALLS_LABEL_LEN (sizeof CALLS_LABEL - 1)
+static BOOL g_counted;
+
+// Hashes of the lines this process logged. The host credits a line to the calls open when it
+// was written, so a line is skipped only while the call count it was logged under stands.
+#define SEEN_SLOTS (1 << 15)
+#define SEEN_PROBES 8
+static volatile ULONGLONG g_seen[SEEN_SLOTS];
+
+static BOOL read_log(DWORD offset, void *buf, DWORD n) {
+  OVERLAPPED at = {0};
+  at.Offset = offset;
+  DWORD got;
+  return ReadFile(g_log, buf, n, &got, &at) && got == n;
+}
+
+// Appends a complete line unless this process already logged it during the current call. The
+// line is remembered only once written, so racing threads can repeat it but not lose it.
+static void write_once(const char *line, DWORD n) {
+  DWORD written;
+  ULONGLONG calls;
+  if (!g_counted || !read_log(CALLS_LABEL_LEN, &calls, sizeof calls)) {
+    WriteFile(g_log, line, n, &written, NULL);
+    return;
+  }
+  ULONGLONG key = 0xcbf29ce484222325ull ^ calls;
+  for (DWORD i = 0; i < n; i++) key = (key ^ (BYTE)line[i]) * 0x100000001b3ull;
+  key ^= key >> 32;
+  if (!key) key = 1;
+  volatile ULONGLONG *slot = &g_seen[key % SEEN_SLOTS];
+  for (size_t i = 0; i < SEEN_PROBES; i++) {
+    volatile ULONGLONG *at = &g_seen[(key + i) % SEEN_SLOTS];
+    ULONGLONG seen = *at;
+    if (seen == key) return;
+    if (!seen) {
+      slot = at;
+      break;
+    }
+  }
+  if (WriteFile(g_log, line, n, &written, NULL) && written == n) *slot = key;
+}
+
 static const char UNRECORDABLE[] = "!untraced a path the log cannot hold\n";
 // Per thread, not on the stack: a hooked open can run on a native addon's small-stack thread.
 static __declspec(thread) WCHAR t_wbuf[4096];
 static __declspec(thread) char t_out[4096 * 3 + 16];
 
 static void write_unrecordable(void) {
-  DWORD written;
-  WriteFile(g_log, UNRECORDABLE, sizeof UNRECORDABLE - 1, &written, NULL);
+  write_once(UNRECORDABLE, sizeof UNRECORDABLE - 1);
 }
 
 // Writes `<prefix><lead><p>`. A path that does not fit is reported untraced, so it is never
@@ -100,8 +144,7 @@ static void write_line(const char *prefix, const char *lead, const WCHAR *p, DWO
   }
   len += (int)plen;
   out[len++] = '\n';
-  DWORD written;
-  WriteFile(g_log, out, len, &written, NULL);
+  write_once(out, (DWORD)len);
 }
 
 // Writes a name in either namespace's form, `\\?\` or `\??\`, followed by `C:\…` or
@@ -547,8 +590,11 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
 
   g_out_len = GetEnvironmentVariableW(L"FSTRACE_OUT", g_out, MAX_PATH);
   if (g_out_len && g_out_len < MAX_PATH)
-    g_log = CreateFileW(g_out, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                        OPEN_EXISTING, 0, NULL);
+    g_log = CreateFileW(g_out, GENERIC_READ | FILE_APPEND_DATA,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+  char label[CALLS_LABEL_LEN];
+  g_counted = g_log != INVALID_HANDLE_VALUE && read_log(0, label, sizeof label) &&
+              memcmp(label, CALLS_LABEL, sizeof label) == 0;
 
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
   HMODULE kb = GetModuleHandleW(L"kernelbase.dll");

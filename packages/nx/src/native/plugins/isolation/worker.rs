@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
 use super::error::{Failure, IsolatedPluginClientError};
+use super::graph_calls::WorkerRun;
 use super::lifecycle::PluginHook;
 use super::messages::HookOutcome;
 use crate::native::ipc::framing::write_frame;
@@ -42,10 +43,11 @@ pub(super) struct Worker {
     reader: Mutex<Option<AbortHandle>>,
     /// Set once it loads. A restart can change which hooks a plugin offers.
     offered: OnceLock<Vec<PluginHook>>,
+    pub run: WorkerRun,
 }
 
 impl Worker {
-    pub fn new(pid: Option<u32>) -> Self {
+    pub fn new(pid: Option<u32>, run: WorkerRun) -> Self {
         Self {
             pid,
             writer: Mutex::new(None),
@@ -55,6 +57,7 @@ impl Worker {
             closed: AtomicBool::new(false),
             reader: Mutex::new(None),
             offered: OnceLock::new(),
+            run,
         }
     }
 
@@ -90,6 +93,7 @@ impl Worker {
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         self.stop_forwarding();
+        self.run.drop_trace();
         lock(&self.writer).take();
         // A named pipe stays open until both halves are gone, so this stops
         // reading replies too.
@@ -285,7 +289,7 @@ mod tests {
 
     #[test]
     fn a_request_made_as_its_worker_fails_gets_the_failure() {
-        let worker = Worker::new(None);
+        let worker = Worker::new(None, WorkerRun::default());
         let failure = IsolatedPluginClientError::Timeout("the first cause".into());
         assert_eq!(worker.fail(failure.into()), 0);
         worker.fail(IsolatedPluginClientError::NotConnected.into());
@@ -299,7 +303,7 @@ mod tests {
     #[test]
     fn a_call_that_found_its_worker_alive_hears_how_it_failed() {
         let slot = WorkerSlot::default();
-        let worker = Arc::new(Worker::new(None));
+        let worker = Arc::new(Worker::new(None, WorkerRun::default()));
         slot.install(worker.clone());
         slot.mark_loaded(&worker, vec![]);
         let LiveWorker::Running(found) = slot.live_or_start(start) else {
@@ -318,12 +322,12 @@ mod tests {
     #[test]
     fn each_worker_answers_for_its_own_hooks() {
         let slot = WorkerSlot::default();
-        let first = Arc::new(Worker::new(None));
+        let first = Arc::new(Worker::new(None, WorkerRun::default()));
         slot.install(first.clone());
         slot.mark_loaded(&first, vec![PluginHook::CreateNodes]);
         slot.mark_unusable(&first);
 
-        let second = Arc::new(Worker::new(None));
+        let second = Arc::new(Worker::new(None, WorkerRun::default()));
         slot.install(second.clone());
         slot.mark_loaded(&second, vec![PluginHook::CreateMetadata]);
 
@@ -338,7 +342,7 @@ mod tests {
     #[test]
     fn a_worker_reported_twice_leaves_the_next_start_alone() {
         let slot = WorkerSlot::default();
-        let worker = Arc::new(Worker::new(None));
+        let worker = Arc::new(Worker::new(None, WorkerRun::default()));
         slot.install(worker.clone());
         slot.mark_loaded(&worker, vec![]);
 
@@ -352,7 +356,7 @@ mod tests {
     #[test]
     fn a_worker_in_use_is_not_taken() {
         let slot = WorkerSlot::default();
-        let worker = Arc::new(Worker::new(None));
+        let worker = Arc::new(Worker::new(None, WorkerRun::default()));
         slot.install(worker.clone());
         slot.mark_loaded(&worker, vec![]);
 

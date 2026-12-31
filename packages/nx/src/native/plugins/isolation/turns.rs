@@ -12,7 +12,7 @@ pub(super) struct Turns(Mutex<Option<oneshot::Receiver<()>>>);
 
 /// A place in the order, given up on drop.
 pub(super) struct Turn {
-    previous: oneshot::Receiver<()>,
+    previous: Option<oneshot::Receiver<()>>,
     _done: oneshot::Sender<()>,
 }
 
@@ -21,7 +21,7 @@ impl Turns {
         let (done, next) = oneshot::channel();
         let previous = lock(&self.0).replace(next);
         Turn {
-            previous: previous.unwrap_or_else(|| oneshot::channel().1),
+            previous,
             _done: done,
         }
     }
@@ -30,6 +30,14 @@ impl Turns {
 impl Turn {
     /// Resolves once the turn taken before this one has been dropped.
     pub async fn wait(&mut self) {
-        let _ = (&mut self.previous).await;
+        if let Some(previous) = &mut self.previous {
+            let _ = previous.await;
+            self.previous = None;
+        }
+    }
+
+    /// Gives up the turn once it comes, without making anyone wait for that.
+    pub fn pass(mut self) {
+        tokio::spawn(async move { self.wait().await });
     }
 }

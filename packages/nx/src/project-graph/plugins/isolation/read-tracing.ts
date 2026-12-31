@@ -24,6 +24,7 @@ import { readNxJson } from '../../../config/nx-json';
 import { isAnalyticsEnabled } from '../../../utils/analytics-enabled';
 import { hostValue, PACKAGE_MANAGER_ENV } from '../../../utils/host-value';
 import { logger } from '../../../utils/logger';
+import { TRACE_LOG_HEADER } from './traced-call';
 import {
   detectPackageManager,
   getPackageManagerVersion,
@@ -200,7 +201,7 @@ export function isReadTracingEnabled(): boolean {
  * native file cache's bar. One directory per kernel release, so an OS update
  * starts clean.
  */
-function ensureSipCopyDir(): string | null {
+export function ensureSipCopyDir(): string | null {
   const root = join(NX_USER_TMP_DIR, 'sip-copies');
   const userRoot = dirname(root);
   if (ensureSafeSharedRoot(dirname(userRoot)).status !== 'ok') {
@@ -250,7 +251,7 @@ export function traceWorkerCommand(
     mkdirSync(READ_LOG_DIR, { recursive: true });
     removeStaleReadLogs();
     // The Linux and macOS tracers append to the log and never create it.
-    writeFileSync(logPath, '');
+    writeFileSync(logPath, TRACE_LOG_HEADER);
   } catch (e) {
     logger.verbose(
       `[read-tracing] not tracing the plugin worker: could not create ${logPath}: ${e}`
@@ -275,6 +276,8 @@ export function traceWorkerCommand(
       env.DYLD_INSERT_LIBRARIES = [tracer, worker.env.DYLD_INSERT_LIBRARIES]
         .filter(Boolean)
         .join(':');
+      // The worker opens the log when the host is about to read it.
+      env.FSTRACE_BUFFER = '1';
       const sipDir = ensureSipCopyDir();
       if (sipDir) {
         env.FSTRACE_SIP_DIR = sipDir;
@@ -312,7 +315,7 @@ let staleLogsRemoved = false;
  * Logs are named after the host's pid, as worker socket ids are, so a log
  * whose host is gone belongs to a worker that was never shut down cleanly.
  */
-function removeStaleReadLogs(): void {
+export function removeStaleReadLogs(): void {
   if (staleLogsRemoved) {
     return;
   }

@@ -126,8 +126,22 @@ A few things to get right:
   );
   ```
 
+  With the experimental `NX_PLUGIN_CACHE=true`, hashing a file this way isn't enough, because Nx records only what your plugin reads itself.
+  Open each file your result depends on during the call, so that Nx notices when it changes.
+  Nx doesn't record what you glob for through Nx either, so it can miss that a matching file was added or removed.
+  In `createNodes`, it notices this only for files in your projects. For any others, also list each directory they can be in, for example with `readdirSync`.
+  In `createDependencies` and `createMetadata`, do the same for files in your projects.
+  Listing a directory doesn't cover its subdirectories.
+
 - **Respect `NX_CACHE_PROJECT_GRAPH=false`.** `PluginCache` already does this: it returns an empty cache when the variable is set, which is what makes the [development overrides](#develop-and-debug-your-plugin) below work.
-  With the experimental `NX_PLUGIN_CACHE=true`, Nx sets `NX_CACHE_PROJECT_GRAPH=false` for the first call it records. If your plugin still reads a file it keeps in the workspace data directory during that call, even one it just wrote, Nx doesn't reuse its results. `PluginCache` reads nothing during that call.
+  With the experimental `NX_PLUGIN_CACHE=true`, Nx sets `NX_CACHE_PROJECT_GRAPH=false` for the first call it records.
+  If your plugin still reads a file that was in the workspace data directory before that call, Nx doesn't reuse its results.
+  A file the call creates directly in that directory doesn't count.
+  `PluginCache` reads nothing during that call.
+
+  When Nx can't store the results of that first call, it runs that hook normally for 10 minutes before it tries again.
+  The wait is a day if the next try also fails, or if Nx knows it can't store the results.
+  After you fix your plugin, run `nx reset` to end the wait.
 
 ## Hoist shared work out of the per-file loop
 
@@ -270,9 +284,14 @@ While iterating, disable the caching layers that would otherwise hide your chang
 # The daemon caches your plugin code, so changes won't take effect until it restarts.
 NX_DAEMON=false nx graph
 
-# Bypass the project graph cache so your createNodes logic always re-runs.
+# Bypass the project graph cache so your createNodes and createDependencies logic always re-runs.
 NX_CACHE_PROJECT_GRAPH=false nx graph
 ```
+
+Nx skips `createDependencies` when no workspace file, project configuration, or environment variable has changed since the last project graph.
+Variables that Nx doesn't pass to the daemon, such as `GITHUB_*` and `npm_*`, don't count.
+Nx still calls the hook if your plugin has `createMetadata` or doesn't have `createNodes`.
+If your dependencies come from a file that Git ignores or that's outside the workspace, run `nx reset` after that file changes.
 
 To find where graph-creation time is actually going, turn on performance logging. Nx prints the duration of each internal step, including project-graph construction:
 

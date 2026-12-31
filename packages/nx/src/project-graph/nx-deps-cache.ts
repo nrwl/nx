@@ -26,6 +26,7 @@ import {
   ProjectGraphErrorTypes,
   StaleProjectGraphCacheError,
 } from './error-types';
+import type { RawProjectGraphDependency } from './project-graph-builder';
 import { ConfigurationSourceMaps } from './utils/project-configuration/source-maps';
 
 export interface FileMapCache {
@@ -39,6 +40,9 @@ export interface FileMapCache {
   lockFileHash?: string;
   typescriptResolvable?: boolean;
   catalogsHash?: string;
+  dependencyInputsHash?: string;
+  /** Dependencies with no `sourceFile`, from the plugins that can be skipped. */
+  dependenciesWithoutFile?: RawProjectGraphDependency[];
 }
 
 export const nxProjectGraph = join(
@@ -71,6 +75,17 @@ export function ensureCacheDirectory(): void {
   }
 }
 
+/** The cache this process last read or wrote, and the file's mtime then. */
+let fileMapOnDisk: { cache: FileMapCache; mtimeMs: number } | undefined;
+
+function noteFileMapOnDisk(cache: FileMapCache, mtimeMs: number | undefined) {
+  fileMapOnDisk = mtimeMs === undefined ? undefined : { cache, mtimeMs };
+}
+
+function fileMapMtimeMs(): number | undefined {
+  return statSync(nxFileMap, { throwIfNoEntry: false })?.mtimeMs;
+}
+
 export function readFileMapCache(): null | FileMapCache {
   performance.mark('read cache:start');
   ensureCacheDirectory();
@@ -78,7 +93,9 @@ export function readFileMapCache(): null | FileMapCache {
   let data = null;
   try {
     if (fileExists(nxFileMap)) {
+      const mtimeMs = fileMapMtimeMs();
       data = readJsonFile(nxFileMap);
+      noteFileMapOnDisk(data, mtimeMs);
     }
   } catch (error) {
     console.log(
@@ -191,7 +208,9 @@ export function createProjectFileMapCache(
   externalNodesHash: string,
   lockFileHash: string,
   typescriptResolvable: boolean,
-  catalogsHash: string
+  catalogsHash: string,
+  dependencyInputsHash: string,
+  dependenciesWithoutFile: RawProjectGraphDependency[]
 ) {
   const nxJsonPlugins = getNxJsonPluginsData(nxJson, packageJsonDeps);
   const newValue: FileMapCache = {
@@ -206,6 +225,8 @@ export function createProjectFileMapCache(
     lockFileHash,
     typescriptResolvable,
     catalogsHash,
+    dependencyInputsHash,
+    dependenciesWithoutFile,
   };
   return newValue;
 }
@@ -252,9 +273,14 @@ export function writeCache(
       // only write the file map if there are no errors
       // if there were errors, the errors make the filemap invalid
       // TODO: We should be able to keep the valid part of the filemap if the errors being thrown told us which parts of the filemap were invalid
-      if (errors.length === 0 && cache) {
+      const alreadyWritten =
+        cache === fileMapOnDisk?.cache &&
+        fileMapOnDisk?.mtimeMs === fileMapMtimeMs();
+      if (errors.length === 0 && cache && !alreadyWritten) {
         writeJsonFile(tmpFileMapPath, cache);
+        const mtimeMs = statSync(tmpFileMapPath).mtimeMs;
         renameSync(tmpFileMapPath, nxFileMap);
+        noteFileMapOnDisk(cache, mtimeMs);
       }
 
       if (isOnDaemon()) {
@@ -457,6 +483,45 @@ export function extractCachedFileData(
     filesToProcess,
     cachedFileData,
   };
+}
+
+/** Whether a file has dependencies that `cachedFileData` has none for. */
+export function hasNewFileDependencies(
+  { nonProjectFiles, projectFileMap }: FileMap,
+  cachedFileData: CachedFileData
+): boolean {
+  const isNew = (file: FileData, cached: Record<string, FileData>) =>
+    !!file.deps && !cached?.[file.file]?.deps;
+  return (
+    nonProjectFiles.some((f) => isNew(f, cachedFileData.nonProjectFiles)) ||
+    Object.entries(projectFileMap).some(([project, files]) =>
+      files.some((f) => isNew(f, cachedFileData.projectFileMap[project]))
+    )
+  );
+}
+
+/** Whether no file was added, changed or removed since `cache` was written. */
+export function hasSameFiles(
+  cache: FileMapCache,
+  filesToProcess: FileMap,
+  cachedFileData: CachedFileData
+): boolean {
+  if (
+    filesToProcess.nonProjectFiles.length > 0 ||
+    Object.values(filesToProcess.projectFileMap).some((f) => f.length > 0)
+  ) {
+    return false;
+  }
+  // Every current file is in the cache, so a removed one leaves it larger.
+  return (
+    cache.fileMap.nonProjectFiles.length ===
+      Object.keys(cachedFileData.nonProjectFiles).length &&
+    Object.entries(cache.fileMap.projectFileMap).every(
+      ([project, files]) =>
+        files.length ===
+        Object.keys(cachedFileData.projectFileMap[project] ?? {}).length
+    )
+  );
 }
 
 function processNonProjectFiles(

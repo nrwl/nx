@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Settings the daemon always runs with.
 const REQUIRED_SETTINGS: &[(&str, &str)] = &[
@@ -310,6 +311,19 @@ fn is_excluded(key: &str) -> bool {
 #[napi]
 pub fn is_reflected_daemon_env_var(key: String) -> bool {
     !is_excluded(&key) && !REQUIRED_SETTINGS.iter().any(|(name, _)| *name == key)
+}
+
+static CLIENT_ENV_GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// Notes that a client's environment was applied and changed something, and returns
+/// how often that has happened. A plugin result computed across it is not cached.
+#[napi]
+pub fn advance_client_env_generation() -> u32 {
+    CLIENT_ENV_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+pub fn client_env_generation() -> u32 {
+    CLIENT_ENV_GENERATION.load(Ordering::SeqCst)
 }
 
 /// The env reflected into the daemon on a client's first message.

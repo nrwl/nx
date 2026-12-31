@@ -83,6 +83,26 @@ export declare class AppLifeCycle {
   setCloudLink(label: string, url: string): void
 }
 
+/**
+ * What a worker touched for one call. The paths stay here, because there are
+ * thousands and most are recorded without JavaScript looking at them.
+ */
+export declare class CallTrace {
+  constructor(own: TouchedPaths, load?: TouchedPaths | undefined | null, spawned?: boolean | undefined | null)
+  /**
+   * This call with what its worker read for an earlier one added, dated from when
+   * that one started, since the worker may still hold it. Add the oldest first.
+   */
+  withEarlier(call: CallTrace, startedNs: bigint): CallTrace
+  /** Whether it started a child process, whose environment reads go untraced. */
+  get spawned(): boolean
+  get usedBuildDaemon(): boolean
+  /** The plugin's own cache files in `data_dir` that it touched. */
+  pluginCaches(dataDir: string): TouchedPaths
+  /** Everything it touched, in the order it was logged. */
+  paths(): TouchedPaths
+}
+
 export declare class ChildProcess {
   getPtyHandles(): ExternalObject<[ParserArc, WriterArc, MasterArc]>
   getPid(): number
@@ -265,7 +285,17 @@ export declare class NativeIsolatedPluginClient {
   /** Whether a worker is up. A hook call on a client that is not up starts one. */
   get alive(): boolean
   get pid(): number | null
-  load(): Promise<PluginWorkerLoadResult>
+  /**
+   * Reuses the plugin's results while the environment `setCacheEnv` gives says
+   * to. Only the first call counts.
+   */
+  useCache(db: PluginCache, options: IsolatedPluginCacheOptions, globFiles: (patterns: string[]) => Promise<string[]>, packageManager: () => Promise<string | null>, workerEnv: () => Promise<Record<string, string>>): void
+  /** The environment the next calls' results depend on, and whether to cache them. */
+  setCacheEnv(env: Record<string, string>, enabled: boolean): void
+  /** Resolves once no result being stored needs this thread. */
+  recordingsHandedOver(): Promise<void>
+  /** `declared` is what the plugin's manifest says it offers. */
+  load(declared?: PluginWorkerLoadResult | undefined | null): Promise<PluginWorkerLoadResult>
   createNodes(configFiles: Array<string>, context: import('../project-graph/plugins/public-api').CreateNodesContext, options?: PluginHookCallOptions | undefined | null): Promise<Array<readonly [plugin: string, file: string, result: import('../project-graph/plugins/public-api').CreateNodesResult]> | null>
   createDependencies(context: import('../project-graph/plugins/public-api').CreateDependenciesContext): Promise<Array<import('../project-graph/project-graph-builder').RawProjectGraphDependency> | null>
   createMetadata(graph: import('../config/project-graph').ProjectGraph, context: import('../project-graph/plugins/public-api').CreateMetadataContext): Promise<import('../project-graph/plugins/public-api').ProjectsMetadata | null>
@@ -377,8 +407,21 @@ export declare class PluginCache {
   /** Notes that `workspace_root` used the entry, with the stats it took on. */
   markUsed(id: string, workspaceRoot: string, stats?: string | undefined | null): void
   baseline(slot: string, workspaceRoot: string): PluginCacheBaseline | null
-  /** Stores an entry and makes it the checkout's baseline. */
-  store(entry: NewPluginCacheEntry): void
+  /**
+   * Fingerprints what the call that gave the entry touched and stores it, off this
+   * thread, as the checkout's baseline. `finishRecordings` waits for it.
+   */
+  store(entry: NewPluginCacheEntry, trace: CallTrace, options: RecordingOptions, dirs: RecordingDirs): Promise<StoredPluginEntry>
+  /**
+   * Whether this checkout's last attempts could not be stored, too recently to
+   * try again.
+   */
+  holdsOff(slot: string, workspaceRoot: string): boolean
+  /**
+   * Notes an attempt that could not be stored, or with `lasting` one that never
+   * will be. Storing an entry clears them.
+   */
+  recordFailure(slot: string, workspaceRoot: string, lasting: boolean): void
   /** Drops the checkout's baseline. The slot's entries still hold. */
   forgetBaseline(slot: string, workspaceRoot: string): void
 }
@@ -392,6 +435,32 @@ export declare class ReadinessProbe {
   /** False once the timeout elapses or `cancel` is called. */
   wait(): Promise<boolean>
   cancel(): void
+}
+
+/**
+ * A worker's read log, parsed off this thread as it grows. It stays readable once
+ * it is removed.
+ */
+export declare class ReadLog {
+  constructor(path: string, workerScript: string, ignoredDirs: Array<string>)
+  /**
+   * What the worker touched while loading the plugin, up to the first call. Read
+   * it once the load has answered, so everything that shaped the answer is
+   * already in the log.
+   */
+  load(): Promise<ReadTrace>
+  /**
+   * What the worker touched while loading the plugin and during the call, whose
+   * trace is then gone.
+   */
+  takeCall(id: string): Promise<ReadTrace>
+}
+
+export declare class ReadTrace {
+  /** `null` when it may be incomplete. */
+  get trace(): CallTrace | null
+  /** Why traces were found incomplete since the last read. */
+  get distrusted(): Array<string>
 }
 
 export declare class RepoKeys {
@@ -720,6 +789,15 @@ export declare class WorkspaceContext {
   stopWatching(): void
 }
 
+/** Whether `name` appeared in the busy directory `dir` after `started_ns`. */
+export declare function addedSince(stampDir: string, busyDirs: Array<string>, dir: string, name: string, startedNs: bigint): boolean
+
+/**
+ * Notes that a client's environment was applied and changed something, and returns
+ * how often that has happened. A plugin result computed across it is not cached.
+ */
+export declare function advanceClientEnvGeneration(): number
+
 export interface AffectedOptions {
   /**
    * `createNodes` globs of every loaded plugin. Resolved in TypeScript because
@@ -902,6 +980,14 @@ export declare const enum ChangedFileStatus {
   Modified = 'modified',
   Deleted = 'deleted',
 }
+
+/**
+ * The positions of the paths whose `stat` is not the one recorded, or whose
+ * absence is not. A recorded stat is `<inode>:<size>:<mtime>:<ctime>` with
+ * times in nanoseconds, where the ctime is `-` for a hardlinked file, and
+ * `-` alone records an absent path.
+ */
+export declare function changedStats(paths: Array<string>, recorded: Array<string>): Array<number>
 
 export declare function closeDbConnection(connection: ExternalObject<NxDbConnection>): void
 
@@ -1253,6 +1339,9 @@ export interface FileWatcherConfig {
 
 export declare function findImports(projectFileMap: Record<string, Array<string>>): Array<ImportResult>
 
+/** Blocks until every result handed over is stored, for a process about to exit. */
+export declare function finishRecordings(): void
+
 /**
  * Flush all pending telemetry data
  * This should be called before process exit
@@ -1387,6 +1476,17 @@ export interface HashDetails {
   inputs: HashInputs
 }
 
+export interface HashedFiles {
+  /** The directory `files` are relative to. */
+  root: string
+  files: Array<string>
+  hashes: Array<string>
+  /** The JSON `[file, hash]` pairs of earlier calls that the result rests on too. */
+  carried: string
+  /** An instant before Nx hashed them. One that has not changed since has its hash. */
+  hashedSinceNs: bigint
+}
+
 export interface HashedTask {
   hash: string
   project: string
@@ -1399,6 +1499,9 @@ export interface HasherOptions {
 }
 
 export declare function hashFile(file: string): string | null
+
+/** The hash of each file's contents, or `null` for one that cannot be read. */
+export declare function hashFiles(paths: Array<string>): Array<string | undefined | null>
 
 export interface HashingProjectGraph {
   nodes: Record<string, Project>
@@ -1429,6 +1532,12 @@ export interface HostCall {
   kind: string
   payload: any
 }
+
+/**
+ * Notes that something started or stopped waiting for a recording. While anything
+ * does, none waits for more calls.
+ */
+export declare function hurryRecordings(hurry: boolean): void
 
 /**
  * Initialize telemetry using a DB connection.
@@ -1472,6 +1581,21 @@ export declare const IS_WASM: boolean
 export declare function isAiAgent(): boolean
 
 export declare function isEditorInstalled(editor: SupportedEditor): Promise<boolean>
+
+/** How to reuse a plugin's results. See `isolation/evaluation-cache.ts`. */
+export interface IsolatedPluginCacheOptions {
+  /** What decides which plugin code runs and on what. */
+  identity: Array<string>
+  /** Names the plugin in logs. */
+  plugin: string
+  dirs: RecordingDirs
+  /** Directories that change for reasons unrelated to what a plugin computes. */
+  ignoredDirs: Array<string>
+  onDaemon: boolean
+  /** How long this process has run, in seconds. */
+  processUptime: number
+  tracer: PluginTracerOptions
+}
 
 /**
  * Lets `isolation/native-isolated-plugin.ts` tell failures apart, and mark
@@ -1546,6 +1670,13 @@ export interface Link {
   text: string
   href: string
 }
+
+/**
+ * Each directory's entries, as their kind (`f`ile, `d`irectory, `l`ink or
+ * `o`ther) followed by their name, hashed, or `-` for one that cannot be listed.
+ * A listing reports the kinds without checking the entries.
+ */
+export declare function listingFingerprints(dirs: Array<string>): Array<string>
 
 /**
  * Runs every locator and returns the touched project names, in locator order,
@@ -1650,17 +1781,18 @@ export interface NativeIsolatedPluginClientOptions {
 }
 
 export interface NewPluginCacheEntry {
-  id: string
   slot: string
   key: string
   /** The only checkout the result holds in, when it names that checkout. */
   onlyRoot?: string
   header: string
-  record: string
+  /** A JSON object of what the record holds besides the paths. */
+  extra: string
   result: string
   workspaceRoot: string
-  stats: string
   pluginCaches: string
+  /** Whether to note a failure when it cannot be stored, as `recordFailure` does. */
+  firstAttempt: boolean
 }
 
 /** Starts the queue's cursor where JS's `output` left it, as the queue takes over */
@@ -1834,6 +1966,14 @@ export declare function parseMaxCacheSize(maxCacheSize: number | string): number
 
 export declare function parseTaskStatus(stringStatus: string): TaskStatus
 
+/**
+ * What each path is, as `stat` reports it: `f`ile, `d`irectory, `o`ther or `-`
+ * for absent, followed by its permission bits, since `access` checks those. A
+ * symlink adds its target, because resolving it, as `require` does, reads the
+ * link rather than checking it.
+ */
+export declare function pathKinds(paths: Array<string>): Array<string>
+
 /** What JS knows of the run's environment, which the summary reads */
 export interface PerformanceEnv {
   /** The `hash*` measures JS made, as absolute `[start, end]` epoch ms */
@@ -1893,10 +2033,8 @@ export interface PerformanceSummaryPayload {
 /** The entry a checkout's plugin cache files were last left by. */
 export interface PluginCacheBaseline {
   id: string
-  key: string
   header: string
   record: string
-  stats?: string
   pluginCaches: string
 }
 
@@ -1912,6 +2050,9 @@ export interface PluginCacheRecord {
   /** The stats `workspace_root` saw, or `null` when it never used the entry. */
   stats?: string
 }
+
+/** Names what an entry holds, so a result derived from it can key on it. */
+export declare function pluginEntryStamp(key: string, record: string): string
 
 /** The globs that decide which files a plugin's `createNodes` receives. */
 export interface PluginGlobs {
@@ -1941,6 +2082,16 @@ export interface PluginHookCallOptions {
   standalone?: boolean
 }
 
+export interface PluginTracerOptions {
+  /** The library injected into workers, or on Windows the program that does it. */
+  library: string
+  /** The first line of a read log. */
+  logHeader: string
+  sipDir?: string
+  /** The worker's entry script. */
+  workerScript: string
+}
+
 export interface PluginWorkerLoadPayload {
   plugin: import('../config/nx-json').PluginConfiguration
   root: string
@@ -1963,6 +2114,12 @@ export interface PluginWorkerLoadResult {
   hasCreateMetadata: boolean
   hasPreTasksExecution: boolean
   hasPostTasksExecution: boolean
+  /**
+   * Whether the plugin's manifest says the hook reads nothing that its earlier
+   * hooks left in the worker.
+   */
+  standaloneDependencies: boolean
+  standaloneMetadata: boolean
 }
 
 export interface PluginWorkerOutput {
@@ -2061,6 +2218,37 @@ export interface ReadinessProbeConfig {
  * the root (rooted, drive-prefixed, or climbing with `..`).
  */
 export declare function readShebangHeaders(workspaceRoot: string, files: Array<string>): Array<ShebangFile>
+
+/** The directories that decide how a path is stored and checked. */
+export interface RecordingDirs {
+  workspaceRoot: string
+  home: string
+  /**
+   * Nx's data directory for the workspace, whose listings and plugin caches are
+   * no inputs.
+   */
+  dataDir: string
+  /** As `startStamp` takes them. */
+  stampDir: string
+  busyDirs: Array<string>
+}
+
+/** How to record a call. */
+export interface RecordingOptions {
+  startedNs: bigint
+  /**
+   * When the worker started loading the plugin. Paths it touched then date from
+   * it, since the result may come from what it kept of them.
+   */
+  loadStartedNs?: bigint
+  /** The record of the entry whose paths this call's result rests on too. */
+  carried?: string
+  /**
+   * The files the call was asked to process, with the hash Nx gave each. Those it
+   * read are stored with the result as `processed` instead of recorded as inputs.
+   */
+  toProcess?: HashedFiles
+}
 
 /** A batch whose tasks share one worker */
 export declare function registerBatch(batchId: string, taskIds: Array<string>, pid: number): void
@@ -2250,8 +2438,21 @@ export interface StartedTaskUltracache {
 /** Idempotent */
 export declare function startProcessMetricsCollection(): void
 
+/**
+ * The filesystem clock's current time, read from a file written in
+ * `stamp_dir`. File times come from a coarser clock than the process's own, so
+ * only this can say whether a write followed it. Lists `busy_dirs` as of then.
+ */
+export declare function startStamp(stampDir: string, busyDirs: Array<string>): bigint | null
+
 /** Returns false if collection was not running */
 export declare function stopProcessMetricsCollection(): boolean
+
+/** The stamp of an entry that was stored, or why it was not. */
+export interface StoredPluginEntry {
+  stamp?: string
+  refused?: string
+}
 
 /** A stored key, which is `null` for a workspace with no identity. */
 export interface StoredRepoKey {
@@ -2570,6 +2771,16 @@ export interface TerminalTask {
 }
 
 export declare function testOnlyTransferFileMap(projectFiles: Record<string, Array<FileData>>, nonProjectFiles: Array<FileData>): NxWorkspaceFilesExternals
+
+/** Normalized absolute paths, by how they were touched, without duplicates. */
+export interface TouchedPaths {
+  reads: Array<string>
+  /** Directories it listed. */
+  listings: Array<string>
+  /** Paths it checked with `stat`, `access` or `readlink`. */
+  probes: Array<string>
+  writes: Array<string>
+}
 
 /** Track an event using the global telemetry instance */
 export declare function trackEvent(eventName: string, parameters?: Record<string, string> | undefined | null): void

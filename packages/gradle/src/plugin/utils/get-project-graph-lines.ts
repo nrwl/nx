@@ -47,13 +47,14 @@ function isGradleLockTimeout(e: unknown): boolean {
 async function execGradleWithLockRetry(
   gradlewFile: string,
   args: string[],
+  env: NodeJS.ProcessEnv,
   signal: AbortSignal,
   deadline: number
 ): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     const attemptStart = Date.now();
     try {
-      return await execGradleAsync(gradlewFile, args, { signal });
+      return await execGradleAsync(gradlewFile, args, { env, signal });
     } catch (e) {
       if (
         signal.aborted ||
@@ -79,7 +80,8 @@ async function execGradleWithLockRetry(
 export async function getNxProjectGraphLines(
   gradlewFile: string,
   gradleConfigHash: string,
-  gradlePluginOptions: GradlePluginOptions
+  gradlePluginOptions: GradlePluginOptions,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<string[]> {
   let nxProjectGraphBuffer: Buffer;
 
@@ -116,6 +118,7 @@ export async function getNxProjectGraphLines(
     nxProjectGraphBuffer = await execGradleWithLockRetry(
       gradlewFile,
       args,
+      env,
       signal,
       deadline
     );

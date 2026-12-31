@@ -1,6 +1,9 @@
 import { join } from 'path';
 import { MavenAnalysisData } from './types';
-import { PluginCache } from '@nx/devkit/internal';
+import {
+  PluginCache,
+  workspaceDataDirectoryForWorkspace,
+} from '@nx/devkit/internal';
 
 /**
  * Read the Maven targets cache from disk
@@ -29,9 +32,7 @@ export function getCachePath(
   optionsHash: string
 ): string {
   return join(
-    workspaceRoot,
-    '.nx',
-    'workspace-data',
+    workspaceDataDirectoryForWorkspace(workspaceRoot),
     `maven-${optionsHash}.hash`
   );
 }

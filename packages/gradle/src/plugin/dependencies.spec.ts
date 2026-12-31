@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { DependencyType } from '@nx/devkit';
 import { TempFs } from '@nx/devkit/internal-testing-utils';
 
@@ -5,6 +6,8 @@ let tempFs: TempFs;
 
 describe('@nx/gradle/plugin/dependencies', () => {
   let createDependencies: typeof import('./dependencies').createDependencies;
+  let populateProjectGraph: ReturnType<typeof vi.fn>;
+  let gradlewFiles: string[];
   let reportDependencies: Array<{
     source: string;
     target: string;
@@ -14,18 +17,17 @@ describe('@nx/gradle/plugin/dependencies', () => {
   beforeEach(async () => {
     tempFs = new TempFs('gradle-dependencies');
     reportDependencies = [];
+    populateProjectGraph = vi.fn().mockResolvedValue(undefined);
+    gradlewFiles = [join(tempFs.tempDir, 'gradlew')];
 
     vi.resetModules();
     vi.doMock('./utils/get-project-graph-from-gradle-plugin', () => ({
-      populateProjectGraph: vi.fn().mockResolvedValue(undefined),
+      populateProjectGraph,
+      getCurrentGradlewFiles: () => gradlewFiles,
       getCurrentProjectGraphReport: () => ({
         nodes: {},
         dependencies: reportDependencies,
       }),
-    }));
-    vi.doMock('@nx/devkit/internal', async () => ({
-      ...(await vi.importActual<any>('@nx/devkit/internal')),
-      globWithWorkspaceContext: vi.fn().mockResolvedValue(['gradlew']),
     }));
     vi.doMock('@nx/devkit', async () => {
       const actual = await vi.importActual<any>('@nx/devkit');
@@ -55,6 +57,31 @@ describe('@nx/gradle/plugin/dependencies', () => {
       filesToProcess: { projectFileMap: {}, nonProjectFiles: [] },
       nxJsonConfiguration: {},
     }) as any;
+
+  it('runs only the wrappers createNodes was given', async () => {
+    await tempFs.createFiles({ gradlew: '', 'nested/gradlew': '' });
+    gradlewFiles = [join(tempFs.tempDir, 'nested/gradlew')];
+
+    await createDependencies({}, contextWith({}));
+
+    expect(populateProjectGraph.mock.calls[0][1]).toEqual(gradlewFiles);
+  });
+
+  it('runs nothing when the only wrapper is excluded', async () => {
+    await tempFs.createFiles({ gradlew: '', 'build.gradle': '' });
+    gradlewFiles = [];
+    reportDependencies = [
+      { source: '.', target: 'clients', sourceFile: 'build.gradle' },
+    ];
+
+    const result = await createDependencies(
+      {},
+      contextWith({ root: '.', ':clients': 'clients' })
+    );
+
+    expect(result).toEqual([]);
+    expect(populateProjectGraph).not.toHaveBeenCalled();
+  });
 
   it('records an edge as static when the source project owns the build file', async () => {
     await tempFs.createFiles({ 'build.gradle': '', gradlew: '' });

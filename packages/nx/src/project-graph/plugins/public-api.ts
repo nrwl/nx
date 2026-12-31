@@ -105,6 +105,9 @@ export interface CreateDependenciesContext {
 /**
  * A function which parses files in the workspace to create dependencies in the {@link ProjectGraph}
  * Use {@link validateDependency} to validate dependencies
+ *
+ * Nx can reuse the previous dependencies when no workspace file, project or
+ * environment variable changed. `nx reset` makes it call this again.
  */
 export type CreateDependencies<T = unknown> = (
   options: T | undefined,

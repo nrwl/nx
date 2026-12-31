@@ -1,6 +1,7 @@
 //! How the isolated plugin client starts a worker.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,6 +10,7 @@ use tokio::process::{ChildStderr, ChildStdout};
 use tokio::sync::{oneshot, watch};
 
 use super::error::WorkerExit;
+use super::tracer::{TraceLog, Tracer};
 use super::worker::lock;
 
 /// A fresh socket path on each call, or why none could be had. It runs on a
@@ -40,6 +42,13 @@ pub struct IsolatedPluginLauncher {
 struct NextWorker {
     env: HashMap<String, String>,
     socket_path: SocketPathSource,
+}
+
+pub struct Traced<'a> {
+    pub tracer: &'a Tracer,
+    pub log: &'a TraceLog,
+    /// Set for the worker, which would otherwise start processes to read them.
+    pub values: HashMap<String, String>,
 }
 
 pub enum LaunchError {
@@ -83,10 +92,11 @@ impl IsolatedPluginLauncher {
         lock(&self.next).socket_path = socket_path;
     }
 
-    pub fn spawn(&self) -> Result<WorkerProcess, LaunchError> {
+    /// With `traced`, the worker logs what it reads and starts with the values given.
+    pub fn spawn(&self, traced: Option<Traced>) -> Result<WorkerProcess, LaunchError> {
         let NextWorker { env, socket_path } = lock(&self.next).clone();
         let socket_path = socket_path().map_err(LaunchError::SocketPath)?;
-        let mut command = self.command(&socket_path, &env);
+        let mut command = self.command(&socket_path, env, traced)?;
         let mut child = {
             let _turn = cfg!(target_os = "macos").then(|| lock(&SPAWNING));
             command.spawn().map_err(LaunchError::Spawn)?
@@ -107,14 +117,28 @@ impl IsolatedPluginLauncher {
     fn command(
         &self,
         socket_path: &Path,
-        env: &HashMap<String, String>,
-    ) -> tokio::process::Command {
+        mut env: HashMap<String, String>,
+        traced: Option<Traced>,
+    ) -> Result<tokio::process::Command, LaunchError> {
         let (before, after) = self.args.split_at(self.socket_arg.min(self.args.len()));
-        let mut command = tokio::process::Command::new(&self.program);
+        let mut args: Vec<OsString> = before.iter().map(OsString::from).collect();
+        args.push(socket_path.into());
+        args.extend(after.iter().map(OsString::from));
+        let mut program = OsString::from(&self.program);
+        if let Some(Traced {
+            tracer,
+            log,
+            values,
+        }) = traced
+        {
+            env.extend(values);
+            (program, args) = tracer
+                .wrap(&self.program, args, &mut env, log)
+                .map_err(LaunchError::Spawn)?;
+        }
+        let mut command = tokio::process::Command::new(program);
         command
-            .args(before)
-            .arg(socket_path)
-            .args(after)
+            .args(args)
             .env_clear()
             .envs(env)
             .envs(MESSAGE_PACK_ENV)
@@ -136,7 +160,7 @@ impl IsolatedPluginLauncher {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
         }
-        command
+        Ok(command)
     }
 }
 
@@ -215,7 +239,7 @@ mod tests {
                     let mut workers = vec![];
                     for _ in 0..60 {
                         let started = Instant::now();
-                        workers.push(launcher.spawn().ok().unwrap().kill);
+                        workers.push(launcher.spawn(None).ok().unwrap().kill);
                         slowest = slowest.max(started.elapsed());
                     }
                     (slowest, workers)

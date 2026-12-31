@@ -35,7 +35,7 @@ use crate::native::plugins::public_api::{
     CreateNodesContext, PostTasksExecutionContext, PreTasksExecutionContext,
 };
 
-enum Out {
+pub(super) enum Out {
     /// A message; a result gets the request's `tx` unless it names one.
     Message(Value),
     Raw(&'static [u8]),
@@ -46,17 +46,17 @@ enum Out {
 
 type Behavior = Arc<dyn Fn(&Value) -> Vec<Out> + Send + Sync>;
 
-struct Fake {
+pub(super) struct Fake {
     temp: TempDir,
     socket_path: PathBuf,
-    requests: Arc<Mutex<Vec<Value>>>,
+    pub(super) requests: Arc<Mutex<Vec<Value>>>,
     connections: Arc<Mutex<usize>>,
     /// Connections the client has ended, which is what stops a real worker.
     disconnects: Arc<Mutex<usize>>,
 }
 
 impl Fake {
-    fn new(behavior: impl Fn(&Value) -> Vec<Out> + Send + Sync + 'static) -> Self {
+    pub(super) fn new(behavior: impl Fn(&Value) -> Vec<Out> + Send + Sync + 'static) -> Self {
         let temp = TempDir::new().unwrap();
         let socket_path = temp.path().join("plugin.sock");
         let fake = Self {
@@ -137,7 +137,7 @@ impl Fake {
         }
     }
 
-    fn worker(&self) -> IsolatedPluginClientOptions {
+    pub(super) fn worker(&self) -> IsolatedPluginClientOptions {
         self.options("sleep 10")
     }
 
@@ -161,6 +161,10 @@ impl Fake {
 
     fn requests(&self) -> Vec<Value> {
         self.requests.lock().unwrap().clone()
+    }
+
+    pub(super) fn take_requests(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.requests.lock().unwrap())
     }
 
     fn types(&self) -> Vec<String> {
@@ -191,7 +195,7 @@ fn loads(hooks: Value) -> impl Fn(&Value) -> Vec<Out> + Send + Sync {
 }
 
 /// A typed answer for each hook, shaped as the worker sends it.
-fn answer(kind: &str, payload: &Value) -> Value {
+pub(super) fn answer(kind: &str, payload: &Value) -> Value {
     match kind {
         "createNodes" => {
             let results: Vec<Value> = payload["configFiles"]
@@ -262,7 +266,7 @@ async fn loads_the_plugin_and_answers_its_hooks() {
     })));
     let client = fake.client();
 
-    let result = client.load().await.unwrap();
+    let result = client.load(None).await.unwrap();
     assert_eq!(result.name.read().unwrap(), "my-plugin");
     assert_eq!(
         result.create_nodes_pattern.unwrap().read().unwrap(),
@@ -294,7 +298,7 @@ async fn loads_the_plugin_and_answers_its_hooks() {
 async fn a_graph_only_plugin_shuts_down_after_the_graph_and_restarts_when_called() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     create_nodes(&client).await.unwrap();
     assert!(client.alive());
@@ -311,7 +315,7 @@ async fn a_graph_only_plugin_shuts_down_after_the_graph_and_restarts_when_called
 async fn calls_that_share_a_restart_reach_the_worker_in_the_order_made() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     create_nodes(&client).await.unwrap();
     past_grace().await;
     assert!(!client.alive());
@@ -358,7 +362,7 @@ async fn a_plugin_without_graph_hooks_stops_until_tasks_run() {
         ..Default::default()
     };
     let client = IsolatedPluginClient::new(fake.worker(), hooks);
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     assert!(!client.alive());
 
     // Concurrent callers share one restart.
@@ -382,7 +386,7 @@ async fn a_shutdown_during_a_restart_does_not_start_a_second_worker() {
         ..Default::default()
     };
     let client = IsolatedPluginClient::new(fake.worker(), hooks);
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     client.shutdown();
     spawned.acquire().await.unwrap().forget();
 
@@ -416,7 +420,7 @@ async fn a_restart_that_fails_to_load_stops_its_worker() {
         }))]
     });
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     client.shutdown();
 
     create_nodes(&client).await.unwrap_err();
@@ -439,7 +443,7 @@ async fn a_respawned_worker_that_withdrew_a_hook_answers_with_nothing() {
         }
     });
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let answer = pre_tasks(&client).await.unwrap();
     assert!(answer.is_none());
@@ -455,7 +459,7 @@ async fn a_failed_load_rejects_with_the_plugins_error_and_stops_the_worker() {
         }))]
     });
     let client = fake.client();
-    match client.load().await {
+    match client.load(None).await {
         Err(Failure::Worker(error)) => assert_eq!(
             error.get("message").and_then(DaemonValue::as_str),
             Some("no such plugin")
@@ -475,7 +479,7 @@ async fn a_worker_that_exits_before_connecting_says_how() {
         IsolatedPluginClientHooks::default(),
     );
 
-    let error = client_error(client.load().await);
+    let error = client_error(client.load(None).await);
     assert_eq!(
         error.to_string(),
         "Plugin worker for \"resolved-plugin\" exited (exit code 78) before the connection was established."
@@ -492,7 +496,7 @@ async fn a_refused_connection_stops_polling_and_names_the_errno() {
     options.launcher.cwd = "/".into();
     let client = IsolatedPluginClient::new(options, IsolatedPluginClientHooks::default());
 
-    let error = client_error(client.load().await);
+    let error = client_error(client.load(None).await);
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(
         error.to_string(),
@@ -510,7 +514,7 @@ async fn a_worker_that_dies_fails_what_it_was_asked() {
         _ => vec![],
     });
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     let pid = client.pid().unwrap();
 
     let call = create_nodes(&client);
@@ -557,7 +561,7 @@ async fn a_worker_shut_down_before_it_answers_fails_the_call_when_it_exits() {
         fake.options(UNTIL_SOCKET_REMOVED),
         IsolatedPluginClientHooks::default(),
     );
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let calls = async { tokio::join!(create_nodes(&client), shut_down_mid_call(&fake, &client)) };
     let (result, ()) = tokio::time::timeout(Duration::from_secs(60), calls)
@@ -584,7 +588,7 @@ async fn a_worker_shut_down_mid_call_still_delivers_its_answer() {
         fake.options(UNTIL_SOCKET_REMOVED),
         IsolatedPluginClientHooks::default(),
     );
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let exit_then_answer = async {
         shut_down_mid_call(&fake, &client).await;
@@ -605,7 +609,7 @@ async fn a_json_message_drops_the_connection() {
         )],
     });
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let error = client_error(create_nodes(&client).await);
     assert_eq!(
@@ -622,7 +626,7 @@ async fn a_frame_the_client_cannot_read_drops_the_connection() {
         _ => vec![Out::Raw(b"garbage")],
     });
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let error = client_error(create_nodes(&client).await);
     assert!(matches!(error, IsolatedPluginClientError::Framing(_)));
@@ -645,7 +649,7 @@ async fn a_request_without_an_answer_times_out() {
         },
         IsolatedPluginClientHooks::default(),
     );
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     assert_eq!(
         client_error(create_nodes(&client).await).to_string(),
@@ -683,7 +687,7 @@ async fn a_request_the_worker_does_not_read_times_out_and_frees_the_next() {
         },
         IsolatedPluginClientHooks::default(),
     );
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let calls = async {
         tokio::join!(
@@ -711,7 +715,7 @@ async fn a_worker_that_dies_while_it_is_written_to_says_how_it_exited() {
         fake.options(UNTIL_SOCKET_REMOVED),
         IsolatedPluginClientHooks::default(),
     );
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let exit = async {
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -735,7 +739,7 @@ async fn a_worker_that_dies_while_it_is_written_to_says_how_it_exited() {
 async fn a_worker_runs_in_a_session_of_its_own() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let pid = nix::unistd::Pid::from_raw(client.pid().unwrap() as i32);
     assert_eq!(nix::unistd::getsid(Some(pid)), Ok(pid));
@@ -757,7 +761,7 @@ async fn forwards_the_workers_logs_and_output() {
         Arc::new(move |level, message| logs.lock().unwrap().push((level, message)))
     });
     let client = IsolatedPluginClient::new(fake.options("echo hello; sleep 10"), hooks);
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     assert_eq!(
         *logs.lock().unwrap(),
@@ -770,7 +774,7 @@ async fn forwards_the_workers_logs_and_output() {
 async fn env_reaches_only_a_running_worker() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let env = HashMap::from([("A".to_string(), "1".to_string())]);
     client.set_worker_env(env.clone()).await.unwrap();
@@ -787,7 +791,7 @@ async fn env_reaches_only_a_running_worker() {
 async fn env_set_during_a_restart_reaches_the_worker_before_a_later_hook() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     client.shutdown();
 
     let env = HashMap::from([("A".to_string(), "1".to_string())]);
@@ -826,7 +830,7 @@ async fn a_worker_starts_asking_for_message_pack() {
         "false".into(),
     )]));
     let client = IsolatedPluginClient::new(options, hooks);
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     read_out(&output, "true true\n").await;
 }
 
@@ -837,7 +841,7 @@ async fn an_aborted_graph_phase_releases_the_worker() {
         "hasCreateDependencies": true,
     })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     create_nodes(&client).await.unwrap();
     assert!(client.alive());
 
@@ -851,7 +855,7 @@ async fn an_aborted_graph_phase_releases_the_worker() {
 async fn a_hook_call_within_the_grace_period_keeps_the_worker() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     create_nodes(&client).await.unwrap();
     tokio::time::sleep(GRACE / 2).await;
@@ -871,7 +875,7 @@ async fn a_standalone_create_nodes_releases_the_worker_without_create_dependenci
         "hasCreateDependencies": true,
     })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     let context = CreateNodesContext {
         workspace_root: "/repo".into(),
         ..Default::default()
@@ -892,7 +896,7 @@ async fn a_graph_build_that_holds_its_session_keeps_the_worker() {
         "hasCreateDependencies": true,
     })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     create_nodes(&client).await.unwrap();
     past_grace().await;
@@ -906,7 +910,7 @@ async fn a_disposed_plugin_answers_then_stops_again() {
         "hasPostTasksExecution": true,
     })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     client.dispose();
     fake.disconnected(1).await;
 
@@ -919,7 +923,7 @@ async fn a_disposed_plugin_answers_then_stops_again() {
 async fn refuses_a_hook_the_plugin_did_not_register() {
     let fake = Fake::new(loads(json!({ "createNodesPattern": "**/x" })));
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     assert_eq!(
         client_error(post_tasks(&client).await).to_string(),
@@ -980,7 +984,7 @@ async fn each_worker_gets_a_new_socket_path_in_its_argv() {
     // The second worker has to stay up until its output is read.
     options.shutdown_grace = Duration::from_secs(600);
     let client = IsolatedPluginClient::new(options, hooks);
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     let line = format!("{} after\n", fake.socket_path.display());
     read_out(&output, &line).await;
     create_nodes(&client).await.unwrap();
@@ -1002,7 +1006,7 @@ async fn a_respawned_worker_starts_with_the_latest_spawn_env() {
     // The second worker has to stay up until its output is read.
     options.shutdown_grace = Duration::from_secs(600);
     let client = IsolatedPluginClient::new(options, hooks);
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
     read_out(&output, "A=1\n").await;
     create_nodes(&client).await.unwrap();
     client.shutdown();
@@ -1026,7 +1030,7 @@ async fn a_socket_path_that_cannot_be_had_fails_the_start() {
         .set_socket_path(Arc::new(|| Err("no room".into())));
     let client = IsolatedPluginClient::new(options, IsolatedPluginClientHooks::default());
 
-    let error = client_error(client.load().await);
+    let error = client_error(client.load(None).await);
     assert_eq!(
         error.to_string(),
         "Nx could not choose a socket path for the plugin worker for \"resolved-plugin\": no room"
@@ -1044,7 +1048,7 @@ async fn a_hook_whose_plugin_threw_rejects_with_its_error() {
         }))],
     });
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     match create_nodes(&client).await {
         Err(Failure::Worker(error)) => {
@@ -1067,7 +1071,7 @@ async fn a_result_off_its_type_is_refused() {
         }))],
     });
     let client = fake.client();
-    client.load().await.unwrap();
+    client.load(None).await.unwrap();
 
     let error = client_error(create_nodes(&client).await);
     assert!(

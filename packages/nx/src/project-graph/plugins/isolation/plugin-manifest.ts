@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { PluginConfiguration } from '../../../config/nx-json';
+import type { PluginWorkerLoadResult } from '../../../native';
 import { readJsonFile } from '../../../utils/fileutils';
 import { logger } from '../../../utils/logger';
 import type { LoadResultPayload } from './isolated-plugin';
@@ -109,7 +110,13 @@ export function readDeclaredManifest(
   moduleName: string,
   pluginPath: string,
   workspaceRoot: string
-): LoadResultPayload | null {
+):
+  | (LoadResultPayload &
+      Pick<
+        PluginWorkerLoadResult,
+        'standaloneDependencies' | 'standaloneMetadata'
+      >)
+  | null {
   const entry = packageEntryOf(moduleName, pluginPath, workspaceRoot);
   const manifestPath = entry?.manifest;
   if (!manifestPath || !existsSync(manifestPath)) return null;

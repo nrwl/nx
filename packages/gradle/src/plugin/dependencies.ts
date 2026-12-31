@@ -12,13 +12,12 @@ import {
 import { dirname, isAbsolute, join, relative } from 'node:path';
 
 import {
+  getCurrentGradlewFiles,
   getCurrentProjectGraphReport,
   populateProjectGraph,
 } from './utils/get-project-graph-from-gradle-plugin';
 import { GradlePluginOptions } from './utils/gradle-plugin-options';
-import { GRADLEW_FILES, splitConfigFiles } from '../utils/split-config-files';
 import { existsSync } from 'node:fs';
-import { globWithWorkspaceContext } from '@nx/devkit/internal';
 
 export const createDependencies: CreateDependencies<
   GradlePluginOptions
@@ -26,15 +25,16 @@ export const createDependencies: CreateDependencies<
   options: GradlePluginOptions | undefined,
   context: CreateDependenciesContext
 ) => {
-  const files = await globWithWorkspaceContext(
-    workspaceRoot,
-    Array.from(GRADLEW_FILES)
-  );
-  const { gradlewFiles } = splitConfigFiles(files);
+  // Looking for wrappers here would find ones the plugin's `exclude` leaves out.
+  const gradlewFiles = getCurrentGradlewFiles();
+  if (gradlewFiles.length === 0) {
+    return [];
+  }
   await populateProjectGraph(
     context.workspaceRoot,
-    gradlewFiles.map((file) => join(workspaceRoot, file)),
-    options
+    gradlewFiles,
+    options,
+    true
   );
   const { dependencies: dependenciesFromReport } =
     getCurrentProjectGraphReport();

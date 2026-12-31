@@ -97,6 +97,7 @@ winapi = { version = "0.3", features = [
   "jobapi",
   "jobapi2",
   "handleapi",
+  "minwinbase",
   "processthreadsapi",
   "winbase",
   "winnt",

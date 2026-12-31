@@ -139,6 +139,14 @@ impl FilesArchive {
     }
 }
 
+fn read_archive(path: &Path) -> anyhow::Result<FilesArchive> {
+    let mut bytes = AlignedVec::new();
+    bytes.extend_from_reader(&mut std::fs::File::open(path)?)?;
+    rkyv::check_archived_root::<NxFileHashes>(&bytes)
+        .map_err(|_| anyhow!("invalid archive file"))?;
+    Ok(FilesArchive { bytes })
+}
+
 pub fn read_files_archive<P: AsRef<Path>>(cache_dir: P) -> Option<FilesArchive> {
     let now = std::time::Instant::now();
     let archive_path = archive_path(cache_dir);
@@ -146,17 +154,7 @@ pub fn read_files_archive<P: AsRef<Path>>(cache_dir: P) -> Option<FilesArchive> 
         return None;
     }
 
-    let result = std::fs::File::open(&archive_path)
-        .map_err(anyhow::Error::from)
-        .and_then(|mut file| {
-            let mut bytes = AlignedVec::new();
-            bytes.extend_from_reader(&mut file)?;
-            rkyv::check_archived_root::<NxFileHashes>(&bytes)
-                .map_err(|_| anyhow!("invalid archive file"))?;
-            Ok(FilesArchive { bytes })
-        });
-
-    match result {
+    match read_archive(&archive_path) {
         Ok(archive) => {
             trace!("read archive in {:?}", now.elapsed());
             Some(archive)

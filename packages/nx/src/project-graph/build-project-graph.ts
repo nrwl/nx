@@ -10,7 +10,8 @@ import {
   ProjectGraphExternalNode,
 } from '../config/project-graph';
 import { ProjectConfiguration } from '../config/workspace-json-project-json';
-import { hashFile, hashObject } from '../hasher/file-hasher';
+import { hashGraphEnv } from '../daemon/client/daemon-environment';
+import { hashArray, hashFile, hashObject } from '../hasher/file-hasher';
 import { NxWorkspaceFilesExternals } from '../native';
 import { LOCKFILES } from '../plugins/js/lock-file/lock-file-names';
 import {
@@ -41,6 +42,8 @@ import {
   createProjectFileMapCache,
   extractCachedFileData,
   FileMapCache,
+  hasNewFileDependencies,
+  hasSameFiles,
   shouldRecomputeWholeGraph,
 } from './nx-deps-cache';
 import {
@@ -52,7 +55,11 @@ import type {
   LoadedNxPlugin,
   LoadedNxPluginWith,
 } from './plugins/loaded-nx-plugin';
-import { ProjectGraphBuilder } from './project-graph-builder';
+import { releaseSession } from './plugins/create-nodes-handoff';
+import {
+  ProjectGraphBuilder,
+  RawProjectGraphDependency,
+} from './project-graph-builder';
 import { applyImplicitDependencies } from './utils/implicit-project-dependencies';
 import { normalizeProjectNodes } from './utils/normalize-project-nodes';
 import type { ConfigurationSourceMaps } from './utils/project-configuration/source-maps';
@@ -146,9 +153,15 @@ export async function buildProjectGraphUsingProjectFileMap(
   const lockFileHash = await hashWithWorkspaceContext(workspaceRoot, LOCKFILES);
   const typescriptResolvable = isTypeScriptResolvable();
   const catalogsHash = hashCatalogDefinitions();
+  // What the daemon rebuilds the graph for, besides the files.
+  const dependencyInputsHash = hashArray([
+    JSON.stringify([projectRootMap, nxJson, rootTsConfig]),
+    hashGraphEnv(),
+  ]);
 
   let filesToProcess: FileMap;
   let cachedFileData: CachedFileData;
+  let unchangedDependencies: RawProjectGraphDependency[] | undefined;
   const useCacheData =
     fileMapCache &&
     !shouldRecomputeWholeGraph(
@@ -166,6 +179,12 @@ export async function buildProjectGraphUsingProjectFileMap(
     const fromCache = extractCachedFileData(fileMap, fileMapCache);
     filesToProcess = fromCache.filesToProcess;
     cachedFileData = fromCache.cachedFileData;
+    if (
+      fileMapCache.dependencyInputsHash === dependencyInputsHash &&
+      hasSameFiles(fileMapCache, filesToProcess, cachedFileData)
+    ) {
+      unchangedDependencies = fileMapCache.dependenciesWithoutFile;
+    }
   } else {
     filesToProcess = fileMap;
     cachedFileData = {
@@ -184,24 +203,34 @@ export async function buildProjectGraphUsingProjectFileMap(
       fileMap,
       filesToProcess
     );
-    projectGraph = await buildProjectGraphUsingContext(
+    const built = await buildProjectGraphUsingContext(
       externalNodes,
       context,
       cachedFileData,
+      unchangedDependencies,
       projectGraphVersion,
       plugins,
       sourceMap
     );
-    projectFileMapCache = createProjectFileMapCache(
-      nxJson,
-      packageJsonDeps,
-      fileMap,
-      rootTsConfig,
-      externalNodesHash,
-      lockFileHash,
-      typescriptResolvable,
-      catalogsHash
-    );
+    projectGraph = built.projectGraph;
+    // The same object, which tells `writeCache` that there is nothing to write.
+    projectFileMapCache =
+      unchangedDependencies &&
+      fileMapCache &&
+      !hasNewFileDependencies(fileMap, cachedFileData)
+        ? fileMapCache
+        : createProjectFileMapCache(
+            nxJson,
+            packageJsonDeps,
+            fileMap,
+            rootTsConfig,
+            externalNodesHash,
+            lockFileHash,
+            typescriptResolvable,
+            catalogsHash,
+            dependencyInputsHash,
+            built.dependenciesWithoutFile
+          );
   } catch (e) {
     // we need to include the workspace validity errors in the final error
     if (isAggregateProjectGraphError(e)) {
@@ -250,10 +279,14 @@ async function buildProjectGraphUsingContext(
   knownExternalNodes: Record<string, ProjectGraphExternalNode>,
   ctx: CreateDependenciesContext,
   cachedFileData: CachedFileData,
+  unchangedDependencies: RawProjectGraphDependency[] | undefined,
   projectGraphVersion: string,
   plugins: LoadedNxPlugin[],
   sourceMap: ConfigurationSourceMaps
-) {
+): Promise<{
+  projectGraph: ProjectGraph;
+  dependenciesWithoutFile: RawProjectGraphDependency[];
+}> {
   const builder = new ProjectGraphBuilder(null, ctx.fileMap.projectFileMap);
   builder.setVersion(projectGraphVersion);
   for (const node in knownExternalNodes) {
@@ -264,14 +297,18 @@ async function buildProjectGraphUsingContext(
   const initProjectGraph = builder.getUpdatedProjectGraph();
 
   let updatedGraph;
+  let dependenciesWithoutFile: RawProjectGraphDependency[] = [];
   let error: AggregateProjectGraphError | undefined;
   try {
-    updatedGraph = await updateProjectGraphWithPlugins(
-      ctx,
-      initProjectGraph,
-      plugins,
-      sourceMap
-    );
+    ({ graph: updatedGraph, dependenciesWithoutFile } =
+      await updateProjectGraphWithPlugins(
+        ctx,
+        initProjectGraph,
+        plugins,
+        sourceMap,
+        cachedFileData,
+        unchangedDependencies
+      ));
   } catch (e) {
     if (isAggregateProjectGraphError(e)) {
       updatedGraph = e.partialProjectGraph;
@@ -285,30 +322,46 @@ async function buildProjectGraphUsingContext(
     updatedGraph,
     ctx.fileMap.projectFileMap
   );
-  for (const proj of Object.keys(cachedFileData.projectFileMap)) {
-    for (const f of ctx.fileMap.projectFileMap[proj] || []) {
-      const cached = cachedFileData.projectFileMap[proj][f.file];
-      if (cached && cached.deps) {
-        f.deps = [...cached.deps];
-      }
-    }
-  }
-  for (const file of ctx.fileMap.nonProjectFiles) {
-    const cached = cachedFileData.nonProjectFiles[file.file];
-    if (cached?.deps) {
-      file.deps = [...cached.deps];
-    }
-  }
+  restoreFileDependencies(ctx.fileMap, cachedFileData);
 
   applyImplicitDependencies(ctx.projects, updatedBuilder);
 
   const finalGraph = updatedBuilder.getUpdatedProjectGraph();
 
   if (!error) {
-    return finalGraph;
+    return { projectGraph: finalGraph, dependenciesWithoutFile };
   } else {
     throw new AggregateProjectGraphError(error.errors, finalGraph);
   }
+}
+
+function restoreFileDependencies(
+  fileMap: FileMap,
+  cachedFileData: CachedFileData
+): void {
+  for (const proj of Object.keys(cachedFileData.projectFileMap)) {
+    for (const f of fileMap.projectFileMap[proj] || []) {
+      const cached = cachedFileData.projectFileMap[proj][f.file];
+      if (cached && cached.deps) {
+        f.deps = [...cached.deps];
+      }
+    }
+  }
+  for (const file of fileMap.nonProjectFiles) {
+    const cached = cachedFileData.nonProjectFiles[file.file];
+    if (cached?.deps) {
+      file.deps = [...cached.deps];
+    }
+  }
+}
+
+/**
+ * Whether the plugin's `createDependencies` can be skipped when its inputs did
+ * not change. A `createMetadata` can read state that it leaves behind, and
+ * without a `createNodes` there is no open session to release.
+ */
+function canSkipDependencies(plugin: LoadedNxPlugin): boolean {
+  return !!plugin.createNodes && !plugin.createMetadata;
 }
 
 function createContext(
@@ -332,8 +385,13 @@ async function updateProjectGraphWithPlugins(
   context: CreateDependenciesContext,
   initProjectGraph: ProjectGraph,
   plugins: LoadedNxPlugin[],
-  sourceMap: ConfigurationSourceMaps
-) {
+  sourceMap: ConfigurationSourceMaps,
+  cachedFileData: CachedFileData,
+  unchangedDependencies: RawProjectGraphDependency[] | undefined
+): Promise<{
+  graph: ProjectGraph;
+  dependenciesWithoutFile: RawProjectGraphDependency[];
+}> {
   let graph = initProjectGraph;
   const errors: Array<ProcessDependenciesError | CreateMetadataError> = [];
 
@@ -343,10 +401,18 @@ async function updateProjectGraphWithPlugins(
     context.fileMap.nonProjectFiles
   );
 
-  const createDependencyPlugins = plugins.filter(
-    (plugin): plugin is LoadedNxPluginWith<'createDependencies'> =>
-      !!plugin.createDependencies
-  );
+  const createDependencyPlugins: LoadedNxPluginWith<'createDependencies'>[] =
+    [];
+  for (const plugin of plugins as LoadedNxPluginWith<'createDependencies'>[]) {
+    if (!plugin.createDependencies) {
+      continue;
+    }
+    if (unchangedDependencies && canSkipDependencies(plugin)) {
+      releaseSession(plugin);
+    } else {
+      createDependencyPlugins.push(plugin);
+    }
+  }
   performance.mark('createDependencies:start');
 
   let spinner: DelayedSpinner;
@@ -366,11 +432,14 @@ async function updateProjectGraphWithPlugins(
     progressTopic: ProgressTopics.GraphConstruction,
   });
 
-  await Promise.all(
+  // Added once every plugin has answered: adding one to `context.fileMap` would
+  // change what a plugin that is sent it later sees.
+  const results = await Promise.all(
     createDependencyPlugins.map(async (plugin) => {
+      let dependencies: RawProjectGraphDependency[] = [];
       performance.mark(`${plugin.name}:createDependencies - start`);
       try {
-        const dependencies = await plugin
+        dependencies = await plugin
           .createDependencies({
             ...context,
           })
@@ -378,15 +447,6 @@ async function updateProjectGraphWithPlugins(
             inProgressPlugins.delete(plugin.name);
             spinner.setMessage(getSpinnerText());
           });
-
-        for (const dep of dependencies) {
-          builder.addDependency(
-            dep.source,
-            dep.target,
-            dep.type,
-            'sourceFile' in dep ? dep.sourceFile : undefined
-          );
-        }
       } catch (cause) {
         errors.push(
           new ProcessDependenciesError(plugin.name, {
@@ -406,8 +466,41 @@ async function updateProjectGraphWithPlugins(
           }),
         },
       });
+      return { plugin, dependencies };
     })
   );
+  const dependenciesWithoutFile = [...(unchangedDependencies ?? [])];
+  for (const dep of dependenciesWithoutFile) {
+    builder.addDependency(dep.source, dep.target, dep.type);
+  }
+  for (const { plugin, dependencies } of results) {
+    try {
+      for (const dep of dependencies) {
+        if (
+          canSkipDependencies(plugin) &&
+          !('sourceFile' in dep && dep.sourceFile)
+        ) {
+          dependenciesWithoutFile.push(dep);
+        }
+        builder.addDependency(
+          dep.source,
+          dep.target,
+          dep.type,
+          'sourceFile' in dep ? dep.sourceFile : undefined
+        );
+      }
+    } catch (cause) {
+      errors.push(
+        new ProcessDependenciesError(plugin.name, {
+          cause: coerceToError(cause),
+        })
+      );
+    }
+  }
+  if (unchangedDependencies) {
+    // The skipped plugins do not add these, and createMetadata reads them.
+    restoreFileDependencies(context.fileMap, cachedFileData);
+  }
   performance.mark('createDependencies:end');
   performance.measure(
     `createDependencies`,
@@ -435,7 +528,7 @@ async function updateProjectGraphWithPlugins(
     throw new AggregateProjectGraphError(errors, updatedGraph);
   }
 
-  return updatedGraph;
+  return { graph: updatedGraph, dependenciesWithoutFile };
 }
 
 function readRootTsConfig() {

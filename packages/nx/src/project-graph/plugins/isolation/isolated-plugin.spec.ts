@@ -131,7 +131,6 @@ describe('IsolatedPlugin', () => {
     plugin._alive = true;
     plugin.pendingCount = 0;
     plugin.spawnAndConnectCount = 0;
-    plugin.unstoredFirstEntries = new Map();
     plugin.lastRun = { context: null };
 
     // Mock spawnAndConnect
@@ -1057,8 +1056,9 @@ describe('IsolatedPlugin', () => {
       vi.restoreAllMocks();
     });
 
-    it('should set a plugin up from its manifest without starting a worker', async () => {
+    it('should set a plugin up from its manifest without starting a worker while it has an entry', async () => {
       vi.mocked(readDeclaredManifest).mockReturnValue(declared({}));
+      vi.spyOn(CreateNodesCache.prototype, 'hasEntry').mockReturnValue(true);
       const spawn = vi
         .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
         .mockResolvedValue(declared({}));
@@ -1067,6 +1067,19 @@ describe('IsolatedPlugin', () => {
 
       expect(plugin.createNodes?.[0]).toBe('**/*.json');
       expect(spawn).not.toHaveBeenCalled();
+      plugin.shutdown();
+    });
+
+    it('should start a worker early for createNodes with nothing cached', async () => {
+      vi.mocked(readDeclaredManifest).mockReturnValue(declared({}));
+      vi.spyOn(CreateNodesCache.prototype, 'hasEntry').mockReturnValue(false);
+      const spawn = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
+        .mockResolvedValue(declared({}));
+
+      const plugin = await IsolatedPlugin.load('test-plugin', '/root');
+
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
       plugin.shutdown();
     });
 
@@ -1086,8 +1099,34 @@ describe('IsolatedPlugin', () => {
 
       const plugin = await IsolatedPlugin.load('test-plugin', '/root');
 
-      expect(spawn).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
       plugin.shutdown();
+    });
+
+    it('should start no worker for a plugin that matched no files the last time', async () => {
+      vi.mocked(readDeclaredManifest).mockReturnValue(declared({}));
+      let unmatched = false;
+      vi.spyOn(CreateNodesCache.prototype, 'hasEntry').mockImplementation(
+        () => unmatched
+      );
+      vi.spyOn(CreateNodesCache.prototype, 'storeUnmatched').mockImplementation(
+        async () => {
+          unmatched = true;
+        }
+      );
+      const spawn = vi
+        .spyOn(IsolatedPlugin.prototype as any, 'spawnAndConnect')
+        .mockResolvedValue(declared({}));
+
+      const first = await IsolatedPlugin.load('test-plugin', '/root');
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+      await first.createNodes![1]([], {} as any);
+      first.shutdown();
+
+      const second = await IsolatedPlugin.load('test-plugin', '/root');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(spawn).toHaveBeenCalledTimes(1);
+      second.shutdown();
     });
 
     it('should answer createNodes with no matched files without the worker', async () => {

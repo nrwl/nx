@@ -51,6 +51,7 @@ import {
   noteGraphReadFromCache,
 } from './plugins/nx-plugin-capabilities';
 import { getPluginsSeparated } from './plugins/get-plugins';
+import { recordingsHandedOver } from './plugins/isolation';
 import { ConfigurationResult } from './utils/project-configuration-utils';
 import {
   retrieveProjectConfigurations,
@@ -237,6 +238,8 @@ export async function buildProjectGraphAndSourceMapsWithoutDaemon() {
       computedAt
     );
   }
+
+  await recordingsHandedOver();
 
   if (errors.length > 0) {
     throw new ProjectGraphError(errors, projectGraph, sourceMaps);

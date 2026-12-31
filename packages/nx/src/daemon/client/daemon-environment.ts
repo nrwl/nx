@@ -3,6 +3,7 @@ import { basename, delimiter } from 'node:path';
 import { hashObject } from '../../hasher/file-hasher';
 import { isOwnedRealDirectory } from '../../utils/owned-private-dir';
 import {
+  advanceClientEnvGeneration,
   daemonEnv,
   daemonSpawnEnv,
   isReflectedDaemonEnvVar,
@@ -145,7 +146,7 @@ export function applyDaemonEnvFromClient(newEnv: NodeJS.ProcessEnv): string[] {
     }
   }
   if (changedKeys.size > 0) {
-    clientEnvGeneration++;
+    clientEnvGeneration = advanceClientEnvGeneration();
   }
   clientEnvApplySequence++;
   appliedClientEnv = { ...newEnv };
@@ -210,6 +211,11 @@ export function normalizeDaemonEnvironmentForGraph(
     normalized.BERRY_BIN_FOLDER = BERRY_BIN_FOLDER_GRAPH_IDENTITY;
   }
   return normalized;
+}
+
+/** Digest of the env variables whose change makes the daemon rebuild the graph. */
+export function hashGraphEnv(): string {
+  return hashObject(normalizeDaemonEnvironmentForGraph(getDaemonEnv()));
 }
 
 export function getChangedEnvKeys(
