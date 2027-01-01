@@ -116,7 +116,8 @@ function getAliasTargetVersion(version: string): string | undefined {
   return separator === -1 ? undefined : version.slice(separator + 1);
 }
 
-const experimentalNodeModules = new Set(['node:sqlite']);
+// isBuiltin() returns false for flag-gated built-ins such as node:vfs.
+const experimentalNodeModules = new Set(['node:sqlite', 'node:vfs']);
 
 // A package name or a package.json `imports` entry. TypeScript can resolve
 // anything else, such as `..\x` or an absolute path, by the importing directory
