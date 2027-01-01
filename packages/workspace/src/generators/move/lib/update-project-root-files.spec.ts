@@ -81,4 +81,37 @@ export default defineConfig({
       `e2e: { ...nxE2EPreset(__filename, { cypressDir: 'src' }) }`
     );
   });
+
+  it.each(['mts', 'mjs'])(
+    'should update the relative root in .%s config files',
+    async (ext) => {
+      const configPath = `subfolder/my-destination/vite.config.${ext}`;
+      await libraryGenerator(tree, { directory: 'my-source' });
+      const projectConfig = readProjectConfiguration(tree, 'my-source');
+      tree.write(
+        configPath,
+        `export default {
+  cacheDir: '../node_modules/.vite/my-source',
+  build: { outDir: '../dist/my-source' },
+};
+`
+      );
+      const schema: NormalizedSchema = {
+        projectName: 'my-source',
+        destination: 'subfolder/my-destination',
+        importPath: '@proj/subfolder-my-destination',
+        updateImportPath: true,
+        newProjectName: 'subfolder-my-destination',
+        relativeToRootDestination: 'subfolder/my-destination',
+      };
+
+      updateProjectRootFiles(tree, schema, projectConfig);
+
+      expect(tree.read(configPath, 'utf-8')).toBe(`export default {
+  cacheDir: '../../node_modules/.vite/my-source',
+  build: { outDir: '../../dist/my-source' },
+};
+`);
+    }
+  );
 });
