@@ -964,6 +964,7 @@ describe('Enforce Module Boundaries (eslint)', () => {
         `${process.cwd()}/proj/libs/api/src/index.ts`,
         `
           import { existsSync } from 'node:fs';
+          import vfs from 'node:vfs';
           import { join } from 'path';
           import 'npm-package2';
           import('npm-package2');
@@ -974,7 +975,7 @@ describe('Enforce Module Boundaries (eslint)', () => {
 
       const message =
         'Only packages defined in the "package.json" can be imported. Transitive or unresolvable dependencies are not allowed.';
-      // NOTE: only 2 failures, the node:fs and path imports are node built ins and therefore should not trigger lint errors
+      // NOTE: only 2 failures, the node:fs, node:vfs and path imports are node built ins and therefore should not trigger lint errors
       expect(failures.length).toEqual(2);
       expect(failures[0].message).toEqual(message);
       expect(failures[1].message).toEqual(message);
