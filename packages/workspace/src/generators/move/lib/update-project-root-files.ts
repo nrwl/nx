@@ -4,6 +4,7 @@ import { extname, join } from 'path';
 import { NormalizedSchema } from '../schema';
 import { MOVED_JEST_CONFIG_EXTENSIONS } from './move-project-files';
 const allowedExt = ['.ts', '.js', '.json', '.cts', '.cjs'];
+const allowedExtForNonRootProjects = [...allowedExt, '.mts', '.mjs'];
 
 /**
  * Updates the files in the root of the project
@@ -130,13 +131,14 @@ export function updateFilesForNonRootProjects(
   );
   for (const file of tree.children(schema.relativeToRootDestination)) {
     const ext = extname(file);
-    if (!allowedExt.includes(ext)) {
+    if (!allowedExtForNonRootProjects.includes(ext)) {
       continue;
     }
     if (
       file === '.eslintrc.json' ||
       file === 'eslint.config.cjs' ||
-      file === 'eslint.config.js'
+      file === 'eslint.config.js' ||
+      file === 'eslint.config.mjs'
     ) {
       continue;
     }

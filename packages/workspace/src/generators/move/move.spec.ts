@@ -1,6 +1,7 @@
 import type { Mock } from 'vitest';
 import {
   detectPackageManager,
+  offsetFromRoot,
   readJson,
   readProjectConfiguration,
   Tree,
@@ -55,6 +56,59 @@ describe('move', () => {
     expect(afterJestConfig).toContain(
       "coverageDirectory: '../../coverage/shared/my-lib-new'"
     );
+  });
+
+  it.each(['libs/shared/my-lib', 'my-lib'])(
+    'should keep the vite config paths pointing to the workspace root when moving to %s',
+    async (destination) => {
+      await libraryGenerator(tree, {
+        directory: 'libs/my-lib',
+        bundler: 'vite',
+        unitTestRunner: 'vitest',
+      });
+
+      await moveGenerator(tree, {
+        projectName: 'my-lib',
+        updateImportPath: true,
+        destination,
+      });
+
+      const offset = offsetFromRoot(destination);
+      const viteConfig = tree.read(`${destination}/vite.config.mts`, 'utf-8');
+      expect(viteConfig).toContain(
+        `cacheDir: '${offset}node_modules/.vite/libs/my-lib'`
+      );
+      expect(viteConfig).toContain(`outDir: '${offset}dist/libs/my-lib'`);
+      expect(viteConfig).toContain(
+        `reportsDirectory: '${offset}coverage/libs/my-lib'`
+      );
+    }
+  );
+
+  it('should update the base config import of an eslint.config.mjs once', async () => {
+    tree.write('eslint.config.mjs', 'export default [];');
+    await libraryGenerator(tree, { directory: 'my-lib' });
+    tree.write(
+      'my-lib/eslint.config.mjs',
+      `import baseConfig from '../eslint.config.mjs';
+import rules from '../tools/eslint-rules.mjs';
+
+export default [...baseConfig, ...rules];
+`
+    );
+
+    await moveGenerator(tree, {
+      projectName: 'my-lib',
+      updateImportPath: true,
+      destination: 'shared/my-lib',
+    });
+
+    expect(tree.read('shared/my-lib/eslint.config.mjs', 'utf-8'))
+      .toBe(`import baseConfig from '../../eslint.config.mjs';
+import rules from '../../tools/eslint-rules.mjs';
+
+export default [...baseConfig, ...rules];
+`);
   });
 
   it('should make sure build targets are correct when moving', async () => {
