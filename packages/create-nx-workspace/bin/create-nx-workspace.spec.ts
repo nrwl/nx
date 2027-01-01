@@ -44,6 +44,45 @@ vi.mock('../src/utils/git/git', () => ({ isGhCliAvailable: () => false }));
 
 describe('workspace CI options', () => {
   it.each([
+    ['--template=empty', '--ci=skip', '--ci=skip', 'skip'],
+    ['--template=empty', '--ci=skip', '--nxCloud=skip', 'skip'],
+    ['--preset=empty', '--nxCloud=skip', '--nxCloud=skip', 'skip'],
+    ['--preset=empty', '--nxCloud=gitlab', '--ci=gitlab', 'gitlab'],
+    ['--template=empty', '--ci=yes', '--nxCloud=nx-cloud', 'nx-cloud'],
+  ])('honors %s %s %s', async (source, first, second, expected) => {
+    vi.mocked(createWorkspace).mockClear();
+    await commandsObject.parseAsync([
+      'myorg',
+      source,
+      first,
+      second,
+      '--no-interactive',
+      '--useGitHub',
+    ]);
+    expect(createWorkspace).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(createWorkspace).mock.calls[0][1].nxCloud).toBe(expected);
+  });
+
+  it('rejects conflicting CI choices before creating a workspace', async () => {
+    vi.mocked(createWorkspace).mockClear();
+    const callback = vi.fn();
+    await commandsObject.parseAsync(
+      [
+        'myorg',
+        '--template=empty',
+        '--ci=skip',
+        '--nxCloud=yes',
+        '--no-interactive',
+      ],
+      callback
+    );
+    expect(callback.mock.calls[0][0]?.message).toContain(
+      'Conflicting CI options'
+    );
+    expect(createWorkspace).not.toHaveBeenCalled();
+  });
+
+  it.each([
     ['--template=empty', '--nxCloud=yes'],
     ['--template=empty', '--nxCloud=nx-cloud'],
     ['--template=empty', '--ci=nx-cloud'],

@@ -186,6 +186,21 @@ type Arguments =
   | WebArguments
   | UnknownStackArguments;
 
+// Yargs collects repeated options and their aliases into an array.
+function coerceNxCloud(value: string | string[]): string {
+  if (!Array.isArray(value)) return value;
+
+  const choices = value.map((choice) =>
+    choice === 'yes' ? 'nx-cloud' : choice
+  );
+  if (new Set(choices).size > 1) {
+    throw new Error(
+      'Conflicting CI options. Use a single value for --ci or --nxCloud.'
+    );
+  }
+  return choices[0];
+}
+
 export const commandsObject: yargs.Argv<Arguments> = yargs
   .wrap(yargs.terminalWidth())
   .parserConfiguration({
@@ -329,7 +344,10 @@ export const commandsObject: yargs.Argv<Arguments> = yargs
             type: 'boolean',
             default: false,
           }),
-        (argv) => withNxCloud(argv).choices('nxCloud', ['nx-cloud']),
+        (argv) =>
+          withNxCloud(argv)
+            .choices('nxCloud', ['nx-cloud'])
+            .coerce('nxCloud', coerceNxCloud),
         withUseGitHub,
         withAllPrompts,
         withPackageManager,
