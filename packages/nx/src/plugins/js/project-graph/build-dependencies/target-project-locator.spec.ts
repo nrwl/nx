@@ -2306,7 +2306,7 @@ describe('isBuiltinModuleImport()', () => {
         s.startsWith('node:') ? s : 'node:' + s
       )
     )
-    .concat(['node:test', 'node:sqlite']);
+    .concat(['node:test', 'node:sqlite', 'node:vfs']);
 
   it.each(withExclusions)(
     `should return true for %s builtin module`,
