@@ -9,6 +9,7 @@ import {
 } from './create-nx-workspace';
 import * as clack from '@clack/prompts';
 import { createWorkspace } from '../src/create-workspace';
+import { unparse } from '../src/utils/unparse';
 import { CnwError } from '../src/utils/error-utils';
 import { Preset } from '../src/utils/preset/preset';
 import { isCI } from '../src/utils/ci/is-ci';
@@ -43,6 +44,29 @@ vi.mock('../src/utils/nx/ab-testing', async (importOriginal) => ({
 vi.mock('../src/utils/git/git', () => ({ isGhCliAvailable: () => false }));
 
 describe('workspace CI options', () => {
+  it.each([
+    ['--nxCloud=skip'],
+    ['--nx-cloud=skip'],
+    ['--ci=skip', '--nxCloud=skip'],
+    ['--ci=gitlab'],
+    ['--nxCloud=yes'],
+  ])('forwards a single Cloud option to nx new for %s', async (...flags) => {
+    vi.mocked(createWorkspace).mockClear();
+    await commandsObject.parseAsync([
+      'myorg',
+      '--preset=empty',
+      '--no-interactive',
+      '--useGitHub',
+      ...flags,
+    ]);
+    const [, options] = vi.mocked(createWorkspace).mock.calls[0];
+    // createWorkspace disables Cloud in nx new and handles the choice itself.
+    const args = unparse({ ...options, nxCloud: 'skip' });
+    expect(args.filter((arg) => /^--(ci|nxCloud|nx-cloud)=/.test(arg))).toEqual(
+      ['--nxCloud=skip']
+    );
+  });
+
   it.each([
     ['--template=empty', '--ci=skip', '--ci=skip', 'skip'],
     ['--template=empty', '--ci=skip', '--nxCloud=skip', 'skip'],
