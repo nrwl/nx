@@ -186,6 +186,21 @@ type Arguments =
   | WebArguments
   | UnknownStackArguments;
 
+// Yargs collects repeated options and their aliases into an array.
+function coerceNxCloud(value: string | string[]): string {
+  if (!Array.isArray(value)) return value;
+
+  const choices = value.map((choice) =>
+    choice === 'yes' ? 'nx-cloud' : choice
+  );
+  if (new Set(choices).size > 1) {
+    throw new Error(
+      'Conflicting CI options. Use a single value for --ci or --nxCloud.'
+    );
+  }
+  return choices[0];
+}
+
 export const commandsObject: yargs.Argv<Arguments> = yargs
   .wrap(yargs.terminalWidth())
   .parserConfiguration({
@@ -329,7 +344,10 @@ export const commandsObject: yargs.Argv<Arguments> = yargs
             type: 'boolean',
             default: false,
           }),
-        (argv) => withNxCloud(argv).choices('nxCloud', ['nx-cloud']),
+        (argv) =>
+          withNxCloud(argv)
+            .choices('nxCloud', ['nx-cloud'])
+            .coerce('nxCloud', coerceNxCloud),
         withUseGitHub,
         withAllPrompts,
         withPackageManager,
@@ -547,11 +565,12 @@ async function normalizeArgsMiddleware(
   try {
     rawArgs = { ...argv };
 
-    // Normalize both spellings before the template and custom preset paths split.
-    // Consume the --ci alias here so it can't override --nxCloud=skip in nx new.
-    if (argv.nxCloud === 'yes' || argv.nxCloud === 'nx-cloud') {
+    // Yargs restores aliases during coercion, including the dashed spelling
+    // despite strip-dashed. Forwarding either would duplicate nx new's --nxCloud=skip.
+    delete argv.ci;
+    delete argv['nx-cloud'];
+    if (argv.nxCloud === 'yes') {
       argv.nxCloud = 'nx-cloud';
-      delete argv.ci;
     }
 
     // AI Agent Detection: When an AI agent is detected, switch to AI-optimized mode
